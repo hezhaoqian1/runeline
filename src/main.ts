@@ -7,13 +7,24 @@ import {
   WORLD_HEIGHT,
   WORLD_WIDTH,
   type HeroId,
+  type ReplayVerifyResult,
   type SimEvent,
   type SimSnapshot,
   type UltPreview,
 } from './sim';
 import { ProceduralAudio } from './audio/sfx';
+import {
+  MetaProgressStore,
+  getDailyChallengeDateKey,
+  getDailyChallengeSeed,
+  parseAndVerifyReplayJson,
+  serializeReplayBundle,
+  type RecordRunOutcome,
+  type RunMode,
+} from './meta/storage';
 import { BattleScene } from './render/BattleScene';
 import { HudController } from './ui/hud';
+import type { MetaTab } from './ui/metaModal';
 import { OnboardingTracker } from './ui/onboarding';
 
 const DEFAULT_SEED = 20261128;
@@ -38,9 +49,21 @@ class RunelineApp {
   private sim: RunelineSim;
   private readonly audio = new ProceduralAudio();
   private readonly onboarding = new OnboardingTracker();
+  private readonly meta = new MetaProgressStore();
   private readonly scene: BattleScene;
   private readonly hud: HudController;
   private readonly game: Phaser.Game;
+
+  private runMode: RunMode = 'standard';
+  private dailyDate = getDailyChallengeDateKey();
+  private runRecorded = false;
+  private lastRunOutcome: RecordRunOutcome | null = null;
+  private endReplayStatus = '';
+
+  private metaModalOpen = false;
+  private metaTab: MetaTab = 'records';
+  private verifiedRunStatuses: Record<string, string> = {};
+  private replayVerifyResult: ReplayVerifyResult | null = null;
 
   private selectedSlot: number | null = null;
   private selectedBench: number | null = null;
@@ -99,6 +122,53 @@ class RunelineApp {
         this.onboarding.dismiss();
         this.renderHudNow();
       },
+      onToggleDaily: () => this.toggleDailyMode(),
+      onStartDaily: () => this.startDailyChallenge(),
+      onOpenMeta: (tab) => {
+        if (tab) this.metaTab = tab;
+        this.metaModalOpen = true;
+        this.dailyDate = getDailyChallengeDateKey();
+        this.renderHudNow();
+      },
+      onCloseMeta: () => {
+        this.metaModalOpen = false;
+        this.lastFrameMs = performance.now();
+        this.renderHudNow();
+      },
+      onSwitchMetaTab: (tab) => {
+        this.metaTab = tab;
+        this.renderHudNow();
+      },
+      onToggleUnlockAll: () => {
+        const next = !this.meta.getData().unlockAllOverride;
+        this.meta.setUnlockAllOverride(next);
+        this.renderHudNow();
+      },
+      onVerifyRecordedRun: (runId) => {
+        const run = this.meta.getData().recentRuns.find((r) => r.id === runId);
+        if (!run) return;
+        const res = RunelineSim.verifyReplay(run.replay, run.stateHash);
+        this.verifiedRunStatuses = {
+          ...this.verifiedRunStatuses,
+          [runId]: res.ok ? `✓ 一致 #${res.stateHash.slice(0, 8)}` : `✗ 失败`,
+        };
+        this.renderHudNow();
+      },
+      onVerifyReplayJson: (rawJson) => {
+        this.replayVerifyResult = parseAndVerifyReplayJson(rawJson);
+        this.renderHudNow();
+      },
+      onLoadCurrentReplay: () =>
+        serializeReplayBundle(this.sim.exportReplay(), this.sim.getStateHash()),
+      onCopyCurrentReplay: () => this.copyCurrentReplay(),
+      onVerifyCurrentRun: () => {
+        const hash = this.sim.getStateHash();
+        const res = RunelineSim.verifyReplay(this.sim.exportReplay(), hash);
+        this.endReplayStatus = res.ok
+          ? `✓ 比特级重放一致 (#${res.stateHash.slice(0, 8)})`
+          : `✗ 校验失败：${res.error ?? ''}`;
+        this.renderHudNow();
+      },
       onRestart: (newSeed) => this.restart(newSeed),
       onSlotButtonClick: (slotIndex) => this.handleSlotButtonClick(slotIndex),
       onSlotButtonHover: (slotIndex) => {
@@ -133,16 +203,90 @@ class RunelineApp {
     this.rafId = requestAnimationFrame(this.loop);
   }
 
-  private createRunSim(seed: number): RunelineSim {
+  private createRunSim(seed: number, mode: RunMode = this.runMode): RunelineSim {
+    if (mode === 'daily') {
+      return new RunelineSim(seed, {
+        enableDraft: true,
+        enableRewards: true,
+        waveSet: 'm1_full',
+      });
+    }
     return new RunelineSim(seed, {
       enableDraft: true,
       enableRewards: true,
       waveSet: 'm1_full',
+      unlockedHeroes: this.meta.getUnlockedHeroes(),
+      unlockedRunes: this.meta.getUnlockedRunes(),
+    });
+  }
+
+  private toggleDailyMode(): void {
+    this.audio.unlock();
+    this.metaModalOpen = false;
+    this.dailyDate = getDailyChallengeDateKey();
+    if (this.runMode === 'daily') {
+      this.runMode = 'standard';
+      this.startFreshRun(DEFAULT_SEED, 'standard');
+    } else {
+      this.startDailyChallenge();
+    }
+  }
+
+  private startDailyChallenge(): void {
+    this.audio.unlock();
+    this.metaModalOpen = false;
+    this.dailyDate = getDailyChallengeDateKey();
+    this.runMode = 'daily';
+    this.startFreshRun(getDailyChallengeSeed(this.dailyDate), 'daily');
+  }
+
+  private copyCurrentReplay(): void {
+    const activeSim = this.sim;
+    const json = serializeReplayBundle(activeSim.exportReplay(), activeSim.getStateHash());
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      navigator.clipboard
+        .writeText(json)
+        .then(() => {
+          if (this.sim !== activeSim) return;
+          this.endReplayStatus = '✓ 已复制回放 JSON（可在「战绩 → 回放校验」核验）';
+          this.renderHudNow();
+        })
+        .catch(() => {
+          if (this.sim !== activeSim) return;
+          this.endReplayStatus = '剪贴板受限，请在「战绩 → 回放校验」点载入本局';
+          this.renderHudNow();
+        });
+    } else {
+      this.endReplayStatus = '请在「战绩 → 回放校验」点载入本局回放';
+      this.renderHudNow();
+    }
+  }
+
+  private maybeRecordFinishedRun(snap: SimSnapshot): void {
+    if (this.runRecorded) return;
+    if (snap.phase !== 'victory' && snap.phase !== 'defeat') return;
+    this.runRecorded = true;
+    this.lastRunOutcome = this.meta.recordCompletedRun({
+      mode: this.runMode,
+      ...(this.runMode === 'daily' ? { dailyDate: this.dailyDate } : {}),
+      snapshot: snap,
+      stateHash: this.sim.getStateHash(),
+      replay: this.sim.exportReplay(),
     });
   }
 
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
     if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+
+    if (this.metaModalOpen) {
+      if (event.key === 'Escape') {
+        this.metaModalOpen = false;
+        this.lastFrameMs = performance.now();
+        this.renderHudNow();
+      }
+      return;
+    }
+
     const snap = this.sim.getSnapshot();
 
     if (snap.phase === 'draft' && snap.draft) {
@@ -364,11 +508,25 @@ class RunelineApp {
 
   private restart(newSeed: boolean): void {
     this.audio.unlock();
+    if (this.runMode === 'daily' && !newSeed) {
+      this.dailyDate = getDailyChallengeDateKey();
+      this.startFreshRun(getDailyChallengeSeed(this.dailyDate), 'daily');
+      return;
+    }
+    this.runMode = 'standard';
     const nextSeed = newSeed ? ((this.sim.seed + 7919) >>> 0) : this.sim.seed;
-    this.sim = this.createRunSim(nextSeed);
+    this.startFreshRun(nextSeed, 'standard');
+  }
+
+  private startFreshRun(seed: number, mode: RunMode): void {
+    this.sim = this.createRunSim(seed, mode);
+    this.runRecorded = false;
+    this.lastRunOutcome = null;
+    this.endReplayStatus = '';
     this.selectedSlot = null;
     this.selectedBench = null;
     this.accumulator = 0;
+    this.lastFrameMs = performance.now();
     this.scene.resetEffects();
     this.scene.setSelection(null, this.hoveredSlot);
     this.flushEventsAndRender(0);
@@ -389,6 +547,7 @@ class RunelineApp {
   private flushEventsAndRender(dtSec: number): void {
     const events = this.sim.drainEvents();
     const snap = this.sim.getSnapshot();
+    this.maybeRecordFinishedRun(snap);
     this.onboarding.syncFromSnapshot(snap, events);
     const ultPreviews = this.computeUltPreviews(snap);
     if (events.some((e) => e.type === 'wave_cleared' || e.type === 'game_over')) {
@@ -403,6 +562,7 @@ class RunelineApp {
 
   private renderHudNow(): void {
     const snap = this.sim.getSnapshot();
+    this.maybeRecordFinishedRun(snap);
     this.onboarding.syncFromSnapshot(snap);
     const ultPreviews = this.computeUltPreviews(snap);
     this.hud.render(snap, this.hudOptions(snap, ultPreviews));
@@ -416,7 +576,23 @@ class RunelineApp {
       speedMultiplier: this.speedMultiplier,
       muted: this.audio.isMuted(),
       guideEnabled: this.onboarding.isEnabled(),
-      guideTip: this.onboarding.getActiveTip(snap, ultPreviews),
+      guideTip: this.metaModalOpen ? null : this.onboarding.getActiveTip(snap, ultPreviews),
+      runMode: this.runMode,
+      dailyDate: this.dailyDate,
+      lastRunOutcome: this.lastRunOutcome,
+      endReplayStatus: this.endReplayStatus,
+      metaModal: {
+        open: this.metaModalOpen,
+        activeTab: this.metaTab,
+        runMode: this.runMode,
+        dailyDate: this.dailyDate,
+        dailySeed: getDailyChallengeSeed(this.dailyDate),
+        metaData: this.meta.getData(),
+        unlockedHeroCount: this.meta.getUnlockedHeroes().length,
+        unlockedRuneCount: this.meta.getUnlockedRunes().length,
+        verifiedRunStatuses: this.verifiedRunStatuses,
+        replayVerifyResult: this.replayVerifyResult,
+      },
       ultPreviews,
     };
   }
@@ -424,6 +600,11 @@ class RunelineApp {
   private readonly loop = (nowMs: number): void => {
     const rawDt = Math.min(0.1, Math.max(0, (nowMs - this.lastFrameMs) / 1000));
     this.lastFrameMs = nowMs;
+
+    if (this.metaModalOpen) {
+      this.rafId = requestAnimationFrame(this.loop);
+      return;
+    }
 
     const scaledDt = rawDt * this.speedMultiplier;
     this.accumulator += scaledDt;
@@ -440,6 +621,7 @@ class RunelineApp {
 
     const events: SimEvent[] = this.sim.drainEvents();
     const snap = this.sim.getSnapshot();
+    this.maybeRecordFinishedRun(snap);
     this.onboarding.syncFromSnapshot(snap, events);
     const ultPreviews = this.computeUltPreviews(snap);
     let hasStructural = false;
