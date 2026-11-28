@@ -363,7 +363,7 @@ export function makeSeedList(baseSeed: number, count: number): number[] {
  * Runs the full validation suite:
  * 1. Controlled Ult-Timing A/B (same 3-starter squad, no rewards): smart_ult vs spam_ult vs no_ult
  * 2. Controlled Terrain-Placement A/B (same 3-starter squad, smart_ult): optimal vs mismatched
- * 3. Full Roguelike 5-Build Comparison (5-choose-3 draft + 3-choose-1 rewards + 12 combo runes)
+ * 3. Full Roguelike 5-Build Comparison (5-choose-3 draft + 3-choose-1 rewards + 40 original runes)
  */
 export function runFullSuite(baseSeed = 202611, seedCount = 30): SuiteReport {
   const seeds = makeSeedList(baseSeed, seedCount);
@@ -492,7 +492,7 @@ export function formatSuiteMarkdown(report: SuiteReport): string {
   }
 
   lines.push('');
-  lines.push('## 2. 10波构筑试炼（5选3开局 + 9次3选1奖励 + 12核心符文，5流派与对照）');
+  lines.push('## 2. 10波构筑试炼（5选3开局 + 9次3选1奖励 + 40原创符文，5流派与对照）');
   lines.push('| 流派 | 胜率 | 均波次 | 均残血 | 均漏怪 | 均大招/波 | 破阵绝机率 | 均符文数 | 升2★率 |');
   lines.push('|---|---:|---:|---:|---:|---:|---:|---:|---:|');
   for (const b of report.archetypeBuilds) {
@@ -502,7 +502,7 @@ export function formatSuiteMarkdown(report: SuiteReport): string {
   }
 
   lines.push('');
-  lines.push('## 3. 12核心符文胜率与选取统计（全构筑局汇总）');
+  lines.push('## 3. 40原创符文胜率与选取统计（全构筑局汇总）');
   lines.push('| 符文 | 选取次数 | 胜率 |');
   lines.push('|---|---:|---:|');
   for (const r of report.aggregateRuneStats) {

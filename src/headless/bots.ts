@@ -1,5 +1,6 @@
 import {
   HERO_DEFS,
+  RUNE_DEFS,
   RUNE_SLOTS,
   getHeroTerrainFit,
   type HeroId,
@@ -39,12 +40,16 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
     secondaryTags: ['星', '锋', '霜'],
     preferredHeroes: ['chizhu', 'chiwei', 'shuangzhu', 'luodun', 'jinsha', 'yanzhui', 'linyan'],
     preferredRunes: [
+      'rune_emblem_flame',
       'rune_choke_furnace',
       'rune_splash_edge',
       'rune_burn_spread',
+      'rune_cinder_oil',
+      'rune_wide_seal',
+      'rune_ult_power',
       'rune_perfect_echo',
       'rune_ult_tri_refund',
-      'rune_combo_chain',
+      'rune_tri_terrain',
     ],
     preferredTerrainWeight: { choke: 1.35, spring: 1.05, highland: 0.95 },
   },
@@ -55,12 +60,16 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
     secondaryTags: ['霜', '盾', '焰'],
     preferredHeroes: ['xuanpan', 'shuangxing', 'chizhu', 'xingren', 'yexing', 'linyan', 'jinge'],
     preferredRunes: [
+      'rune_emblem_star',
       'rune_ult_tri_refund',
       'rune_combo_chain',
       'rune_perfect_echo',
       'rune_spring_surge',
       'rune_overcharge_amp',
-      'rune_shatter_chill',
+      'rune_ult_power',
+      'rune_wave_charge',
+      'rune_kill_siphon',
+      'rune_tri_terrain',
     ],
     preferredTerrainWeight: { spring: 1.35, choke: 1.05, highland: 1.0 },
   },
@@ -71,12 +80,16 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
     secondaryTags: ['锋', '星', '影'],
     preferredHeroes: ['linyan', 'shuangxing', 'bingzhang', 'hanfeng', 'shuangzhu', 'jinge', 'moyu'],
     preferredRunes: [
+      'rune_emblem_frost',
       'rune_shatter_chill',
+      'rune_deep_frost',
       'rune_spring_surge',
       'rune_combo_chain',
       'rune_perfect_echo',
       'rune_ult_tri_refund',
       'rune_keen_blade',
+      'rune_wide_seal',
+      'rune_execute_seal',
     ],
     preferredTerrainWeight: { spring: 1.25, highland: 1.1, choke: 1.05 },
   },
@@ -87,12 +100,16 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
     secondaryTags: ['盾', '星'],
     preferredHeroes: ['jinge', 'xingren', 'yingfeng', 'hanfeng', 'chiwei', 'moyu', 'yanzhui'],
     preferredRunes: [
+      'rune_emblem_blade',
+      'rune_emblem_shadow',
       'rune_highland_crown',
       'rune_keen_blade',
-      'rune_perfect_echo',
-      'rune_overcharge_amp',
-      'rune_ult_tri_refund',
-      'rune_shatter_chill',
+      'rune_crit_edge',
+      'rune_pierce_stone',
+      'rune_execute_seal',
+      'rune_rapid_brush',
+      'rune_ink_weight',
+      'rune_first_strike',
     ],
     preferredTerrainWeight: { highland: 1.4, choke: 1.0, spring: 0.95 },
   },
@@ -103,12 +120,16 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
     secondaryTags: ['霜', '星', '锋'],
     preferredHeroes: ['jinge', 'xuanpan', 'bingzhang', 'luodun', 'moyu', 'linyan', 'shuangxing'],
     preferredRunes: [
+      'rune_emblem_shield',
       'rune_gate_bastion',
+      'rune_ult_shield',
+      'rune_choke_knock',
       'rune_perfect_echo',
       'rune_ult_tri_refund',
-      'rune_choke_furnace',
+      'rune_vanguard_oath',
+      'rune_jade_repair',
       'rune_combo_chain',
-      'rune_shatter_chill',
+      'rune_tri_terrain',
     ],
     preferredTerrainWeight: { choke: 1.25, spring: 1.2, highland: 1.0 },
   },
@@ -179,13 +200,27 @@ export function scoreRuneForArchetype(
   archetype: BuildArchetype,
   snapshot: SimSnapshot,
 ): number {
-  let score = 14;
+  const def = RUNE_DEFS[runeId];
+  let score = def.rarity === 'epic' ? 19 : def.rarity === 'rare' ? 16 : 13;
   const prefIdx = archetype.preferredRunes.indexOf(runeId);
   if (prefIdx >= 0) {
-    score += 24 - prefIdx * 2.5;
+    score += 24 - prefIdx * 1.8;
   }
 
-  // Synergy with already owned combo pieces
+  // Value Synergy Emblem runes highly when matching our board or activating a 2/4/6 tier
+  if (def.effects.bonusTag) {
+    const status = snapshot.synergies.find((s) => s.tag === def.effects.bonusTag);
+    const curCount = status?.count ?? 0;
+    const nextCount = curCount + 1;
+    if (nextCount === 2 || nextCount === 4 || nextCount === 6) {
+      score += nextCount >= 4 ? 26 : 16;
+    }
+    if (archetype.primaryTags.includes(def.effects.bonusTag)) {
+      score += 12;
+    }
+  }
+
+  // Synergy with already owned combo pieces & board state
   const owned = new Set(snapshot.runes);
   if (runeId === 'rune_overcharge_amp' && owned.has('rune_spring_surge')) score += 12;
   if (runeId === 'rune_spring_surge' && owned.has('rune_overcharge_amp')) score += 12;
@@ -199,9 +234,16 @@ export function scoreRuneForArchetype(
     score += 12;
   }
   if (runeId === 'rune_splash_edge' && owned.has('rune_choke_furnace')) score += 12;
+  if (runeId === 'rune_star_resonance' && snapshot.heroes.some((h) => h.star >= 2)) score += 14;
+  if (runeId === 'rune_crit_edge' && (owned.has('rune_keen_blade') || snapshot.synergyBonuses.critChance > 0)) {
+    score += 12;
+  }
 
-  // Low HP makes 镇岳血誓符 high priority
-  if (runeId === 'rune_gate_bastion' && snapshot.baseHp <= 14) {
+  // Low HP makes healing / shield / clutch runes high priority
+  if (
+    (runeId === 'rune_gate_bastion' || runeId === 'rune_jade_repair' || runeId === 'rune_blood_pact') &&
+    snapshot.baseHp <= 14
+  ) {
     score += 16;
   }
 

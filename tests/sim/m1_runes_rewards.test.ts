@@ -8,13 +8,17 @@ import {
   type HeroId,
 } from '../../src/sim';
 
-describe('M1-3: 12 mutually-combining core runes, 5-choose-3 draft, and 2s-readable 3-choose-1 rewards', () => {
-  it('defines 12 original combo runes across 3 rarities with concise 2-second readable effects', () => {
-    expect(ALL_RUNE_IDS).toHaveLength(12);
+describe('M1-3 & M1-6a: 40 original combo runes, 5-choose-3 draft, and 2s-readable 3-choose-1 rewards', () => {
+  it('defines 40 original combo runes across 4 categories and 3 rarities with concise 2-second readable effects', () => {
+    expect(ALL_RUNE_IDS).toHaveLength(40);
     const names = new Set(ALL_RUNE_IDS.map((id) => RUNE_DEFS[id].name));
-    expect(names.size).toBe(12);
+    expect(names.size).toBe(40);
     const rarities = new Set(ALL_RUNE_IDS.map((id) => RUNE_DEFS[id].rarity));
     expect(rarities).toEqual(new Set(['common', 'rare', 'epic']));
+    const categories = new Set(ALL_RUNE_IDS.map((id) => RUNE_DEFS[id].category));
+    expect(categories).toEqual(new Set(['stat', 'mechanic', 'economy', 'synergy']));
+    const emblems = ALL_RUNE_IDS.filter((id) => RUNE_DEFS[id].category === 'synergy');
+    expect(emblems).toHaveLength(6);
     for (const id of ALL_RUNE_IDS) {
       expect(RUNE_DEFS[id].shortEffect.length).toBeGreaterThan(4);
       expect(RUNE_DEFS[id].shortEffect.length).toBeLessThanOrEqual(26);
@@ -323,5 +327,108 @@ describe('M1-3: 12 mutually-combining core runes, 5-choose-3 draft, and 2s-reada
     const replayed = RunelineSim.replay(sim.exportReplay());
     expect(replayed.getStateHash()).toBe(sim.getStateHash());
     expect(replayed.getSnapshot()).toEqual(sim.getSnapshot());
+  });
+
+  it('wires 6 synergy emblems (reaching 6-tier naturally with 5 heroes) and new combat/economy runes accurately', () => {
+    // 1) 5 霜 heroes + 玄霜纹章符 naturally unlocks 霜(6) without bonusTagCounts!
+    const frostSim = new RunelineSim(7201, {
+      starterHeroes: ['linyan', 'hanfeng', 'bingzhang', 'shuangxing', 'shuangzhu'],
+      starterRunes: ['rune_emblem_frost'],
+    });
+    const frostSyn = frostSim.getSnapshot().synergies.find((s) => s.tag === '霜')!;
+    expect(frostSyn.count).toBe(6);
+    expect(frostSyn.activeTier).toBe(6);
+    expect(frostSim.getSnapshot().synergyBonuses.frostUltRadiusMult).toBeCloseTo(1.25, 5);
+
+    // 2) 蓄锋迎敌符 (+18 wave start energy capped < 100), 望山远眸符 (+14% global range),
+    //    重墨凝锋符 (+14% dmg), 聚星升华符 (+22% on 2★), 灵签改命符 (+4 rerolls)
+    const baseHeroSim = new RunelineSim(7202, { starterHeroes: ['jinge', 'jinge', 'jinge'] }); // auto-merges to 2★ jinge
+    const buffHeroSim = new RunelineSim(7202, {
+      starterHeroes: ['jinge', 'jinge', 'jinge'],
+      starterRunes: [
+        'rune_wave_charge',
+        'rune_long_sight',
+        'rune_ink_weight',
+        'rune_star_resonance',
+        'rune_scroll_reroll',
+      ],
+    });
+    expect(buffHeroSim.getSnapshot().rerolls).toBe(6); // 2 + 4
+    expect(buffHeroSim.getSnapshot().slots[0]!.effectiveRange).toBeCloseTo(
+      baseHeroSim.getSnapshot().slots[0]!.effectiveRange * 1.14,
+      4,
+    );
+
+    baseHeroSim.issueCommand({ type: 'start_wave' });
+    buffHeroSim.issueCommand({ type: 'start_wave' });
+    // 蓄锋迎敌符 boosted start energy by +18 (28 -> 46, strictly < 100)
+    expect(buffHeroSim.getSnapshot().slots[0]!.energy).toBeCloseTo(
+      baseHeroSim.getSnapshot().slots[0]!.energy + 18,
+      4,
+    );
+    expect(buffHeroSim.getSnapshot().slots[0]!.energy).toBeLessThan(100);
+
+    let baseDmg = 0;
+    let buffDmg = 0;
+    for (let i = 0; i < TICK_RATE * 10 && (!baseDmg || !buffDmg); i++) {
+      baseHeroSim.step(1);
+      buffHeroSim.step(1);
+      if (!baseDmg) {
+        const ev = baseHeroSim.drainEvents().find((e) => e.type === 'damage' && e.source === 'basic');
+        if (ev?.type === 'damage') baseDmg = ev.amount;
+      }
+      if (!buffDmg) {
+        const ev = buffHeroSim.drainEvents().find((e) => e.type === 'damage' && e.source === 'basic');
+        if (ev?.type === 'damage') buffDmg = ev.amount;
+      }
+    }
+    // 2★ jinge gains both 重墨凝锋符 (1.14) and 聚星升华符 (1.22) -> 1.14 * 1.22 = 1.3908x
+    expect(buffDmg / baseDmg).toBeCloseTo(1.14 * 1.22, 2);
+
+    // 3) 化劲筑垣符 grants +1 gate shield on 破阵绝机 ult; 绝命断煞符 sets 10% execute; 汲墨蓄灵符 stays capped
+    const shieldSim = new RunelineSim(7203, {
+      starterHeroes: ['jinge'],
+      starterRunes: ['rune_ult_shield', 'rune_execute_seal', 'rune_kill_siphon'],
+    });
+    shieldSim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 5 });
+    shieldSim.issueCommand({ type: 'start_wave' });
+    expect(shieldSim.getSnapshot().gateShield).toBe(0);
+
+    let gotPerfectShield = false;
+    for (let i = 0; i < TICK_RATE * 90 && !gotPerfectShield; i++) {
+      shieldSim.step(1);
+      shieldSim.drainEvents();
+      const j = shieldSim.getSnapshot().slots[5]!;
+      const p = shieldSim.previewUlt(5);
+      if (j.energy >= 100 && p && p.grade === 'perfect') {
+        expect(shieldSim.issueCommand({ type: 'cast_ult', slotIndex: 5 })).toBe(true);
+        expect(shieldSim.getSnapshot().gateShield).toBe(1);
+        gotPerfectShield = true;
+      }
+    }
+    expect(gotPerfectShield).toBe(true);
+    expect(shieldSim.getSnapshot().runeBonuses.executeThreshold).toBeCloseTo(0.1, 5);
+
+    // 4) Verify emblem reward card computes exact synergyDeltas & activatesTier preview in 3-choose-1 rewards
+    const emblemRewardSim = new RunelineSim(7204, {
+      starterHeroes: ['linyan', 'hanfeng', 'bingzhang', 'shuangxing', 'shuangzhu'],
+      starterRunes: ALL_RUNE_IDS.filter((id) => id !== 'rune_emblem_frost'),
+      enableRewards: true,
+    });
+    emblemRewardSim.issueCommand({ type: 'start_wave' });
+    for (let i = 0; i < TICK_RATE * 120; i++) {
+      emblemRewardSim.step(1);
+      emblemRewardSim.drainEvents();
+      if (emblemRewardSim.getSnapshot().phase !== 'wave') break;
+    }
+    const rewardSnap = emblemRewardSim.getSnapshot();
+    expect(rewardSnap.phase).toBe('reward');
+    const emblemChoice = rewardSnap.rewardChoices.find((c) => c.runeId === 'rune_emblem_frost');
+    expect(emblemChoice).toBeDefined();
+    expect(emblemChoice!.badge).toBe('激活 霜(6)');
+    expect(emblemChoice!.synergyDeltas).toHaveLength(1);
+    expect(emblemChoice!.synergyDeltas[0]!.fromCount).toBe(5);
+    expect(emblemChoice!.synergyDeltas[0]!.toCount).toBe(6);
+    expect(emblemChoice!.synergyDeltas[0]!.activatesTier).toBe(6);
   });
 });

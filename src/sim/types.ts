@@ -67,7 +67,35 @@ export type RuneId =
   | 'rune_burn_spread'
   | 'rune_shatter_chill'
   | 'rune_keen_blade'
-  | 'rune_gate_bastion';
+  | 'rune_gate_bastion'
+  | 'rune_emblem_flame'
+  | 'rune_emblem_frost'
+  | 'rune_emblem_blade'
+  | 'rune_emblem_shield'
+  | 'rune_emblem_star'
+  | 'rune_emblem_shadow'
+  | 'rune_ink_weight'
+  | 'rune_rapid_brush'
+  | 'rune_long_sight'
+  | 'rune_wide_seal'
+  | 'rune_pierce_stone'
+  | 'rune_crit_edge'
+  | 'rune_ult_power'
+  | 'rune_star_resonance'
+  | 'rune_cinder_oil'
+  | 'rune_deep_frost'
+  | 'rune_first_strike'
+  | 'rune_mercy_cut'
+  | 'rune_execute_seal'
+  | 'rune_ult_shield'
+  | 'rune_wave_charge'
+  | 'rune_kill_siphon'
+  | 'rune_choke_knock'
+  | 'rune_tri_terrain'
+  | 'rune_scroll_reroll'
+  | 'rune_jade_repair'
+  | 'rune_blood_pact'
+  | 'rune_vanguard_oath';
 
 export interface RuneEffectPatch {
   readonly attackSpeedMult?: number;
@@ -76,6 +104,7 @@ export interface RuneEffectPatch {
   readonly waveStartShield?: number;
   readonly maxGateShield?: number;
   readonly critChance?: number;
+  readonly critDamageBonus?: number;
   readonly armorPenetration?: number;
   readonly aoeRadiusMult?: number;
   readonly ultTriHitRefundRatio?: number;
@@ -95,6 +124,20 @@ export interface RuneEffectPatch {
   readonly nearGateDamageMult?: number;
   readonly grantRerolls?: number;
   readonly healBaseHp?: number;
+  readonly bonusTag?: Tag;
+  readonly globalDamageMult?: number;
+  readonly globalRangeMult?: number;
+  readonly ultDamageMult?: number;
+  readonly energyGainMult?: number;
+  readonly vsArmoredDamageMult?: number;
+  readonly vsHighHpDamageMult?: number;
+  readonly vsLowHpDamageMult?: number;
+  readonly highStarDamageMult?: number;
+  readonly executeThreshold?: number;
+  readonly perfectUltShield?: number;
+  readonly waveStartEnergy?: number;
+  readonly killEnergyBonus?: number;
+  readonly lowGateHpDamageMult?: number;
 }
 
 export interface RuneDef {
@@ -115,6 +158,7 @@ export interface RuneBonuses {
   readonly waveStartShield: number;
   readonly maxGateShield: number;
   readonly critChance: number;
+  readonly critDamageBonus: number;
   readonly armorPenetration: number;
   readonly aoeRadiusMult: number;
   readonly ultTriHitRefundRatio: number;
@@ -132,6 +176,20 @@ export interface RuneBonuses {
   readonly perfectUltAllyEnergy: number;
   readonly splashSecondaryBonus: number;
   readonly nearGateDamageMult: number;
+  readonly bonusTagCounts: Readonly<Record<Tag, number>>;
+  readonly globalDamageMult: number;
+  readonly globalRangeMult: number;
+  readonly ultDamageMult: number;
+  readonly energyGainMult: number;
+  readonly vsArmoredDamageMult: number;
+  readonly vsHighHpDamageMult: number;
+  readonly vsLowHpDamageMult: number;
+  readonly highStarDamageMult: number;
+  readonly executeThreshold: number;
+  readonly perfectUltShield: number;
+  readonly waveStartEnergy: number;
+  readonly killEnergyBonus: number;
+  readonly lowGateHpDamageMult: number;
 }
 
 export interface SynergyDeltaPreview {

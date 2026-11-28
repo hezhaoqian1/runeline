@@ -1,11 +1,13 @@
-import type { RuneBonuses, RuneDef, RuneId } from '../types';
+import type { RuneBonuses, RuneDef, RuneId, Tag } from '../types';
 
 /**
- * First 12 Core Combo Runes (foundation of the 40-rune pool) across 3 rarities (凡品/灵品/玄品).
- * Every rune forms cross-combos with terrain slots (高台/隘口/泉眼), manual ult timing (绝机/蓄势),
- * and the 6 synergy archetypes (焰/霜/锋/盾/星/影).
+ * Full 40 Original Runes across 4 categories (stat / mechanic / economy / synergy)
+ * and 3 rarities (common 凡品 / rare 灵品 / epic 玄品).
+ * Every rune wires directly into deterministic 60Hz combat, terrain mastery,
+ * manual ult precision, or 2/4/6 synergy thresholds (including 6 Synergy Emblems).
  */
 export const RUNE_DEFS: Readonly<Record<RuneId, RuneDef>> = {
+  // ===== Core 12 Combo Runes =====
   rune_ult_tri_refund: {
     id: 'rune_ult_tri_refund',
     name: '三曜回潮符',
@@ -133,9 +135,301 @@ export const RUNE_DEFS: Readonly<Record<RuneId, RuneDef>> = {
       healBaseHp: 3,
     },
   },
+
+  // ===== 6 Synergy Emblem Runes (enabling natural 6-tier unlocks on 5-hero tags) =====
+  rune_emblem_flame: {
+    id: 'rune_emblem_flame',
+    name: '焚炎纹章符',
+    category: 'synergy',
+    rarity: 'epic',
+    color: 'vermilion',
+    shortEffect: '焰羁绊 +1 · 灼烧伤害 +18%',
+    desc: '视作额外拥有 1 名「焰」英雄，且全队灼烧伤害 +18%（助冲 6 阶焚天）。',
+    effects: { bonusTag: '焰', burnDamageMult: 0.18 },
+  },
+  rune_emblem_frost: {
+    id: 'rune_emblem_frost',
+    name: '玄霜纹章符',
+    category: 'synergy',
+    rarity: 'epic',
+    color: 'cyan',
+    shortEffect: '霜羁绊 +1 · 控场时长 +15%',
+    desc: '视作额外拥有 1 名「霜」英雄，且减速/冰封时长 +15%（助冲 6 阶极冬）。',
+    effects: { bonusTag: '霜', controlDurationMult: 0.15 },
+  },
+  rune_emblem_blade: {
+    id: 'rune_emblem_blade',
+    name: '利锋纹章符',
+    category: 'synergy',
+    rarity: 'epic',
+    color: 'gold',
+    shortEffect: '锋羁绊 +1 · 护甲穿透 +15%',
+    desc: '视作额外拥有 1 名「锋」英雄，且全队护甲穿透 +15%（助冲 6 阶绝锋）。',
+    effects: { bonusTag: '锋', armorPenetration: 0.15 },
+  },
+  rune_emblem_shield: {
+    id: 'rune_emblem_shield',
+    name: '镇岳纹章符',
+    category: 'synergy',
+    rarity: 'epic',
+    color: 'gold',
+    shortEffect: '盾羁绊 +1 · 每波 +2 护盾',
+    desc: '视作额外拥有 1 名「盾」英雄，且每波阵眼护盾与上限 +2（助冲 6 阶天垣）。',
+    effects: { bonusTag: '盾', waveStartShield: 2, maxGateShield: 2 },
+  },
+  rune_emblem_star: {
+    id: 'rune_emblem_star',
+    name: '引星纹章符',
+    category: 'synergy',
+    rarity: 'epic',
+    color: 'cyan',
+    shortEffect: '星羁绊 +1 · 全队回能 +12%',
+    desc: '视作额外拥有 1 名「星」英雄，且全队普攻与自然回能 +12%（助冲 6 阶周天）。',
+    effects: { bonusTag: '星', energyGainMult: 0.12 },
+  },
+  rune_emblem_shadow: {
+    id: 'rune_emblem_shadow',
+    name: '暗影纹章符',
+    category: 'synergy',
+    rarity: 'epic',
+    color: 'cyan',
+    shortEffect: '影羁绊 +1 · 暴击率 +12%',
+    desc: '视作额外拥有 1 名「影」英雄，且全队暴击率 +12%（助冲 6 阶断魄）。',
+    effects: { bonusTag: '影', critChance: 0.12 },
+  },
+
+  // ===== 10 Stat & Build-Amplifier Runes =====
+  rune_ink_weight: {
+    id: 'rune_ink_weight',
+    name: '重墨凝锋符',
+    category: 'stat',
+    rarity: 'common',
+    color: 'gold',
+    shortEffect: '全队普攻与技能伤害 +14%',
+    desc: '浓墨压纸，全队造成的直接与范围伤害整体提升 14%。',
+    effects: { globalDamageMult: 0.14 },
+  },
+  rune_rapid_brush: {
+    id: 'rune_rapid_brush',
+    name: '疾笔连书符',
+    category: 'stat',
+    rarity: 'common',
+    color: 'cyan',
+    shortEffect: '全队攻击速度 +18%',
+    desc: '落笔如飞，全队普攻频率提升 18%（同步加快普攻回能与叠层）。',
+    effects: { attackSpeedMult: 0.18 },
+  },
+  rune_long_sight: {
+    id: 'rune_long_sight',
+    name: '望山远眸符',
+    category: 'stat',
+    rarity: 'common',
+    color: 'gold',
+    shortEffect: '全队射程 +14%',
+    desc: '全队攻击射程扩大 14%，更早跨弯道覆盖入山关与中段山道。',
+    effects: { globalRangeMult: 0.14 },
+  },
+  rune_wide_seal: {
+    id: 'rune_wide_seal',
+    name: '广域符阵符',
+    category: 'stat',
+    rarity: 'common',
+    color: 'vermilion',
+    shortEffect: '溅射与大招范围 +18%',
+    desc: '所有普攻溅射与手动大招作用半径扩大 18%，更容易一次框住整波敌群。',
+    effects: { aoeRadiusMult: 0.18 },
+  },
+  rune_pierce_stone: {
+    id: 'rune_pierce_stone',
+    name: '裂石穿岩符',
+    category: 'stat',
+    rarity: 'common',
+    color: 'gold',
+    shortEffect: '穿甲 +30% · 对重甲 +15%伤',
+    desc: '全队护甲穿透 +30%，对自带护甲的石甲山魅额外造成 15% 伤害。',
+    effects: { armorPenetration: 0.3, vsArmoredDamageMult: 0.15 },
+  },
+  rune_crit_edge: {
+    id: 'rune_crit_edge',
+    name: '绝影会心符',
+    category: 'stat',
+    rarity: 'rare',
+    color: 'gold',
+    shortEffect: '暴击率 +18% · 暴伤 +35%',
+    desc: '全队暴击率提升 18%，暴击倍率额外 +0.35（与锋/影暴击流强联动）。',
+    effects: { critChance: 0.18, critDamageBonus: 0.35 },
+  },
+  rune_ult_power: {
+    id: 'rune_ult_power',
+    name: '千钧符威符',
+    category: 'stat',
+    rarity: 'rare',
+    color: 'vermilion',
+    shortEffect: '全队大招伤害 +24%',
+    desc: '所有手动大招基础威力提升 24%，与破阵绝机和蓄势待发乘算叠加。',
+    effects: { ultDamageMult: 0.24 },
+  },
+  rune_star_resonance: {
+    id: 'rune_star_resonance',
+    name: '聚星升华符',
+    category: 'stat',
+    rarity: 'rare',
+    color: 'gold',
+    shortEffect: '2★/3★ 英雄伤害额外 +22%',
+    desc: '所有 2 星与 3 星英雄的普攻及技能伤害额外提升 22%，放大升星收益。',
+    effects: { highStarDamageMult: 0.22 },
+  },
+  rune_cinder_oil: {
+    id: 'rune_cinder_oil',
+    name: '松烟火油符',
+    category: 'stat',
+    rarity: 'common',
+    color: 'vermilion',
+    shortEffect: '全队灼烧伤害 +38%',
+    desc: '松烟助燃，所有持续灼烧伤害大幅提升 38%（与焰羁绊及燎原联动）。',
+    effects: { burnDamageMult: 0.38 },
+  },
+  rune_deep_frost: {
+    id: 'rune_deep_frost',
+    name: '寒渊凝霜符',
+    category: 'stat',
+    rarity: 'rare',
+    color: 'cyan',
+    shortEffect: '控场 +25% · 受控 +18%伤',
+    desc: '减速、冰封与冰印持续时间 +25%，且全队对受控敌人伤害 +18%。',
+    effects: { controlDurationMult: 0.25, vsControlledDamageMult: 0.18 },
+  },
+
+  // ===== 8 Mechanic & Tactical Combo Runes =====
+  rune_first_strike: {
+    id: 'rune_first_strike',
+    name: '先声夺人符',
+    category: 'mechanic',
+    rarity: 'common',
+    color: 'gold',
+    shortEffect: '对生命≥75%目标 +24%伤',
+    desc: '攻击血量不低于 75% 的山魅时伤害 +24%，大幅削薄前排重甲血线。',
+    effects: { vsHighHpDamageMult: 0.24 },
+  },
+  rune_mercy_cut: {
+    id: 'rune_mercy_cut',
+    name: '斩草除根符',
+    category: 'mechanic',
+    rarity: 'common',
+    color: 'cyan',
+    shortEffect: '对生命≤45%目标 +28%伤',
+    desc: '攻击半血以下（≤45%）目标时伤害 +28%，迅速清理残血防漏怪。',
+    effects: { vsLowHpDamageMult: 0.28 },
+  },
+  rune_execute_seal: {
+    id: 'rune_execute_seal',
+    name: '绝命断煞符',
+    category: 'mechanic',
+    rarity: 'epic',
+    color: 'cyan',
+    shortEffect: '直击斩杀 ≤10% 生命山魅',
+    desc: '英雄普攻与大招直击命中后，若目标剩余生命 ≤10% 则直接斩灭。',
+    effects: { executeThreshold: 0.1 },
+  },
+  rune_ult_shield: {
+    id: 'rune_ult_shield',
+    name: '化劲筑垣符',
+    category: 'mechanic',
+    rarity: 'rare',
+    color: 'gold',
+    shortEffect: '破阵绝机回 +1 护盾 · 上限 +2',
+    desc: '每次打出「破阵绝机」大招，立刻为封山阵眼回复 1 点护盾，护盾上限 +2。',
+    effects: { perfectUltShield: 1, maxGateShield: 2 },
+  },
+  rune_wave_charge: {
+    id: 'rune_wave_charge',
+    name: '蓄锋迎敌符',
+    category: 'mechanic',
+    rarity: 'common',
+    color: 'cyan',
+    shortEffect: '开波全队额外 +18 能量',
+    desc: '每波开启时所有上阵英雄额外获得 18 点起始能量，更快迎来首轮绝机。',
+    effects: { waveStartEnergy: 18 },
+  },
+  rune_kill_siphon: {
+    id: 'rune_kill_siphon',
+    name: '汲墨蓄灵符',
+    category: 'mechanic',
+    rarity: 'rare',
+    color: 'cyan',
+    shortEffect: '击杀山魅回 +3 能量',
+    desc: '英雄击杀敌人时额外回复 3 点能量（纳入防永动限流窗口）。',
+    effects: { killEnergyBonus: 3 },
+  },
+  rune_choke_knock: {
+    id: 'rune_choke_knock',
+    name: '关隘震退符',
+    category: 'mechanic',
+    rarity: 'rare',
+    color: 'vermilion',
+    shortEffect: '击退 +40% · 隘口范围 +18%',
+    desc: '所有大招击退距离提升 40%，且「隘口」符位英雄溅射与大招伤害额外 +18%。',
+    effects: { knockbackMult: 0.4, chokeExtraAoe: 0.18 },
+  },
+  rune_tri_terrain: {
+    id: 'rune_tri_terrain',
+    name: '三才共鸣符',
+    category: 'mechanic',
+    rarity: 'epic',
+    color: 'gold',
+    shortEffect: '高台+12%伤 隘口+15% 泉眼+18%能',
+    desc: '同时强化三类符位地形：高台伤害 +12%、隘口范围伤 +15%、泉眼回能 +18%。',
+    effects: { highlandDamageBonus: 0.12, chokeExtraAoe: 0.15, springExtraEnergy: 0.18 },
+  },
+
+  // ===== 4 Economy & Utility Runes =====
+  rune_scroll_reroll: {
+    id: 'rune_scroll_reroll',
+    name: '灵签改命符',
+    category: 'economy',
+    rarity: 'common',
+    color: 'gold',
+    shortEffect: '立刻 +4 重随 · 全队攻速 +8%',
+    desc: '立刻获得 4 次三选一重随机会，且全队攻速提升 8%，更稳凑齐升星与 4/6 羁绊。',
+    effects: { grantRerolls: 4, attackSpeedMult: 0.08 },
+  },
+  rune_jade_repair: {
+    id: 'rune_jade_repair',
+    name: '青玉补阵符',
+    category: 'economy',
+    rarity: 'common',
+    color: 'cyan',
+    shortEffect: '立刻修 6 血 · 每波 +1 护盾',
+    desc: '立刻修复 6 点封山阵眼生命，且此后每波起始护盾与上限额外 +1。',
+    effects: { healBaseHp: 6, waveStartShield: 1, maxGateShield: 1 },
+  },
+  rune_blood_pact: {
+    id: 'rune_blood_pact',
+    name: '背水玄符',
+    category: 'economy',
+    rarity: 'rare',
+    color: 'vermilion',
+    shortEffect: '阵眼≤12血全队 +30%伤 · +2重随',
+    desc: '封山阵眼生命不高于 12 时，全队伤害大幅提升 30%；并立刻获得 2 次重随。',
+    effects: { lowGateHpDamageMult: 0.3, grantRerolls: 2 },
+  },
+  rune_vanguard_oath: {
+    id: 'rune_vanguard_oath',
+    name: '前锋铁誓符',
+    category: 'economy',
+    rarity: 'common',
+    color: 'gold',
+    shortEffect: '近阵眼+30%伤 · 修3血 · 每波+1盾',
+    desc: '山魅逼近阵眼时全队 +30% 伤害；立刻修复 3 点生命，且每波起始护盾 +1。',
+    effects: { nearGateDamageMult: 0.3, healBaseHp: 3, waveStartShield: 1, maxGateShield: 1 },
+  },
 };
 
 export const ALL_RUNE_IDS: readonly RuneId[] = Object.keys(RUNE_DEFS) as RuneId[];
+
+function emptyTagCounts(): Record<Tag, number> {
+  return { 焰: 0, 霜: 0, 锋: 0, 盾: 0, 星: 0, 影: 0 };
+}
 
 export function createEmptyRuneBonuses(): RuneBonuses {
   return {
@@ -145,6 +439,7 @@ export function createEmptyRuneBonuses(): RuneBonuses {
     waveStartShield: 0,
     maxGateShield: 0,
     critChance: 0,
+    critDamageBonus: 0,
     armorPenetration: 0,
     aoeRadiusMult: 1.0,
     ultTriHitRefundRatio: 0,
@@ -162,6 +457,20 @@ export function createEmptyRuneBonuses(): RuneBonuses {
     perfectUltAllyEnergy: 0,
     splashSecondaryBonus: 0,
     nearGateDamageMult: 1.0,
+    bonusTagCounts: emptyTagCounts(),
+    globalDamageMult: 1.0,
+    globalRangeMult: 1.0,
+    ultDamageMult: 1.0,
+    energyGainMult: 1.0,
+    vsArmoredDamageMult: 1.0,
+    vsHighHpDamageMult: 1.0,
+    vsLowHpDamageMult: 1.0,
+    highStarDamageMult: 1.0,
+    executeThreshold: 0,
+    perfectUltShield: 0,
+    waveStartEnergy: 0,
+    killEnergyBonus: 0,
+    lowGateHpDamageMult: 1.0,
   };
 }
 
@@ -172,6 +481,7 @@ export function computeRuneBonuses(ownedRunes: readonly RuneId[]): RuneBonuses {
   let waveStartShield = 0;
   let maxGateShield = 0;
   let critChance = 0;
+  let critDamageBonus = 0;
   let armorPenetration = 0;
   let aoeRadiusMult = 1.0;
   let ultTriHitRefundRatio = 0;
@@ -189,6 +499,20 @@ export function computeRuneBonuses(ownedRunes: readonly RuneId[]): RuneBonuses {
   let perfectUltAllyEnergy = 0;
   let splashSecondaryBonus = 0;
   let nearGateDamageMult = 1.0;
+  const bonusTagCounts = emptyTagCounts();
+  let globalDamageMult = 1.0;
+  let globalRangeMult = 1.0;
+  let ultDamageMult = 1.0;
+  let energyGainMult = 1.0;
+  let vsArmoredDamageMult = 1.0;
+  let vsHighHpDamageMult = 1.0;
+  let vsLowHpDamageMult = 1.0;
+  let highStarDamageMult = 1.0;
+  let executeThreshold = 0;
+  let perfectUltShield = 0;
+  let waveStartEnergy = 0;
+  let killEnergyBonus = 0;
+  let lowGateHpDamageMult = 1.0;
 
   for (let i = 0; i < ownedRunes.length; i++) {
     const e = RUNE_DEFS[ownedRunes[i]!].effects;
@@ -198,6 +522,7 @@ export function computeRuneBonuses(ownedRunes: readonly RuneId[]): RuneBonuses {
     if (e.waveStartShield) waveStartShield += e.waveStartShield;
     if (e.maxGateShield) maxGateShield += e.maxGateShield;
     if (e.critChance) critChance += e.critChance;
+    if (e.critDamageBonus) critDamageBonus += e.critDamageBonus;
     if (e.armorPenetration) armorPenetration += e.armorPenetration;
     if (e.aoeRadiusMult) aoeRadiusMult += e.aoeRadiusMult;
     if (e.ultTriHitRefundRatio) {
@@ -217,6 +542,20 @@ export function computeRuneBonuses(ownedRunes: readonly RuneId[]): RuneBonuses {
     if (e.perfectUltAllyEnergy) perfectUltAllyEnergy += e.perfectUltAllyEnergy;
     if (e.splashSecondaryBonus) splashSecondaryBonus += e.splashSecondaryBonus;
     if (e.nearGateDamageMult) nearGateDamageMult += e.nearGateDamageMult;
+    if (e.bonusTag) bonusTagCounts[e.bonusTag] += 1;
+    if (e.globalDamageMult) globalDamageMult += e.globalDamageMult;
+    if (e.globalRangeMult) globalRangeMult += e.globalRangeMult;
+    if (e.ultDamageMult) ultDamageMult += e.ultDamageMult;
+    if (e.energyGainMult) energyGainMult += e.energyGainMult;
+    if (e.vsArmoredDamageMult) vsArmoredDamageMult += e.vsArmoredDamageMult;
+    if (e.vsHighHpDamageMult) vsHighHpDamageMult += e.vsHighHpDamageMult;
+    if (e.vsLowHpDamageMult) vsLowHpDamageMult += e.vsLowHpDamageMult;
+    if (e.highStarDamageMult) highStarDamageMult += e.highStarDamageMult;
+    if (e.executeThreshold) executeThreshold = Math.max(executeThreshold, e.executeThreshold);
+    if (e.perfectUltShield) perfectUltShield += e.perfectUltShield;
+    if (e.waveStartEnergy) waveStartEnergy += e.waveStartEnergy;
+    if (e.killEnergyBonus) killEnergyBonus += e.killEnergyBonus;
+    if (e.lowGateHpDamageMult) lowGateHpDamageMult += e.lowGateHpDamageMult;
   }
 
   return {
@@ -226,6 +565,7 @@ export function computeRuneBonuses(ownedRunes: readonly RuneId[]): RuneBonuses {
     waveStartShield,
     maxGateShield,
     critChance,
+    critDamageBonus,
     armorPenetration,
     aoeRadiusMult,
     ultTriHitRefundRatio,
@@ -243,5 +583,19 @@ export function computeRuneBonuses(ownedRunes: readonly RuneId[]): RuneBonuses {
     perfectUltAllyEnergy,
     splashSecondaryBonus,
     nearGateDamageMult,
+    bonusTagCounts,
+    globalDamageMult,
+    globalRangeMult,
+    ultDamageMult,
+    energyGainMult,
+    vsArmoredDamageMult,
+    vsHighHpDamageMult,
+    vsLowHpDamageMult,
+    highStarDamageMult,
+    executeThreshold,
+    perfectUltShield,
+    waveStartEnergy,
+    killEnergyBonus,
+    lowGateHpDamageMult,
   };
 }

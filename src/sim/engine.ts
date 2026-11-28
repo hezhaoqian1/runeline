@@ -405,7 +405,11 @@ export class RunelineSim {
       this.baseHp = Math.min(this.maxBaseHp, this.baseHp + def.effects.healBaseHp);
     }
 
-    // Refresh highland range for deployed heroes if highlandExtraRange changed
+    if (def.effects.bonusTag) {
+      this.recomputeSynergies();
+    }
+
+    // Refresh range for deployed heroes if highlandExtraRange or globalRangeMult changed
     for (let i = 0; i < this.slots.length; i++) {
       const h = this.slots[i];
       if (h) {
@@ -425,11 +429,12 @@ export class RunelineSim {
   }
 
   private computeEffectiveRange(heroId: HeroId, terrain: TerrainType): number {
-    const base = getHeroEffectiveRange(heroId, terrain);
-    if (terrain === 'highland' && this.cachedRuneBonuses.highlandExtraRange > 0) {
-      return HERO_DEFS[heroId].range * (getTerrainBonus('highland').rangeMult + this.cachedRuneBonuses.highlandExtraRange);
-    }
-    return base;
+    const base =
+      terrain === 'highland' && this.cachedRuneBonuses.highlandExtraRange > 0
+        ? HERO_DEFS[heroId].range *
+          (getTerrainBonus('highland').rangeMult + this.cachedRuneBonuses.highlandExtraRange)
+        : getHeroEffectiveRange(heroId, terrain);
+    return base * this.cachedRuneBonuses.globalRangeMult;
   }
 
   private getMaxOvercharge(hero: HeroInternal): number {
@@ -593,7 +598,10 @@ export class RunelineSim {
       synergies: this.cachedSynergies.map((s) => ({ ...s })),
       synergyBonuses: { ...this.cachedBonuses },
       runes: [...this.ownedRunes],
-      runeBonuses: { ...this.cachedRuneBonuses },
+      runeBonuses: {
+        ...this.cachedRuneBonuses,
+        bonusTagCounts: { ...this.cachedRuneBonuses.bonusTagCounts },
+      },
       rerolls: this.rerolls,
       draft:
         this.phase === 'draft'
@@ -1329,18 +1337,44 @@ export class RunelineSim {
 
   private buildRuneRewardChoice(index: number, runeId: RuneId): RewardChoice {
     const def = RUNE_DEFS[runeId];
-    const rarityBadge = def.rarity === 'epic' ? '玄品符文' : def.rarity === 'rare' ? '灵品符文' : '凡品符文';
+    let badge = def.rarity === 'epic' ? '玄品符文' : def.rarity === 'rare' ? '灵品符文' : '凡品符文';
+    let headline = def.shortEffect;
+    const synergyDeltas: SynergyDeltaPreview[] = [];
+
+    if (def.effects.bonusTag) {
+      const tag = def.effects.bonusTag;
+      const status = this.cachedSynergies.find((s) => s.tag === tag);
+      const fromCount = status?.count ?? 0;
+      const toCount = fromCount + 1;
+      const fromTier: 0 | 2 | 4 | 6 = status?.activeTier ?? 0;
+      const toTier: 0 | 2 | 4 | 6 = toCount >= 6 ? 6 : toCount >= 4 ? 4 : toCount >= 2 ? 2 : 0;
+      const activatesTier: 0 | 2 | 4 | 6 = toTier > fromTier ? toTier : 0;
+      const nextTarget = toCount >= 6 ? 6 : toCount >= 4 ? 6 : toCount >= 2 ? 4 : 2;
+      synergyDeltas.push({
+        tag,
+        fromCount,
+        toCount,
+        activatesTier,
+        missingForNext: Math.max(0, nextTarget - toCount),
+      });
+      if (activatesTier > 0) {
+        const tierInfo = SYNERGY_DEFS[tag].tiers.find((t) => t.tier === activatesTier);
+        badge = `激活 ${tag}(${activatesTier})`;
+        headline = `${tag} ${fromCount}→${toCount} 启「${tierInfo?.label ?? ''}」`;
+      }
+    }
+
     return {
       index,
       kind: 'rune',
       runeId,
       title: def.name,
-      badge: rarityBadge,
+      badge,
       color: def.color,
-      headline: def.shortEffect,
+      headline,
       subline: def.desc,
       willStarUp: null,
-      synergyDeltas: [],
+      synergyDeltas,
     };
   }
 
@@ -1372,9 +1406,16 @@ export class RunelineSim {
     this.recomputeSynergies();
     this.gateShield = this.cachedBonuses.waveStartShield + this.cachedRuneBonuses.waveStartShield;
 
+    const waveStartEnergy = this.cachedRuneBonuses.waveStartEnergy;
     for (let i = 0; i < this.slots.length; i++) {
       const hero = this.slots[i];
       if (hero) {
+        if (waveStartEnergy > 0) {
+          hero.energy = Math.max(
+            hero.energy,
+            Math.min(hero.maxEnergy - 1, hero.energy + waveStartEnergy),
+          );
+        }
         hero.attackCooldown = 0;
         hero.allyEnergyWindowTimer = 0;
         hero.allyEnergyWindowGained = 0;
@@ -1720,7 +1761,12 @@ export class RunelineSim {
       hero.terrain === 'choke' ? bonus.aoeDamageMult + rBonus.chokeExtraAoe : bonus.aoeDamageMult;
     const highlandMult = hero.terrain === 'highland' ? 1 + rBonus.highlandDamageBonus : 1.0;
     const baseUltScale =
-      terrainAoeMult * highlandMult * starMult * this.cachedBonuses.ultDamageMult * overchargeMult;
+      terrainAoeMult *
+      highlandMult *
+      starMult *
+      this.cachedBonuses.ultDamageMult *
+      rBonus.ultDamageMult *
+      overchargeMult;
     const isFrostHero = def.tags.includes('霜');
     const radius =
       def.ultRadius *
@@ -1938,9 +1984,14 @@ export class RunelineSim {
       this.grantAlliesEnergy(hero.instanceId, 6);
     }
 
-    // 连环阵印符: perfect ult grants energy to all other deployed allies (capped via window)
-    if (evalRes.grade === 'perfect' && rBonus.perfectUltAllyEnergy > 0) {
-      this.grantAlliesEnergy(hero.instanceId, rBonus.perfectUltAllyEnergy);
+    // 连环阵印符 & 化劲筑垣符: perfect ult grants ally energy / gate shield
+    if (evalRes.grade === 'perfect') {
+      if (rBonus.perfectUltAllyEnergy > 0) {
+        this.grantAlliesEnergy(hero.instanceId, rBonus.perfectUltAllyEnergy);
+      }
+      if (rBonus.perfectUltShield > 0) {
+        this.addGateShield(rBonus.perfectUltShield);
+      }
     }
 
     // Combined hero-specific, timing-grade, 三曜回潮符, & 星(6) self-refund capped for anti-loop safety
@@ -2254,9 +2305,14 @@ export class RunelineSim {
       }
     }
 
-    // 连环阵印符 for delayed fire ult perfect timing
-    if (evalRes.grade === 'perfect' && this.cachedRuneBonuses.perfectUltAllyEnergy > 0) {
-      this.grantAlliesEnergy(zone.heroInstanceId, this.cachedRuneBonuses.perfectUltAllyEnergy);
+    // 连环阵印符 & 化劲筑垣符 for delayed fire ult perfect timing
+    if (evalRes.grade === 'perfect') {
+      if (this.cachedRuneBonuses.perfectUltAllyEnergy > 0) {
+        this.grantAlliesEnergy(zone.heroInstanceId, this.cachedRuneBonuses.perfectUltAllyEnergy);
+      }
+      if (this.cachedRuneBonuses.perfectUltShield > 0) {
+        this.addGateShield(this.cachedRuneBonuses.perfectUltShield);
+      }
     }
 
     // Timing grade, 三曜回潮符, & 星(6) synergy refund for delayed fire ult (capped)
@@ -2571,7 +2627,7 @@ export class RunelineSim {
               : casterBonus.energyRateMult;
           this.addHeroEnergy(
             caster,
-            1.5 * terrainEnergy * this.cachedBonuses.energyRateMult,
+            1.5 * terrainEnergy * this.cachedBonuses.energyRateMult * this.cachedRuneBonuses.energyGainMult,
             true,
           );
         }
@@ -2740,7 +2796,7 @@ export class RunelineSim {
   private updateHeroes(): void {
     const rBonus = this.cachedRuneBonuses;
     const teamAtkSpeedMult = this.cachedBonuses.attackSpeedMult * rBonus.attackSpeedMult;
-    const teamEnergyRateMult = this.cachedBonuses.energyRateMult;
+    const teamEnergyRateMult = this.cachedBonuses.energyRateMult * rBonus.energyGainMult;
 
     for (let i = 0; i < this.slots.length; i++) {
       const hero = this.slots[i];
@@ -2949,16 +3005,46 @@ export class RunelineSim {
 
     const syn = this.cachedBonuses;
     const rBonus = this.cachedRuneBonuses;
+    const hero = this.findHeroByInstance(heroInstanceId, heroId);
     let dmg = rawDamage;
 
-    // 霜(2) + 寒脆裂甲符 vs controlled target damage bonus
+    // 重墨凝锋符 global direct/ult damage bonus
+    if (isDirectHit && rBonus.globalDamageMult > 1) {
+      dmg *= rBonus.globalDamageMult;
+    }
+
+    // 聚星升华符 2★/3★ bonus damage
+    if (hero && hero.star >= 2 && rBonus.highStarDamageMult > 1) {
+      dmg *= rBonus.highStarDamageMult;
+    }
+
+    // 裂石穿岩符 bonus damage vs armored enemies
+    if (enemy.armor > 0 && rBonus.vsArmoredDamageMult > 1) {
+      dmg *= rBonus.vsArmoredDamageMult;
+    }
+
+    // 先声夺人符 (>=75% HP) & 斩草除根符 (<=45% HP)
+    const hpRatio = enemy.maxHp > 0 ? enemy.hp / enemy.maxHp : 0;
+    if (hpRatio >= 0.75 && rBonus.vsHighHpDamageMult > 1) {
+      dmg *= rBonus.vsHighHpDamageMult;
+    }
+    if (hpRatio <= 0.45 && rBonus.vsLowHpDamageMult > 1) {
+      dmg *= rBonus.vsLowHpDamageMult;
+    }
+
+    // 背水玄符 low gate HP (<=12) team damage bonus
+    if (this.baseHp <= 12 && rBonus.lowGateHpDamageMult > 1) {
+      dmg *= rBonus.lowGateHpDamageMult;
+    }
+
+    // 霜(2) + 寒脆裂甲符 / 寒渊凝霜符 vs controlled target damage bonus
     const isControlled = enemy.slowTimer > 0 || enemy.freezeTimer > 0;
     const ctrlDmgMult = syn.vsControlledDamageMult * rBonus.vsControlledDamageMult;
     if (isControlled && ctrlDmgMult > 1) {
       dmg *= ctrlDmgMult;
     }
 
-    // 盾(4/6) + 镇岳血誓符 near-gate bonus damage
+    // 盾(4/6) + 镇岳血誓符 / 前锋铁誓符 near-gate bonus damage
     const gateMult = syn.nearGateDamageMult * rBonus.nearGateDamageMult;
     if (enemy.dangerRatio >= NEAR_GATE_DANGER_RATIO && gateMult > 1) {
       dmg *= gateMult;
@@ -2969,12 +3055,12 @@ export class RunelineSim {
       dmg *= syn.lowHpDamageMult;
     }
 
-    // Critical strike (锋6 / 影4 / 影6 / 影锋 passive / 破锋锐符)
+    // Critical strike (锋6 / 影4 / 影6 / 影锋 passive / 破锋锐符 / 绝影会心符 / 暗影纹章符)
     let isCrit = false;
     const totalCritChance = Math.min(0.95, syn.critChance + rBonus.critChance + extraCritChance);
     if (canCrit && totalCritChance > 0 && this.rng.next() < totalCritChance) {
       isCrit = true;
-      dmg *= Math.max(syn.critMult, minCritMult);
+      dmg *= Math.max(syn.critMult, minCritMult) + rBonus.critDamageBonus;
     }
 
     // 霜(6) brittle current-HP bonus damage added AFTER crit/multipliers and capped vs high-HP bosses
@@ -2995,12 +3081,13 @@ export class RunelineSim {
     let dealt = Math.min(enemy.hp, finalDamage);
     enemy.hp -= dealt;
 
-    // 影(6) execute threshold — strictly on direct hits (excludes 60Hz burn ticks)
+    // 影(6) + 绝命断煞符 execute threshold — strictly on direct hits (excludes 60Hz burn ticks)
+    const execThreshold = Math.max(syn.executeThreshold, rBonus.executeThreshold);
     if (
       isDirectHit &&
       enemy.hp > EPS &&
-      syn.executeThreshold > 0 &&
-      enemy.hp / enemy.maxHp <= syn.executeThreshold
+      execThreshold > 0 &&
+      enemy.hp / enemy.maxHp <= execThreshold
     ) {
       const execExtra = enemy.hp;
       enemy.hp = 0;
@@ -3008,7 +3095,6 @@ export class RunelineSim {
       finalDamage += execExtra;
     }
 
-    const hero = this.findHeroByInstance(heroInstanceId, heroId);
     if (hero) {
       hero.totalDamage += dealt;
     }
@@ -3043,11 +3129,12 @@ export class RunelineSim {
       killerHeroId,
     });
 
-    // 影(4) synergy: kill grants energy to killer (capped per short window to prevent infinite ults)
-    if (this.cachedBonuses.killEnergyGrant > 0) {
+    // 影(4) + 汲墨蓄灵符: kill grants energy to killer (capped per short window to prevent infinite ults)
+    const totalKillEnergy = this.cachedBonuses.killEnergyGrant + this.cachedRuneBonuses.killEnergyBonus;
+    if (totalKillEnergy > 0) {
       const killer = this.findHeroByInstance(killerInstanceId, killerHeroId);
       if (killer) {
-        this.grantCappedKillEnergy(killer, this.cachedBonuses.killEnergyGrant);
+        this.grantCappedKillEnergy(killer, totalKillEnergy);
       }
     }
 
@@ -3354,13 +3441,14 @@ export class RunelineSim {
       if (hero) uniqueHeroIds.add(hero.id);
     }
 
+    const runeTags = this.cachedRuneBonuses.bonusTagCounts;
     const counts: Record<Tag, number> = {
-      焰: this.bonusTagCounts.焰,
-      霜: this.bonusTagCounts.霜,
-      锋: this.bonusTagCounts.锋,
-      盾: this.bonusTagCounts.盾,
-      星: this.bonusTagCounts.星,
-      影: this.bonusTagCounts.影,
+      焰: this.bonusTagCounts.焰 + runeTags.焰,
+      霜: this.bonusTagCounts.霜 + runeTags.霜,
+      锋: this.bonusTagCounts.锋 + runeTags.锋,
+      盾: this.bonusTagCounts.盾 + runeTags.盾,
+      星: this.bonusTagCounts.星 + runeTags.星,
+      影: this.bonusTagCounts.影 + runeTags.影,
     };
 
     for (const heroId of uniqueHeroIds) {
