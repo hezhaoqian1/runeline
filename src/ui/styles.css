@@ -1442,7 +1442,13 @@ body {
   color: var(--danger-red);
 }
 
-/* 16-Hero Codex Gallery Grid */
+/* 16-Hero & 40-Rune Codex Gallery Grid */
+.codex-subtabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .hero-codex-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);

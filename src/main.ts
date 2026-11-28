@@ -24,7 +24,7 @@ import {
 } from './meta/storage';
 import { BattleScene } from './render/BattleScene';
 import { HudController } from './ui/hud';
-import type { MetaTab } from './ui/metaModal';
+import type { CodexSubTab, MetaTab } from './ui/metaModal';
 import { OnboardingTracker } from './ui/onboarding';
 
 const DEFAULT_SEED = 20261128;
@@ -62,6 +62,7 @@ class RunelineApp {
 
   private metaModalOpen = false;
   private metaTab: MetaTab = 'records';
+  private codexSubTab: CodexSubTab = 'heroes';
   private verifiedRunStatuses: Record<string, string> = {};
   private replayVerifyResult: ReplayVerifyResult | null = null;
 
@@ -124,8 +125,9 @@ class RunelineApp {
       },
       onToggleDaily: () => this.toggleDailyMode(),
       onStartDaily: () => this.startDailyChallenge(),
-      onOpenMeta: (tab) => {
+      onOpenMeta: (tab, codexSubTab) => {
         if (tab) this.metaTab = tab;
+        if (codexSubTab) this.codexSubTab = codexSubTab;
         this.metaModalOpen = true;
         this.dailyDate = getDailyChallengeDateKey();
         this.renderHudNow();
@@ -137,6 +139,10 @@ class RunelineApp {
       },
       onSwitchMetaTab: (tab) => {
         this.metaTab = tab;
+        this.renderHudNow();
+      },
+      onSwitchCodexSubTab: (subTab) => {
+        this.codexSubTab = subTab;
         this.renderHudNow();
       },
       onToggleUnlockAll: () => {
@@ -584,6 +590,7 @@ class RunelineApp {
       metaModal: {
         open: this.metaModalOpen,
         activeTab: this.metaTab,
+        codexSubTab: this.codexSubTab,
         runMode: this.runMode,
         dailyDate: this.dailyDate,
         dailySeed: getDailyChallengeSeed(this.dailyDate),

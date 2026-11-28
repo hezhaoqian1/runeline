@@ -17,6 +17,7 @@ import type { RecordRunOutcome, RunMode } from '../meta/storage';
 import {
   escapeHtml,
   renderMetaModalBody,
+  type CodexSubTab,
   type MetaModalViewState,
   type MetaTab,
 } from './metaModal';
@@ -29,9 +30,10 @@ export interface HudCallbacks {
   readonly onDismissGuide: () => void;
   readonly onToggleDaily: () => void;
   readonly onStartDaily: () => void;
-  readonly onOpenMeta: (tab?: MetaTab) => void;
+  readonly onOpenMeta: (tab?: MetaTab, codexSubTab?: CodexSubTab) => void;
   readonly onCloseMeta: () => void;
   readonly onSwitchMetaTab: (tab: MetaTab) => void;
+  readonly onSwitchCodexSubTab: (subTab: CodexSubTab) => void;
   readonly onToggleUnlockAll: () => void;
   readonly onVerifyRecordedRun: (runId: string) => void;
   readonly onVerifyReplayJson: (rawJson: string) => void;
@@ -135,6 +137,7 @@ export class HudController {
   private readonly rewardSubEl: HTMLElement;
   private readonly rewardCardsEl: HTMLElement;
   private readonly rewardRerollBtn: HTMLButtonElement;
+  private readonly rewardRunesCodexBtn: HTMLButtonElement;
 
   private readonly modalEl: HTMLElement;
   private readonly modalTitleEl: HTMLElement;
@@ -250,6 +253,7 @@ export class HudController {
               <div class="choice-sub" data-role="reward-sub">两秒看清构筑变化 · 点击或按 [Q / W / E] 选取</div>
             </div>
             <div class="choice-actions-inline">
+              <button class="hud-btn" type="button" data-action="reward-open-runes">符文图鉴</button>
               <button class="hud-btn" type="button" data-action="reroll-reward">重随 [R]</button>
               <button class="hud-btn" type="button" data-action="skip-reward">跳过</button>
             </div>
@@ -334,6 +338,9 @@ export class HudController {
     this.rewardSubEl = root.querySelector('[data-role="reward-sub"]') as HTMLElement;
     this.rewardCardsEl = root.querySelector('[data-role="reward-cards"]') as HTMLElement;
     this.rewardRerollBtn = root.querySelector('[data-action="reroll-reward"]') as HTMLButtonElement;
+    this.rewardRunesCodexBtn = root.querySelector(
+      '[data-action="reward-open-runes"]',
+    ) as HTMLButtonElement;
 
     this.modalEl = root.querySelector('[data-role="modal"]') as HTMLElement;
     this.modalTitleEl = root.querySelector('[data-role="modal-title"]') as HTMLElement;
@@ -437,7 +444,12 @@ export class HudController {
     );
     (root.querySelector('[data-action="draft-open-unlocks"]') as HTMLButtonElement).addEventListener(
       'click',
-      () => callbacks.onOpenMeta('unlocks'),
+      () => callbacks.onOpenMeta('unlocks', 'heroes'),
+      { signal },
+    );
+    this.rewardRunesCodexBtn.addEventListener(
+      'click',
+      () => callbacks.onOpenMeta('unlocks', 'runes'),
       { signal },
     );
     (root.querySelector('[data-action="dismiss-guide"]') as HTMLButtonElement).addEventListener(
@@ -522,6 +534,11 @@ export class HudController {
           this.callbacks.onToggleUnlockAll();
           return;
         }
+        const subTabBtn = target.closest<HTMLButtonElement>('[data-codex-subtab]');
+        if (subTabBtn && subTabBtn.dataset.codexSubtab) {
+          this.callbacks.onSwitchCodexSubTab(subTabBtn.dataset.codexSubtab as CodexSubTab);
+          return;
+        }
         const verifyRunBtn = target.closest<HTMLButtonElement>('[data-verify-run]');
         if (verifyRunBtn && verifyRunBtn.dataset.verifyRun) {
           this.callbacks.onVerifyRecordedRun(verifyRunBtn.dataset.verifyRun);
@@ -560,7 +577,7 @@ export class HudController {
     this.renderBench(snapshot, options.selectedBench);
     this.renderSlots(snapshot, options.selectedSlot, options.ultPreviews);
     this.renderDraftModal(snapshot, options);
-    this.renderRewardModal(snapshot);
+    this.renderRewardModal(snapshot, options);
     this.renderEndModal(snapshot, options);
     this.renderMetaModal(options.metaModal);
   }
@@ -973,7 +990,7 @@ export class HudController {
       .join('');
   }
 
-  private renderRewardModal(snapshot: SimSnapshot): void {
+  private renderRewardModal(snapshot: SimSnapshot, options: HudViewOptions): void {
     const isReward = snapshot.phase === 'reward' && snapshot.rewardChoices.length > 0;
     this.rewardBackdropEl.classList.toggle('hidden', !isReward);
     if (!isReward) {
@@ -981,11 +998,13 @@ export class HudController {
       return;
     }
 
-    const key = `${snapshot.wave}|${snapshot.rerolls}|${snapshot.rewardChoices.map((c) => `${c.kind}:${c.heroId ?? c.runeId}:${c.badge}`).join('|')}`;
+    const runePoolCount = options.runMode === 'daily' ? 40 : options.metaModal.unlockedRuneCount;
+    const key = `${snapshot.wave}|${snapshot.rerolls}|${options.runMode}|${runePoolCount}|${snapshot.rewardChoices.map((c) => `${c.kind}:${c.heroId ?? c.runeId}:${c.badge}`).join('|')}`;
     if (key === this.lastRewardKey) return;
     this.lastRewardKey = key;
 
     this.rewardSubEl.textContent = `第 ${snapshot.wave - 1} 波已克 · 两秒看懂构筑增益 · 点击或按 [Q / W / E] 三选一`;
+    this.rewardRunesCodexBtn.textContent = `符文图鉴 (${runePoolCount}/40)`;
     this.rewardRerollBtn.disabled = snapshot.rerolls <= 0;
     this.rewardRerollBtn.textContent = `重随（剩 ${snapshot.rerolls} 次）[R]`;
 
@@ -1098,7 +1117,7 @@ export class HudController {
       ? `${state.replayVerifyResult.ok ? 1 : 0}:${state.replayVerifyResult.stateHash}:${state.replayVerifyResult.error ?? ''}`
       : 'none';
     const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.totalPerfectUlts}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.recentRuns.length}`;
-    const key = `${state.activeTab}|${state.runMode}|${state.dailyDate}|${dKey}|${vKey}|${rKey}`;
+    const key = `${state.activeTab}|${state.codexSubTab}|${state.runMode}|${state.dailyDate}|${dKey}|${vKey}|${rKey}`;
     if (key === this.lastMetaKey) return;
     this.lastMetaKey = key;
 

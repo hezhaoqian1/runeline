@@ -1,16 +1,19 @@
-import { HERO_DEFS, RUNE_DEFS, type ReplayVerifyResult } from '../sim';
+import { HERO_DEFS, RUNE_DEFS, type ReplayVerifyResult, type RuneCategory, type RuneRarity } from '../sim';
 import {
   META_MILESTONES,
   getHeroCodexEntries,
+  getRuneCodexEntries,
   type MetaProgressData,
   type RunMode,
 } from '../meta/storage';
 
 export type MetaTab = 'records' | 'unlocks' | 'replay';
+export type CodexSubTab = 'heroes' | 'runes' | 'milestones';
 
 export interface MetaModalViewState {
   readonly open: boolean;
   readonly activeTab: MetaTab;
+  readonly codexSubTab: CodexSubTab;
   readonly runMode: RunMode;
   readonly dailyDate: string;
   readonly dailySeed: number;
@@ -20,6 +23,19 @@ export interface MetaModalViewState {
   readonly verifiedRunStatuses: Readonly<Record<string, string>>;
   readonly replayVerifyResult: ReplayVerifyResult | null;
 }
+
+const RUNE_RARITY_LABELS: Readonly<Record<RuneRarity, string>> = {
+  common: '凡品',
+  rare: '灵品',
+  epic: '玄品',
+};
+
+const RUNE_CATEGORY_LABELS: Readonly<Record<RuneCategory, string>> = {
+  stat: '数值',
+  mechanic: '机制',
+  economy: '经济',
+  synergy: '羁绊',
+};
 
 export function escapeHtml(raw: string): string {
   return raw
@@ -31,7 +47,7 @@ export function escapeHtml(raw: string): string {
 }
 
 export function renderMetaModalBody(state: MetaModalViewState): string {
-  const { metaData, activeTab, dailyDate, dailySeed, runMode } = state;
+  const { metaData, activeTab, codexSubTab, dailyDate, dailySeed, runMode } = state;
   const dailyBest = metaData.dailyRecords[dailyDate] ?? null;
 
   if (activeTab === 'records') {
@@ -100,70 +116,110 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
   }
 
   if (activeTab === 'unlocks') {
-    const codex = getHeroCodexEntries(metaData);
     const unlockedSet = new Set(metaData.unlockedMilestones);
-    const heroGridHtml = codex
-      .map((entry) => {
-        const def = HERO_DEFS[entry.id];
-        const statusCls = entry.unlocked ? 'unlocked' : 'locked';
-        const badgeText = entry.unlocked
-          ? entry.source === 'starter'
-            ? '初始'
-            : entry.source === 'override'
-              ? '体验'
-              : '已解锁 ✓'
-          : '未解锁';
-        const condLine = entry.unlocked
-          ? `<div class="codex-ult">${def.ultName}</div>`
-          : `<div class="codex-cond">${entry.milestone?.conditionDesc ?? ''}</div>
-             <div class="codex-prog-track"><div class="codex-prog-fill" style="width:${Math.round(entry.progressRatio * 100)}%"></div></div>`;
-        return `<div class="hero-codex-card color-${def.color} ${statusCls}" data-codex-hero="${entry.id}" data-unlocked="${entry.unlocked ? '1' : '0'}">
-          <div class="codex-head">
-            <strong>${def.name}</strong>
-            <span class="codex-badge ${statusCls}">${badgeText}</span>
-          </div>
-          <div class="codex-sub">${def.title} · ${def.tags.join('/')}</div>
-          ${condLine}
-          <div class="codex-foot">${escapeHtml(entry.progressText)}</div>
-        </div>`;
-      })
-      .join('');
+    const subTabsHtml = `
+      <div class="codex-subtabs">
+        <button class="hud-btn mini-btn${codexSubTab === 'heroes' ? ' primary' : ''}" type="button" data-codex-subtab="heroes">英雄图鉴 (${state.unlockedHeroCount}/16)</button>
+        <button class="hud-btn mini-btn${codexSubTab === 'runes' ? ' primary' : ''}" type="button" data-codex-subtab="runes">符文图鉴 (${state.unlockedRuneCount}/40)</button>
+        <button class="hud-btn mini-btn${codexSubTab === 'milestones' ? ' primary' : ''}" type="button" data-codex-subtab="milestones">里程碑路线 (${unlockedSet.size}/${META_MILESTONES.length})</button>
+      </div>
+    `;
 
-    const itemsHtml = META_MILESTONES.map((m) => {
-      const done = unlockedSet.has(m.id);
-      const heroChips = m.rewardHeroes
-        .map((id) => {
-          const h = HERO_DEFS[id];
-          return `<span class="unlock-chip hero">英雄·${h.name} (${h.tags.join('/')})</span>`;
+    let sectionHtml = '';
+    if (codexSubTab === 'heroes') {
+      const codex = getHeroCodexEntries(metaData);
+      const heroGridHtml = codex
+        .map((entry) => {
+          const def = HERO_DEFS[entry.id];
+          const statusCls = entry.unlocked ? 'unlocked' : 'locked';
+          const badgeText = entry.unlocked
+            ? entry.source === 'starter'
+              ? '初始'
+              : entry.source === 'override'
+                ? '体验'
+                : '已解锁 ✓'
+            : '未解锁';
+          const condLine = entry.unlocked
+            ? `<div class="codex-ult">${def.ultName}</div>`
+            : `<div class="codex-cond">${entry.milestone?.conditionDesc ?? ''}</div>
+               <div class="codex-prog-track"><div class="codex-prog-fill" style="width:${Math.round(entry.progressRatio * 100)}%"></div></div>`;
+          return `<div class="hero-codex-card color-${def.color} ${statusCls}" data-codex-hero="${entry.id}" data-unlocked="${entry.unlocked ? '1' : '0'}">
+            <div class="codex-head">
+              <strong>${def.name}</strong>
+              <span class="codex-badge ${statusCls}">${badgeText}</span>
+            </div>
+            <div class="codex-sub">${def.title} · ${def.tags.join('/')}</div>
+            ${condLine}
+            <div class="codex-foot">${escapeHtml(entry.progressText)}</div>
+          </div>`;
         })
         .join('');
-      const runeChips = m.rewardRunes
-        .map((id) => `<span class="unlock-chip rune">符文·${RUNE_DEFS[id].name}</span>`)
+      sectionHtml = `<div class="hero-codex-grid" data-role="hero-codex-grid">${heroGridHtml}</div>`;
+    } else if (codexSubTab === 'runes') {
+      const runeCodex = getRuneCodexEntries(metaData);
+      const runeGridHtml = runeCodex
+        .map((entry) => {
+          const def = RUNE_DEFS[entry.id];
+          const statusCls = entry.unlocked ? 'unlocked' : 'locked';
+          const badgeText = entry.unlocked
+            ? entry.source === 'starter'
+              ? '初始'
+              : entry.source === 'override'
+                ? '体验'
+                : '已解锁 ✓'
+            : '未解锁';
+          const condLine = entry.unlocked
+            ? `<div class="codex-ult">${def.shortEffect}</div>`
+            : `<div class="codex-cond">${entry.milestone?.conditionDesc ?? ''}</div>
+               <div class="codex-prog-track"><div class="codex-prog-fill" style="width:${Math.round(entry.progressRatio * 100)}%"></div></div>`;
+          return `<div class="hero-codex-card color-${def.color} ${statusCls}" data-codex-rune="${entry.id}" data-unlocked="${entry.unlocked ? '1' : '0'}" title="${escapeHtml(def.desc)}">
+            <div class="codex-head">
+              <strong>${def.name}</strong>
+              <span class="codex-badge ${statusCls}">${badgeText}</span>
+            </div>
+            <div class="codex-sub">${RUNE_RARITY_LABELS[def.rarity]} · ${RUNE_CATEGORY_LABELS[def.category]}</div>
+            ${condLine}
+            <div class="codex-foot">${escapeHtml(entry.progressText)}</div>
+          </div>`;
+        })
         .join('');
-      return `<div class="milestone-row${done ? ' done' : ''}">
-        <div class="milestone-head">
-          <strong>${m.title}</strong>
-          <span class="milestone-cond">${m.conditionDesc}</span>
-          <span class="milestone-state${done ? ' done' : ''}">${done ? '已解锁 ✓' : '待达成'}</span>
-        </div>
-        <div class="milestone-rewards">${heroChips}${runeChips}</div>
-      </div>`;
-    }).join('');
+      sectionHtml = `<div class="hero-codex-grid" data-role="rune-codex-grid">${runeGridHtml}</div>`;
+    } else {
+      const itemsHtml = META_MILESTONES.map((m) => {
+        const done = unlockedSet.has(m.id);
+        const heroChips = m.rewardHeroes
+          .map((id) => {
+            const h = HERO_DEFS[id];
+            return `<span class="unlock-chip hero">英雄·${h.name} (${h.tags.join('/')})</span>`;
+          })
+          .join('');
+        const runeChips = m.rewardRunes
+          .map((id) => `<span class="unlock-chip rune">符文·${RUNE_DEFS[id].name}</span>`)
+          .join('');
+        return `<div class="milestone-row${done ? ' done' : ''}">
+          <div class="milestone-head">
+            <strong>${m.title}</strong>
+            <span class="milestone-cond">${m.conditionDesc}</span>
+            <span class="milestone-state${done ? ' done' : ''}">${done ? '已解锁 ✓' : '待达成'}</span>
+          </div>
+          <div class="milestone-rewards">${heroChips}${runeChips}</div>
+        </div>`;
+      }).join('');
+      sectionHtml = `<div class="milestone-list">${itemsHtml}</div>`;
+    }
 
     return `
       <div class="meta-unlock-bar">
         <div>
           <b>英雄与符文渐进解锁（当前已解锁 ${state.unlockedHeroCount}/16 英雄 · ${state.unlockedRuneCount}/40 符文）</b>
-          <div class="meta-daily-sub">完成里程碑永久解锁对应英雄加入标准抽卡池；每日挑战与无头模拟器始终默认全 16/40 公平池（切换全图鉴体验于新开局生效）</div>
+          <div class="meta-daily-sub">完成里程碑永久解锁英雄与符文加入标准卡池；每日挑战与无头模拟器始终默认全 16/40 公平池（切换全图鉴体验于新开局生效）</div>
         </div>
         <button class="hud-btn${metaData.unlockAllOverride ? ' primary' : ''}" type="button" data-action="toggle-unlock-all">
           全图鉴体验：${metaData.unlockAllOverride ? '已开启' : '未开启'}
         </button>
       </div>
-      <div class="meta-section-title">英雄图鉴（16 名原创英雄 · 解锁进度实时追踪）</div>
-      <div class="hero-codex-grid" data-role="hero-codex-grid">${heroGridHtml}</div>
-      <div class="meta-section-title">里程碑解锁路线（英雄 + 符文）</div>
-      <div class="milestone-list">${itemsHtml}</div>
+      ${subTabsHtml}
+      ${sectionHtml}
     `;
   }
 

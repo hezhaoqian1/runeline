@@ -123,6 +123,15 @@ export interface HeroCodexEntry {
   readonly progressRatio: number;
 }
 
+export interface RuneCodexEntry {
+  readonly id: RuneId;
+  readonly unlocked: boolean;
+  readonly source: 'starter' | 'milestone' | 'override';
+  readonly milestone?: MilestoneDef;
+  readonly progressText: string;
+  readonly progressRatio: number;
+}
+
 export const META_STORAGE_KEY = 'runeline.meta.v1';
 const MAX_RECENT_RUNS = 12;
 
@@ -186,6 +195,10 @@ const HERO_MILESTONE_MAP: Readonly<Partial<Record<HeroId, MilestoneDef>>> = Obje
   META_MILESTONES.flatMap((m) => m.rewardHeroes.map((heroId) => [heroId, m] as const)),
 );
 
+const RUNE_MILESTONE_MAP: Readonly<Partial<Record<RuneId, MilestoneDef>>> = Object.fromEntries(
+  META_MILESTONES.flatMap((m) => m.rewardRunes.map((runeId) => [runeId, m] as const)),
+);
+
 /** 10 starter heroes covering all 6 tags cleanly so every 2/4 synergy works on Run 1. */
 export const STARTER_UNLOCKED_HEROES: readonly HeroId[] = ALL_HERO_IDS.filter(
   (id) => !LOCKED_HERO_SET.has(id),
@@ -238,6 +251,51 @@ export function getHeroCodexEntries(data: MetaProgressData): HeroCodexEntry[] {
         unlocked: true,
         source: 'starter',
         progressText: '初始英雄',
+        progressRatio: 1,
+      };
+    }
+    if (unlockedMilestoneSet.has(milestone.id)) {
+      return {
+        id,
+        unlocked: true,
+        source: 'milestone',
+        milestone,
+        progressText: `已解锁 · ${milestone.title}`,
+        progressRatio: 1,
+      };
+    }
+    if (data.unlockAllOverride) {
+      return {
+        id,
+        unlocked: true,
+        source: 'override',
+        milestone,
+        progressText: '全图鉴体验中',
+        progressRatio: 1,
+      };
+    }
+    const prog = computeMilestoneProgress(milestone.id, data);
+    return {
+      id,
+      unlocked: false,
+      source: 'milestone',
+      milestone,
+      progressText: prog.text,
+      progressRatio: prog.ratio,
+    };
+  });
+}
+
+export function getRuneCodexEntries(data: MetaProgressData): RuneCodexEntry[] {
+  const unlockedMilestoneSet = new Set<MilestoneId>(data.unlockedMilestones);
+  return ALL_RUNE_IDS.map((id) => {
+    const milestone = RUNE_MILESTONE_MAP[id];
+    if (!milestone) {
+      return {
+        id,
+        unlocked: true,
+        source: 'starter',
+        progressText: '初始符文',
         progressRatio: 1,
       };
     }
