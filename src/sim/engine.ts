@@ -115,7 +115,8 @@ const FROST_CURRENT_HP_BONUS_CAP = 30;
 const MAX_ACTIVE_ENEMIES = 400;
 const BOSS_TELEGRAPH_SEC = 1.2;
 const BOSS_INTERRUPT_STUN_SEC = 1.0;
-const ULT_REVEAL_SEC = 4.5;
+const ULT_REVEAL_SEC = 3.0;
+const STEALTH_PASSIVE_DAMAGE_MULT = 0.55;
 const EMBER_HASTE_SEC = 2.5;
 const EMBER_HASTE_BONUS = 0.35;
 const EMBER_DRAIN_RANGE = 160;
@@ -320,6 +321,7 @@ export class RunelineSim {
   readonly seed: number;
   private readonly options: RunelineSimOptions;
   private readonly rng: SeededRng;
+  private readonly rewardRng: SeededRng;
   private tick = 0;
   private phase: GamePhase = 'prep';
   private wave = 1;
@@ -397,6 +399,7 @@ export class RunelineSim {
     }
     this.enableRewards = Boolean(options.enableRewards);
     this.rng = new SeededRng(this.seed);
+    this.rewardRng = new SeededRng((this.seed ^ 0x5bf03635) >>> 0);
 
     if (options.bonusTagCounts) {
       for (const tag of ALL_TAGS) {
@@ -412,7 +415,7 @@ export class RunelineSim {
 
     if (options.enableDraft) {
       this.phase = 'draft';
-      this.draftCandidates = this.rng.shuffle(ALL_HERO_IDS).slice(0, DRAFT_POOL_SIZE);
+      this.draftCandidates = this.rewardRng.shuffle(ALL_HERO_IDS).slice(0, DRAFT_POOL_SIZE);
       this.draftPicked = [];
     } else {
       const starters = options.starterHeroes ?? STARTER_HERO_IDS;
@@ -730,6 +733,7 @@ export class RunelineSim {
     h = mixFnvInt(h, this.gateShield);
     h = mixFnvInt(h, this.leakHalfCarry);
     h = mixFnvInt(h, this.rng.getState());
+    h = mixFnvInt(h, this.rewardRng.getState());
     h = mixFnvFloat(h, this.waveTime);
     h = mixFnvInt(h, this.spawnCursor);
     h = mixFnvInt(h, this.nextHeroInstanceId);
@@ -1263,13 +1267,13 @@ export class RunelineSim {
   ): void {
     const choices: RewardChoice[] = [];
     const availableRunes = ALL_RUNE_IDS.filter((id) => !this.ownedRunes.includes(id));
-    const shuffledRunes = this.rng.shuffle(availableRunes);
+    const shuffledRunes = this.rewardRng.shuffle(availableRunes);
     if (deprioritizeRunes && deprioritizeRunes.size > 0) {
       shuffledRunes.sort(
         (a, b) => (deprioritizeRunes.has(a) ? 1 : 0) - (deprioritizeRunes.has(b) ? 1 : 0),
       );
     }
-    const shuffledHeroes = this.rng.shuffle(ALL_HERO_IDS);
+    const shuffledHeroes = this.rewardRng.shuffle(ALL_HERO_IDS);
 
     const deployedCount = this.slots.reduce((acc, s) => acc + (s ? 1 : 0), 0);
     // Offer 2 heroes + 1 rune on even waves while squad has <6 deployed; otherwise 1 hero + 2 runes
@@ -3351,6 +3355,15 @@ export class RunelineSim {
       dmg *= 1.25;
     }
 
+    // Unrevealed stealth enemies resist passive AoE/splash/burn damage (-45%) unless struck by a detector or ult
+    if (
+      this.isEnemyStealthed(enemy) &&
+      !isUltSource &&
+      !(hero && (HERO_DEFS[hero.id].canDetectStealth || this.cachedBonuses.teamStealthDetect))
+    ) {
+      dmg *= STEALTH_PASSIVE_DAMAGE_MULT;
+    }
+
     // 重墨凝锋符 global direct/ult damage bonus
     if (isDirectHit && rBonus.globalDamageMult > 1) {
       dmg *= rBonus.globalDamageMult;
@@ -3496,11 +3509,12 @@ export class RunelineSim {
     // Splitter (裂墨魁): spawns splitCount agile ink_runners on death
     const killedDef = ENEMY_DEFS[enemy.type];
     if (killedDef.splitCount && killedDef.splitCount > 0 && !enemy.isSummon) {
+      const center = (killedDef.splitCount - 1) / 2;
       for (let s = 0; s < killedDef.splitCount; s++) {
-        const offset = (s === 0 ? -1 : 1) * 14;
+        const offset = (s - center) * 16;
         this.spawnEnemy(
           'ink_runner',
-          enemy.hpScale * 0.42,
+          enemy.hpScale * 0.65,
           Math.max(0, enemy.progress + offset),
           true,
         );
@@ -3533,9 +3547,9 @@ export class RunelineSim {
       }
     }
 
-    // 影(4) + 汲墨蓄灵符: kill grants energy to killer (capped per short window to prevent infinite ults)
+    // 影(4) + 汲墨蓄灵符: kill grants energy to killer (regular enemies only; capped per short window)
     const totalKillEnergy = this.cachedBonuses.killEnergyGrant + this.cachedRuneBonuses.killEnergyBonus;
-    if (totalKillEnergy > 0) {
+    if (totalKillEnergy > 0 && !enemy.isSummon) {
       const killer = this.findHeroByInstance(killerInstanceId, killerHeroId);
       if (killer) {
         this.grantCappedKillEnergy(killer, totalKillEnergy);

@@ -113,21 +113,24 @@ describe('M1-6b-1: 10 enemy archetypes, 6 interruptible bosses, and 30-wave camp
 
     // 3) Manual ult reveals stealthed mist_shade so blind hero can now attack it
     const revealSim = new RunelineSim(6102, {
-      starterHeroes: ['jinge'],
+      starterHeroes: ['bingzhang'],
       starterRunes: ['rune_wave_charge'],
       waveSet: 'm1_full',
       startWave: 4,
     });
+    revealSim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 2 }); // spring for faster charge while mist_shade leads
     revealSim.issueCommand({ type: 'start_wave' });
-    // Let jinge charge passive energy until ult ready while mist_shade walks in
     let revealedByUlt = false;
-    for (let i = 0; i < TICK_RATE * 20 && !revealedByUlt; i++) {
+    for (let i = 0; i < TICK_RATE * 30 && !revealedByUlt; i++) {
       revealSim.step(1);
       const snap = revealSim.getSnapshot();
-      const jinge = snap.heroes[0]!;
-      const hasStealthed = snap.enemies.some((e) => e.type === 'mist_shade' && e.isStealth);
-      if (hasStealthed && jinge.energy >= jinge.maxEnergy) {
-        expect(revealSim.issueCommand({ type: 'cast_ult', slotIndex: 0 })).toBe(true);
+      const caster = snap.heroes[0]!;
+      const leader =
+        snap.enemies.length > 0
+          ? snap.enemies.reduce((a, b) => (b.progress > a.progress ? b : a))
+          : null;
+      if (leader && leader.type === 'mist_shade' && leader.isStealth && caster.energy >= caster.maxEnergy) {
+        expect(revealSim.issueCommand({ type: 'cast_ult', slotIndex: 2 })).toBe(true);
         const after = revealSim.getSnapshot();
         if (after.enemies.some((e) => e.type === 'mist_shade' && e.revealedTimer > 0 && !e.isStealth)) {
           revealedByUlt = true;
@@ -135,6 +138,54 @@ describe('M1-6b-1: 10 enemy archetypes, 6 interruptible bosses, and 30-wave camp
       }
     }
     expect(revealedByUlt).toBe(true);
+
+    // 4) Unrevealed stealth resists passive non-detector splash damage (-45%) vs detector team (影2)
+    const passiveSplashSim = new RunelineSim(6103, {
+      starterHeroes: ['chizhu'], // non-detector splash hero
+      waveSet: 'm1_full',
+      startWave: 4,
+    });
+    const detectorSplashSim = new RunelineSim(6103, {
+      starterHeroes: ['chizhu'],
+      bonusTagCounts: { 影: 2 }, // team stealth detection
+      waveSet: 'm1_full',
+      startWave: 4,
+    });
+    passiveSplashSim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 1 });
+    detectorSplashSim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 1 });
+    passiveSplashSim.issueCommand({ type: 'start_wave' });
+    detectorSplashSim.issueCommand({ type: 'start_wave' });
+    let stealthSplashDmg = 0;
+    let detectSplashDmg = 0;
+    for (let i = 0; i < TICK_RATE * 30 && (!stealthSplashDmg || !detectSplashDmg); i++) {
+      const pMistIds = new Set(
+        passiveSplashSim.getSnapshot().enemies.filter((e) => e.type === 'mist_shade').map((e) => e.id),
+      );
+      const dMistIds = new Set(
+        detectorSplashSim.getSnapshot().enemies.filter((e) => e.type === 'mist_shade').map((e) => e.id),
+      );
+      passiveSplashSim.step(1);
+      detectorSplashSim.step(1);
+      if (!stealthSplashDmg) {
+        const ev = passiveSplashSim
+          .drainEvents()
+          .find((e) => e.type === 'damage' && e.source === 'splash' && pMistIds.has(e.enemyId));
+        if (ev?.type === 'damage') stealthSplashDmg = ev.amount;
+      } else {
+        passiveSplashSim.drainEvents();
+      }
+      if (!detectSplashDmg) {
+        const ev = detectorSplashSim
+          .drainEvents()
+          .find((e) => e.type === 'damage' && e.source === 'splash' && dMistIds.has(e.enemyId));
+        if (ev?.type === 'damage') detectSplashDmg = ev.amount;
+      } else {
+        detectorSplashSim.drainEvents();
+      }
+    }
+    expect(stealthSplashDmg).toBeGreaterThan(0);
+    expect(detectSplashDmg).toBeGreaterThan(0);
+    expect(stealthSplashDmg / detectSplashDmg).toBeCloseTo(0.55, 2);
   });
 
   it('triggers boss 1.2s red telegraph and lets manual ult interrupt it for 破阵绝机 + boss_interrupted stun', () => {
@@ -205,7 +256,7 @@ describe('M1-6b-1: 10 enemy archetypes, 6 interruptible bosses, and 30-wave camp
     }
     expect(sawShieldAbsorb).toBe(true);
 
-    // 2) Splitter ink_slime (Wave 7): killing an ink_slime spawns 2 ink_runners mid-wave without same-attack self-kill
+    // 2) Splitter ink_slime (Wave 7): killing an ink_slime spawns 3 ink_runners mid-wave without same-attack self-kill
     const splitSim = new RunelineSim(6107, {
       starterHeroes: [
         'jinge',
@@ -239,7 +290,7 @@ describe('M1-6b-1: 10 enemy archetypes, 6 interruptible bosses, and 30-wave camp
         const runnersAfter = splitSim
           .getSnapshot()
           .enemies.filter((e) => e.type === 'ink_runner').length;
-        if (runnersAfter + runnersKilled >= runnersBefore + 2 * slimesKilled) {
+        if (runnersAfter + runnersKilled >= runnersBefore + 3 * slimesKilled) {
           sawSlimeSplit = true;
         }
       }
@@ -356,5 +407,33 @@ describe('M1-6b-1: 10 enemy archetypes, 6 interruptible bosses, and 30-wave camp
 
     const replayedW30 = RunelineSim.replay(w30Sim.exportReplay());
     expect(replayedW30.getStateHash()).toBe(w30Sim.getStateHash());
+  });
+
+  it('isolates draft and post-wave reward RNG from combat RNG divergence', () => {
+    const simA = new RunelineSim(6200, {
+      starterHeroes: ['yingfeng', 'jinge', 'linyan'],
+      enableRewards: true,
+      waveSet: 'm1_full',
+    });
+    const simB = new RunelineSim(6200, {
+      starterHeroes: ['yingfeng', 'jinge', 'linyan'],
+      enableRewards: true,
+      waveSet: 'm1_full',
+    });
+    // Perturb simB's combat path (swap yingfeng onto choke -> different attack count & crit RNG draws)
+    simB.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 1 });
+    simA.issueCommand({ type: 'start_wave' });
+    simB.issueCommand({ type: 'start_wave' });
+
+    for (let i = 0; i < TICK_RATE * 60; i++) {
+      if (simA.getSnapshot().phase === 'wave') simA.step(1);
+      if (simB.getSnapshot().phase === 'wave') simB.step(1);
+      if (simA.getSnapshot().phase === 'reward' && simB.getSnapshot().phase === 'reward') break;
+    }
+    const snapA = simA.getSnapshot();
+    const snapB = simB.getSnapshot();
+    expect(snapA.phase).toBe('reward');
+    expect(snapB.phase).toBe('reward');
+    expect(snapA.rewardChoices).toEqual(snapB.rewardChoices);
   });
 });
