@@ -202,7 +202,10 @@ export class HudController {
     const waveName = waveDef ? ` · ${waveDef.name}` : '';
     this.waveEl.textContent = `第 ${snapshot.wave} / ${snapshot.totalWaves} 波${waveName}`;
 
-    this.hpTextEl.textContent = `${snapshot.baseHp} / ${snapshot.maxBaseHp}`;
+    this.hpTextEl.textContent =
+      snapshot.gateShield > 0
+        ? `${snapshot.baseHp}/${snapshot.maxBaseHp} (+${snapshot.gateShield}盾)`
+        : `${snapshot.baseHp} / ${snapshot.maxBaseHp}`;
     const anyDanger = snapshot.enemies.some((e) => e.dangerRatio >= LEAK_DANGER_RATIO);
     this.hpPillEl.classList.toggle('danger', snapshot.baseHp <= 8 || anyDanger);
 
@@ -271,7 +274,7 @@ export class HudController {
     const hero = snapshot.slots[slotIndex];
 
     const key = hero
-      ? `${slotIndex}:${hero.id}:${Math.round(hero.effectiveRange)}:${Math.round(hero.totalDamage)}:${hero.kills}:${hero.ultCasts}`
+      ? `${slotIndex}:${hero.id}:${hero.star}:${Math.round(hero.effectiveRange)}:${Math.round(hero.totalDamage)}:${hero.kills}:${hero.ultCasts}`
       : `${slotIndex}:empty:${snapshot.phase}`;
     if (key === this.lastInspectorKey) return;
     this.lastInspectorKey = key;
@@ -287,8 +290,9 @@ export class HudController {
     }
 
     const def = HERO_DEFS[hero.id];
+    const starText = hero.star > 1 ? ` ${'★'.repeat(hero.star)}` : '';
     this.inspectorEl.innerHTML = `
-      <div class="panel-heading"><span>${def.name} · ${def.tags.join('/')}</span><span>#${slotDef.hotkey} ${terrain.label}</span></div>
+      <div class="panel-heading"><span>${def.name}${starText} · ${def.tags.join('/')}</span><span>#${slotDef.hotkey} ${terrain.label}</span></div>
       <div class="inspector-meta">${def.title} · 射程 ${Math.round(hero.effectiveRange)} · ${terrain.desc}</div>
       <div class="inspector-line"><b>被动·${def.passiveName}</b>：${def.passiveDesc}</div>
       <div class="inspector-line"><b>大招·${def.ultName}</b>：${def.ultDesc}</div>
@@ -325,7 +329,8 @@ export class HudController {
       const readyClass = isReady ? ` ready-${def.color}` : '';
 
       refs.button.className = `slot-card${isSelected ? ' selected' : ''}${readyClass}`;
-      refs.nameEl.textContent = def.name;
+      const starMark = hero.star > 1 ? ` ${'★'.repeat(hero.star)}` : '';
+      refs.nameEl.textContent = `${def.name}${starMark}`;
       refs.tagsEl.textContent = def.tags.join('·');
       refs.tagsEl.style.display = '';
       refs.ultEl.textContent = def.ultName;
@@ -366,7 +371,8 @@ export class HudController {
     this.modalHeroesEl.innerHTML = snapshot.heroes
       .map((h) => {
         const def = HERO_DEFS[h.id];
-        return `<div><b>${def.name}</b>（${RUNE_SLOTS[h.slotIndex]!.label}）：伤害 ${Math.round(h.totalDamage)} · 击杀 ${h.kills} · 大招 ${h.ultCasts} 次</div>`;
+        const starText = h.star > 1 ? ` ${'★'.repeat(h.star)}` : '';
+        return `<div><b>${def.name}${starText}</b>（${RUNE_SLOTS[h.slotIndex]!.label}）：伤害 ${Math.round(h.totalDamage)} · 击杀 ${h.kills} · 大招 ${h.ultCasts} 次</div>`;
       })
       .join('');
   }

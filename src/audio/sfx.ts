@@ -88,6 +88,9 @@ export class ProceduralAudio {
             this.playArpeggio([329.63, 293.66, 220.0, 164.81], 0.12, 0.08);
           }
           break;
+        case 'hero_starred_up':
+          this.playArpeggio([523.25, 659.25, 783.99, 1046.5], 0.06, 0.08);
+          break;
         case 'damage':
           break;
       }

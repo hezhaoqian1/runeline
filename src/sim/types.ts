@@ -8,12 +8,48 @@ export type Tag = (typeof ALL_TAGS)[number];
 
 export type RuneColor = 'cyan' | 'gold' | 'vermilion';
 export type TerrainType = 'highland' | 'choke' | 'spring';
-export type HeroId = 'chizhu' | 'linyan' | 'jinge';
-export type HeroSilhouette = 'halberd' | 'lantern' | 'brush';
+
+export type HeroId =
+  | 'jinge'
+  | 'chizhu'
+  | 'linyan'
+  | 'yanzhui'
+  | 'luodun'
+  | 'jinsha'
+  | 'hanfeng'
+  | 'bingzhang'
+  | 'shuangxing'
+  | 'xingren'
+  | 'yingfeng'
+  | 'xuanpan'
+  | 'moyu'
+  | 'yexing'
+  | 'shuangzhu'
+  | 'chiwei';
+
+export type HeroSilhouette =
+  | 'halberd'
+  | 'lantern'
+  | 'brush'
+  | 'spear'
+  | 'shield'
+  | 'fan'
+  | 'blade'
+  | 'bell'
+  | 'mirror'
+  | 'bow'
+  | 'needle'
+  | 'drum'
+  | 'censer'
+  | 'orb'
+  | 'gourd';
+
+export type HeroStar = 1 | 2 | 3;
+
 export type EnemyId = 'ink_runner' | 'stone_brute';
 export type GamePhase = 'prep' | 'wave' | 'victory' | 'defeat';
-export type DamageSource = 'basic' | 'splash' | 'burn' | 'ult';
-export type ZoneKind = 'gold_slash_flash' | 'ult_telegraph_fire' | 'frost_seal';
+export type DamageSource = 'basic' | 'splash' | 'burn' | 'ult' | 'synergy';
+export type ZoneKind = 'gold_slash_flash' | 'ult_telegraph_fire' | 'frost_seal' | 'shadow_seal';
 
 export interface Vec2 {
   readonly x: number;
@@ -58,11 +94,62 @@ export interface HeroDef {
   readonly maxEnergy: number;
   readonly energyPerAttack: number;
   readonly passiveEnergyPerSec: number;
+  readonly canDetectStealth: boolean;
   readonly passiveName: string;
   readonly passiveDesc: string;
   readonly ultName: string;
   readonly ultDesc: string;
   readonly ultRadius: number;
+}
+
+export interface SynergyTierDef {
+  readonly tier: 2 | 4 | 6;
+  readonly label: string;
+  readonly desc: string;
+}
+
+export interface SynergyDef {
+  readonly tag: Tag;
+  readonly name: string;
+  readonly color: RuneColor;
+  readonly tiers: readonly [SynergyTierDef, SynergyTierDef, SynergyTierDef];
+}
+
+export interface SynergyBonuses {
+  // 焰
+  readonly burnDamageMult: number;
+  readonly burnDeathExplodeRatio: number;
+  readonly burnArmorIgnore: number;
+  // 霜
+  readonly controlDurationMult: number;
+  readonly vsControlledDamageMult: number;
+  readonly frozenExtraVuln: number;
+  readonly basicBrittleChance: number;
+  readonly frostUltRadiusMult: number;
+  readonly controlledHitCurrentHpRatio: number;
+  // 锋
+  readonly attackSpeedMult: number;
+  readonly armorPenetration: number;
+  readonly fourthHitBonusRatio: number;
+  readonly critChance: number;
+  readonly critMult: number;
+  // 盾
+  readonly waveStartShield: number;
+  readonly knockbackMult: number;
+  readonly ultGateShieldGain: number;
+  readonly maxGateShield: number;
+  readonly nearGateDamageMult: number;
+  readonly halveLeakDamage: boolean;
+  // 星
+  readonly energyRateMult: number;
+  readonly ultAllyEnergyGrant: number;
+  readonly ultDamageMult: number;
+  readonly ultMultiHitRefundRatio: number;
+  // 影
+  readonly teamStealthDetect: boolean;
+  readonly lowHpDamageMult: number;
+  readonly killEnergyGrant: number;
+  readonly executeThreshold: number;
 }
 
 export interface EnemyDef {
@@ -92,6 +179,8 @@ export interface WaveDef {
 export type SimCommand =
   | { readonly type: 'start_wave' }
   | { readonly type: 'swap_slot'; readonly fromSlot: number; readonly toSlot: number }
+  | { readonly type: 'deploy_bench'; readonly benchIndex: number; readonly slotIndex: number }
+  | { readonly type: 'move_to_bench'; readonly slotIndex: number }
   | { readonly type: 'cast_ult'; readonly slotIndex: number };
 
 export interface RecordedCommand {
@@ -103,6 +192,12 @@ export interface SimReplay {
   readonly seed: number;
   readonly totalTicks: number;
   readonly commands: readonly RecordedCommand[];
+  readonly options?: RunelineSimOptions;
+}
+
+export interface RunelineSimOptions {
+  readonly starterHeroes?: readonly HeroId[];
+  readonly bonusTagCounts?: Readonly<Partial<Record<Tag, number>>>;
 }
 
 export type SimEvent =
@@ -128,6 +223,7 @@ export type SimEvent =
       readonly amount: number;
       readonly source: DamageSource;
       readonly color: RuneColor;
+      readonly isCrit?: boolean;
     }
   | {
       readonly type: 'ult_cast';
@@ -153,6 +249,13 @@ export type SimEvent =
       readonly color: RuneColor;
     }
   | {
+      readonly type: 'hero_starred_up';
+      readonly tick: number;
+      readonly heroId: HeroId;
+      readonly newStar: HeroStar;
+      readonly slotIndex: number | null;
+    }
+  | {
       readonly type: 'enemy_killed';
       readonly tick: number;
       readonly enemyId: number;
@@ -170,6 +273,7 @@ export type SimEvent =
       readonly y: number;
       readonly damage: number;
       readonly remainingHp: number;
+      readonly remainingShield: number;
     }
   | {
       readonly type: 'wave_started';
@@ -193,7 +297,9 @@ export type SimEvent =
     };
 
 export interface HeroState {
+  readonly instanceId: number;
   readonly id: HeroId;
+  readonly star: HeroStar;
   readonly slotIndex: number;
   readonly x: number;
   readonly y: number;
@@ -206,6 +312,12 @@ export interface HeroState {
   readonly totalDamage: number;
   readonly kills: number;
   readonly ultCasts: number;
+}
+
+export interface BenchHeroState {
+  readonly instanceId: number;
+  readonly id: HeroId;
+  readonly star: HeroStar;
 }
 
 export interface EnemyState {
@@ -236,6 +348,7 @@ export interface EnemyState {
 export interface ProjectileState {
   readonly id: number;
   readonly heroId: HeroId;
+  readonly heroInstanceId: number;
   readonly slotIndex: number;
   readonly color: RuneColor;
   readonly x: number;
@@ -286,11 +399,14 @@ export interface SimSnapshot {
   readonly pendingSpawns: number;
   readonly baseHp: number;
   readonly maxBaseHp: number;
+  readonly gateShield: number;
   readonly slots: readonly (HeroState | null)[];
   readonly heroes: readonly HeroState[];
+  readonly bench: readonly BenchHeroState[];
   readonly enemies: readonly EnemyState[];
   readonly projectiles: readonly ProjectileState[];
   readonly zones: readonly ActiveZoneState[];
   readonly synergies: readonly SynergyStatus[];
+  readonly synergyBonuses: SynergyBonuses;
   readonly stats: SimStats;
 }

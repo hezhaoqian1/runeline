@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import type { EnemyId, HeroSilhouette, RuneColor, TerrainType } from '../sim';
+import { HERO_DEFS, type EnemyId, type HeroSilhouette, type RuneColor, type TerrainType } from '../sim';
 
 export const RUNE_PALETTE: Readonly<Record<RuneColor, { hex: number; css: string; soft: string }>> = {
   cyan: { hex: 0x1f8a8c, css: '#1f8a8c', soft: '#5cd1ca' },
@@ -153,12 +153,16 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
     });
   }
 
-  // Enlarged carved hero statue silhouettes (96x96) rising boldly above plinths
-  const heroConfigs: { silhouette: HeroSilhouette; color: RuneColor }[] = [
-    { silhouette: 'halberd', color: 'gold' },
-    { silhouette: 'lantern', color: 'vermilion' },
-    { silhouette: 'brush', color: 'cyan' },
-  ];
+  // Enlarged carved hero statue silhouettes (96x96) for all 16 heroes
+  const seenHeroKeys = new Set<string>();
+  const heroConfigs: { silhouette: HeroSilhouette; color: RuneColor }[] = [];
+  for (const def of Object.values(HERO_DEFS)) {
+    const k = heroTextureKey(def.silhouette, def.color);
+    if (!seenHeroKeys.has(k)) {
+      seenHeroKeys.add(k);
+      heroConfigs.push({ silhouette: def.silhouette, color: def.color });
+    }
+  }
 
   for (const cfg of heroConfigs) {
     const pal = RUNE_PALETTE[cfg.color];
@@ -191,7 +195,6 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
       ctx.lineJoin = 'round';
 
       if (cfg.silhouette === 'halberd') {
-        // Armored sentinel statue with winged shoulder plates + tall golden crescent halberd
         ctx.beginPath();
         ctx.moveTo(cx - 15, cy + 18);
         ctx.lineTo(cx - 12, cy - 6);
@@ -205,7 +208,6 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
         ctx.fill();
         ctx.stroke();
 
-        // Martial horned helm
         ctx.beginPath();
         ctx.arc(cx - 1, cy - 26, 8.2, 0, Math.PI * 2);
         ctx.fill();
@@ -221,7 +223,6 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
         ctx.lineWidth = 2.2;
         ctx.stroke();
 
-        // Oversized golden halberd shaft + crescent blade + paper talisman ribbon
         ctx.strokeStyle = '#3d3428';
         ctx.lineWidth = 4.2;
         ctx.beginPath();
@@ -243,14 +244,9 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
         ctx.fill();
         ctx.stroke();
 
-        // Bold vertical golden chest talisman
         ctx.fillStyle = pal.soft;
         ctx.fillRect(cx - 4, cy - 14, 7, 17);
-        ctx.strokeStyle = '#211d19';
-        ctx.lineWidth = 1.1;
-        ctx.strokeRect(cx - 4, cy - 14, 7, 17);
       } else if (cfg.silhouette === 'lantern') {
-        // Tall robed fire-talisman priestess with wide sleeves & glowing brazier lantern
         ctx.beginPath();
         ctx.moveTo(cx - 18, cy + 18);
         ctx.quadraticCurveTo(cx - 15, cy - 2, cx - 19, cy - 14);
@@ -262,7 +258,6 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
         ctx.fill();
         ctx.stroke();
 
-        // Crowned head + ritual hairpin silhouette
         ctx.beginPath();
         ctx.arc(cx, cy - 26, 7.8, 0, Math.PI * 2);
         ctx.fill();
@@ -274,7 +269,6 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
         ctx.lineTo(cx + 12, cy - 31);
         ctx.stroke();
 
-        // Curved lantern staff + oversized glowing vermilion brazier lantern
         ctx.strokeStyle = '#3d3428';
         ctx.lineWidth = 3.2;
         ctx.beginPath();
@@ -282,16 +276,6 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
         ctx.lineTo(cx - 23, cy - 30);
         ctx.lineTo(cx - 13, cy - 36);
         ctx.stroke();
-
-        // Lantern glow halo
-        const lGrad = ctx.createRadialGradient(cx - 22, cy - 17, 2, cx - 22, cy - 17, 16);
-        lGrad.addColorStop(0, '#fff4cf');
-        lGrad.addColorStop(0.5, 'rgba(238, 117, 89, 0.72)');
-        lGrad.addColorStop(1, 'rgba(197, 66, 44, 0)');
-        ctx.fillStyle = lGrad;
-        ctx.beginPath();
-        ctx.arc(cx - 22, cy - 17, 16, 0, Math.PI * 2);
-        ctx.fill();
 
         ctx.fillStyle = pal.css;
         ctx.strokeStyle = '#fff2d8';
@@ -309,13 +293,9 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
         ctx.arc(cx - 22, cy - 17, 3.6, 0, Math.PI * 2);
         ctx.fill();
 
-        // Twin floating vermilion talisman slips on right
         ctx.fillStyle = pal.soft;
         ctx.fillRect(cx + 14, cy - 28, 6, 16);
-        ctx.fillStyle = pal.css;
-        ctx.fillRect(cx + 22, cy - 20, 5, 13);
-      } else {
-        // Scholar sage with luminous cyan inkstone halo & giant sweeping frost calligraphy brush
+      } else if (cfg.silhouette === 'brush') {
         ctx.strokeStyle = pal.soft;
         ctx.lineWidth = 2.6;
         ctx.beginPath();
@@ -334,7 +314,6 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
         ctx.lineWidth = 2;
         ctx.stroke();
 
-        // Scholar topknot head
         ctx.beginPath();
         ctx.arc(cx, cy - 26, 7.6, 0, Math.PI * 2);
         ctx.fill();
@@ -344,7 +323,6 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
         ctx.fill();
         ctx.stroke();
 
-        // Giant diagonal frost ink brush
         ctx.strokeStyle = '#3f3932';
         ctx.lineWidth = 4.2;
         ctx.beginPath();
@@ -359,7 +337,6 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
         ctx.fill();
         ctx.stroke();
 
-        // Cyan jade inkstone chest emblem
         ctx.fillStyle = pal.css;
         ctx.strokeStyle = pal.soft;
         ctx.lineWidth = 1.6;
@@ -367,6 +344,159 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
         ctx.arc(cx, cy - 5, 6.2, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+      } else {
+        // Shared carved-stone torso + distinct oversized weapon silhouette for remaining 12 M1 weapons
+        ctx.beginPath();
+        ctx.moveTo(cx - 16, cy + 18);
+        ctx.lineTo(cx - 14, cy - 13);
+        ctx.lineTo(cx - 4, cy - 19);
+        ctx.lineTo(cx + 4, cy - 19);
+        ctx.lineTo(cx + 14, cy - 13);
+        ctx.lineTo(cx + 16, cy + 18);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(cx, cy - 26, 7.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Distinct weapon per silhouette
+        ctx.fillStyle = pal.css;
+        ctx.strokeStyle = '#fff7e6';
+        ctx.lineWidth = 1.8;
+        switch (cfg.silhouette) {
+          case 'spear':
+            ctx.beginPath();
+            ctx.moveTo(cx + 14, cy + 20);
+            ctx.lineTo(cx + 22, cy - 40);
+            ctx.strokeStyle = pal.soft;
+            ctx.lineWidth = 3.2;
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(cx + 23, cy - 48);
+            ctx.lineTo(cx + 29, cy - 34);
+            ctx.lineTo(cx + 17, cy - 34);
+            ctx.closePath();
+            ctx.fill();
+            break;
+          case 'shield':
+            ctx.beginPath();
+            ctx.moveTo(cx - 28, cy - 18);
+            ctx.lineTo(cx - 10, cy - 18);
+            ctx.lineTo(cx - 10, cy + 8);
+            ctx.lineTo(cx - 19, cy + 18);
+            ctx.lineTo(cx - 28, cy + 8);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+            break;
+          case 'fan':
+            ctx.beginPath();
+            ctx.moveTo(cx + 10, cy - 2);
+            ctx.arc(cx + 10, cy - 2, 24, -Math.PI * 0.72, -Math.PI * 0.08);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+            break;
+          case 'blade':
+            ctx.beginPath();
+            ctx.moveTo(cx - 22, cy + 10);
+            ctx.lineTo(cx + 26, cy - 36);
+            ctx.lineTo(cx + 31, cy - 29);
+            ctx.lineTo(cx - 15, cy + 15);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+            break;
+          case 'bell':
+            ctx.beginPath();
+            ctx.arc(cx + 22, cy - 20, 11, Math.PI, 0);
+            ctx.lineTo(cx + 34, cy - 2);
+            ctx.lineTo(cx + 10, cy - 2);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+            break;
+          case 'mirror':
+            ctx.beginPath();
+            ctx.arc(cx, cy - 26, 20, 0, Math.PI * 2);
+            ctx.strokeStyle = pal.soft;
+            ctx.lineWidth = 3;
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(cx + 22, cy - 16, 9, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            break;
+          case 'bow':
+            ctx.strokeStyle = pal.soft;
+            ctx.lineWidth = 3.4;
+            ctx.beginPath();
+            ctx.arc(cx + 14, cy - 8, 24, -Math.PI * 0.45, Math.PI * 0.45);
+            ctx.stroke();
+            ctx.strokeStyle = '#fff5dc';
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.moveTo(cx + 18, cy - 31);
+            ctx.lineTo(cx + 18, cy + 15);
+            ctx.stroke();
+            break;
+          case 'needle':
+            ctx.strokeStyle = pal.soft;
+            ctx.lineWidth = 2.4;
+            for (const dy of [-26, -16, -6]) {
+              ctx.beginPath();
+              ctx.moveTo(cx + 12, cy + dy);
+              ctx.lineTo(cx + 34, cy + dy - 8);
+              ctx.stroke();
+            }
+            break;
+          case 'drum':
+            ctx.beginPath();
+            ctx.arc(cx - 22, cy - 6, 13, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = '#fff3d2';
+            ctx.beginPath();
+            ctx.arc(cx - 22, cy - 6, 6, 0, Math.PI * 2);
+            ctx.fill();
+            break;
+          case 'censer':
+            ctx.beginPath();
+            ctx.ellipse(cx + 22, cy - 6, 12, 9, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.strokeStyle = pal.soft;
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.moveTo(cx + 22, cy - 16);
+            ctx.quadraticCurveTo(cx + 14, cy - 26, cx + 24, cy - 36);
+            ctx.stroke();
+            break;
+          case 'orb':
+            ctx.beginPath();
+            ctx.arc(cx + 22, cy - 22, 10, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.strokeStyle = pal.soft;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.ellipse(cx + 22, cy - 22, 16, 6, -0.4, 0, Math.PI * 2);
+            ctx.stroke();
+            break;
+          case 'gourd':
+            ctx.beginPath();
+            ctx.arc(cx - 22, cy - 2, 10, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(cx - 22, cy - 15, 7, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            break;
+        }
       }
     });
   }

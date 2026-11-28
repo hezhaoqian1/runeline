@@ -432,14 +432,15 @@ export class BattleScene extends Phaser.Scene {
         case 'damage': {
           const color = RUNE_PALETTE[ev.color].hex;
           if (ev.source === 'basic') {
+            const splash = HERO_DEFS[ev.heroId].splashRadius;
             this.bursts.push({
               x: ev.x,
               y: ev.y,
-              maxRadius: ev.heroId === 'chizhu' ? 56 : 22,
+              maxRadius: splash > 0 ? Math.min(64, Math.max(36, splash)) : 22,
               color,
               age: 0,
-              duration: ev.heroId === 'chizhu' ? 0.24 : 0.15,
-              fillAlpha: ev.heroId === 'chizhu' ? 0.16 : 0.1,
+              duration: splash > 0 ? 0.24 : 0.15,
+              fillAlpha: splash > 0 ? 0.16 : 0.1,
             });
           }
           if (ev.source === 'ult' || ev.amount >= 36) {
@@ -466,17 +467,24 @@ export class BattleScene extends Phaser.Scene {
           break;
         }
         case 'enemy_leaked': {
+          const blocked = ev.damage === 0;
           this.bursts.push({
             x: ev.x + 12,
             y: ev.y,
-            maxRadius: 56,
-            color: DANGER_RED,
+            maxRadius: blocked ? 44 : 56,
+            color: blocked ? 0xc88a1c : DANGER_RED,
             age: 0,
-            duration: 0.55,
-            isDanger: true,
+            duration: blocked ? 0.42 : 0.55,
+            isDanger: !blocked,
             fillAlpha: 0.18,
           });
-          this.spawnFloatingText(ev.x + 12, ev.y - 28, `-${ev.damage}`, '#d92626', 18);
+          this.spawnFloatingText(
+            ev.x + 12,
+            ev.y - 28,
+            blocked ? '盾挡' : `-${ev.damage}`,
+            blocked ? '#c88a1c' : '#d92626',
+            blocked ? 15 : 18,
+          );
           break;
         }
         case 'wave_started': {
@@ -485,6 +493,23 @@ export class BattleScene extends Phaser.Scene {
         }
         case 'wave_cleared': {
           this.showBanner(`第 ${ev.wave} 波已清 · 整备符阵`);
+          break;
+        }
+        case 'hero_starred_up': {
+          const heroDef = HERO_DEFS[ev.heroId];
+          this.showBanner(`★ ${heroDef.name} 升至 ${ev.newStar} 星!`);
+          if (ev.slotIndex !== null) {
+            const s = RUNE_SLOTS[ev.slotIndex]!;
+            this.bursts.push({
+              x: s.x,
+              y: s.y,
+              maxRadius: 68,
+              color: 0xe8b84b,
+              age: 0,
+              duration: 0.55,
+              fillAlpha: 0.24,
+            });
+          }
           break;
         }
         case 'game_over': {
@@ -732,13 +757,13 @@ export class BattleScene extends Phaser.Scene {
         g.strokeCircle(zone.x, zone.y, zone.radius);
         g.lineStyle(2.4, 0xfff0cc, 0.92);
         g.strokeCircle(zone.x, zone.y, Math.max(10, zone.radius * (1 - progress * 0.88)));
-      } else if (zone.kind === 'frost_seal') {
+      } else if (zone.kind === 'frost_seal' || zone.kind === 'shadow_seal') {
         const fade = Math.min(1, zone.remaining * 1.4);
         g.fillStyle(pal.hex, 0.17 * fade);
         g.fillCircle(zone.x, zone.y, zone.radius);
         g.lineStyle(2.4, pal.hex, 0.8 * fade);
         g.strokeCircle(zone.x, zone.y, zone.radius);
-        g.lineStyle(1.5, 0x7be8e3, 0.7 * fade);
+        g.lineStyle(1.5, zone.kind === 'shadow_seal' ? 0x2b2622 : 0x7be8e3, 0.7 * fade);
         for (let k = 0; k < 8; k++) {
           const a = this.pulseTime * 0.4 + (k * Math.PI) / 4;
           g.beginPath();
