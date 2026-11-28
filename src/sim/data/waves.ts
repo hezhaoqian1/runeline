@@ -196,7 +196,7 @@ function buildFull30Waves(): readonly WaveDef[] {
   for (let w = 1; w <= 30; w++) {
     const name = FULL_WAVE_NAMES[w - 1] ?? `第${w}波`;
     // Smooth exponential HP curve calibrated for 30-wave roguelike scaling (25%-35% normal clear target)
-    const hp = Number((0.92 * Math.pow(1.178, w - 1)).toFixed(2));
+    const hp = Number((0.92 * Math.pow(1.183, w - 1)).toFixed(2));
     const groups: {
       enemyId: EnemyId;
       count: number;

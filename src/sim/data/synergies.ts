@@ -7,7 +7,7 @@ export const SYNERGY_DEFS: Readonly<Record<Tag, SynergyDef>> = {
     color: 'vermilion',
     tiers: [
       { tier: 2, label: '余火', desc: '灼烧伤害 +35%' },
-      { tier: 4, label: '爆燃', desc: '灼烧目标阵亡时引爆周围（14%最大生命，上限75）并传染灼烧' },
+      { tier: 4, label: '爆燃', desc: '灼烧目标阵亡时引爆周围（14%最大生命，基础上限75随波次成长）并传染灼烧' },
       { tier: 6, label: '焚天', desc: '灼烧伤害 +85% 且无视 50% 护甲' },
     ],
   },

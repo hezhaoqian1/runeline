@@ -95,7 +95,7 @@ export const RUNE_DEFS: Readonly<Record<RuneId, RuneDef>> = {
     rarity: 'common',
     color: 'vermilion',
     shortEffect: '灼烧 +28% · 阵亡引爆 10% 生命',
-    desc: '所有灼烧伤害 +28%，灼烧敌人阵亡时引爆周围（10%最大生命，上限55）并传染灼烧。',
+    desc: '所有灼烧伤害 +28%，灼烧敌人阵亡时引爆周围（10%最大生命，基础上限55随波次成长）并传染灼烧。',
     effects: { burnDamageMult: 0.28, extraBurnExplodeRatio: 0.1 },
   },
   rune_shatter_chill: {

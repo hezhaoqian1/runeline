@@ -3575,7 +3575,7 @@ export class RunelineSim {
             this.currentBurnExplosionGen = item.generation;
             this.burnExplosionsThisTick += 1;
             const genMult = item.generation === 0 ? 1.0 : 0.5;
-            const scaledCap = burnExplodeCap * Math.max(1, item.hpScale * 0.3);
+            const scaledCap = burnExplodeCap * Math.max(1, item.hpScale * 0.22);
             const explodeDmg =
               Math.min(scaledCap, item.maxHp * burnExplodeRatio) * genMult;
             const killerHero = this.findHeroByInstance(item.killerInstanceId, item.killerHeroId);
