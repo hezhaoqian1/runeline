@@ -264,6 +264,7 @@ interface BurnExplosionItem {
   readonly x: number;
   readonly y: number;
   readonly maxHp: number;
+  readonly hpScale: number;
   readonly killerHeroId: HeroId;
   readonly killerInstanceId: number;
   readonly generation: number;
@@ -2067,9 +2068,9 @@ export class RunelineSim {
 
     // Secondary hero-specific utility effects on ult cast
     if (hero.id === 'luodun' || hero.id === 'bingzhang') {
-      this.addGateShield(2);
+      this.addGateShield(1);
     } else if (hero.id === 'xuanpan') {
-      this.addGateShield(2);
+      this.addGateShield(1);
       this.grantAlliesEnergy(hero.instanceId, 8);
     } else if (hero.id === 'shuangxing') {
       this.grantAlliesEnergy(hero.instanceId, 4);
@@ -2717,7 +2718,7 @@ export class RunelineSim {
           enemy.healTimer -= DT;
           if (enemy.healTimer <= EPS) {
             enemy.healTimer = def.healInterval;
-            this.performEnemyHeal(enemy, def.healRadius, def.healRatio, 6);
+            this.performEnemyHeal(enemy, def.healRadius, def.healRatio, 5);
           }
         }
 
@@ -2756,6 +2757,8 @@ export class RunelineSim {
     for (let i = 0; i < this.enemies.length && healed < maxTargets; i++) {
       const ally = this.enemies[i]!;
       if (ally.hp <= 0 || ally.leaked) continue;
+      // Regular healers cannot heal themselves or other healers (prevents immortal healer loops)
+      if (!caster.isBoss && (ally.id === caster.id || ally.type === 'lotus_mender')) continue;
       if (distSq(caster.x, caster.y, ally.x, ally.y) > rSq) continue;
       if (ally.hp < ally.maxHp || grantShieldRatio > 0) {
         const effRatio = ally.isBoss ? Math.min(0.03, ratio) : ratio;
@@ -3554,6 +3557,7 @@ export class RunelineSim {
         x: enemy.x,
         y: enemy.y,
         maxHp: enemy.maxHp,
+        hpScale: enemy.hpScale,
         killerHeroId,
         killerInstanceId,
         generation: nextGen,
@@ -3571,8 +3575,9 @@ export class RunelineSim {
             this.currentBurnExplosionGen = item.generation;
             this.burnExplosionsThisTick += 1;
             const genMult = item.generation === 0 ? 1.0 : 0.5;
+            const scaledCap = burnExplodeCap * Math.max(1, item.hpScale * 0.3);
             const explodeDmg =
-              Math.min(burnExplodeCap, item.maxHp * burnExplodeRatio) * genMult;
+              Math.min(scaledCap, item.maxHp * burnExplodeRatio) * genMult;
             const killerHero = this.findHeroByInstance(item.killerInstanceId, item.killerHeroId);
             const burnScale = killerHero ? STAR_MULTIPLIERS[killerHero.star].burn : 1.0;
 

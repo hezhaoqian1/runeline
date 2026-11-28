@@ -195,8 +195,8 @@ function buildFull30Waves(): readonly WaveDef[] {
   const waves: WaveDef[] = [];
   for (let w = 1; w <= 30; w++) {
     const name = FULL_WAVE_NAMES[w - 1] ?? `第${w}波`;
-    // Smooth exponential HP curve calibrated for 30-wave roguelike scaling (8 heroes + 40 runes + 2★/3★ + 4/6 synergies)
-    const hp = Number((0.92 * Math.pow(1.175, w - 1)).toFixed(2));
+    // Smooth exponential HP curve calibrated for 30-wave roguelike scaling (25%-35% normal clear target)
+    const hp = Number((0.92 * Math.pow(1.178, w - 1)).toFixed(2));
     const groups: {
       enemyId: EnemyId;
       count: number;
@@ -305,7 +305,7 @@ function buildFull30Waves(): readonly WaveDef[] {
                 : w === 11
                   ? 'ember_mite'
                   : w === 13
-                    ? 'elite_warden'
+                    ? 'ward_turtle'
                     : (
                         [
                           'ward_turtle',
@@ -318,18 +318,31 @@ function buildFull30Waves(): readonly WaveDef[] {
                         ] as const
                       )[w % 7]!;
 
-      const secondarySpec: EnemyId =
+      const secondaryPool = [
+        'lotus_mender',
+        'ember_mite',
+        'scroll_summoner',
+        'ward_turtle',
+        'ink_slime',
+      ] as const;
+      let secondarySpec: EnemyId =
         w < 11
           ? w % 2 === 0
             ? 'gale_moth'
             : 'mist_shade'
-          : (['lotus_mender', 'ember_mite', 'scroll_summoner', 'ward_turtle', 'ink_slime'] as const)[
-              (w + 2) % 5
-            ]!;
+          : secondaryPool[(w + 2) % secondaryPool.length]!;
+      // Guarantee distinct special archetypes per wave (prevents duplicate healer/splitter stacks)
+      if (secondarySpec === primarySpec) {
+        secondarySpec = secondaryPool[(w + 3) % secondaryPool.length]!;
+      }
 
+      const capSpecCount = (id: EnemyId, raw: number): number =>
+        id === 'lotus_mender' ? Math.min(4, raw) : id === 'scroll_summoner' ? Math.min(5, raw) : raw;
+
+      const heavyId: EnemyId = w >= 13 && w % 2 === 1 ? 'elite_warden' : 'stone_brute';
       groups.push(
         {
-          enemyId: w >= 13 && w % 2 === 1 ? 'elite_warden' : 'stone_brute',
+          enemyId: heavyId,
           count: heavyCount,
           startTime: 0,
           interval: Math.max(0.48, 1.25 - w * 0.025),
@@ -344,22 +357,32 @@ function buildFull30Waves(): readonly WaveDef[] {
         },
         {
           enemyId: primarySpec,
-          count: specCount,
+          count: capSpecCount(primarySpec, specCount),
           startTime: 4.5,
           interval: Math.max(0.45, 0.95 - w * 0.016),
           hpScale: hp,
         },
         {
           enemyId: secondarySpec,
-          count: Math.max(3, specCount - 1),
+          count: capSpecCount(secondarySpec, Math.max(3, specCount - 1)),
           startTime: 8.5,
           interval: Math.max(0.45, 0.95 - w * 0.015),
           hpScale: hp,
         },
       );
       if (w >= 14) {
+        const tertiaryCandidates: readonly EnemyId[] = ['elite_warden', 'mist_shade', 'gale_moth', 'ember_mite'];
+        const startIdx = w % 3;
+        let tertiarySpec: EnemyId = tertiaryCandidates[startIdx]!;
+        for (let k = 0; k < tertiaryCandidates.length; k++) {
+          const cand = tertiaryCandidates[(startIdx + k) % tertiaryCandidates.length]!;
+          if (cand !== heavyId && cand !== primarySpec && cand !== secondarySpec) {
+            tertiarySpec = cand;
+            break;
+          }
+        }
         groups.push({
-          enemyId: w % 3 === 0 ? 'elite_warden' : w % 3 === 1 ? 'mist_shade' : 'gale_moth',
+          enemyId: tertiarySpec,
           count: Math.min(10, 3 + Math.floor((w - 12) * 0.4)),
           startTime: 11.5,
           interval: 0.55,

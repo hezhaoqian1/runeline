@@ -107,6 +107,7 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
       'rune_crit_edge',
       'rune_pierce_stone',
       'rune_execute_seal',
+      'rune_long_sight',
       'rune_rapid_brush',
       'rune_ink_weight',
       'rune_first_strike',
@@ -529,7 +530,7 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
         priority = 92 + (isSetup ? 12 : 0) + preview.maxDangerRatio * 22;
       } else if (isSetup && hasReadyBurstAlly && preview.hitCount >= 3) {
         priority = 96 + preview.hitCount * 5;
-      } else if (h.energy >= h.maxOvercharge - 2 && preview.hitCount >= 3 && preview.maxDangerRatio >= 0.48) {
+      } else if (h.energy >= h.maxOvercharge - 2 && preview.hitCount >= 3 && preview.maxDangerRatio >= 0.3) {
         priority = 65 + preview.hitCount * 4;
       }
     } else if (isLastDitch) {

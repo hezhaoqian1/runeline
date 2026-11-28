@@ -83,9 +83,9 @@ export const ENEMY_DEFS: Readonly<Record<EnemyId, EnemyDef>> = {
     armor: 10,
     leakDamage: 2,
     radius: 14,
-    healInterval: 3.2,
+    healInterval: 3.5,
     healRadius: 125,
-    healRatio: 0.14,
+    healRatio: 0.11,
   },
   ward_turtle: {
     id: 'ward_turtle',

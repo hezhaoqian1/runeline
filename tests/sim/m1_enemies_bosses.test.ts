@@ -33,6 +33,11 @@ describe('M1-6b-1: 10 enemy archetypes, 6 interruptible bosses, and 30-wave camp
       for (const g of waveDef.groups) {
         if (!ENEMY_DEFS[g.enemyId].isBoss) seenRegulars.add(g.enemyId);
       }
+      // Waves 6..29 must not stack duplicate enemy archetype groups (prevents 15-healer or 20-elite spikes)
+      if (waveDef.wave >= 6 && waveDef.wave % 5 !== 0) {
+        const ids = waveDef.groups.map((g) => g.enemyId);
+        expect(new Set(ids).size).toBe(ids.length);
+      }
     }
     expect(seenRegulars.size).toBe(10);
   });
@@ -241,7 +246,7 @@ describe('M1-6b-1: 10 enemy archetypes, 6 interruptible bosses, and 30-wave camp
     }
     expect(sawSlimeSplit).toBe(true);
 
-    // 3) Healer lotus_mender (Wave 8): heals damaged nearby allies mid-wave
+    // 3) Healer lotus_mender (Wave 8): heals damaged nearby non-healer allies mid-wave, never itself/other healers
     const healSim = new RunelineSim(6108, {
       starterHeroes: ['chizhu'],
       waveSet: 'm1_full',
@@ -250,18 +255,20 @@ describe('M1-6b-1: 10 enemy archetypes, 6 interruptible bosses, and 30-wave camp
     healSim.issueCommand({ type: 'start_wave' });
     const prevHpById = new Map<number, number>();
     let sawEnemyHeal = false;
-    for (let i = 0; i < TICK_RATE * 25 && !sawEnemyHeal; i++) {
+    let sawSelfHealerHeal = false;
+    for (let i = 0; i < TICK_RATE * 25; i++) {
       healSim.step(1);
       for (const e of healSim.getSnapshot().enemies) {
         const prev = prevHpById.get(e.id);
         if (prev !== undefined && e.hp > prev + 0.5) {
-          sawEnemyHeal = true;
-          break;
+          if (e.type === 'lotus_mender') sawSelfHealerHeal = true;
+          else sawEnemyHeal = true;
         }
         prevHpById.set(e.id, e.hp);
       }
     }
     expect(sawEnemyHeal).toBe(true);
+    expect(sawSelfHealerHeal).toBe(false);
 
     // 4) Summoner scroll_summoner (Wave 9): summons ink_runners when alive
     const summonerSim = new RunelineSim(6109, {

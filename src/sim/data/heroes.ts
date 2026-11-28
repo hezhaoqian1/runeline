@@ -122,7 +122,7 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     passiveName: '熔岩壁',
     passiveDesc: '宽幅火锤溅射点燃周围山魅，配合大招筑盾阻道',
     ultName: '赤岩阻道',
-    ultDesc: '在领跑敌群降下赤岩，造成115点范围伤、击退115、附灼烧并获2点阵眼护盾',
+    ultDesc: '在领跑敌群降下赤岩，造成115点范围伤、击退115、附灼烧并获1点阵眼护盾',
     ultRadius: 125,
   },
   jinsha: {
@@ -188,7 +188,7 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     passiveName: '雪钟余韵',
     passiveDesc: '范围音波命中使敌减速30%（1.8秒）',
     ultName: '寒钟镇岳',
-    ultDesc: '160范围寒钟震荡，造成85点范围伤、击退100、冻结1.0秒并获2点阵眼护盾',
+    ultDesc: '160范围寒钟震荡，造成85点范围伤、击退100、冻结1.0秒并获1点阵眼护盾',
     ultRadius: 160,
   },
   shuangxing: {
@@ -276,7 +276,7 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     passiveName: '鼓振三军',
     passiveDesc: '范围鼓浪破甲1.5秒，为全队提供稳定节奏',
     ultName: '磐鼓齐鸣',
-    ultDesc: '击退领跑敌群110并造成105范围伤，同时全队回复8能量且阵眼护盾+2',
+    ultDesc: '击退领跑敌群110并造成105范围伤，同时全队回复8能量且阵眼护盾+1',
     ultRadius: 135,
   },
   moyu: {
