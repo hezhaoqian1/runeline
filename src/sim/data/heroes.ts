@@ -208,7 +208,7 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     passiveEnergyPerSec: 1.35,
     canDetectStealth: false,
     passiveName: '星霜映照',
-    passiveDesc: '溅射减速25%，施放大招时为所有友军回复6点能量',
+    passiveDesc: '溅射减速25%，施放大招时为所有友军回复4点能量',
     ultName: '镜霜回潮',
     ultDesc: '凝结140范围寒星阵，造成80点范围伤、冻结1.2秒并留下3.2秒冰印（+25%易伤）',
     ultRadius: 140,
@@ -276,7 +276,7 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     passiveName: '鼓振三军',
     passiveDesc: '范围鼓浪破甲1.5秒，为全队提供稳定节奏',
     ultName: '磐鼓齐鸣',
-    ultDesc: '击退领跑敌群110并造成105范围伤，同时全队回复12能量且阵眼护盾+2',
+    ultDesc: '击退领跑敌群110并造成105范围伤，同时全队回复8能量且阵眼护盾+2',
     ultRadius: 135,
   },
   moyu: {

@@ -99,6 +99,7 @@ describe('M1-4: Headless simulator & multi-build bot benchmark', () => {
       expect(report.archetypeBuilds.length).toBeGreaterThanOrEqual(5);
       expect(report.aggregateHeroStats.length).toBeGreaterThan(5);
       expect(report.aggregateRuneStats.length).toBeGreaterThan(3);
+      expect(report.aggregateRuneSynergyCombos.length).toBeGreaterThan(0);
 
       const md = formatSuiteMarkdown(report);
       expect(md).toContain('焰爆隘口流');
@@ -106,6 +107,7 @@ describe('M1-4: Headless simulator & multi-build bot benchmark', () => {
       expect(md).toContain('玄霜控杀流');
       expect(md).toContain('高台利锋狙杀流');
       expect(md).toContain('镇岳守关反冲流');
+      expect(md).toContain('符文 × 羁绊组合');
     },
     15_000,
   );

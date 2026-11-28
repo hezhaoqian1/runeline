@@ -59,8 +59,10 @@ const CARRYOVER_ENERGY_MIN = 22;
 const CARRYOVER_ENERGY_MAX = 55;
 const MAX_BENCH_SIZE = 6;
 const NEAR_GATE_DANGER_RATIO = LEAK_DANGER_RATIO;
-const KNOCKBACK_DECAY_WINDOW_SEC = 4.0;
-const KNOCKBACK_DECAY_FACTORS = [1.0, 0.6, 0.35, 0.2] as const;
+const KNOCKBACK_DECAY_WINDOW_SEC = 5.0;
+const KNOCKBACK_DECAY_FACTORS = [1.0, 0.5, 0.25, 0.0] as const;
+const MAX_KNOCKBACK_MULT = 1.65;
+const MAX_CONTROL_DURATION_MULT = 1.55;
 
 const JINGE_PASSIVE_MULT = 1.35;
 const JINGE_PASSIVE_HP_THRESHOLD = 0.7;
@@ -93,9 +95,9 @@ const BURN_EXPLODE_CAP = 75;
 const MAX_BURN_EXPLOSIONS_PER_TICK = 48;
 const SPLASH_SECONDARY_MULT = 0.6;
 const ALLY_ULT_ENERGY_WINDOW_SEC = 2.0;
-const ALLY_ULT_ENERGY_WINDOW_CAP = 18;
+const ALLY_ULT_ENERGY_WINDOW_CAP = 10;
 const KILL_ENERGY_WINDOW_SEC = 1.5;
-const KILL_ENERGY_WINDOW_CAP = 16;
+const KILL_ENERGY_WINDOW_CAP = 10;
 const MAX_ULT_SELF_REFUND = 25;
 const MAX_POST_CAST_ENERGY_WITH_REFUND = 65;
 const OVERCHARGE_BONUS = 40;
@@ -108,8 +110,8 @@ const ULT_PERFECT_CONTROL_MULT = 1.25;
 const ULT_PERFECT_REFUND = 22;
 const ULT_EARLY_DAMAGE_MULT = 0.45;
 const ULT_EARLY_CONTROL_MULT = 0.65;
-const BRITTLE_FREEZE_COOLDOWN_SEC = 2.0;
-const FROST_CURRENT_HP_BONUS_CAP = 60;
+const BRITTLE_FREEZE_COOLDOWN_SEC = 3.0;
+const FROST_CURRENT_HP_BONUS_CAP = 30;
 const MAX_ACTIVE_ENEMIES = 400;
 const BOSS_TELEGRAPH_SEC = 1.2;
 const BOSS_INTERRUPT_STUN_SEC = 1.0;
@@ -1511,7 +1513,7 @@ export class RunelineSim {
 
   private applyPostCastRefund(hero: HeroInternal, rawRefund: number): number {
     if (rawRefund <= 0) return 0;
-    // Hard post-cast cap (65) guarantees 65 + 18 (ally) + 16 (kill) = 99 < 100 in 0 ticks even with 50% rune!
+    // Hard post-cast cap (65) guarantees 65 + 10 (ally) + 10 (kill) = 85 < 100 in 0 ticks even with 28% refund rune
     const room = Math.max(0, MAX_POST_CAST_ENERGY_WITH_REFUND - hero.energy);
     const actual = Math.min(rawRefund, room);
     if (actual > 0) {
@@ -1840,8 +1842,14 @@ export class RunelineSim {
       def.ultRadius *
       (isFrostHero ? this.cachedBonuses.frostUltRadiusMult : 1.0) *
       rBonus.aoeRadiusMult;
-    const baseKbMult = this.cachedBonuses.knockbackMult * rBonus.knockbackMult;
-    const baseCtrlMult = this.cachedBonuses.controlDurationMult * rBonus.controlDurationMult;
+    const baseKbMult = Math.min(
+      MAX_KNOCKBACK_MULT,
+      this.cachedBonuses.knockbackMult * rBonus.knockbackMult,
+    );
+    const baseCtrlMult = Math.min(
+      MAX_CONTROL_DURATION_MULT,
+      this.cachedBonuses.controlDurationMult * rBonus.controlDurationMult,
+    );
 
     // Delayed telegraph fire ult for Chizhu (timing grade evaluated at detonation!)
     if (hero.id === 'chizhu') {
@@ -2062,9 +2070,9 @@ export class RunelineSim {
       this.addGateShield(2);
     } else if (hero.id === 'xuanpan') {
       this.addGateShield(2);
-      this.grantAlliesEnergy(hero.instanceId, 12);
+      this.grantAlliesEnergy(hero.instanceId, 8);
     } else if (hero.id === 'shuangxing') {
-      this.grantAlliesEnergy(hero.instanceId, 6);
+      this.grantAlliesEnergy(hero.instanceId, 4);
     }
 
     // 连环阵印符 & 化劲筑垣符: perfect ult grants ally energy / gate shield
@@ -2205,6 +2213,7 @@ export class RunelineSim {
     if (enemy.isFlying || enemy.kbResist >= 1) return;
     const stackIdx = Math.min(enemy.knockbackStacks, KNOCKBACK_DECAY_FACTORS.length - 1);
     const factor = KNOCKBACK_DECAY_FACTORS[stackIdx]! * (1 - enemy.kbResist);
+    if (factor <= EPS) return;
     enemy.knockbackStacks = Math.min(KNOCKBACK_DECAY_FACTORS.length - 1, enemy.knockbackStacks + 1);
     enemy.knockbackResistTimer = KNOCKBACK_DECAY_WINDOW_SEC;
 
@@ -2384,8 +2393,10 @@ export class RunelineSim {
         continue;
       }
 
-      const ctrlMult =
-        this.cachedBonuses.controlDurationMult * this.cachedRuneBonuses.controlDurationMult;
+      const ctrlMult = Math.min(
+        MAX_CONTROL_DURATION_MULT,
+        this.cachedBonuses.controlDurationMult * this.cachedRuneBonuses.controlDurationMult,
+      );
       const rSq = zone.radius * zone.radius;
       for (let j = 0; j < this.enemies.length; j++) {
         const enemy = this.enemies[j]!;
@@ -2879,8 +2890,10 @@ export class RunelineSim {
   }
 
   private resolveProjectileImpact(proj: ProjectileInternal): void {
-    const ctrlMult =
-      this.cachedBonuses.controlDurationMult * this.cachedRuneBonuses.controlDurationMult;
+    const ctrlMult = Math.min(
+      MAX_CONTROL_DURATION_MULT,
+      this.cachedBonuses.controlDurationMult * this.cachedRuneBonuses.controlDurationMult,
+    );
     const fourthBonus = proj.isFourthHit ? 1 + this.cachedBonuses.fourthHitBonusRatio : 1.0;
     const secondaryMult = Math.min(
       1.0,
@@ -3032,7 +3045,7 @@ export class RunelineSim {
       this.applyBasicVuln(enemy, 0.15, 2.5);
     }
 
-    // 霜(4) synergy: 20% chance on primary basic hit to apply 0.5s brittle freeze (2s per-enemy cooldown)
+    // 霜(4) synergy: 12% chance on primary basic hit to apply 0.5s brittle freeze (3s per-enemy cooldown)
     if (
       isPrimary &&
       enemy.shield <= 0 &&

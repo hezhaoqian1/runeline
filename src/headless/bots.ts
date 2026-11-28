@@ -507,6 +507,10 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
     let priority = -Infinity;
     if (preview.grade === 'perfect') {
       priority = 110 + preview.hitCount * 6 + preview.comboCount * 9 + preview.maxDangerRatio * 20;
+      // Immediately interrupt red-telegraphed boss skills with highest priority
+      if (snap.anyBossTelegraph) {
+        priority += 200;
+      }
       // Fire control/vuln/armor-break setup ults first so burst allies immediately hit frozen/debuffed packs
       if (isSetup && hasReadyBurstAlly) priority += 30;
       // When holding 蓄势待发符, let burst ults build overcharge briefly while the lane is safe
@@ -514,6 +518,7 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
         hasOverchargeAmp &&
         !isSetup &&
         !waveEmergency &&
+        !snap.anyBossTelegraph &&
         preview.maxDangerRatio < 0.62 &&
         h.energy < h.maxOvercharge - 10
       ) {

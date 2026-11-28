@@ -67,8 +67,8 @@ describe('M1-2a: Synergy 2/4/6 audit fixes, star-up preservation, replayability 
       if (snap.heroes[0]!.energy >= 100 && snap.enemies.length >= 6) break;
     }
     expect(shadowChiwei.issueCommand({ type: 'cast_ult', slotIndex: 5 })).toBe(true);
-    // Max self-refund (20) + capped kill window (16) = 36 << 100
-    expect(shadowChiwei.getSnapshot().slots[5]!.energy).toBeLessThanOrEqual(36.01);
+    // Max self-refund (25) + capped kill window (10) + small overcharge << 100
+    expect(shadowChiwei.getSnapshot().slots[5]!.energy).toBeLessThanOrEqual(40);
     expect(shadowChiwei.issueCommand({ type: 'cast_ult', slotIndex: 5 })).toBe(false);
   });
 
@@ -281,5 +281,62 @@ describe('M1-2a: Synergy 2/4/6 audit fixes, star-up preservation, replayability 
       // A lone 1★ hero must NOT full-HP zero-leak solo clear all 5 waves!
       expect(finalSnap.phase === 'defeat' || finalSnap.baseHp < 18).toBe(true);
     }
+  });
+
+  it('grants knockback poise immunity after 3 rapid knockbacks to prevent infinite wave-stall exploits', () => {
+    // 4 leading-target knockback heroes vs Wave 5 Boss 镇崖石王 (high HP + 0.72 kbResist so it survives all 4 ults without hitting progress=0)
+    const sim = new RunelineSim(9012, {
+      starterHeroes: ['jinge', 'luodun', 'xuanpan', 'moyu'],
+      starterRunes: ['rune_choke_knock', 'rune_gate_bastion', 'rune_wave_charge'],
+      waveSet: 'm1_full',
+      startWave: 5,
+    });
+    sim.issueCommand({ type: 'start_wave' });
+
+    let tested = false;
+    for (let i = 0; i < TICK_RATE * 60 && !tested; i++) {
+      sim.step(1);
+      sim.drainEvents();
+      const snap = sim.getSnapshot();
+      // Wait until the boss is the leading enemy with ample progress and all 4 knockback heroes have full energy
+      const leader =
+        snap.enemies.length > 0
+          ? snap.enemies.reduce((a, b) => (b.progress > a.progress ? b : a))
+          : null;
+      if (
+        leader &&
+        leader.isBoss &&
+        leader.progress >= 300 &&
+        leader.hp + leader.shield > 700 &&
+        snap.heroes.every((h) => h.energy >= h.maxEnergy)
+      ) {
+        const targetId = leader.id;
+        const progressTrace: number[] = [leader.progress];
+        const slots = [0, 1, 2, 3] as const;
+        for (const slot of slots) {
+          sim.drainEvents();
+          expect(sim.issueCommand({ type: 'cast_ult', slotIndex: slot })).toBe(true);
+          const evs = sim.drainEvents();
+          const hitTarget = evs.some(
+            (e) => e.type === 'damage' && e.enemyId === targetId && e.source === 'ult',
+          );
+          expect(hitTarget).toBe(true);
+          const cur = sim.getSnapshot().enemies.find((e) => e.id === targetId);
+          expect(cur).toBeDefined();
+          progressTrace.push(cur!.progress);
+        }
+
+        // First 3 knockbacks must strictly push back with diminishing distance (p0 > p1 > p2 > p3 > 0)
+        const [p0, p1, p2, p3, p4] = progressTrace as [number, number, number, number, number];
+        expect(p1).toBeLessThan(p0 - 1);
+        expect(p2).toBeLessThan(p1 - 1);
+        expect(p3).toBeLessThan(p2 - 1);
+        expect(p3).toBeGreaterThan(0);
+        // 4th knockback within 5s window hits poise immunity (factor 0.0) -> damage lands, progress unchanged!
+        expect(p4).toBeCloseTo(p3, 5);
+        tested = true;
+      }
+    }
+    expect(tested).toBe(true);
   });
 });

@@ -17,8 +17,8 @@ export const SYNERGY_DEFS: Readonly<Record<Tag, SynergyDef>> = {
     color: 'cyan',
     tiers: [
       { tier: 2, label: '凝寒', desc: '减速/冰封/冰印时长 +25%，对受控目标伤害 +15%' },
-      { tier: 4, label: '脆冰', desc: '冰封额外 +20% 易伤，普攻主目标 20% 概率定身 0.5秒（2秒冷却）' },
-      { tier: 6, label: '极冬', desc: '寒霜大招范围 +25%，受控目标受直击附加 3% 当前生命碎冰伤' },
+      { tier: 4, label: '脆冰', desc: '冰封额外 +15% 易伤，普攻主目标 12% 概率定身 0.5秒（3秒冷却）' },
+      { tier: 6, label: '极冬', desc: '寒霜大招范围 +18%，受控目标受直击附加 1.5% 当前生命碎冰伤（上限30）' },
     ],
   },
   锋: {
@@ -47,8 +47,8 @@ export const SYNERGY_DEFS: Readonly<Record<Tag, SynergyDef>> = {
     color: 'cyan',
     tiers: [
       { tier: 2, label: '引灵', desc: '全队回能速度 +18%' },
-      { tier: 4, label: '共鸣', desc: '任意英雄放大招后，其他友军回复 8 点能量（2秒内上限18）' },
-      { tier: 6, label: '周天', desc: '全队回能 +35%，大招伤害 +35%，命中≥4敌返还 25% 能量' },
+      { tier: 4, label: '共鸣', desc: '任意英雄放大招后，其他友军回复 4 点能量（2秒内上限10）' },
+      { tier: 6, label: '周天', desc: '全队回能 +25%，大招伤害 +25%，命中≥4敌返还 18% 能量' },
     ],
   },
   影: {
@@ -57,7 +57,7 @@ export const SYNERGY_DEFS: Readonly<Record<Tag, SynergyDef>> = {
     color: 'cyan',
     tiers: [
       { tier: 2, label: '洞微', desc: '全队隐身侦测，对半血以下目标伤害 +20%' },
-      { tier: 4, label: '追魂', desc: '全队暴击率 +20%（1.6×），击杀为攻击者回复 8 能量（短时上限16）' },
+      { tier: 4, label: '追魂', desc: '全队暴击率 +20%（1.6×），击杀为攻击者回复 5 能量（短时上限10）' },
       { tier: 6, label: '断魄', desc: '全队暴击率 +40%（1.85×），直击令生命低于 18% 目标直接斩杀' },
     ],
   },
@@ -85,10 +85,10 @@ export function computeSynergyBonuses(synergies: readonly SynergyStatus[]): Syne
     // 霜
     controlDurationMult: frost >= 2 ? 1.25 : 1.0,
     vsControlledDamageMult: frost >= 2 ? 1.15 : 1.0,
-    frozenExtraVuln: frost >= 4 ? 0.2 : 0,
-    basicBrittleChance: frost >= 4 ? 0.2 : 0,
-    frostUltRadiusMult: frost >= 6 ? 1.25 : 1.0,
-    controlledHitCurrentHpRatio: frost >= 6 ? 0.03 : 0,
+    frozenExtraVuln: frost >= 4 ? 0.15 : 0,
+    basicBrittleChance: frost >= 4 ? 0.12 : 0,
+    frostUltRadiusMult: frost >= 6 ? 1.18 : 1.0,
+    controlledHitCurrentHpRatio: frost >= 6 ? 0.015 : 0,
     // 锋
     attackSpeedMult: blade >= 6 ? 1.35 : blade >= 2 ? 1.15 : 1.0,
     armorPenetration: blade >= 6 ? 0.5 : blade >= 2 ? 0.2 : 0,
@@ -103,14 +103,14 @@ export function computeSynergyBonuses(synergies: readonly SynergyStatus[]): Syne
     nearGateDamageMult: shield >= 6 ? 1.5 : shield >= 4 ? 1.25 : 1.0,
     halveLeakDamage: shield >= 6,
     // 星
-    energyRateMult: star >= 6 ? 1.35 : star >= 2 ? 1.18 : 1.0,
-    ultAllyEnergyGrant: star >= 4 ? 8 : 0,
-    ultDamageMult: star >= 6 ? 1.35 : 1.0,
-    ultMultiHitRefundRatio: star >= 6 ? 0.25 : 0,
+    energyRateMult: star >= 6 ? 1.25 : star >= 2 ? 1.18 : 1.0,
+    ultAllyEnergyGrant: star >= 4 ? 4 : 0,
+    ultDamageMult: star >= 6 ? 1.25 : 1.0,
+    ultMultiHitRefundRatio: star >= 6 ? 0.18 : 0,
     // 影
     teamStealthDetect: shadow >= 2,
     lowHpDamageMult: shadow >= 2 ? 1.2 : 1.0,
-    killEnergyGrant: shadow >= 4 ? 8 : 0,
+    killEnergyGrant: shadow >= 4 ? 5 : 0,
     executeThreshold: shadow >= 6 ? 0.18 : 0,
   };
 }

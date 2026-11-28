@@ -25,7 +25,7 @@ describe('M1-3 & M1-6a: 40 original combo runes, 5-choose-3 draft, and 2s-readab
     }
   });
 
-  it('combos 三曜回潮符 (35% refund on >=3 hits) + 绝机回响符 (+18% perfect dmg) + 连环阵印符 (+5 ally energy) while preserving 0-tick anti-loop', () => {
+  it('combos 三曜回潮符 (28% refund on >=3 hits) + 绝机回响符 (+18% perfect dmg) + 连环阵印符 (+3 ally energy) while preserving 0-tick anti-loop', () => {
     const baseSim = new RunelineSim(7101, { starterHeroes: ['jinge', 'linyan'] });
     const comboSim = new RunelineSim(7101, {
       starterHeroes: ['jinge', 'linyan'],
@@ -96,7 +96,7 @@ describe('M1-3 & M1-6a: 40 original combo runes, 5-choose-3 draft, and 2s-readab
         expect(pBase.damageMult).toBeCloseTo(1.5, 4);
         const expectedRefund = pCombo.refundEnergy;
         expect(expectedRefund).toBeGreaterThanOrEqual(22);
-        expect(expectedRefund).toBeLessThanOrEqual(35);
+        expect(expectedRefund).toBeLessThanOrEqual(28.01);
 
         // 2) Cast jinge's 破阵绝机 into the frozen pack
         expect(baseSim.issueCommand({ type: 'cast_ult', slotIndex: 2 })).toBe(true);
@@ -123,9 +123,9 @@ describe('M1-3 & M1-6a: 40 original combo runes, 5-choose-3 draft, and 2s-readab
         expect(comboSim.getSnapshot().slots[2]!.energy).toBeLessThanOrEqual(65.01);
         expect(comboSim.issueCommand({ type: 'cast_ult', slotIndex: 2 })).toBe(false);
 
-        // 连环阵印符 unconditionally granted ally (linyan) +5 energy
+        // 连环阵印符 unconditionally granted ally (linyan) +3 energy
         const allyComboAfter = comboSim.getSnapshot().slots[1]!.energy;
-        expect(allyComboAfter - allyComboBefore).toBeCloseTo(5, 2);
+        expect(allyComboAfter - allyComboBefore).toBeCloseTo(3, 2);
         expect(baseSim.getSnapshot().slots[1]!.energy).toBeCloseTo(allyBaseBefore, 4);
         castDone = true;
       }
@@ -133,7 +133,7 @@ describe('M1-3 & M1-6a: 40 original combo runes, 5-choose-3 draft, and 2s-readab
     expect(castDone).toBe(true);
   });
 
-  it('combos 泉眼涌流符 (+25% spring energy & +15 overcharge cap) with 蓄势待发符 (+6% ult dmg per 10 overcharge)', () => {
+  it('combos 泉眼涌流符 (+15% spring energy & +10 overcharge cap) with 蓄势待发符 (+4% ult dmg per 10 overcharge)', () => {
     const sim = new RunelineSim(7102, {
       starterHeroes: ['jinge'],
       starterRunes: ['rune_spring_surge', 'rune_overcharge_amp'],
@@ -145,12 +145,12 @@ describe('M1-3 & M1-6a: 40 original combo runes, 5-choose-3 draft, and 2s-readab
     for (let i = 0; i < TICK_RATE * 90; i++) {
       sim.step(1);
       const j = sim.getSnapshot().slots[5]!;
-      if (j.energy >= 150) {
-        expect(j.maxOvercharge).toBe(155); // 100 + 40 + 15
+      if (j.energy >= 148) {
+        expect(j.maxOvercharge).toBe(150); // 100 + 40 + 10
         const preview = sim.previewUlt(5)!;
         const baseGradeMult =
           preview.grade === 'perfect' ? 1.5 : preview.grade === 'early' ? 0.45 : 1.0;
-        expect(preview.damageMult / baseGradeMult).toBeGreaterThanOrEqual(1.3);
+        expect(preview.damageMult / baseGradeMult).toBeGreaterThanOrEqual(1.19);
 
         sim.drainEvents();
         expect(sim.issueCommand({ type: 'cast_ult', slotIndex: 5 })).toBe(true);
@@ -234,7 +234,7 @@ describe('M1-3 & M1-6a: 40 original combo runes, 5-choose-3 draft, and 2s-readab
     bastionSim.issueCommand({ type: 'start_wave' });
     expect(bastionSim.getSnapshot().gateShield).toBe(2);
     expect(bastionSim.getSnapshot().runeBonuses.attackSpeedMult).toBeCloseTo(1.08, 5);
-    expect(bastionSim.getSnapshot().runeBonuses.vsControlledArmorPen).toBeCloseTo(0.14, 5);
+    expect(bastionSim.getSnapshot().runeBonuses.vsControlledArmorPen).toBeCloseTo(0.1, 5);
   });
 
   it('runs deterministic 5-choose-3 opening draft, post-wave 3-choose-1 rewards with reroll, and replays bit-exactly', () => {
@@ -338,7 +338,7 @@ describe('M1-3 & M1-6a: 40 original combo runes, 5-choose-3 draft, and 2s-readab
     const frostSyn = frostSim.getSnapshot().synergies.find((s) => s.tag === '霜')!;
     expect(frostSyn.count).toBe(6);
     expect(frostSyn.activeTier).toBe(6);
-    expect(frostSim.getSnapshot().synergyBonuses.frostUltRadiusMult).toBeCloseTo(1.25, 5);
+    expect(frostSim.getSnapshot().synergyBonuses.frostUltRadiusMult).toBeCloseTo(1.18, 5);
 
     // 2) 蓄锋迎敌符 (+18 wave start energy capped < 100), 望山远眸符 (+14% global range),
     //    重墨凝锋符 (+14% dmg), 聚星升华符 (+22% on 2★), 灵签改命符 (+4 rerolls)

@@ -161,7 +161,7 @@ describe('M1-1: 16 heroes, 6 synergies (2/4/6), and 3-to-1 star-up', () => {
     }
     expect(sawBlockedLeak).toBe(true);
 
-    // 2) 星(4) grants +8 energy to all OTHER deployed heroes when anyone casts an ult (capped 18/2s)
+    // 2) 星(4) grants +4 energy to all OTHER deployed heroes when anyone casts an ult (capped 10/2s)
     const starTeam: HeroId[] = ['chizhu', 'shuangxing', 'xingren', 'xuanpan']; // 4× 星
     const starSim = new RunelineSim(5002, { starterHeroes: starTeam });
     expect(starSim.getSnapshot().synergies.find((s) => s.tag === '星')?.activeTier).toBe(4);
@@ -179,7 +179,7 @@ describe('M1-1: 16 heroes, 6 synergies (2/4/6), and 3-to-1 star-up', () => {
         const afterReceiver = starSim
           .getSnapshot()
           .heroes.find((h) => h.instanceId === receiver.instanceId)!;
-        expect(afterReceiver.energy).toBeGreaterThanOrEqual(beforeEnergy + 8 - 0.01);
+        expect(afterReceiver.energy).toBeGreaterThanOrEqual(beforeEnergy + 4 - 0.01);
         verifiedGrant = true;
         break;
       }
@@ -255,7 +255,7 @@ describe('M1-1: 16 heroes, 6 synergies (2/4/6), and 3-to-1 star-up', () => {
     expect(frozenLeader.freezeTimer).toBeGreaterThan(0);
     expect(frozenLeader.vulnRatio).toBe(0);
 
-    // Jinge ult hits frozen leader -> 170 * timingGrade * 1.15 (霜2 vs controlled) * 1.20 (霜4 dynamic frozenExtraVuln)
+    // Jinge ult hits frozen leader -> 170 * timingGrade * 1.15 (霜2 vs controlled) * 1.15 (霜4 dynamic frozenExtraVuln)
     const jingeUltPreview = frostDmgSim.previewUlt(6)!;
     frostDmgSim.drainEvents();
     expect(frostDmgSim.issueCommand({ type: 'cast_ult', slotIndex: 6 })).toBe(true);
@@ -263,7 +263,7 @@ describe('M1-1: 16 heroes, 6 synergies (2/4/6), and 3-to-1 star-up', () => {
       .drainEvents()
       .find((e) => e.type === 'damage' && e.heroId === 'jinge' && e.enemyId === frozenLeader.id && e.source === 'ult');
     expect(hitWhileFrozen?.type === 'damage' ? hitWhileFrozen.amount : 0).toBeCloseTo(
-      170 * jingeUltPreview.damageMult * 1.15 * 1.2,
+      170 * jingeUltPreview.damageMult * 1.15 * 1.15,
       3,
     );
   });
