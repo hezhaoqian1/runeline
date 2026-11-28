@@ -185,6 +185,104 @@ body {
   border: 1px dashed #8d806a;
 }
 
+/* Lightweight Contextual Onboarding Banner */
+.guide-banner {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: rgba(251, 245, 231, 0.96);
+  border: 1.5px solid var(--rune-cyan);
+  box-shadow: 0 4px 14px rgba(36, 30, 22, 0.2);
+  font-size: 0.84em;
+  z-index: 12;
+}
+
+.guide-banner.hidden {
+  display: none;
+}
+
+.guide-banner.placement-sky {
+  top: 58px;
+  left: 14px;
+  max-width: calc(100% - 240px);
+}
+
+.guide-banner.placement-modal {
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 92%;
+  z-index: 30;
+}
+
+.guide-banner.placement-boss-sky {
+  top: 59px;
+  left: 592px;
+  max-width: calc(100% - 822px);
+  z-index: 12;
+}
+
+.guide-banner.tone-perfect {
+  border-color: var(--rune-gold);
+  background: rgba(255, 250, 236, 0.98);
+  box-shadow: 0 0 14px rgba(200, 138, 28, 0.35);
+}
+
+.guide-banner.tone-danger {
+  border-color: var(--danger-red);
+  background: rgba(255, 245, 242, 0.98);
+  box-shadow: 0 0 14px rgba(217, 38, 38, 0.42);
+}
+
+.guide-badge {
+  flex-shrink: 0;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 0.84em;
+  font-weight: 700;
+  background: var(--rune-cyan);
+  color: #f9f5eb;
+}
+
+.guide-banner.tone-perfect .guide-badge {
+  background: var(--rune-gold);
+  color: #fffdf5;
+}
+
+.guide-banner.tone-danger .guide-badge {
+  background: var(--danger-red);
+  color: #fff8f8;
+}
+
+.guide-body {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  line-height: 1.32;
+}
+
+.guide-title {
+  flex-shrink: 0;
+  color: var(--ink);
+}
+
+.guide-banner.tone-danger .guide-title {
+  color: var(--danger-red);
+}
+
+.guide-text {
+  color: #3f382e;
+}
+
+.guide-dismiss {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
 /* Boss Health, Barrier Shield & Red Telegraph Interrupt Bar */
 .boss-bar {
   position: absolute;

@@ -12,11 +12,14 @@ import {
   type TerrainType,
   type UltPreview,
 } from '../sim';
+import type { GuideTip } from './onboarding';
 
 export interface HudCallbacks {
   readonly onStartWave: () => void;
   readonly onToggleSpeed: () => void;
   readonly onToggleMute: () => void;
+  readonly onToggleGuide: () => void;
+  readonly onDismissGuide: () => void;
   readonly onRestart: (newSeed: boolean) => void;
   readonly onSlotButtonClick: (slotIndex: number) => void;
   readonly onSlotButtonHover: (slotIndex: number | null) => void;
@@ -34,6 +37,8 @@ export interface HudViewOptions {
   readonly hoveredSlot: number | null;
   readonly speedMultiplier: 1 | 2;
   readonly muted: boolean;
+  readonly guideEnabled: boolean;
+  readonly guideTip: GuideTip | null;
   readonly ultPreviews: readonly (UltPreview | null)[];
 }
 
@@ -77,7 +82,12 @@ export class HudController {
   private readonly startWaveBtn: HTMLButtonElement;
   private readonly speedBtn: HTMLButtonElement;
   private readonly muteBtn: HTMLButtonElement;
+  private readonly guideBtn: HTMLButtonElement;
   private readonly prepStripEl: HTMLElement;
+  private readonly guideBannerEl: HTMLElement;
+  private readonly guideBadgeEl: HTMLElement;
+  private readonly guideTitleEl: HTMLElement;
+  private readonly guideTextEl: HTMLElement;
   private readonly bossBarEl: HTMLElement;
   private readonly bossNameEl: HTMLElement;
   private readonly bossNumbersEl: HTMLElement;
@@ -108,6 +118,7 @@ export class HudController {
   private readonly modalHeroesEl: HTMLElement;
 
   private lastTopKey = '';
+  private lastGuideKey = '';
   private lastBossKey = '';
   private lastSynergyKey = '';
   private lastRuneKey = '';
@@ -135,11 +146,21 @@ export class HudController {
           <button class="hud-btn primary" type="button" data-action="start-wave">开始波次 [空格]</button>
           <button class="hud-btn" type="button" data-action="speed">1×</button>
           <button class="hud-btn" type="button" data-action="mute">音效开</button>
+          <button class="hud-btn" type="button" data-action="guide" title="开启或关闭新手指引">指引</button>
           <button class="hud-btn" type="button" data-action="restart">重开</button>
         </div>
       </div>
 
       <div class="prep-strip" data-role="prep-strip"></div>
+
+      <div class="guide-banner hud-panel hidden" data-role="guide-banner">
+        <span class="guide-badge" data-role="guide-badge"></span>
+        <div class="guide-body">
+          <strong class="guide-title" data-role="guide-title"></strong>
+          <span class="guide-text" data-role="guide-text"></span>
+        </div>
+        <button class="hud-btn mini-btn guide-dismiss" type="button" data-action="dismiss-guide">跳过指引</button>
+      </div>
 
       <div class="boss-bar hud-panel hidden" data-role="boss-bar">
         <div class="boss-head">
@@ -219,7 +240,12 @@ export class HudController {
     this.startWaveBtn = root.querySelector('[data-action="start-wave"]') as HTMLButtonElement;
     this.speedBtn = root.querySelector('[data-action="speed"]') as HTMLButtonElement;
     this.muteBtn = root.querySelector('[data-action="mute"]') as HTMLButtonElement;
+    this.guideBtn = root.querySelector('[data-action="guide"]') as HTMLButtonElement;
     this.prepStripEl = root.querySelector('[data-role="prep-strip"]') as HTMLElement;
+    this.guideBannerEl = root.querySelector('[data-role="guide-banner"]') as HTMLElement;
+    this.guideBadgeEl = root.querySelector('[data-role="guide-badge"]') as HTMLElement;
+    this.guideTitleEl = root.querySelector('[data-role="guide-title"]') as HTMLElement;
+    this.guideTextEl = root.querySelector('[data-role="guide-text"]') as HTMLElement;
     this.bossBarEl = root.querySelector('[data-role="boss-bar"]') as HTMLElement;
     this.bossNameEl = root.querySelector('[data-role="boss-name"]') as HTMLElement;
     this.bossNumbersEl = root.querySelector('[data-role="boss-nums"]') as HTMLElement;
@@ -299,6 +325,12 @@ export class HudController {
     this.startWaveBtn.addEventListener('click', callbacks.onStartWave, { signal });
     this.speedBtn.addEventListener('click', callbacks.onToggleSpeed, { signal });
     this.muteBtn.addEventListener('click', callbacks.onToggleMute, { signal });
+    this.guideBtn.addEventListener('click', callbacks.onToggleGuide, { signal });
+    (root.querySelector('[data-action="dismiss-guide"]') as HTMLButtonElement).addEventListener(
+      'click',
+      callbacks.onDismissGuide,
+      { signal },
+    );
     (root.querySelector('[data-action="restart"]') as HTMLButtonElement).addEventListener(
       'click',
       () => callbacks.onRestart(false),
@@ -371,6 +403,7 @@ export class HudController {
 
   render(snapshot: SimSnapshot, options: HudViewOptions): void {
     this.renderTopBar(snapshot, options);
+    this.renderGuideBanner(options.guideTip);
     this.renderBossBar(snapshot);
     this.renderSynergies(snapshot);
     this.renderRunes(snapshot);
@@ -398,7 +431,8 @@ export class HudController {
 
     const hasActiveBoss =
       snapshot.phase === 'wave' && snapshot.enemies.some((e) => e.isBoss);
-    const topKey = `${snapshot.phase}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.baseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${options.selectedSlot}|${options.selectedBench}|${readySummary}`;
+    const skyGuideActive = options.guideTip !== null && options.guideTip.placement === 'sky';
+    const topKey = `${snapshot.phase}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.baseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${options.selectedSlot}|${options.selectedBench}|${readySummary}`;
     if (topKey === this.lastTopKey) return;
     this.lastTopKey = topKey;
 
@@ -427,6 +461,7 @@ export class HudController {
     this.seedEl.textContent = `种子 ${snapshot.seed}`;
     this.speedBtn.textContent = `${options.speedMultiplier}×`;
     this.muteBtn.textContent = options.muted ? '静音' : '音效开';
+    this.guideBtn.textContent = options.guideEnabled ? '指引开' : '指引关';
 
     if (snapshot.phase === 'prep') {
       this.startWaveBtn.disabled = false;
@@ -437,12 +472,12 @@ export class HudController {
           : options.selectedSlot !== null
             ? `已选 ${options.selectedSlot + 1} 号符位：点击另一符位换位（高台+25%射程 / 隘口+25%范围伤 / 泉眼+30%回能）`
             : '备战中：点击符位调位吃三地形加成 · 按 [空格] 开启波次';
-      this.prepStripEl.style.display = 'block';
+      this.prepStripEl.style.display = skyGuideActive ? 'none' : 'block';
     } else if (snapshot.phase === 'wave') {
       this.startWaveBtn.disabled = true;
       this.startWaveBtn.textContent = '波次进行中';
-      if (hasActiveBoss) {
-        // Boss bar occupies the top sky strip above the road; avoid overlap or duplicate telegraph text
+      if (hasActiveBoss || skyGuideActive) {
+        // Boss bar or sky guide banner occupies the top sky strip above the road; avoid overlap
         this.prepStripEl.style.display = 'none';
       } else {
         this.prepStripEl.textContent = readySummary
@@ -462,6 +497,22 @@ export class HudController {
               : '选符中';
       this.prepStripEl.style.display = 'none';
     }
+  }
+
+  private renderGuideBanner(tip: GuideTip | null): void {
+    const key = tip ? `${tip.id}|${tip.tone}|${tip.placement}|${tip.title}|${tip.message}` : 'none';
+    if (key === this.lastGuideKey) return;
+    this.lastGuideKey = key;
+
+    if (!tip) {
+      this.guideBannerEl.classList.add('hidden');
+      return;
+    }
+
+    this.guideBannerEl.className = `guide-banner hud-panel placement-${tip.placement} tone-${tip.tone}`;
+    this.guideBadgeEl.textContent = `指引 ${tip.stepNumber}/${tip.totalSteps}`;
+    this.guideTitleEl.textContent = tip.title;
+    this.guideTextEl.textContent = tip.message;
   }
 
   private renderBossBar(snapshot: SimSnapshot): void {

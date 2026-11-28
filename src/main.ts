@@ -14,6 +14,7 @@ import {
 import { ProceduralAudio } from './audio/sfx';
 import { BattleScene } from './render/BattleScene';
 import { HudController } from './ui/hud';
+import { OnboardingTracker } from './ui/onboarding';
 
 const DEFAULT_SEED = 20261128;
 const MAX_CATCHUP_STEPS = 4;
@@ -36,6 +37,7 @@ function isStructuralHudEvent(ev: SimEvent): boolean {
 class RunelineApp {
   private sim: RunelineSim;
   private readonly audio = new ProceduralAudio();
+  private readonly onboarding = new OnboardingTracker();
   private readonly scene: BattleScene;
   private readonly hud: HudController;
   private readonly game: Phaser.Game;
@@ -83,6 +85,18 @@ class RunelineApp {
         if (!nowMuted) {
           this.audio.unlock();
         }
+        this.renderHudNow();
+      },
+      onToggleGuide: () => {
+        if (this.onboarding.isEnabled()) {
+          this.onboarding.dismiss();
+        } else {
+          this.onboarding.resetAndShow();
+        }
+        this.renderHudNow();
+      },
+      onDismissGuide: () => {
+        this.onboarding.dismiss();
         this.renderHudNow();
       },
       onRestart: (newSeed) => this.restart(newSeed),
@@ -319,6 +333,7 @@ class RunelineApp {
     });
     if (ok) {
       this.audio.playSwap();
+      this.onboarding.recordSwap();
     } else {
       this.audio.playInvalid();
     }
@@ -374,6 +389,7 @@ class RunelineApp {
   private flushEventsAndRender(dtSec: number): void {
     const events = this.sim.drainEvents();
     const snap = this.sim.getSnapshot();
+    this.onboarding.syncFromSnapshot(snap, events);
     const ultPreviews = this.computeUltPreviews(snap);
     if (events.some((e) => e.type === 'wave_cleared' || e.type === 'game_over')) {
       this.selectedSlot = null;
@@ -382,22 +398,25 @@ class RunelineApp {
     }
     this.audio.playEvents(events);
     this.scene.syncState(snap, events, dtSec, ultPreviews);
-    this.hud.render(snap, this.hudOptions(ultPreviews));
+    this.hud.render(snap, this.hudOptions(snap, ultPreviews));
   }
 
   private renderHudNow(): void {
     const snap = this.sim.getSnapshot();
+    this.onboarding.syncFromSnapshot(snap);
     const ultPreviews = this.computeUltPreviews(snap);
-    this.hud.render(snap, this.hudOptions(ultPreviews));
+    this.hud.render(snap, this.hudOptions(snap, ultPreviews));
   }
 
-  private hudOptions(ultPreviews: readonly (UltPreview | null)[]) {
+  private hudOptions(snap: SimSnapshot, ultPreviews: readonly (UltPreview | null)[]) {
     return {
       selectedSlot: this.selectedSlot,
       selectedBench: this.selectedBench,
       hoveredSlot: this.hoveredSlot,
       speedMultiplier: this.speedMultiplier,
       muted: this.audio.isMuted(),
+      guideEnabled: this.onboarding.isEnabled(),
+      guideTip: this.onboarding.getActiveTip(snap, ultPreviews),
       ultPreviews,
     };
   }
@@ -421,6 +440,7 @@ class RunelineApp {
 
     const events: SimEvent[] = this.sim.drainEvents();
     const snap = this.sim.getSnapshot();
+    this.onboarding.syncFromSnapshot(snap, events);
     const ultPreviews = this.computeUltPreviews(snap);
     let hasStructural = false;
     for (let i = 0; i < events.length; i++) {
@@ -441,7 +461,7 @@ class RunelineApp {
     this.hudDirtyCounter += 1;
     if (hasStructural || this.hudDirtyCounter >= 4) {
       this.hudDirtyCounter = 0;
-      this.hud.render(snap, this.hudOptions(ultPreviews));
+      this.hud.render(snap, this.hudOptions(snap, ultPreviews));
     }
 
     this.rafId = requestAnimationFrame(this.loop);
