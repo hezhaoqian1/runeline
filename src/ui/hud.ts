@@ -1,11 +1,16 @@
 import {
   HERO_DEFS,
-  M0_WAVES,
+  RUNE_DEFS,
   RUNE_SLOTS,
+  SYNERGY_DEFS,
+  getHeroTerrainFit,
   getTerrainBonus,
+  getWaveSet,
+  type HeroId,
   type SimSnapshot,
+  type TerrainType,
+  type UltPreview,
 } from '../sim';
-import { LEAK_DANGER_RATIO } from '../render/BattleScene';
 
 export interface HudCallbacks {
   readonly onStartWave: () => void;
@@ -14,13 +19,21 @@ export interface HudCallbacks {
   readonly onRestart: (newSeed: boolean) => void;
   readonly onSlotButtonClick: (slotIndex: number) => void;
   readonly onSlotButtonHover: (slotIndex: number | null) => void;
+  readonly onPickDraftHero: (heroId: HeroId) => void;
+  readonly onPickReward: (choiceIndex: number) => void;
+  readonly onRerollReward: () => void;
+  readonly onSkipReward: () => void;
+  readonly onBenchClick: (benchIndex: number) => void;
+  readonly onMoveToBench: (slotIndex: number) => void;
 }
 
 export interface HudViewOptions {
   readonly selectedSlot: number | null;
+  readonly selectedBench: number | null;
   readonly hoveredSlot: number | null;
   readonly speedMultiplier: 1 | 2;
   readonly muted: boolean;
+  readonly ultPreviews: readonly (UltPreview | null)[];
 }
 
 interface SlotCardRefs {
@@ -32,12 +45,27 @@ interface SlotCardRefs {
   readonly ultEl: HTMLDivElement;
   readonly energyTrackEl: HTMLDivElement;
   readonly energyFillEl: HTMLDivElement;
+  readonly overchargeFillEl: HTMLDivElement;
   readonly statusEl: HTMLSpanElement;
   readonly pctEl: HTMLSpanElement;
+  lastRenderKey: string;
+}
+
+const REWARD_HOTKEYS = ['Q', 'W', 'E'] as const;
+
+function recommendedTerrainLabel(heroId: HeroId): string {
+  const terrains: readonly TerrainType[] = ['highland', 'choke', 'spring'];
+  for (const t of terrains) {
+    if (getHeroTerrainFit(heroId, t).fit === 'ideal') {
+      return getTerrainBonus(t).label;
+    }
+  }
+  return '任意';
 }
 
 export class HudController {
   private readonly root: HTMLElement;
+  private readonly callbacks: HudCallbacks;
   private readonly abortController = new AbortController();
 
   private readonly waveEl: HTMLElement;
@@ -50,27 +78,47 @@ export class HudController {
   private readonly muteBtn: HTMLButtonElement;
   private readonly prepStripEl: HTMLElement;
   private readonly synergyListEl: HTMLElement;
+  private readonly runeCountEl: HTMLElement;
+  private readonly runeTrayEl: HTMLElement;
   private readonly inspectorEl: HTMLElement;
+  private readonly benchBarEl: HTMLElement;
   private readonly slotCards: SlotCardRefs[] = [];
+
+  private readonly draftBackdropEl: HTMLElement;
+  private readonly draftProgressEl: HTMLElement;
+  private readonly draftCardsEl: HTMLElement;
+  private readonly draftPreviewEl: HTMLElement;
+
+  private readonly rewardBackdropEl: HTMLElement;
+  private readonly rewardSubEl: HTMLElement;
+  private readonly rewardCardsEl: HTMLElement;
+  private readonly rewardRerollBtn: HTMLButtonElement;
+
   private readonly modalEl: HTMLElement;
   private readonly modalTitleEl: HTMLElement;
   private readonly modalSubEl: HTMLElement;
   private readonly modalStatsEl: HTMLElement;
   private readonly modalHeroesEl: HTMLElement;
 
+  private lastTopKey = '';
   private lastSynergyKey = '';
+  private lastRuneKey = '';
   private lastInspectorKey = '';
+  private lastBenchKey = '';
+  private lastDraftKey = '';
+  private lastRewardKey = '';
   private lastModalKey = '';
 
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
     this.root = root;
+    this.callbacks = callbacks;
     const { signal } = this.abortController;
 
     root.innerHTML = `
       <div class="hud-top hud-panel">
         <div class="brand-group">
           <span class="brand-seal">符阵一线</span>
-          <span class="stat-pill" data-role="wave">第 1 / 5 波</span>
+          <span class="stat-pill" data-role="wave">第 1 / 10 波</span>
           <span class="stat-pill" data-role="hp-pill">阵眼 <span data-role="hp">20 / 20</span></span>
           <span class="stat-pill" data-role="enemies">山魅 0</span>
         </div>
@@ -83,19 +131,51 @@ export class HudController {
         </div>
       </div>
 
-      <div class="prep-strip" data-role="prep-strip">
-        备战中：点击符位或下方槽位互换摆位 · 按 [空格] 开启波次 · 波次中按 [1~8] 手动放大招
-      </div>
+      <div class="prep-strip" data-role="prep-strip"></div>
 
       <aside class="hud-right">
         <section class="synergy-box hud-panel">
-          <div class="panel-heading"><span>当前羁绊</span><span>2 / 4 / 6</span></div>
+          <div class="panel-heading"><span>羁绊进度</span><span>2 / 4 / 6</span></div>
           <div class="synergy-list" data-role="synergies"></div>
+        </section>
+        <section class="rune-box hud-panel">
+          <div class="panel-heading"><span>已获符文</span><span data-role="rune-count">0</span></div>
+          <div class="rune-tray" data-role="runes"></div>
         </section>
         <section class="inspector-box hud-panel" data-role="inspector"></section>
       </aside>
 
+      <div class="bench-bar hud-panel hidden" data-role="bench"></div>
       <div class="hud-bottom" data-role="slots"></div>
+
+      <div class="modal-backdrop hidden" data-role="draft-modal">
+        <div class="choice-scroll draft-scroll">
+          <div class="choice-header">
+            <div>
+              <h2>开局点将 · 五选三</h2>
+              <div class="choice-sub" data-role="draft-progress">请选择 3 名首发英雄（可按 1~5 键快速点选）</div>
+            </div>
+            <div class="draft-syn-preview" data-role="draft-preview"></div>
+          </div>
+          <div class="draft-grid" data-role="draft-cards"></div>
+        </div>
+      </div>
+
+      <div class="modal-backdrop hidden" data-role="reward-modal">
+        <div class="choice-scroll reward-scroll">
+          <div class="choice-header">
+            <div>
+              <h2>破敌赏符 · 三选一</h2>
+              <div class="choice-sub" data-role="reward-sub">两秒看清构筑变化 · 点击或按 [Q / W / E] 选取</div>
+            </div>
+            <div class="choice-actions-inline">
+              <button class="hud-btn" type="button" data-action="reroll-reward">重随 [R]</button>
+              <button class="hud-btn" type="button" data-action="skip-reward">跳过</button>
+            </div>
+          </div>
+          <div class="reward-grid" data-role="reward-cards"></div>
+        </div>
+      </div>
 
       <div class="modal-backdrop hidden" data-role="modal">
         <div class="modal-scroll">
@@ -121,14 +201,27 @@ export class HudController {
     this.muteBtn = root.querySelector('[data-action="mute"]') as HTMLButtonElement;
     this.prepStripEl = root.querySelector('[data-role="prep-strip"]') as HTMLElement;
     this.synergyListEl = root.querySelector('[data-role="synergies"]') as HTMLElement;
+    this.runeCountEl = root.querySelector('[data-role="rune-count"]') as HTMLElement;
+    this.runeTrayEl = root.querySelector('[data-role="runes"]') as HTMLElement;
     this.inspectorEl = root.querySelector('[data-role="inspector"]') as HTMLElement;
+    this.benchBarEl = root.querySelector('[data-role="bench"]') as HTMLElement;
+
+    this.draftBackdropEl = root.querySelector('[data-role="draft-modal"]') as HTMLElement;
+    this.draftProgressEl = root.querySelector('[data-role="draft-progress"]') as HTMLElement;
+    this.draftCardsEl = root.querySelector('[data-role="draft-cards"]') as HTMLElement;
+    this.draftPreviewEl = root.querySelector('[data-role="draft-preview"]') as HTMLElement;
+
+    this.rewardBackdropEl = root.querySelector('[data-role="reward-modal"]') as HTMLElement;
+    this.rewardSubEl = root.querySelector('[data-role="reward-sub"]') as HTMLElement;
+    this.rewardCardsEl = root.querySelector('[data-role="reward-cards"]') as HTMLElement;
+    this.rewardRerollBtn = root.querySelector('[data-action="reroll-reward"]') as HTMLButtonElement;
+
     this.modalEl = root.querySelector('[data-role="modal"]') as HTMLElement;
     this.modalTitleEl = root.querySelector('[data-role="modal-title"]') as HTMLElement;
     this.modalSubEl = root.querySelector('[data-role="modal-sub"]') as HTMLElement;
     this.modalStatsEl = root.querySelector('[data-role="modal-stats"]') as HTMLElement;
     this.modalHeroesEl = root.querySelector('[data-role="modal-heroes"]') as HTMLElement;
 
-    // Build stable slot card subtrees once so mouse clicks are never swallowed by DOM replacement
     const slotsHost = root.querySelector('[data-role="slots"]') as HTMLElement;
     for (let i = 0; i < RUNE_SLOTS.length; i++) {
       const slotDef = RUNE_SLOTS[i]!;
@@ -139,14 +232,17 @@ export class HudController {
       btn.innerHTML = `
         <div class="slot-head">
           <span class="hotkey-chip">${slotDef.hotkey}</span>
-          <span class="terrain-chip">${slotDef.label}</span>
+          <span class="terrain-chip terrain-${slotDef.terrain}">${slotDef.label}</span>
         </div>
         <div class="slot-hero-name">
           <span data-part="name"></span>
           <span class="terrain-chip" data-part="tags"></span>
         </div>
         <div class="slot-ult-name" data-part="ult"></div>
-        <div class="energy-track" data-part="track"><div class="energy-fill" data-part="fill"></div></div>
+        <div class="energy-track" data-part="track">
+          <div class="energy-fill" data-part="fill"></div>
+          <div class="energy-overcharge" data-part="oc"></div>
+        </div>
         <div class="slot-foot">
           <span data-part="status"></span>
           <span data-part="pct"></span>
@@ -167,8 +263,10 @@ export class HudController {
         ultEl: btn.querySelector('[data-part="ult"]') as HTMLDivElement,
         energyTrackEl: btn.querySelector('[data-part="track"]') as HTMLDivElement,
         energyFillEl: btn.querySelector('[data-part="fill"]') as HTMLDivElement,
+        overchargeFillEl: btn.querySelector('[data-part="oc"]') as HTMLDivElement,
         statusEl: btn.querySelector('[data-part="status"]') as HTMLSpanElement,
         pctEl: btn.querySelector('[data-part="pct"]') as HTMLSpanElement,
+        lastRenderKey: '',
       });
     }
 
@@ -190,6 +288,54 @@ export class HudController {
       () => callbacks.onRestart(true),
       { signal },
     );
+    this.rewardRerollBtn.addEventListener('click', callbacks.onRerollReward, { signal });
+    (root.querySelector('[data-action="skip-reward"]') as HTMLButtonElement).addEventListener(
+      'click',
+      callbacks.onSkipReward,
+      { signal },
+    );
+
+    // Event delegation for dynamic draft/reward/bench/inspector buttons
+    this.draftCardsEl.addEventListener(
+      'click',
+      (e) => {
+        const card = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-draft-hero]');
+        if (card && !card.disabled && card.dataset.draftHero) {
+          this.callbacks.onPickDraftHero(card.dataset.draftHero as HeroId);
+        }
+      },
+      { signal },
+    );
+    this.rewardCardsEl.addEventListener(
+      'click',
+      (e) => {
+        const card = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-reward-idx]');
+        if (card && card.dataset.rewardIdx !== undefined) {
+          this.callbacks.onPickReward(Number(card.dataset.rewardIdx));
+        }
+      },
+      { signal },
+    );
+    this.benchBarEl.addEventListener(
+      'click',
+      (e) => {
+        const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-bench-idx]');
+        if (btn && btn.dataset.benchIdx !== undefined) {
+          this.callbacks.onBenchClick(Number(btn.dataset.benchIdx));
+        }
+      },
+      { signal },
+    );
+    this.inspectorEl.addEventListener(
+      'click',
+      (e) => {
+        const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-move-bench]');
+        if (btn && btn.dataset.moveBench !== undefined) {
+          this.callbacks.onMoveToBench(Number(btn.dataset.moveBench));
+        }
+      },
+      { signal },
+    );
   }
 
   destroy(): void {
@@ -198,7 +344,37 @@ export class HudController {
   }
 
   render(snapshot: SimSnapshot, options: HudViewOptions): void {
-    const waveDef = M0_WAVES[snapshot.wave - 1];
+    this.renderTopBar(snapshot, options);
+    this.renderSynergies(snapshot);
+    this.renderRunes(snapshot);
+    this.renderInspector(snapshot, options.selectedSlot ?? options.hoveredSlot);
+    this.renderBench(snapshot, options.selectedBench);
+    this.renderSlots(snapshot, options.selectedSlot, options.ultPreviews);
+    this.renderDraftModal(snapshot);
+    this.renderRewardModal(snapshot);
+    this.renderEndModal(snapshot);
+  }
+
+  private renderTopBar(snapshot: SimSnapshot, options: HudViewOptions): void {
+    const remainingEnemies = snapshot.enemies.length + snapshot.pendingSpawns;
+    const readySummary =
+      snapshot.phase === 'wave'
+        ? snapshot.heroes
+            .filter((h) => h.energy >= h.maxEnergy)
+            .map((h) => {
+              const p = options.ultPreviews[h.slotIndex];
+              const mark = p?.grade === 'perfect' ? '★绝机' : '';
+              return `[${h.slotIndex + 1}]${HERO_DEFS[h.id].name}${mark}`;
+            })
+            .join(' ')
+        : '';
+
+    const topKey = `${snapshot.phase}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.baseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${options.selectedSlot}|${options.selectedBench}|${readySummary}`;
+    if (topKey === this.lastTopKey) return;
+    this.lastTopKey = topKey;
+
+    const waves = getWaveSet(snapshot.totalWaves > 5 ? 'm1_trial' : 'm0');
+    const waveDef = waves[snapshot.wave - 1];
     const waveName = waveDef ? ` · ${waveDef.name}` : '';
     this.waveEl.textContent = `第 ${snapshot.wave} / ${snapshot.totalWaves} 波${waveName}`;
 
@@ -206,12 +382,16 @@ export class HudController {
       snapshot.gateShield > 0
         ? `${snapshot.baseHp}/${snapshot.maxBaseHp} (+${snapshot.gateShield}盾)`
         : `${snapshot.baseHp} / ${snapshot.maxBaseHp}`;
-    const anyDanger = snapshot.enemies.some((e) => e.dangerRatio >= LEAK_DANGER_RATIO);
-    this.hpPillEl.classList.toggle('danger', snapshot.baseHp <= 8 || anyDanger);
+    this.hpPillEl.classList.toggle('danger', snapshot.baseHp <= 8 || snapshot.anyLeakDanger);
 
-    const remainingEnemies = snapshot.enemies.length + snapshot.pendingSpawns;
     this.enemyCountEl.textContent =
-      snapshot.phase === 'wave' ? `山魅 ${snapshot.enemies.length}（余 ${remainingEnemies}）` : '山道静谧';
+      snapshot.phase === 'wave'
+        ? `山魅 ${snapshot.enemies.length}（余 ${remainingEnemies}）`
+        : snapshot.phase === 'draft'
+          ? '开局点将'
+          : snapshot.phase === 'reward'
+            ? '破敌赏符'
+            : '山道静谧';
 
     this.seedEl.textContent = `种子 ${snapshot.seed}`;
     this.speedBtn.textContent = `${options.speedMultiplier}×`;
@@ -221,31 +401,31 @@ export class HudController {
       this.startWaveBtn.disabled = false;
       this.startWaveBtn.textContent = `开始第 ${snapshot.wave} 波 [空格]`;
       this.prepStripEl.textContent =
-        options.selectedSlot !== null
-          ? `已选 ${options.selectedSlot + 1} 号符位：点击任意另一符位即可换位`
-          : '备战中：点击符位调位（高台+射程 / 隘口+范围伤 / 泉眼+回能）· 按 [空格] 开波';
+        options.selectedBench !== null
+          ? '已选备战英雄：点击下方或场上任意符位即可上阵/替换'
+          : options.selectedSlot !== null
+            ? `已选 ${options.selectedSlot + 1} 号符位：点击另一符位换位（高台+25%射程 / 隘口+25%范围伤 / 泉眼+30%回能）`
+            : '备战中：点击符位调位吃三地形加成 · 按 [空格] 开启波次';
       this.prepStripEl.style.display = 'block';
     } else if (snapshot.phase === 'wave') {
       this.startWaveBtn.disabled = true;
       this.startWaveBtn.textContent = '波次进行中';
-      const readyKeys = snapshot.heroes
-        .filter((h) => h.energy >= h.maxEnergy)
-        .map((h) => `[${h.slotIndex + 1}]${HERO_DEFS[h.id].name}`);
-      this.prepStripEl.textContent =
-        readyKeys.length > 0
-          ? `大招就绪：${readyKeys.join('  ')} · 找准时机按数字键释放`
-          : '英雄自动迎敌中 · 攒满能量后按 [1~8] 手动放大招';
+      this.prepStripEl.textContent = readySummary
+        ? `大招就绪：${readySummary} · 瞄准「破阵绝机」按 [1~8] 施放`
+        : '英雄自动迎敌中 · 攒满能量后看准聚怪/连招按 [1~8] 触发破阵绝机';
       this.prepStripEl.style.display = 'block';
     } else {
       this.startWaveBtn.disabled = true;
-      this.startWaveBtn.textContent = snapshot.phase === 'victory' ? '已通关' : '已失守';
+      this.startWaveBtn.textContent =
+        snapshot.phase === 'victory'
+          ? '已通关'
+          : snapshot.phase === 'defeat'
+            ? '已失守'
+            : snapshot.phase === 'draft'
+              ? '点将中'
+              : '选符中';
       this.prepStripEl.style.display = 'none';
     }
-
-    this.renderSynergies(snapshot);
-    this.renderInspector(snapshot, options.selectedSlot ?? options.hoveredSlot);
-    this.renderSlots(snapshot, options.selectedSlot);
-    this.renderModal(snapshot);
   }
 
   private renderSynergies(snapshot: SimSnapshot): void {
@@ -253,13 +433,60 @@ export class HudController {
     if (key === this.lastSynergyKey) return;
     this.lastSynergyKey = key;
 
-    this.synergyListEl.innerHTML = snapshot.synergies
+    const sorted = [...snapshot.synergies].sort(
+      (a, b) => b.activeTier - a.activeTier || b.count - a.count,
+    );
+
+    this.synergyListEl.innerHTML = sorted
       .map((s) => {
-        const cls = s.activeTier > 0 ? 'synergy-row active' : 'synergy-row';
-        return `<div class="${cls}">
-          <span><span class="synergy-tag">${s.tag}</span>${s.count}</span>
-          <span class="synergy-tiers">${s.activeTier > 0 ? `${s.activeTier} 阶` : `${s.count}/2`}</span>
+        const def = SYNERGY_DEFS[s.tag];
+        const activeTierDef = def.tiers.find((t) => t.tier === s.activeTier);
+        const missing = s.nextTier !== null ? Math.max(0, s.nextTier - s.count) : 0;
+
+        let statusHtml: string;
+        if (s.activeTier === 6) {
+          statusHtml = `<span class="syn-state maxed">6阶·满</span>`;
+        } else if (s.activeTier > 0) {
+          statusHtml = `<span class="syn-state unlocked">${s.activeTier}阶「${activeTierDef?.label ?? ''}」</span><span class="syn-missing">差${missing}启${s.nextTier}</span>`;
+        } else if (s.count > 0) {
+          statusHtml = `<span class="syn-missing close">差${missing}启2阶</span>`;
+        } else {
+          statusHtml = `<span class="syn-missing muted">0/2</span>`;
+        }
+
+        const pips = [2, 4, 6]
+          .map((t) => `<span class="tier-pip${s.activeTier >= t ? ' lit' : ''}">${t}</span>`)
+          .join('');
+        const tooltip = def.tiers.map((t) => `${t.tier}阶(${t.label})：${t.desc}`).join('\n');
+        const cls =
+          s.activeTier > 0 ? 'synergy-row active' : s.count > 0 ? 'synergy-row near' : 'synergy-row';
+
+        return `<div class="${cls}" title="${tooltip}">
+          <span class="synergy-tag tag-${def.color}">${s.tag}</span>
+          <span class="syn-count">${s.count}</span>
+          <span class="syn-inline-status">${statusHtml}</span>
+          <span class="syn-pips">${pips}</span>
         </div>`;
+      })
+      .join('');
+  }
+
+  private renderRunes(snapshot: SimSnapshot): void {
+    const key = `${snapshot.runes.length}:${snapshot.runes.join(',')}`;
+    if (key === this.lastRuneKey) return;
+    this.lastRuneKey = key;
+
+    this.runeCountEl.textContent = String(snapshot.runes.length);
+
+    if (snapshot.runes.length === 0) {
+      this.runeTrayEl.innerHTML = '<div class="rune-empty">过波后三选一获取组合符文</div>';
+      return;
+    }
+
+    this.runeTrayEl.innerHTML = snapshot.runes
+      .map((id) => {
+        const r = RUNE_DEFS[id];
+        return `<span class="rune-chip rarity-${r.rarity}" title="${r.name}：${r.shortEffect}\n${r.desc}">${r.name}</span>`;
       })
       .join('');
   }
@@ -272,9 +499,10 @@ export class HudController {
     const slotDef = RUNE_SLOTS[slotIndex]!;
     const terrain = getTerrainBonus(slotDef.terrain);
     const hero = snapshot.slots[slotIndex];
+    const canMoveBench = snapshot.phase === 'prep' && snapshot.heroes.length > 1 && snapshot.bench.length < 6;
 
     const key = hero
-      ? `${slotIndex}:${hero.id}:${hero.star}:${Math.round(hero.effectiveRange)}:${Math.round(hero.totalDamage)}:${hero.kills}:${hero.ultCasts}`
+      ? `${slotIndex}:${hero.id}:${hero.star}:${Math.round(hero.effectiveRange)}:${Math.round(hero.totalDamage)}:${hero.kills}:${hero.ultCasts}:${canMoveBench ? 1 : 0}`
       : `${slotIndex}:empty:${snapshot.phase}`;
     if (key === this.lastInspectorKey) return;
     this.lastInspectorKey = key;
@@ -290,27 +518,70 @@ export class HudController {
     }
 
     const def = HERO_DEFS[hero.id];
+    const fit = getHeroTerrainFit(hero.id, slotDef.terrain);
+    const fitLabel = fit.fit === 'ideal' ? '地形绝配' : fit.fit === 'good' ? '地形良好' : '可换位';
     const starText = hero.star > 1 ? ` ${'★'.repeat(hero.star)}` : '';
+    const benchBtn = canMoveBench
+      ? `<button class="hud-btn mini-btn" type="button" data-move-bench="${slotIndex}">移入备战席</button>`
+      : '';
+
     this.inspectorEl.innerHTML = `
       <div class="panel-heading"><span>${def.name}${starText} · ${def.tags.join('/')}</span><span>#${slotDef.hotkey} ${terrain.label}</span></div>
-      <div class="inspector-meta">${def.title} · 射程 ${Math.round(hero.effectiveRange)} · ${terrain.desc}</div>
+      <div class="inspector-fit fit-${fit.fit}"><b>${fitLabel}</b> · ${fit.reason}</div>
+      <div class="inspector-meta">${def.title} · 射程 ${Math.round(hero.effectiveRange)}</div>
       <div class="inspector-line"><b>被动·${def.passiveName}</b>：${def.passiveDesc}</div>
       <div class="inspector-line"><b>大招·${def.ultName}</b>：${def.ultDesc}</div>
-      <div class="inspector-meta">伤害 ${Math.round(hero.totalDamage)} · 击杀 ${hero.kills} · 放招 ${hero.ultCasts}</div>
+      <div class="inspector-foot">
+        <span class="inspector-meta">伤 ${Math.round(hero.totalDamage)} · 杀 ${hero.kills} · 招 ${hero.ultCasts}</span>
+        ${benchBtn}
+      </div>
     `;
   }
 
-  private renderSlots(snapshot: SimSnapshot, selectedSlot: number | null): void {
+  private renderBench(snapshot: SimSnapshot, selectedBench: number | null): void {
+    const show = snapshot.bench.length > 0;
+    this.benchBarEl.classList.toggle('hidden', !show);
+    if (!show) {
+      this.lastBenchKey = '';
+      return;
+    }
+
+    const key = `${snapshot.phase}|${selectedBench}|${snapshot.bench.map((b) => `${b.instanceId}:${b.id}:${b.star}`).join(',')}`;
+    if (key === this.lastBenchKey) return;
+    this.lastBenchKey = key;
+
+    const chips = snapshot.bench
+      .map((b, idx) => {
+        const def = HERO_DEFS[b.id];
+        const star = b.star > 1 ? ` ${'★'.repeat(b.star)}` : '';
+        const sel = selectedBench === idx ? ' selected' : '';
+        return `<button class="bench-chip${sel}" type="button" data-bench-idx="${idx}" ${snapshot.phase !== 'prep' ? 'disabled' : ''}>
+          <b>${def.name}${star}</b> <span>${def.tags.join('/')}</span>
+        </button>`;
+      })
+      .join('');
+    this.benchBarEl.innerHTML = `<span class="bench-label">备战席 (${snapshot.bench.length}/6)</span><div class="bench-items">${chips}</div>`;
+  }
+
+  private renderSlots(
+    snapshot: SimSnapshot,
+    selectedSlot: number | null,
+    ultPreviews: readonly (UltPreview | null)[],
+  ): void {
     for (let i = 0; i < RUNE_SLOTS.length; i++) {
       const slotDef = RUNE_SLOTS[i]!;
       const hero = snapshot.slots[i];
       const refs = this.slotCards[i]!;
       const isSelected = selectedSlot === i;
-
-      refs.hotkeyEl.textContent = String(slotDef.hotkey);
-      refs.terrainEl.textContent = slotDef.label;
+      const preview = ultPreviews[i] ?? null;
 
       if (!hero) {
+        const emptyKey = `empty|${isSelected ? 1 : 0}|${snapshot.phase}`;
+        if (emptyKey === refs.lastRenderKey) continue;
+        refs.lastRenderKey = emptyKey;
+
+        refs.hotkeyEl.textContent = String(slotDef.hotkey);
+        refs.terrainEl.textContent = slotDef.label;
         refs.button.className = `slot-card empty${isSelected ? ' selected' : ''}`;
         refs.nameEl.textContent = '空符位';
         refs.tagsEl.textContent = '';
@@ -325,8 +596,18 @@ export class HudController {
 
       const def = HERO_DEFS[hero.id];
       const pct = Math.min(100, Math.floor((hero.energy / hero.maxEnergy) * 100));
+      const ocExtra = Math.max(0, Math.floor(hero.energy - hero.maxEnergy));
+      const ocSpan = Math.max(1, hero.maxOvercharge - hero.maxEnergy);
+      const ocPct = ocExtra > 0 ? Math.min(100, Math.floor((ocExtra / ocSpan) * 100)) : 0;
       const isReady = snapshot.phase === 'wave' && hero.energy >= hero.maxEnergy;
-      const readyClass = isReady ? ` ready-${def.color}` : '';
+      const gradeKey = isReady && preview ? `${preview.grade}:${preview.hitCount}` : 'none';
+
+      const slotKey = `${hero.id}|${hero.star}|${isSelected ? 1 : 0}|${pct}|${ocExtra}|${isReady ? 1 : 0}|${gradeKey}`;
+      if (slotKey === refs.lastRenderKey) continue;
+      refs.lastRenderKey = slotKey;
+
+      const perfectCls = isReady && preview?.grade === 'perfect' ? ' timing-perfect' : '';
+      const readyClass = isReady ? ` ready-${def.color}${perfectCls}` : '';
 
       refs.button.className = `slot-card${isSelected ? ' selected' : ''}${readyClass}`;
       const starMark = hero.star > 1 ? ` ${'★'.repeat(hero.star)}` : '';
@@ -337,13 +618,122 @@ export class HudController {
       refs.energyTrackEl.style.display = '';
       refs.energyFillEl.className = `energy-fill ${def.color}`;
       refs.energyFillEl.style.width = `${pct}%`;
-      refs.statusEl.className = isReady ? 'ready-badge' : '';
-      refs.statusEl.textContent = isReady ? '大招就绪' : '蓄能中';
-      refs.pctEl.textContent = `${pct}%`;
+      refs.overchargeFillEl.style.width = `${ocPct}%`;
+
+      if (isReady && preview) {
+        if (preview.grade === 'perfect') {
+          refs.statusEl.className = 'ready-badge perfect';
+          refs.statusEl.textContent = `★破阵绝机 ×${preview.hitCount}`;
+        } else if (preview.grade === 'early') {
+          refs.statusEl.className = 'ready-badge early';
+          refs.statusEl.textContent = `过早散阵 ×${preview.hitCount}`;
+        } else {
+          refs.statusEl.className = 'ready-badge';
+          refs.statusEl.textContent = `常规 ×${preview.hitCount}`;
+        }
+      } else {
+        refs.statusEl.className = isReady ? 'ready-badge' : '';
+        refs.statusEl.textContent = isReady ? '大招就绪' : '蓄能中';
+      }
+      refs.pctEl.textContent = ocExtra > 0 ? `100%+${ocExtra}` : `${pct}%`;
     }
   }
 
-  private renderModal(snapshot: SimSnapshot): void {
+  private renderDraftModal(snapshot: SimSnapshot): void {
+    const isDraft = snapshot.phase === 'draft' && snapshot.draft !== null;
+    this.draftBackdropEl.classList.toggle('hidden', !isDraft);
+    if (!isDraft || !snapshot.draft) {
+      this.lastDraftKey = '';
+      return;
+    }
+
+    const draft = snapshot.draft;
+    const key = `${draft.candidates.join(',')}|${draft.picked.join(',')}`;
+    if (key === this.lastDraftKey) return;
+    this.lastDraftKey = key;
+
+    const remaining = Math.max(0, draft.picksNeeded - draft.picked.length);
+    this.draftProgressEl.textContent = `已选 ${draft.picked.length} / ${draft.picksNeeded} 名（还需选 ${remaining} 名 · 点击卡片或按 [1~5] 点将）`;
+
+    const activeSynChips = snapshot.synergies
+      .filter((s) => s.count > 0)
+      .map((s) => `<span class="draft-syn-chip${s.activeTier >= 2 ? ' active' : ''}">${s.tag} ${s.count}${s.activeTier >= 2 ? ' ✓' : ''}</span>`)
+      .join('');
+    this.draftPreviewEl.innerHTML = activeSynChips || '<span class="draft-syn-hint">凑齐 2 同标签激活羁绊</span>';
+
+    this.draftCardsEl.innerHTML = draft.candidates
+      .map((heroId, idx) => {
+        const def = HERO_DEFS[heroId];
+        const picked = draft.picked.includes(heroId);
+        const recTerrain = recommendedTerrainLabel(heroId);
+        return `<button class="draft-card color-${def.color}${picked ? ' picked' : ''}" type="button" data-draft-hero="${heroId}" ${picked ? 'disabled' : ''}>
+          <div class="choice-top-row">
+            <span class="hotkey-chip">${idx + 1}</span>
+            <span class="terrain-chip">推荐：${recTerrain}</span>
+          </div>
+          <div class="draft-hero-title">${def.name}</div>
+          <div class="draft-hero-sub">${def.title}</div>
+          <div class="draft-tags">${def.tags.map((t) => `<span class="tag-pill">${t}</span>`).join('')}</div>
+          <div class="choice-desc"><b>大招·${def.ultName}</b><br/>${def.ultDesc}</div>
+          <div class="draft-pick-foot">${picked ? '已入选 ✓' : '点击点将'}</div>
+        </button>`;
+      })
+      .join('');
+  }
+
+  private renderRewardModal(snapshot: SimSnapshot): void {
+    const isReward = snapshot.phase === 'reward' && snapshot.rewardChoices.length > 0;
+    this.rewardBackdropEl.classList.toggle('hidden', !isReward);
+    if (!isReward) {
+      this.lastRewardKey = '';
+      return;
+    }
+
+    const key = `${snapshot.wave}|${snapshot.rerolls}|${snapshot.rewardChoices.map((c) => `${c.kind}:${c.heroId ?? c.runeId}:${c.badge}`).join('|')}`;
+    if (key === this.lastRewardKey) return;
+    this.lastRewardKey = key;
+
+    this.rewardSubEl.textContent = `第 ${snapshot.wave - 1} 波已克 · 两秒看懂构筑增益 · 点击或按 [Q / W / E] 三选一`;
+    this.rewardRerollBtn.disabled = snapshot.rerolls <= 0;
+    this.rewardRerollBtn.textContent = `重随（剩 ${snapshot.rerolls} 次）[R]`;
+
+    this.rewardCardsEl.innerHTML = snapshot.rewardChoices
+      .map((c, idx) => {
+        const keyHint = REWARD_HOTKEYS[idx] ?? String(idx + 1);
+        const isStarUp = c.willStarUp !== null;
+        const activatesSyn = c.synergyDeltas.some((d) => d.activatesTier > 0);
+        const rarity = c.runeId ? RUNE_DEFS[c.runeId].rarity : null;
+        const rarityCls = rarity ? ` rarity-${rarity}` : '';
+        const highlightCls = isStarUp ? ' star-up-glow' : activatesSyn ? ' syn-activate-glow' : '';
+
+        const deltaChips = c.synergyDeltas
+          .map((d) => {
+            if (d.activatesTier > 0) {
+              return `<span class="delta-chip activated">${d.tag} ${d.fromCount}→${d.toCount} · 启${d.activatesTier}阶!</span>`;
+            }
+            if (d.toCount > d.fromCount && d.missingForNext > 0) {
+              return `<span class="delta-chip">${d.tag} ${d.fromCount}→${d.toCount}（差${d.missingForNext}）</span>`;
+            }
+            return `<span class="delta-chip muted">${d.tag} ${d.toCount}</span>`;
+          })
+          .join('');
+
+        return `<button class="reward-card color-${c.color}${rarityCls}${highlightCls}" type="button" data-reward-idx="${idx}">
+          <div class="choice-top-row">
+            <span class="hotkey-chip">${keyHint}</span>
+            <span class="reward-badge${isStarUp ? ' star' : activatesSyn ? ' syn' : ''}">${c.badge}</span>
+          </div>
+          <div class="reward-title">${c.title}</div>
+          <div class="reward-headline">${c.headline}</div>
+          ${deltaChips ? `<div class="reward-deltas">${deltaChips}</div>` : ''}
+          <div class="choice-desc">${c.subline}</div>
+          <div class="reward-foot">按 [${keyHint}] 或点击选择</div>
+        </button>`;
+      })
+      .join('');
+  }
+
+  private renderEndModal(snapshot: SimSnapshot): void {
     const isEnd = snapshot.phase === 'victory' || snapshot.phase === 'defeat';
     this.modalEl.classList.toggle('hidden', !isEnd);
     if (!isEnd) {
@@ -359,13 +749,17 @@ export class HudController {
     this.modalSubEl.textContent =
       snapshot.phase === 'victory'
         ? `成功抵御全部 ${snapshot.totalWaves} 波墨潮（种子 ${snapshot.seed}）`
-        : `止步第 ${snapshot.wave} 波（种子 ${snapshot.seed}）— 抓准聚怪与救场大招时机可逆转战局`;
+        : `止步第 ${snapshot.wave} 波（种子 ${snapshot.seed}）— 抓准破阵绝机与三地形摆位可逆转战局`;
 
+    const perfPct =
+      snapshot.stats.ultCasts > 0
+        ? Math.round((snapshot.stats.perfectUlts / snapshot.stats.ultCasts) * 100)
+        : 0;
     this.modalStatsEl.innerHTML = `
       <div class="modal-stat-item">剩余阵眼：<b>${snapshot.baseHp} / ${snapshot.maxBaseHp}</b></div>
-      <div class="modal-stat-item">手动放大招：<b>${snapshot.stats.ultCasts} 次</b></div>
+      <div class="modal-stat-item">破阵绝机：<b>${snapshot.stats.perfectUlts} / ${snapshot.stats.ultCasts} 次 (${perfPct}%)</b></div>
       <div class="modal-stat-item">斩灭山魅：<b>${snapshot.stats.enemiesKilled}</b></div>
-      <div class="modal-stat-item">漏怪数量：<b>${snapshot.stats.enemiesLeaked}</b></div>
+      <div class="modal-stat-item">已获符文：<b>${snapshot.runes.length} 块</b></div>
     `;
 
     this.modalHeroesEl.innerHTML = snapshot.heroes

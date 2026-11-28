@@ -1,11 +1,35 @@
 import Phaser from 'phaser';
 import './ui/styles.css';
-import { DT, RUNE_SLOTS, RunelineSim, WORLD_HEIGHT, WORLD_WIDTH, type SimEvent } from './sim';
+import {
+  DT,
+  RUNE_SLOTS,
+  RunelineSim,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+  type HeroId,
+  type SimEvent,
+  type SimSnapshot,
+  type UltPreview,
+} from './sim';
 import { ProceduralAudio } from './audio/sfx';
 import { BattleScene } from './render/BattleScene';
 import { HudController } from './ui/hud';
 
 const DEFAULT_SEED = 20261128;
+const MAX_CATCHUP_STEPS = 4;
+
+function isStructuralHudEvent(ev: SimEvent): boolean {
+  return (
+    ev.type === 'wave_started' ||
+    ev.type === 'wave_cleared' ||
+    ev.type === 'game_over' ||
+    ev.type === 'ult_cast' ||
+    ev.type === 'ult_impact' ||
+    ev.type === 'enemy_leaked' ||
+    ev.type === 'hero_starred_up' ||
+    ev.type === 'rune_acquired'
+  );
+}
 
 class RunelineApp {
   private sim: RunelineSim;
@@ -15,6 +39,7 @@ class RunelineApp {
   private readonly game: Phaser.Game;
 
   private selectedSlot: number | null = null;
+  private selectedBench: number | null = null;
   private hoveredSlot: number | null = null;
   private speedMultiplier: 1 | 2 = 1;
   private accumulator = 0;
@@ -33,13 +58,13 @@ class RunelineApp {
     const canvasHost = mount.querySelector('.canvas-host') as HTMLElement;
     const hudHost = mount.querySelector('.hud-layer') as HTMLElement;
 
-    this.sim = new RunelineSim(DEFAULT_SEED);
+    this.sim = this.createRunSim(DEFAULT_SEED);
 
     this.scene = new BattleScene({
       onSlotClick: (slotIndex) => this.handleCanvasSlotClick(slotIndex),
       onSlotHover: (slotIndex) => {
         this.hoveredSlot = slotIndex;
-        this.scene.setSelection(this.selectedSlot, this.hoveredSlot);
+        this.scene.setSelection(this.selectedSlot, this.hoveredSlot, this.selectedBench !== null);
         this.renderHudNow();
       },
     });
@@ -62,9 +87,15 @@ class RunelineApp {
       onSlotButtonClick: (slotIndex) => this.handleSlotButtonClick(slotIndex),
       onSlotButtonHover: (slotIndex) => {
         this.hoveredSlot = slotIndex;
-        this.scene.setSelection(this.selectedSlot, this.hoveredSlot);
+        this.scene.setSelection(this.selectedSlot, this.hoveredSlot, this.selectedBench !== null);
         this.renderHudNow();
       },
+      onPickDraftHero: (heroId) => this.pickDraftHero(heroId),
+      onPickReward: (choiceIndex) => this.pickReward(choiceIndex),
+      onRerollReward: () => this.rerollReward(),
+      onSkipReward: () => this.skipReward(),
+      onBenchClick: (benchIndex) => this.handleBenchClick(benchIndex),
+      onMoveToBench: (slotIndex) => this.moveToBench(slotIndex),
     });
 
     this.game = new Phaser.Game({
@@ -86,12 +117,43 @@ class RunelineApp {
     this.rafId = requestAnimationFrame(this.loop);
   }
 
+  private createRunSim(seed: number): RunelineSim {
+    return new RunelineSim(seed, {
+      enableDraft: true,
+      enableRewards: true,
+      waveSet: 'm1_trial',
+    });
+  }
+
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
     if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+    const snap = this.sim.getSnapshot();
+
+    if (snap.phase === 'draft' && snap.draft) {
+      if (event.key >= '1' && event.key <= '5') {
+        const heroId = snap.draft.candidates[Number(event.key) - 1];
+        if (heroId) this.pickDraftHero(heroId);
+      }
+      return;
+    }
+
+    if (snap.phase === 'reward') {
+      const k = event.key.toLowerCase();
+      if (k === 'q' || k === '1') {
+        this.pickReward(0);
+      } else if (k === 'w' || k === '2') {
+        this.pickReward(1);
+      } else if (k === 'e' || k === '3') {
+        this.pickReward(2);
+      } else if (k === 'r') {
+        this.rerollReward();
+      }
+      return;
+    }
+
     if (event.key >= '1' && event.key <= '8') {
       const slotIndex = Number(event.key) - 1;
       this.audio.unlock();
-      const snap = this.sim.getSnapshot();
       if (snap.phase === 'wave') {
         this.tryCastUlt(slotIndex);
       } else if (snap.phase === 'prep') {
@@ -108,15 +170,77 @@ class RunelineApp {
 
     if (event.key === 'Escape') {
       this.selectedSlot = null;
+      this.selectedBench = null;
       this.scene.setSelection(null, this.hoveredSlot);
       this.renderHudNow();
     }
   };
 
+  private pickDraftHero(heroId: HeroId): void {
+    this.audio.unlock();
+    if (this.sim.issueCommand({ type: 'pick_draft_hero', heroId })) {
+      this.audio.playSwap();
+      this.flushEventsAndRender(0);
+    } else {
+      this.audio.playInvalid();
+    }
+  }
+
+  private pickReward(choiceIndex: number): void {
+    this.audio.unlock();
+    if (this.sim.issueCommand({ type: 'pick_reward', choiceIndex })) {
+      this.audio.playSwap();
+      this.flushEventsAndRender(0);
+    } else {
+      this.audio.playInvalid();
+    }
+  }
+
+  private rerollReward(): void {
+    this.audio.unlock();
+    if (this.sim.issueCommand({ type: 'reroll_reward' })) {
+      this.audio.playSwap();
+      this.flushEventsAndRender(0);
+    } else {
+      this.audio.playInvalid();
+    }
+  }
+
+  private skipReward(): void {
+    this.audio.unlock();
+    if (this.sim.issueCommand({ type: 'skip_reward' })) {
+      this.flushEventsAndRender(0);
+    }
+  }
+
+  private handleBenchClick(benchIndex: number): void {
+    this.audio.unlock();
+    const snap = this.sim.getSnapshot();
+    if (snap.phase !== 'prep') return;
+    this.selectedSlot = null;
+    this.selectedBench = this.selectedBench === benchIndex ? null : benchIndex;
+    this.scene.setSelection(null, this.hoveredSlot, this.selectedBench !== null);
+    this.renderHudNow();
+  }
+
+  private moveToBench(slotIndex: number): void {
+    this.audio.unlock();
+    if (this.sim.issueCommand({ type: 'move_to_bench', slotIndex })) {
+      this.audio.playSwap();
+      this.selectedSlot = null;
+      this.selectedBench = null;
+      this.scene.setSelection(null, this.hoveredSlot);
+      this.flushEventsAndRender(0);
+    } else {
+      this.audio.playInvalid();
+    }
+  }
+
   private handleCanvasSlotClick(slotIndex: number): void {
     this.audio.unlock();
     if (slotIndex < 0 || slotIndex >= RUNE_SLOTS.length) {
       this.selectedSlot = null;
+      this.selectedBench = null;
       this.scene.setSelection(null, this.hoveredSlot);
       this.renderHudNow();
       return;
@@ -152,6 +276,24 @@ class RunelineApp {
 
   private handlePrepSlotSelect(slotIndex: number): void {
     const snap = this.sim.getSnapshot();
+    if (this.selectedBench !== null) {
+      const ok = this.sim.issueCommand({
+        type: 'deploy_bench',
+        benchIndex: this.selectedBench,
+        slotIndex,
+      });
+      if (ok) {
+        this.audio.playSwap();
+      } else {
+        this.audio.playInvalid();
+      }
+      this.selectedBench = null;
+      this.selectedSlot = null;
+      this.scene.setSelection(null, this.hoveredSlot);
+      this.flushEventsAndRender(0);
+      return;
+    }
+
     if (this.selectedSlot === null) {
       if (snap.slots[slotIndex]) {
         this.selectedSlot = slotIndex;
@@ -180,7 +322,7 @@ class RunelineApp {
     }
     this.selectedSlot = null;
     this.scene.setSelection(null, this.hoveredSlot);
-    this.renderHudNow();
+    this.flushEventsAndRender(0);
   }
 
   private startWave(): void {
@@ -188,6 +330,7 @@ class RunelineApp {
     const ok = this.sim.issueCommand({ type: 'start_wave' });
     if (ok) {
       this.selectedSlot = null;
+      this.selectedBench = null;
       this.scene.setSelection(null, this.hoveredSlot);
       this.flushEventsAndRender(0);
     }
@@ -205,36 +348,55 @@ class RunelineApp {
   private restart(newSeed: boolean): void {
     this.audio.unlock();
     const nextSeed = newSeed ? ((this.sim.seed + 7919) >>> 0) : this.sim.seed;
-    this.sim = new RunelineSim(nextSeed);
+    this.sim = this.createRunSim(nextSeed);
     this.selectedSlot = null;
+    this.selectedBench = null;
     this.accumulator = 0;
     this.scene.resetEffects();
     this.scene.setSelection(null, this.hoveredSlot);
     this.flushEventsAndRender(0);
   }
 
+  private computeUltPreviews(snap: SimSnapshot): (UltPreview | null)[] {
+    const previews: (UltPreview | null)[] = new Array(RUNE_SLOTS.length).fill(null);
+    if (snap.phase !== 'wave' || snap.enemies.length === 0) return previews;
+    for (let i = 0; i < RUNE_SLOTS.length; i++) {
+      const h = snap.slots[i];
+      if (h && h.energy >= h.maxEnergy) {
+        previews[i] = this.sim.previewUlt(i);
+      }
+    }
+    return previews;
+  }
+
   private flushEventsAndRender(dtSec: number): void {
     const events = this.sim.drainEvents();
     const snap = this.sim.getSnapshot();
+    const ultPreviews = this.computeUltPreviews(snap);
     if (events.some((e) => e.type === 'wave_cleared' || e.type === 'game_over')) {
       this.selectedSlot = null;
+      this.selectedBench = null;
       this.scene.setSelection(null, this.hoveredSlot);
     }
     this.audio.playEvents(events);
-    this.scene.syncState(snap, events, dtSec);
-    this.hud.render(snap, this.hudOptions());
+    this.scene.syncState(snap, events, dtSec, ultPreviews);
+    this.hud.render(snap, this.hudOptions(ultPreviews));
   }
 
   private renderHudNow(): void {
-    this.hud.render(this.sim.getSnapshot(), this.hudOptions());
+    const snap = this.sim.getSnapshot();
+    const ultPreviews = this.computeUltPreviews(snap);
+    this.hud.render(snap, this.hudOptions(ultPreviews));
   }
 
-  private hudOptions() {
+  private hudOptions(ultPreviews: readonly (UltPreview | null)[]) {
     return {
       selectedSlot: this.selectedSlot,
+      selectedBench: this.selectedBench,
       hoveredSlot: this.hoveredSlot,
       speedMultiplier: this.speedMultiplier,
       muted: this.audio.isMuted(),
+      ultPreviews,
     };
   }
 
@@ -246,28 +408,38 @@ class RunelineApp {
     this.accumulator += scaledDt;
 
     let steps = 0;
-    while (this.accumulator >= DT && steps < 10) {
+    while (this.accumulator >= DT && steps < MAX_CATCHUP_STEPS) {
       this.sim.step(1);
       this.accumulator -= DT;
       steps += 1;
     }
-    if (steps >= 10) {
+    if (steps >= MAX_CATCHUP_STEPS) {
       this.accumulator = Math.min(this.accumulator, DT);
     }
 
     const events: SimEvent[] = this.sim.drainEvents();
     const snap = this.sim.getSnapshot();
-    if (events.some((e) => e.type === 'wave_cleared' || e.type === 'game_over')) {
-      this.selectedSlot = null;
-      this.scene.setSelection(null, this.hoveredSlot);
+    const ultPreviews = this.computeUltPreviews(snap);
+    let hasStructural = false;
+    for (let i = 0; i < events.length; i++) {
+      const ev = events[i]!;
+      if (ev.type === 'wave_cleared' || ev.type === 'game_over') {
+        this.selectedSlot = null;
+        this.selectedBench = null;
+        this.scene.setSelection(null, this.hoveredSlot);
+      }
+      if (isStructuralHudEvent(ev)) {
+        hasStructural = true;
+      }
     }
+
     this.audio.playEvents(events);
-    this.scene.syncState(snap, events, rawDt);
+    this.scene.syncState(snap, events, scaledDt, ultPreviews);
 
     this.hudDirtyCounter += 1;
-    if (events.length > 0 || this.hudDirtyCounter >= 4) {
+    if (hasStructural || this.hudDirtyCounter >= 4) {
       this.hudDirtyCounter = 0;
-      this.hud.render(snap, this.hudOptions());
+      this.hud.render(snap, this.hudOptions(ultPreviews));
     }
 
     this.rafId = requestAnimationFrame(this.loop);

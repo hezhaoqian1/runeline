@@ -706,4 +706,72 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
       ctx.fill();
     });
   }
+
+  // Pre-baked pooled VFX & enemy-overlay textures (replaces per-enemy Graphics circles for 400-enemy @ 60fps)
+  createCanvasTexture(scene, 'ui_pixel', 4, 4, (ctx, w, h) => {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+  });
+
+  createCanvasTexture(scene, 'vfx_ring', 128, 128, (ctx, w, h) => {
+    const cx = w / 2;
+    const cy = h / 2;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 58, 0, Math.PI * 2);
+    ctx.stroke();
+  });
+
+  createCanvasTexture(scene, 'vfx_ring_fill', 128, 128, (ctx, w, h) => {
+    const cx = w / 2;
+    const cy = h / 2;
+    const grad = ctx.createRadialGradient(cx, cy, 10, cx, cy, 60);
+    grad.addColorStop(0, 'rgba(255,255,255,0.28)');
+    grad.addColorStop(0.75, 'rgba(255,255,255,0.16)');
+    grad.addColorStop(1, 'rgba(255,255,255,0.0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 60, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 58, 0, Math.PI * 2);
+    ctx.stroke();
+  });
+
+  createCanvasTexture(scene, 'vfx_danger_ring', 96, 96, (ctx, w, h) => {
+    const cx = w / 2;
+    const cy = h / 2;
+    ctx.strokeStyle = '#d92626';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 42, 0, Math.PI * 2);
+    ctx.stroke();
+  });
+
+  createCanvasTexture(scene, 'vfx_armor_break_ring', 96, 96, (ctx, w, h) => {
+    const cx = w / 2;
+    const cy = h / 2;
+    ctx.strokeStyle = '#f0c762';
+    ctx.lineWidth = 4.5;
+    ctx.setLineDash([12, 6]);
+    ctx.beginPath();
+    ctx.arc(cx, cy, 40, 0, Math.PI * 2);
+    ctx.stroke();
+  });
+
+  createCanvasTexture(scene, 'vfx_vuln_tri', 16, 14, (ctx) => {
+    ctx.fillStyle = '#38b6b0';
+    ctx.strokeStyle = '#f7f1e3';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(8, 12);
+    ctx.lineTo(2, 2);
+    ctx.lineTo(14, 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  });
 }

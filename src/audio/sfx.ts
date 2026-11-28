@@ -1,4 +1,4 @@
-import type { RuneColor, SimEvent } from '../sim';
+import type { RuneColor, SimEvent, UltTimingGrade } from '../sim';
 
 const RUNE_BASE_FREQ: Record<RuneColor, number> = {
   gold: 523.25,
@@ -11,6 +11,7 @@ export class ProceduralAudio {
   private muted = false;
   private lastAttackAt = -1;
   private lastKillAt = -1;
+  private lastLeakAt = -1;
 
   isMuted(): boolean {
     return this.muted;
@@ -64,7 +65,7 @@ export class ProceduralAudio {
           this.playUltCast(ev.color);
           break;
         case 'ult_impact':
-          this.playUltImpact(ev.color);
+          this.playUltImpact(ev.color, ev.timingGrade);
           break;
         case 'enemy_killed':
           if (now - this.lastKillAt >= 0.07) {
@@ -73,7 +74,14 @@ export class ProceduralAudio {
           }
           break;
         case 'enemy_leaked':
-          this.tone(150, 72, 0.24, 'sawtooth', 0.1);
+          if (now - this.lastLeakAt >= 0.06) {
+            this.lastLeakAt = now;
+            if (ev.damage === 0) {
+              this.tone(360, 480, 0.14, 'triangle', 0.075);
+            } else {
+              this.tone(150, 72, 0.24, 'sawtooth', 0.1);
+            }
+          }
           break;
         case 'wave_started':
           this.playChord([293.66, 440, 587.33], 0.22, 'triangle', 0.065);
@@ -117,10 +125,19 @@ export class ProceduralAudio {
     this.tone(base, base * 2.0, 0.22, 'sine', 0.07);
   }
 
-  private playUltImpact(color: RuneColor): void {
+  private playUltImpact(color: RuneColor, grade: UltTimingGrade): void {
     const base = RUNE_BASE_FREQ[color];
-    this.tone(base * 0.45, 78, 0.26, 'sawtooth', 0.09);
-    this.tone(base * 1.25, base * 0.75, 0.18, 'triangle', 0.06);
+    if (grade === 'perfect') {
+      // Crisp resonant bell chime + heavy impact for 破阵绝机
+      this.tone(base * 0.5, 86, 0.3, 'sawtooth', 0.105);
+      this.playArpeggio([base, base * 1.25, base * 1.5, base * 2.0], 0.032, 0.075);
+    } else if (grade === 'early') {
+      // Muffled dull thud for 过早散阵
+      this.tone(base * 0.36, 62, 0.18, 'sine', 0.065);
+    } else {
+      this.tone(base * 0.45, 78, 0.26, 'sawtooth', 0.09);
+      this.tone(base * 1.25, base * 0.75, 0.18, 'triangle', 0.06);
+    }
   }
 
   private playChord(freqs: readonly number[], duration: number, type: OscillatorType, gainPeak: number): void {
