@@ -44,7 +44,6 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
   createCanvasTexture(scene, 'paper_grain', 128, 128, (ctx, w, h) => {
     ctx.fillStyle = '#efe7d6';
     ctx.fillRect(0, 0, w, h);
-    // Deterministic fiber speckles (no Math.random)
     let s = 0x51a3f291;
     const next = () => {
       s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
@@ -55,7 +54,8 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
       const y = next() * h;
       const len = 2 + next() * 6;
       const alpha = 0.03 + next() * 0.05;
-      ctx.strokeStyle = i % 2 === 0 ? `rgba(122, 108, 86, ${alpha})` : `rgba(255, 250, 238, ${alpha + 0.03})`;
+      ctx.strokeStyle =
+        i % 2 === 0 ? `rgba(122, 108, 86, ${alpha})` : `rgba(255, 250, 238, ${alpha + 0.03})`;
       ctx.lineWidth = 0.9;
       ctx.beginPath();
       ctx.moveTo(x, y);
@@ -64,24 +64,22 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
     }
   });
 
-  // 3 Terrain Rune Slot Plinths (88x88)
+  // 3 Terrain Rune Slot Plinths (92x92)
   const terrains: TerrainType[] = ['highland', 'choke', 'spring'];
   for (const terrain of terrains) {
-    createCanvasTexture(scene, slotTextureKey(terrain), 88, 88, (ctx, w, h) => {
+    createCanvasTexture(scene, slotTextureKey(terrain), 92, 92, (ctx, w, h) => {
       const cx = w / 2;
       const cy = h / 2;
 
-      // Ground drop shadow
-      ctx.fillStyle = 'rgba(54, 46, 36, 0.16)';
+      ctx.fillStyle = 'rgba(54, 46, 36, 0.18)';
       ctx.beginPath();
-      ctx.ellipse(cx, cy + 5, 34, 28, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx, cy + 6, 36, 29, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Octagonal carved mountain stone plinth
       const drawOctagon = (r: number) => {
         ctx.beginPath();
         for (let i = 0; i < 8; i++) {
-          const a = (Math.PI / 8) + (i * Math.PI) / 4;
+          const a = Math.PI / 8 + (i * Math.PI) / 4;
           const px = cx + Math.cos(a) * r;
           const py = cy + Math.sin(a) * r;
           if (i === 0) ctx.moveTo(px, py);
@@ -90,72 +88,72 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
         ctx.closePath();
       };
 
-      drawOctagon(33);
-      ctx.fillStyle = terrain === 'highland' ? '#ded3be' : terrain === 'choke' ? '#d8c9b8' : '#d2ded8';
+      drawOctagon(35);
+      ctx.fillStyle =
+        terrain === 'highland' ? '#ded3be' : terrain === 'choke' ? '#d8c9b8' : '#d2ded8';
       ctx.fill();
       ctx.lineWidth = 2;
       ctx.strokeStyle = '#6c6252';
       ctx.stroke();
 
-      // Inner talisman paper seal
-      drawOctagon(24);
+      drawOctagon(25);
       ctx.fillStyle = '#f5eedc';
       ctx.fill();
-      ctx.lineWidth = 1.4;
+      ctx.lineWidth = 1.5;
       ctx.strokeStyle =
         terrain === 'highland' ? '#b88424' : terrain === 'choke' ? '#ba4b34' : '#248583';
       ctx.stroke();
 
-      // Terrain emblem inside the paper seal
       ctx.save();
       ctx.translate(cx, cy);
       ctx.strokeStyle =
-        terrain === 'highland' ? 'rgba(184,132,36,0.55)' : terrain === 'choke' ? 'rgba(186,75,52,0.55)' : 'rgba(36,133,131,0.58)';
-      ctx.lineWidth = 1.5;
+        terrain === 'highland'
+          ? 'rgba(184,132,36,0.58)'
+          : terrain === 'choke'
+            ? 'rgba(186,75,52,0.58)'
+            : 'rgba(36,133,131,0.6)';
+      ctx.lineWidth = 1.6;
 
       if (terrain === 'highland') {
-        // Stepped peak / range reticle
         ctx.beginPath();
-        ctx.moveTo(-10, 7);
-        ctx.lineTo(0, -10);
-        ctx.lineTo(10, 7);
+        ctx.moveTo(-11, 7);
+        ctx.lineTo(0, -11);
+        ctx.lineTo(11, 7);
         ctx.closePath();
         ctx.stroke();
         ctx.beginPath();
-        ctx.moveTo(-14, 11);
-        ctx.lineTo(14, 11);
+        ctx.moveTo(-15, 11);
+        ctx.lineTo(15, 11);
         ctx.stroke();
       } else if (terrain === 'choke') {
-        // Twin mountain cleft & burst diamond
         ctx.beginPath();
-        ctx.moveTo(-11, -9);
+        ctx.moveTo(-12, -10);
         ctx.lineTo(-4, 0);
-        ctx.lineTo(-11, 9);
-        ctx.moveTo(11, -9);
+        ctx.lineTo(-12, 10);
+        ctx.moveTo(12, -10);
         ctx.lineTo(4, 0);
-        ctx.lineTo(11, 9);
+        ctx.lineTo(12, 10);
         ctx.stroke();
         ctx.beginPath();
-        ctx.arc(0, 0, 3.2, 0, Math.PI * 2);
+        ctx.arc(0, 0, 3.5, 0, Math.PI * 2);
         ctx.stroke();
       } else {
-        // Concentric spring ripples
         ctx.beginPath();
-        ctx.arc(0, 0, 12, 0, Math.PI * 2);
+        ctx.arc(0, 0, 13, 0, Math.PI * 2);
         ctx.stroke();
         ctx.beginPath();
-        ctx.arc(0, 0, 6.5, 0, Math.PI * 2);
+        ctx.arc(0, 0, 7, 0, Math.PI * 2);
         ctx.stroke();
         ctx.beginPath();
-        ctx.arc(0, 0, 2.2, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(36,133,131,0.5)';
+        ctx.arc(0, 0, 2.5, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(36,133,131,0.55)';
         ctx.fill();
       }
       ctx.restore();
     });
   }
 
-  // Hero miniature carved statue silhouettes (72x72)
+  // Enlarged carved hero statue silhouettes (96x96) rising boldly above plinths
   const heroConfigs: { silhouette: HeroSilhouette; color: RuneColor }[] = [
     { silhouette: 'halberd', color: 'gold' },
     { silhouette: 'lantern', color: 'vermilion' },
@@ -164,265 +162,417 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
 
   for (const cfg of heroConfigs) {
     const pal = RUNE_PALETTE[cfg.color];
-    createCanvasTexture(scene, heroTextureKey(cfg.silhouette, cfg.color), 72, 72, (ctx, w, h) => {
+    createCanvasTexture(scene, heroTextureKey(cfg.silhouette, cfg.color), 96, 96, (ctx, w, h) => {
       const cx = w / 2;
-      const cy = h / 2 + 4;
+      const cy = h / 2 + 10;
 
-      // Soft rune aura beneath statue
-      const grad = ctx.createRadialGradient(cx, cy + 4, 4, cx, cy + 4, 26);
-      grad.addColorStop(0, `${pal.soft}70`);
+      // Ground rune aura glow
+      const grad = ctx.createRadialGradient(cx, cy + 4, 6, cx, cy + 4, 34);
+      grad.addColorStop(0, `${pal.soft}90`);
+      grad.addColorStop(0.6, `${pal.css}30`);
       grad.addColorStop(1, `${pal.css}00`);
       ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.arc(cx, cy + 4, 26, 0, Math.PI * 2);
+      ctx.arc(cx, cy + 4, 34, 0, Math.PI * 2);
       ctx.fill();
 
-      // Carved pedestal base
-      ctx.fillStyle = '#3c3630';
+      // Heavy carved pedestal disc
+      ctx.fillStyle = '#36302a';
       ctx.beginPath();
-      ctx.ellipse(cx, cy + 16, 16, 6, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx, cy + 20, 22, 8.5, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = pal.soft;
-      ctx.lineWidth = 1.4;
+      ctx.lineWidth = 2;
       ctx.stroke();
 
-      // Dark bronze-ink statue body silhouette
-      ctx.fillStyle = '#25211e';
-      ctx.strokeStyle = '#efe7d6';
-      ctx.lineWidth = 1.2;
+      ctx.fillStyle = '#211d19';
+      ctx.strokeStyle = '#f8f1e2';
+      ctx.lineWidth = 2;
+      ctx.lineJoin = 'round';
 
       if (cfg.silhouette === 'halberd') {
-        // Armored sentinel statue + golden crescent polearm
+        // Armored sentinel statue with winged shoulder plates + tall golden crescent halberd
         ctx.beginPath();
-        ctx.moveTo(cx - 11, cy + 14);
-        ctx.lineTo(cx - 9, cy - 4);
-        ctx.lineTo(cx - 14, cy - 8);
-        ctx.lineTo(cx - 5, cy - 13);
-        ctx.lineTo(cx + 5, cy - 13);
-        ctx.lineTo(cx + 12, cy - 7);
-        ctx.lineTo(cx + 9, cy + 14);
+        ctx.moveTo(cx - 15, cy + 18);
+        ctx.lineTo(cx - 12, cy - 6);
+        ctx.lineTo(cx - 21, cy - 13);
+        ctx.lineTo(cx - 10, cy - 20);
+        ctx.lineTo(cx + 9, cy - 20);
+        ctx.lineTo(cx + 19, cy - 12);
+        ctx.lineTo(cx + 12, cy - 5);
+        ctx.lineTo(cx + 14, cy + 18);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
 
-        // Helmeted head with tall plume crest
+        // Martial horned helm
         ctx.beginPath();
-        ctx.arc(cx, cy - 17, 6.2, 0, Math.PI * 2);
+        ctx.arc(cx - 1, cy - 26, 8.2, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-
-        // Gold talisman polearm on right
+        ctx.beginPath();
+        ctx.moveTo(cx - 8, cy - 30);
+        ctx.lineTo(cx - 14, cy - 40);
+        ctx.lineTo(cx - 4, cy - 33);
+        ctx.moveTo(cx + 6, cy - 30);
+        ctx.lineTo(cx + 12, cy - 40);
+        ctx.lineTo(cx + 2, cy - 33);
         ctx.strokeStyle = pal.soft;
-        ctx.lineWidth = 2.6;
-        ctx.beginPath();
-        ctx.moveTo(cx + 12, cy + 15);
-        ctx.lineTo(cx + 14, cy - 26);
+        ctx.lineWidth = 2.2;
         ctx.stroke();
-        ctx.fillStyle = pal.css;
+
+        // Oversized golden halberd shaft + crescent blade + paper talisman ribbon
+        ctx.strokeStyle = '#3d3428';
+        ctx.lineWidth = 4.2;
         ctx.beginPath();
-        ctx.moveTo(cx + 14, cy - 27);
-        ctx.lineTo(cx + 23, cy - 18);
-        ctx.lineTo(cx + 14, cy - 12);
-        ctx.closePath();
-        ctx.fill();
+        ctx.moveTo(cx + 15, cy + 21);
+        ctx.lineTo(cx + 20, cy - 42);
+        ctx.stroke();
         ctx.strokeStyle = pal.soft;
-        ctx.lineWidth = 1.1;
-        ctx.stroke();
-
-        // Chest seal paper slip
-        ctx.fillStyle = pal.soft;
-        ctx.fillRect(cx - 2.5, cy - 7, 5, 11);
-      } else if (cfg.silhouette === 'lantern') {
-        // Robed fire-talisman priestess silhouette
-        ctx.beginPath();
-        ctx.moveTo(cx - 13, cy + 14);
-        ctx.quadraticCurveTo(cx - 10, cy - 2, cx - 7, cy - 11);
-        ctx.lineTo(cx + 7, cy - 11);
-        ctx.quadraticCurveTo(cx + 10, cy - 2, cx + 13, cy + 14);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-
-        // Crowned head
-        ctx.beginPath();
-        ctx.arc(cx, cy - 16, 5.8, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-
-        // Suspended vermilion talisman brazier lantern
-        ctx.strokeStyle = '#3c3630';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(cx - 11, cy + 13);
-        ctx.lineTo(cx - 15, cy - 18);
-        ctx.lineTo(cx - 8, cy - 22);
+        ctx.lineWidth = 2.2;
         ctx.stroke();
 
         ctx.fillStyle = pal.css;
-        ctx.beginPath();
-        ctx.moveTo(cx - 15, cy - 17);
-        ctx.lineTo(cx - 21, cy - 9);
-        ctx.lineTo(cx - 15, cy - 1);
-        ctx.lineTo(cx - 9, cy - 9);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = '#fff2d0';
-        ctx.beginPath();
-        ctx.arc(cx - 15, cy - 9, 2.5, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Floating vermilion paper seal
-        ctx.fillStyle = pal.soft;
-        ctx.fillRect(cx + 10, cy - 16, 4.5, 11);
-      } else {
-        // Scholar sage silhouette with giant ink brush & jade inkstone halo
-        ctx.strokeStyle = pal.soft;
+        ctx.strokeStyle = '#fff3cf';
         ctx.lineWidth = 1.6;
         ctx.beginPath();
-        ctx.arc(cx, cy - 12, 13, Math.PI * 1.05, Math.PI * 1.95);
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.moveTo(cx - 12, cy + 14);
-        ctx.lineTo(cx - 10, cy - 8);
-        ctx.lineTo(cx, cy - 13);
-        ctx.lineTo(cx + 10, cy - 8);
-        ctx.lineTo(cx + 12, cy + 14);
+        ctx.moveTo(cx + 20, cy - 46);
+        ctx.lineTo(cx + 35, cy - 31);
+        ctx.quadraticCurveTo(cx + 28, cy - 22, cx + 19, cy - 20);
         ctx.closePath();
         ctx.fill();
-        ctx.strokeStyle = '#efe7d6';
-        ctx.lineWidth = 1.2;
         ctx.stroke();
 
-        // Topknot head
+        // Bold vertical golden chest talisman
+        ctx.fillStyle = pal.soft;
+        ctx.fillRect(cx - 4, cy - 14, 7, 17);
+        ctx.strokeStyle = '#211d19';
+        ctx.lineWidth = 1.1;
+        ctx.strokeRect(cx - 4, cy - 14, 7, 17);
+      } else if (cfg.silhouette === 'lantern') {
+        // Tall robed fire-talisman priestess with wide sleeves & glowing brazier lantern
         ctx.beginPath();
-        ctx.arc(cx, cy - 16, 5.6, 0, Math.PI * 2);
+        ctx.moveTo(cx - 18, cy + 18);
+        ctx.quadraticCurveTo(cx - 15, cy - 2, cx - 19, cy - 14);
+        ctx.lineTo(cx - 9, cy - 19);
+        ctx.lineTo(cx + 9, cy - 19);
+        ctx.lineTo(cx + 19, cy - 12);
+        ctx.quadraticCurveTo(cx + 14, cy - 1, cx + 17, cy + 18);
+        ctx.closePath();
         ctx.fill();
         ctx.stroke();
 
-        // Diagonal frost calligraphy brush
-        ctx.strokeStyle = '#4c4640';
+        // Crowned head + ritual hairpin silhouette
+        ctx.beginPath();
+        ctx.arc(cx, cy - 26, 7.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.strokeStyle = pal.soft;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(cx - 12, cy - 31);
+        ctx.lineTo(cx + 12, cy - 31);
+        ctx.stroke();
+
+        // Curved lantern staff + oversized glowing vermilion brazier lantern
+        ctx.strokeStyle = '#3d3428';
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(cx - 15, cy + 18);
+        ctx.lineTo(cx - 23, cy - 30);
+        ctx.lineTo(cx - 13, cy - 36);
+        ctx.stroke();
+
+        // Lantern glow halo
+        const lGrad = ctx.createRadialGradient(cx - 22, cy - 17, 2, cx - 22, cy - 17, 16);
+        lGrad.addColorStop(0, '#fff4cf');
+        lGrad.addColorStop(0.5, 'rgba(238, 117, 89, 0.72)');
+        lGrad.addColorStop(1, 'rgba(197, 66, 44, 0)');
+        ctx.fillStyle = lGrad;
+        ctx.beginPath();
+        ctx.arc(cx - 22, cy - 17, 16, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = pal.css;
+        ctx.strokeStyle = '#fff2d8';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(cx - 22, cy - 29);
+        ctx.lineTo(cx - 31, cy - 17);
+        ctx.lineTo(cx - 22, cy - 5);
+        ctx.lineTo(cx - 13, cy - 17);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fff9df';
+        ctx.beginPath();
+        ctx.arc(cx - 22, cy - 17, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Twin floating vermilion talisman slips on right
+        ctx.fillStyle = pal.soft;
+        ctx.fillRect(cx + 14, cy - 28, 6, 16);
+        ctx.fillStyle = pal.css;
+        ctx.fillRect(cx + 22, cy - 20, 5, 13);
+      } else {
+        // Scholar sage with luminous cyan inkstone halo & giant sweeping frost calligraphy brush
+        ctx.strokeStyle = pal.soft;
         ctx.lineWidth = 2.6;
         ctx.beginPath();
-        ctx.moveTo(cx - 14, cy + 12);
-        ctx.lineTo(cx + 16, cy - 22);
+        ctx.arc(cx, cy - 20, 21, Math.PI * 0.92, Math.PI * 2.08);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(cx - 17, cy + 18);
+        ctx.lineTo(cx - 15, cy - 12);
+        ctx.lineTo(cx, cy - 20);
+        ctx.lineTo(cx + 15, cy - 12);
+        ctx.lineTo(cx + 17, cy + 18);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#f8f1e2';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Scholar topknot head
+        ctx.beginPath();
+        ctx.arc(cx, cy - 26, 7.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cx, cy - 35, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Giant diagonal frost ink brush
+        ctx.strokeStyle = '#3f3932';
+        ctx.lineWidth = 4.2;
+        ctx.beginPath();
+        ctx.moveTo(cx - 21, cy + 16);
+        ctx.lineTo(cx + 22, cy - 34);
         ctx.stroke();
         ctx.fillStyle = pal.soft;
+        ctx.strokeStyle = '#eefdfb';
+        ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.ellipse(cx + 17, cy - 23, 3.6, 6.2, Math.PI / 4, 0, Math.PI * 2);
+        ctx.ellipse(cx + 25, cy - 37, 5.5, 10, Math.PI / 4, 0, Math.PI * 2);
         ctx.fill();
+        ctx.stroke();
 
         // Cyan jade inkstone chest emblem
         ctx.fillStyle = pal.css;
+        ctx.strokeStyle = pal.soft;
+        ctx.lineWidth = 1.6;
         ctx.beginPath();
-        ctx.arc(cx, cy - 2, 4, 0, Math.PI * 2);
+        ctx.arc(cx, cy - 5, 6.2, 0, Math.PI * 2);
         ctx.fill();
+        ctx.stroke();
       }
     });
   }
 
-  // Ink-spirit enemies (pre-baked sprites for smooth 400-enemy pooling)
-  createCanvasTexture(scene, enemyTextureKey('ink_runner'), 38, 38, (ctx, w, h) => {
-    const cx = w / 2;
+  // Enlarged, sharply distinct ink-spirit enemies (pre-baked for 400-enemy pooling)
+  // 1. 墨行魅 (ink_runner): 60x60 agile twin-eared ink fox/wisp with sweeping brush tail
+  createCanvasTexture(scene, enemyTextureKey('ink_runner'), 60, 60, (ctx, w, h) => {
+    const cx = w / 2 + 2;
     const cy = h / 2;
-    // Ink wash shadow halo
-    ctx.fillStyle = 'rgba(20, 22, 26, 0.22)';
-    ctx.beginPath();
-    ctx.ellipse(cx - 2, cy, 13, 9, 0, 0, Math.PI * 2);
-    ctx.fill();
 
-    // Teardrop fluid ink spirit facing +X
-    ctx.fillStyle = '#1b1d22';
-    ctx.beginPath();
-    ctx.moveTo(cx + 12, cy);
-    ctx.quadraticCurveTo(cx + 4, cy - 10, cx - 7, cy - 6);
-    ctx.quadraticCurveTo(cx - 15, cy - 2, cx - 16, cy);
-    ctx.quadraticCurveTo(cx - 15, cy + 2, cx - 7, cy + 6);
-    ctx.quadraticCurveTo(cx + 4, cy + 10, cx + 12, cy);
-    ctx.closePath();
-    ctx.fill();
-
-    // Subtle dry-brush inner highlight & glowing parchment eyes
-    ctx.strokeStyle = 'rgba(239, 231, 214, 0.35)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.fillStyle = '#efe7d6';
-    ctx.beginPath();
-    ctx.arc(cx + 4, cy - 2.6, 1.7, 0, Math.PI * 2);
-    ctx.arc(cx + 4, cy + 2.6, 1.7, 0, Math.PI * 2);
-    ctx.fill();
-  });
-
-  createCanvasTexture(scene, enemyTextureKey('stone_brute'), 52, 52, (ctx, w, h) => {
-    const cx = w / 2;
-    const cy = h / 2;
-    // Ground weight shadow
+    // Ground ink shadow
     ctx.fillStyle = 'rgba(20, 22, 26, 0.24)';
     ctx.beginPath();
-    ctx.ellipse(cx, cy + 4, 20, 16, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx - 2, cy + 3, 21, 13, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Angular layered ink-stone armor plates facing +X
-    ctx.fillStyle = '#202227';
+    // Sweeping bifurcated ink-brush tail trailing behind (-X)
+    ctx.fillStyle = '#181a1f';
+    ctx.strokeStyle = '#efe7d6';
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(cx + 18, cy - 5);
-    ctx.lineTo(cx + 18, cy + 5);
-    ctx.lineTo(cx + 7, cy + 16);
-    ctx.lineTo(cx - 13, cy + 14);
-    ctx.lineTo(cx - 19, cy);
-    ctx.lineTo(cx - 13, cy - 14);
-    ctx.lineTo(cx + 7, cy - 16);
+    ctx.moveTo(cx - 6, cy - 6);
+    ctx.quadraticCurveTo(cx - 19, cy - 15, cx - 28, cy - 7);
+    ctx.quadraticCurveTo(cx - 19, cy - 2, cx - 15, cy);
+    ctx.quadraticCurveTo(cx - 19, cy + 2, cx - 28, cy + 7);
+    ctx.quadraticCurveTo(cx - 19, cy + 15, cx - 6, cy + 6);
     ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = '#5f5b55';
-    ctx.lineWidth = 2;
+
+    // Sleek lunging fox-wisp body + sharp twin ears facing +X
+    ctx.beginPath();
+    ctx.moveTo(cx + 20, cy);
+    ctx.lineTo(cx + 9, cy - 9);
+    ctx.lineTo(cx + 11, cy - 19); // left sharp brush ear
+    ctx.lineTo(cx + 1, cy - 11);
+    ctx.quadraticCurveTo(cx - 10, cy - 10, cx - 13, cy);
+    ctx.quadraticCurveTo(cx - 10, cy + 10, cx + 1, cy + 11);
+    ctx.lineTo(cx + 11, cy + 19); // right sharp brush ear
+    ctx.lineTo(cx + 9, cy + 9);
+    ctx.closePath();
+    ctx.fill();
     ctx.stroke();
 
-    // Inner stone carapace facet
-    ctx.fillStyle = '#34363d';
+    // Inner dry-brush ink highlight stripe
+    ctx.strokeStyle = 'rgba(245, 237, 218, 0.35)';
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.moveTo(cx + 10, cy - 8);
-    ctx.lineTo(cx + 10, cy + 8);
-    ctx.lineTo(cx - 7, cy + 9);
-    ctx.lineTo(cx - 11, cy);
-    ctx.lineTo(cx - 7, cy - 9);
+    ctx.moveTo(cx - 8, cy);
+    ctx.lineTo(cx + 5, cy);
+    ctx.stroke();
+
+    // Fierce slanting parchment-gold eyes
+    ctx.fillStyle = '#f8efd4';
+    ctx.beginPath();
+    ctx.moveTo(cx + 13, cy - 2.5);
+    ctx.lineTo(cx + 7, cy - 6.5);
+    ctx.lineTo(cx + 8, cy - 2.2);
     ctx.closePath();
     ctx.fill();
-
-    // Pale slit eyes
-    ctx.fillStyle = '#efe7d6';
-    ctx.fillRect(cx + 9, cy - 5, 3, 2.5);
-    ctx.fillRect(cx + 9, cy + 2.5, 3, 2.5);
+    ctx.beginPath();
+    ctx.moveTo(cx + 13, cy + 2.5);
+    ctx.lineTo(cx + 7, cy + 6.5);
+    ctx.lineTo(cx + 8, cy + 2.2);
+    ctx.closePath();
+    ctx.fill();
   });
 
-  // Glowing talisman projectiles (24x24)
+  // 2. 石甲魅 (stone_brute): 78x78 towering horned ink-rock golem with heavy angular armor plates
+  createCanvasTexture(scene, enemyTextureKey('stone_brute'), 78, 78, (ctx, w, h) => {
+    const cx = w / 2;
+    const cy = h / 2;
+
+    // Heavy stone footprint shadow
+    ctx.fillStyle = 'rgba(18, 20, 24, 0.28)';
+    ctx.beginPath();
+    ctx.ellipse(cx - 1, cy + 4, 30, 25, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Outer jagged armored boulder silhouette facing +X
+    ctx.fillStyle = '#1b1d22';
+    ctx.strokeStyle = '#efe7d6';
+    ctx.lineWidth = 2;
+    ctx.lineJoin = 'miter';
+    ctx.beginPath();
+    ctx.moveTo(cx + 26, cy - 9);
+    ctx.lineTo(cx + 31, cy - 16); // front upper horn
+    ctx.lineTo(cx + 14, cy - 24);
+    ctx.lineTo(cx - 10, cy - 26); // massive left stone pauldron
+    ctx.lineTo(cx - 26, cy - 16);
+    ctx.lineTo(cx - 30, cy);
+    ctx.lineTo(cx - 26, cy + 16);
+    ctx.lineTo(cx - 10, cy + 26); // massive right stone pauldron
+    ctx.lineTo(cx + 14, cy + 24);
+    ctx.lineTo(cx + 31, cy + 16); // front lower horn
+    ctx.lineTo(cx + 26, cy + 9);
+    ctx.lineTo(cx + 29, cy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Layered stone carapace armor facet
+    ctx.fillStyle = '#33363f';
+    ctx.strokeStyle = '#8b8374';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(cx + 17, cy - 12);
+    ctx.lineTo(cx + 17, cy + 12);
+    ctx.lineTo(cx - 11, cy + 16);
+    ctx.lineTo(cx - 19, cy);
+    ctx.lineTo(cx - 11, cy - 16);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Ochre-bronze armor ridge markings (signals heavy armor at a glance)
+    ctx.strokeStyle = '#d6a442';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(cx - 9, cy - 15);
+    ctx.lineTo(cx + 6, cy - 15);
+    ctx.moveTo(cx - 9, cy + 15);
+    ctx.lineTo(cx + 6, cy + 15);
+    ctx.moveTo(cx - 14, cy - 7);
+    ctx.lineTo(cx - 14, cy + 7);
+    ctx.stroke();
+
+    // Glowing slit visor eyes
+    ctx.fillStyle = '#f9eed2';
+    ctx.fillRect(cx + 15, cy - 8, 6, 3.8);
+    ctx.fillRect(cx + 15, cy + 4.2, 6, 3.8);
+  });
+
+  // Bold, unmistakable flying talisman projectiles (44x28, aligned along +X)
   const colors: RuneColor[] = ['cyan', 'gold', 'vermilion'];
   for (const color of colors) {
     const pal = RUNE_PALETTE[color];
-    createCanvasTexture(scene, projectileTextureKey(color), 24, 24, (ctx, w, h) => {
-      const cx = w / 2;
+    createCanvasTexture(scene, projectileTextureKey(color), 44, 28, (ctx, w, h) => {
+      const cx = w / 2 + 4;
       const cy = h / 2;
-      const grad = ctx.createRadialGradient(cx, cy, 1, cx, cy, 10);
-      grad.addColorStop(0, '#fffaf0');
-      grad.addColorStop(0.45, pal.soft);
+
+      // Soft outer halo (fits cleanly inside 44x28 canvas)
+      const grad = ctx.createRadialGradient(cx, cy, 2, cx, cy, 14);
+      grad.addColorStop(0, '#fffdf5');
+      grad.addColorStop(0.45, `${pal.soft}cc`);
       grad.addColorStop(1, `${pal.css}00`);
       ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.arc(cx, cy, 10, 0, Math.PI * 2);
+      ctx.arc(cx, cy, 14, 0, Math.PI * 2);
       ctx.fill();
 
-      // Small flying paper talisman diamond
-      ctx.fillStyle = pal.css;
+      // Tail wake
+      ctx.fillStyle = `${pal.soft}b8`;
       ctx.beginPath();
-      ctx.moveTo(cx + 7, cy);
-      ctx.lineTo(cx, cy - 4);
-      ctx.lineTo(cx - 7, cy);
-      ctx.lineTo(cx, cy + 4);
+      ctx.moveTo(cx - 2, cy - 4.5);
+      ctx.lineTo(2, cy);
+      ctx.lineTo(cx - 2, cy + 4.5);
       ctx.closePath();
       ctx.fill();
-      ctx.fillStyle = '#fff9ec';
+
+      if (color === 'gold') {
+        // Sharp golden lance dart
+        ctx.fillStyle = pal.css;
+        ctx.strokeStyle = '#fff9e6';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(w - 2, cy);
+        ctx.lineTo(cx - 5, cy - 6.5);
+        ctx.lineTo(cx - 11, cy);
+        ctx.lineTo(cx - 5, cy + 6.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else if (color === 'vermilion') {
+        // Blazing fire paper-talisman diamond + flame core
+        ctx.fillStyle = pal.css;
+        ctx.strokeStyle = '#fff2d2';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(w - 3, cy);
+        ctx.lineTo(cx + 1, cy - 8);
+        ctx.lineTo(cx - 12, cy - 4);
+        ctx.lineTo(cx - 9, cy);
+        ctx.lineTo(cx - 12, cy + 4);
+        ctx.lineTo(cx + 1, cy + 8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        // Crystalline cyan frost quill
+        ctx.fillStyle = pal.css;
+        ctx.strokeStyle = '#eefeff';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(w - 2, cy);
+        ctx.lineTo(cx - 2, cy - 7);
+        ctx.lineTo(cx - 12, cy);
+        ctx.lineTo(cx - 2, cy + 7);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Bright incandescent core
+      ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.arc(cx + 1, cy, 1.8, 0, Math.PI * 2);
+      ctx.arc(cx + 3, cy, 3.2, 0, Math.PI * 2);
       ctx.fill();
     });
   }
