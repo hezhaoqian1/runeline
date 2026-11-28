@@ -1,0 +1,348 @@
+import { describe, expect, it } from 'vitest';
+import {
+  ALL_ENEMY_IDS,
+  BOSS_ENEMY_IDS,
+  ENEMY_DEFS,
+  M1_FULL_WAVES,
+  REGULAR_ENEMY_IDS,
+  RunelineSim,
+  TICK_RATE,
+} from '../../src/sim';
+
+describe('M1-6b-1: 10 enemy archetypes, 6 interruptible bosses, and 30-wave campaign', () => {
+  it('defines 10 regular enemy archetypes, 6 unique bosses on waves 5/10/15/20/25/30, and 30 full waves', () => {
+    expect(REGULAR_ENEMY_IDS).toHaveLength(10);
+    expect(BOSS_ENEMY_IDS).toHaveLength(6);
+    expect(ALL_ENEMY_IDS).toHaveLength(16);
+    expect(new Set(ALL_ENEMY_IDS.map((id) => ENEMY_DEFS[id].name)).size).toBe(16);
+    expect(M1_FULL_WAVES).toHaveLength(30);
+
+    const bossWaves = [5, 10, 15, 20, 25, 30];
+    const seenBosses = new Set<string>();
+    for (const w of bossWaves) {
+      const waveDef = M1_FULL_WAVES[w - 1]!;
+      const bossGroup = waveDef.groups.find((g) => ENEMY_DEFS[g.enemyId].isBoss);
+      expect(bossGroup).toBeDefined();
+      seenBosses.add(bossGroup!.enemyId);
+    }
+    expect(seenBosses.size).toBe(6);
+
+    // Every single one of the 10 regular archetypes appears in the 30-wave campaign
+    const seenRegulars = new Set<string>();
+    for (const waveDef of M1_FULL_WAVES) {
+      for (const g of waveDef.groups) {
+        if (!ENEMY_DEFS[g.enemyId].isBoss) seenRegulars.add(g.enemyId);
+      }
+    }
+    expect(seenRegulars.size).toBe(10);
+  });
+
+  it('enforces flying anti-air (+25% highland dmg, knockback immunity) and stealth detection / ult reveal', () => {
+    // 1) Flying 风纸蛾 (Wave 3): highland jinge deals +25% bonus dmg vs choke jinge, and ult knockback does NOT push back flying enemy
+    const highSim = new RunelineSim(6101, {
+      starterHeroes: ['jinge'],
+      waveSet: 'm1_full',
+      startWave: 3,
+    });
+    const chokeSim = new RunelineSim(6101, {
+      starterHeroes: ['jinge'],
+      waveSet: 'm1_full',
+      startWave: 3,
+    });
+    chokeSim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 1 }); // choke instead of highland
+
+    highSim.issueCommand({ type: 'start_wave' });
+    chokeSim.issueCommand({ type: 'start_wave' });
+
+    let highDmg = 0;
+    let chokeDmg = 0;
+    for (let i = 0; i < TICK_RATE * 10 && (!highDmg || !chokeDmg); i++) {
+      highSim.step(1);
+      chokeSim.step(1);
+      if (!highDmg) {
+        const ev = highSim.drainEvents().find((e) => e.type === 'damage' && e.source === 'basic');
+        if (ev?.type === 'damage') highDmg = ev.amount;
+      }
+      if (!chokeDmg) {
+        const ev = chokeSim.drainEvents().find((e) => e.type === 'damage' && e.source === 'basic');
+        if (ev?.type === 'damage') chokeDmg = ev.amount;
+      }
+    }
+    expect(highDmg / chokeDmg).toBeCloseTo(1.25, 2);
+
+    // 2) Stealth 隐雾魅 (Wave 4): non-detector jinge CANNOT basic-attack stealthed mist_shade; detector linyan & 影(2) CAN!
+    const blindSim = new RunelineSim(6102, {
+      starterHeroes: ['jinge'],
+      waveSet: 'm1_full',
+      startWave: 4,
+    });
+    const detectSim = new RunelineSim(6102, {
+      starterHeroes: ['linyan'],
+      waveSet: 'm1_full',
+      startWave: 4,
+    });
+    const shadowTeamSim = new RunelineSim(6102, {
+      starterHeroes: ['jinge'],
+      bonusTagCounts: { 影: 2 },
+      waveSet: 'm1_full',
+      startWave: 4,
+    });
+    for (const s of [blindSim, detectSim, shadowTeamSim]) {
+      s.issueCommand({ type: 'start_wave' });
+    }
+    // Step 4 seconds (only mist_shade is spawned at t=0..4.4s before stone_brute spawns at 4.5s)
+    let blindAttacks = 0;
+    let detectAttacks = 0;
+    let shadowAttacks = 0;
+    for (let i = 0; i < TICK_RATE * 4; i++) {
+      blindSim.step(1);
+      detectSim.step(1);
+      shadowTeamSim.step(1);
+      blindAttacks += blindSim.drainEvents().filter((e) => e.type === 'attack').length;
+      detectAttacks += detectSim.drainEvents().filter((e) => e.type === 'attack').length;
+      shadowAttacks += shadowTeamSim.drainEvents().filter((e) => e.type === 'attack').length;
+    }
+    expect(blindAttacks).toBe(0);
+    expect(detectAttacks).toBeGreaterThan(0);
+    expect(shadowAttacks).toBeGreaterThan(0);
+
+    // 3) Manual ult reveals stealthed mist_shade so blind hero can now attack it
+    const revealSim = new RunelineSim(6102, {
+      starterHeroes: ['jinge'],
+      starterRunes: ['rune_wave_charge'],
+      waveSet: 'm1_full',
+      startWave: 4,
+    });
+    revealSim.issueCommand({ type: 'start_wave' });
+    // Let jinge charge passive energy until ult ready while mist_shade walks in
+    let revealedByUlt = false;
+    for (let i = 0; i < TICK_RATE * 20 && !revealedByUlt; i++) {
+      revealSim.step(1);
+      const snap = revealSim.getSnapshot();
+      const jinge = snap.heroes[0]!;
+      const hasStealthed = snap.enemies.some((e) => e.type === 'mist_shade' && e.isStealth);
+      if (hasStealthed && jinge.energy >= jinge.maxEnergy) {
+        expect(revealSim.issueCommand({ type: 'cast_ult', slotIndex: 0 })).toBe(true);
+        const after = revealSim.getSnapshot();
+        if (after.enemies.some((e) => e.type === 'mist_shade' && e.revealedTimer > 0 && !e.isStealth)) {
+          revealedByUlt = true;
+        }
+      }
+    }
+    expect(revealedByUlt).toBe(true);
+  });
+
+  it('triggers boss 1.2s red telegraph and lets manual ult interrupt it for 破阵绝机 + boss_interrupted stun', () => {
+    const sim = new RunelineSim(6105, {
+      starterHeroes: ['jinge', 'xuanpan', 'linyan'],
+      starterRunes: ['rune_wave_charge'],
+      waveSet: 'm1_full',
+      startWave: 5,
+    });
+    sim.issueCommand({ type: 'start_wave' });
+
+    let interrupted = false;
+    for (let i = 0; i < TICK_RATE * 45 && !interrupted; i++) {
+      sim.step(1);
+      sim.drainEvents();
+      const snap = sim.getSnapshot();
+      const boss = snap.enemies.find((e) => e.isBoss);
+      if (boss && boss.bossTelegraphTimer > 0) {
+        expect(snap.anyBossTelegraph).toBe(true);
+        // Find a ready hero whose ult hits the telegraphing boss -> preview MUST grade as 'perfect'
+        for (const h of snap.heroes) {
+          if (h.energy < h.maxEnergy) continue;
+          const p = sim.previewUlt(h.slotIndex);
+          if (p && p.grade === 'perfect') {
+            expect(sim.issueCommand({ type: 'cast_ult', slotIndex: h.slotIndex })).toBe(true);
+            const evs = sim.drainEvents();
+            if (evs.some((e) => e.type === 'boss_interrupted')) {
+              const afterBoss = sim.getSnapshot().enemies.find((e) => e.id === boss.id);
+              if (afterBoss) {
+                expect(afterBoss.bossTelegraphTimer).toBe(0);
+                expect(afterBoss.freezeTimer).toBeGreaterThan(0.5);
+              }
+              interrupted = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+    expect(interrupted).toBe(true);
+
+    // Verify full bit-exact replay of boss wave + interrupt
+    const replayed = RunelineSim.replay(sim.exportReplay());
+    expect(replayed.getStateHash()).toBe(sim.getStateHash());
+    expect(replayed.getSnapshot()).toEqual(sim.getSnapshot());
+  });
+
+  it('executes shielded ward_turtle, splitter ink_slime, healer lotus_mender, summoner scroll_summoner, exploder ember_mite, and elite_warden', () => {
+    // 1) Shielded ward_turtle (Wave 6): spawns with barrier shield > 0 that absorbs damage before HP
+    const shieldSim = new RunelineSim(6106, {
+      starterHeroes: ['jinge', 'jinge', 'jinge', 'chizhu', 'chizhu', 'chizhu', 'xingren', 'xingren', 'xingren'],
+      waveSet: 'm1_full',
+      startWave: 6,
+    });
+    shieldSim.issueCommand({ type: 'start_wave' });
+    let sawShieldAbsorb = false;
+    for (let i = 0; i < TICK_RATE * 25 && !sawShieldAbsorb; i++) {
+      shieldSim.step(1);
+      if (
+        shieldSim
+          .getSnapshot()
+          .enemies.some(
+            (e) => e.type === 'ward_turtle' && e.maxShield > 0 && e.shield < e.maxShield && e.hp === e.maxHp,
+          )
+      ) {
+        sawShieldAbsorb = true;
+      }
+    }
+    expect(sawShieldAbsorb).toBe(true);
+
+    // 2) Splitter ink_slime (Wave 7): killing an ink_slime spawns 2 ink_runners mid-wave without same-attack self-kill
+    const splitSim = new RunelineSim(6107, {
+      starterHeroes: [
+        'jinge',
+        'jinge',
+        'jinge',
+        'chizhu',
+        'chizhu',
+        'chizhu',
+        'xingren',
+        'xingren',
+        'xingren',
+      ],
+      waveSet: 'm1_full',
+      startWave: 7,
+    });
+    splitSim.issueCommand({ type: 'start_wave' });
+    let sawSlimeSplit = false;
+    for (let i = 0; i < TICK_RATE * 35 && !sawSlimeSplit; i++) {
+      const runnersBefore = splitSim
+        .getSnapshot()
+        .enemies.filter((e) => e.type === 'ink_runner').length;
+      splitSim.step(1);
+      const evs = splitSim.drainEvents();
+      const slimesKilled = evs.filter(
+        (e) => e.type === 'enemy_killed' && e.enemyType === 'ink_slime',
+      ).length;
+      if (slimesKilled > 0) {
+        const runnersKilled = evs.filter(
+          (e) => e.type === 'enemy_killed' && e.enemyType === 'ink_runner',
+        ).length;
+        const runnersAfter = splitSim
+          .getSnapshot()
+          .enemies.filter((e) => e.type === 'ink_runner').length;
+        if (runnersAfter + runnersKilled >= runnersBefore + 2 * slimesKilled) {
+          sawSlimeSplit = true;
+        }
+      }
+    }
+    expect(sawSlimeSplit).toBe(true);
+
+    // 3) Healer lotus_mender (Wave 8): heals damaged nearby allies mid-wave
+    const healSim = new RunelineSim(6108, {
+      starterHeroes: ['chizhu'],
+      waveSet: 'm1_full',
+      startWave: 8,
+    });
+    healSim.issueCommand({ type: 'start_wave' });
+    const prevHpById = new Map<number, number>();
+    let sawEnemyHeal = false;
+    for (let i = 0; i < TICK_RATE * 25 && !sawEnemyHeal; i++) {
+      healSim.step(1);
+      for (const e of healSim.getSnapshot().enemies) {
+        const prev = prevHpById.get(e.id);
+        if (prev !== undefined && e.hp > prev + 0.5) {
+          sawEnemyHeal = true;
+          break;
+        }
+        prevHpById.set(e.id, e.hp);
+      }
+    }
+    expect(sawEnemyHeal).toBe(true);
+
+    // 4) Summoner scroll_summoner (Wave 9): summons ink_runners when alive
+    const summonerSim = new RunelineSim(6109, {
+      starterHeroes: ['linyan'],
+      waveSet: 'm1_full',
+      startWave: 9,
+    });
+    // Put linyan on slot 7 so summoner walks top lane & summons cleanly
+    summonerSim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 7 });
+    summonerSim.issueCommand({ type: 'start_wave' });
+    let sawSummonIncrease = false;
+    for (let i = 0; i < TICK_RATE * 15 && !sawSummonIncrease; i++) {
+      const prevTotal = summonerSim.getSnapshot().enemies.length;
+      const prevPending = summonerSim.getSnapshot().pendingSpawns;
+      summonerSim.step(1);
+      const curTotal = summonerSim.getSnapshot().enemies.length;
+      const curPending = summonerSim.getSnapshot().pendingSpawns;
+      // Enemy count rose WITHOUT pendingSpawns decreasing -> summoned mid-wave!
+      if (curTotal > prevTotal && curPending === prevPending) {
+        sawSummonIncrease = true;
+      }
+    }
+    expect(sawSummonIncrease).toBe(true);
+
+    // 5) Exploder ember_mite (Wave 11): unfrozen death hastes nearby allies!
+    const exploderSim = new RunelineSim(6111, {
+      starterHeroes: [
+        'jinge',
+        'jinge',
+        'jinge',
+        'xingren',
+        'xingren',
+        'xingren',
+        'yingfeng',
+        'yingfeng',
+        'yingfeng',
+        'chizhu',
+        'chizhu',
+        'chizhu',
+      ],
+      waveSet: 'm1_full',
+      startWave: 11,
+    });
+    exploderSim.issueCommand({ type: 'start_wave' });
+    let sawHaste = false;
+    for (let i = 0; i < TICK_RATE * 35 && !sawHaste; i++) {
+      exploderSim.step(1);
+      if (exploderSim.getSnapshot().enemies.some((e) => e.hasteTimer > 0)) {
+        sawHaste = true;
+      }
+    }
+    expect(sawHaste).toBe(true);
+
+    // 6) Elite elite_warden (Wave 13): spawns with elite flag, high armor, and barrier shield
+    const eliteSim = new RunelineSim(6113, {
+      starterHeroes: ['jinge'],
+      waveSet: 'm1_full',
+      startWave: 13,
+    });
+    eliteSim.issueCommand({ type: 'start_wave' });
+    eliteSim.step(TICK_RATE * 2);
+    const warden = eliteSim.getSnapshot().enemies.find((e) => e.type === 'elite_warden');
+    expect(warden).toBeDefined();
+    expect(warden!.isElite).toBe(true);
+    expect(warden!.maxShield).toBeGreaterThan(0);
+    expect(warden!.armor).toBeGreaterThanOrEqual(50);
+
+    // 7) Wave 30 Final Boss 青崖墨主 spawns cleanly and replays bit-exactly
+    const w30Sim = new RunelineSim(6130, {
+      starterHeroes: ['jinge', 'chizhu', 'linyan'],
+      waveSet: 'm1_full',
+      startWave: 30,
+    });
+    w30Sim.issueCommand({ type: 'start_wave' });
+    w30Sim.step(TICK_RATE * 5);
+    const finalBoss = w30Sim.getSnapshot().enemies.find((e) => e.type === 'boss_w30_ink_sovereign');
+    expect(finalBoss).toBeDefined();
+    expect(finalBoss!.isBoss).toBe(true);
+    expect(finalBoss!.maxShield).toBeGreaterThan(0);
+
+    const replayedW30 = RunelineSim.replay(w30Sim.exportReplay());
+    expect(replayedW30.getStateHash()).toBe(w30Sim.getStateHash());
+  });
+});

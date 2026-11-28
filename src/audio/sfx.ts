@@ -102,6 +102,12 @@ export class ProceduralAudio {
         case 'rune_acquired':
           this.playArpeggio([440, 554.37, 659.25], 0.055, 0.065);
           break;
+        case 'boss_skill':
+          this.tone(180, 92, 0.3, 'sawtooth', 0.11);
+          break;
+        case 'boss_interrupted':
+          this.playArpeggio([587.33, 783.99, 1046.5], 0.04, 0.09);
+          break;
         case 'damage':
           break;
       }

@@ -654,6 +654,37 @@ export class BattleScene extends Phaser.Scene {
           this.showBanner(`获得符文 · ${ev.name}`);
           break;
         }
+        case 'boss_skill': {
+          this.showBanner(`首领施法 · ${ev.skillName}`);
+          this.pushBurst({
+            x: ev.x,
+            y: ev.y,
+            maxRadius: 88,
+            color: DANGER_RED,
+            age: 0,
+            duration: 0.55,
+            isDanger: true,
+            isPriority: true,
+            filled: true,
+          });
+          break;
+        }
+        case 'boss_interrupted': {
+          this.showBanner(`破招打断 · ${ev.skillName}!`);
+          this.spawnFloatingText(ev.x, ev.y - 36, '破招打断!', '#b8760b', 18, true);
+          this.pushBurst({
+            x: ev.x,
+            y: ev.y,
+            maxRadius: 76,
+            color: GOLD_PERFECT,
+            age: 0,
+            duration: 0.55,
+            isDanger: false,
+            isPriority: true,
+            filled: true,
+          });
+          break;
+        }
         case 'game_over': {
           this.showBanner(ev.victory ? '青崖无恙 · 守关成功' : '封山阵破 · 墨潮覆径');
           break;

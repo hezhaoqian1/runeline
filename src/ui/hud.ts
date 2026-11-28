@@ -373,7 +373,9 @@ export class HudController {
     if (topKey === this.lastTopKey) return;
     this.lastTopKey = topKey;
 
-    const waves = getWaveSet(snapshot.totalWaves > 5 ? 'm1_trial' : 'm0');
+    const waves = getWaveSet(
+      snapshot.totalWaves > 10 ? 'm1_full' : snapshot.totalWaves > 5 ? 'm1_trial' : 'm0',
+    );
     const waveDef = waves[snapshot.wave - 1];
     const waveName = waveDef ? ` · ${waveDef.name}` : '';
     this.waveEl.textContent = `第 ${snapshot.wave} / ${snapshot.totalWaves} 波${waveName}`;

@@ -1,4 +1,4 @@
-import type { WaveDef, WaveSetId } from '../types';
+import type { EnemyId, WaveDef, WaveSetId } from '../types';
 
 export const M0_WAVES: readonly WaveDef[] = [
   {
@@ -158,6 +158,225 @@ export const M1_TRIAL_WAVES: readonly WaveDef[] = [
   },
 ];
 
+const FULL_WAVE_NAMES: readonly string[] = [
+  '山径初墨',
+  '墨潮涌涧',
+  '纸蛾掠崖',
+  '隐雾潜行',
+  '首领·镇崖石王',
+  '玄盾列阵',
+  '裂墨翻涌',
+  '青莲续脉',
+  '招魂鬼幡',
+  '首领·幽雾纸姬',
+  '爆炭惊雷',
+  '风雾夹击',
+  '赤纹巡山',
+  '莲盾合流',
+  '首领·裂风墨鹏',
+  '符师群起',
+  '裂墨狂潮',
+  '炭火连营',
+  '玄甲压境',
+  '首领·枯莲法相',
+  '隐锋袭关',
+  '双翼遮天',
+  '巡山铁壁',
+  '百魅齐驱',
+  '首领·焚山炭尊',
+  '绝壁黑潮',
+  '千符召灾',
+  '炭莲焚径',
+  '山魅倾巢',
+  '终战·青崖墨主',
+];
+
+function buildFull30Waves(): readonly WaveDef[] {
+  const waves: WaveDef[] = [];
+  for (let w = 1; w <= 30; w++) {
+    const name = FULL_WAVE_NAMES[w - 1] ?? `第${w}波`;
+    // Smooth exponential HP curve calibrated for 30-wave roguelike scaling (8 heroes + 40 runes + 2★/3★ + 4/6 synergies)
+    const hp = Number((0.92 * Math.pow(1.175, w - 1)).toFixed(2));
+    const groups: {
+      enemyId: EnemyId;
+      count: number;
+      startTime: number;
+      interval: number;
+      hpScale: number;
+    }[] = [];
+
+    if (w === 1) {
+      groups.push(
+        { enemyId: 'ink_runner', count: 6, startTime: 0, interval: 1.05, hpScale: 1.0 },
+        { enemyId: 'stone_brute', count: 1, startTime: 6.5, interval: 2.0, hpScale: 1.0 },
+        { enemyId: 'ink_runner', count: 7, startTime: 9.5, interval: 0.78, hpScale: 1.0 },
+      );
+    } else if (w === 2) {
+      groups.push(
+        { enemyId: 'ink_runner', count: 8, startTime: 0, interval: 0.7, hpScale: 1.08 },
+        { enemyId: 'stone_brute', count: 2, startTime: 5.5, interval: 2.0, hpScale: 1.1 },
+        { enemyId: 'ink_runner', count: 8, startTime: 10.5, interval: 0.55, hpScale: 1.1 },
+      );
+    } else if (w === 3) {
+      // Introduces flying 风纸蛾
+      groups.push(
+        { enemyId: 'gale_moth', count: 6, startTime: 0, interval: 0.85, hpScale: hp },
+        { enemyId: 'stone_brute', count: 2, startTime: 4.5, interval: 1.7, hpScale: hp },
+        { enemyId: 'ink_runner', count: 10, startTime: 7.5, interval: 0.45, hpScale: hp },
+        { enemyId: 'gale_moth', count: 5, startTime: 12.0, interval: 0.7, hpScale: hp },
+      );
+    } else if (w === 4) {
+      // Introduces stealth 隐雾魅
+      groups.push(
+        { enemyId: 'mist_shade', count: 5, startTime: 0, interval: 1.0, hpScale: hp },
+        { enemyId: 'stone_brute', count: 3, startTime: 4.5, interval: 1.5, hpScale: hp },
+        { enemyId: 'ink_runner', count: 12, startTime: 7.0, interval: 0.38, hpScale: hp },
+        { enemyId: 'mist_shade', count: 5, startTime: 11.5, interval: 0.85, hpScale: hp },
+      );
+    } else if (w === 5) {
+      // Boss 1: 镇崖石王
+      groups.push(
+        { enemyId: 'ink_runner', count: 10, startTime: 0, interval: 0.4, hpScale: hp },
+        { enemyId: 'boss_w5_rocklord', count: 1, startTime: 3.0, interval: 1.0, hpScale: 1.0 },
+        { enemyId: 'stone_brute', count: 3, startTime: 5.5, interval: 1.5, hpScale: hp },
+        { enemyId: 'gale_moth', count: 6, startTime: 9.0, interval: 0.65, hpScale: hp },
+      );
+    } else if (w === 10) {
+      // Boss 2: 幽雾纸姬
+      groups.push(
+        { enemyId: 'mist_shade', count: 7, startTime: 0, interval: 0.65, hpScale: hp },
+        { enemyId: 'boss_w10_mistqueen', count: 1, startTime: 2.5, interval: 1.0, hpScale: 1.25 },
+        { enemyId: 'ward_turtle', count: 5, startTime: 5.0, interval: 1.1, hpScale: hp },
+        { enemyId: 'lotus_mender', count: 3, startTime: 7.5, interval: 1.4, hpScale: hp },
+        { enemyId: 'ink_slime', count: 5, startTime: 10.0, interval: 0.9, hpScale: hp },
+      );
+    } else if (w === 15) {
+      // Boss 3: 裂风墨鹏
+      groups.push(
+        { enemyId: 'gale_moth', count: 12, startTime: 0, interval: 0.38, hpScale: hp },
+        { enemyId: 'boss_w15_frostgale', count: 1, startTime: 2.5, interval: 1.0, hpScale: 1.65 },
+        { enemyId: 'ember_mite', count: 8, startTime: 4.5, interval: 0.55, hpScale: hp },
+        { enemyId: 'elite_warden', count: 3, startTime: 7.0, interval: 1.6, hpScale: hp },
+        { enemyId: 'scroll_summoner', count: 4, startTime: 9.5, interval: 1.2, hpScale: hp },
+      );
+    } else if (w === 20) {
+      // Boss 4: 枯莲法相
+      groups.push(
+        { enemyId: 'ward_turtle', count: 8, startTime: 0, interval: 0.65, hpScale: hp },
+        { enemyId: 'lotus_mender', count: 5, startTime: 1.5, interval: 0.95, hpScale: hp },
+        { enemyId: 'boss_w20_healer_king', count: 1, startTime: 3.0, interval: 1.0, hpScale: 2.25 },
+        { enemyId: 'elite_warden', count: 5, startTime: 6.0, interval: 1.15, hpScale: hp },
+        { enemyId: 'ink_slime', count: 8, startTime: 9.0, interval: 0.6, hpScale: hp },
+      );
+    } else if (w === 25) {
+      // Boss 5: 焚山炭尊
+      groups.push(
+        { enemyId: 'ember_mite', count: 12, startTime: 0, interval: 0.38, hpScale: hp },
+        { enemyId: 'mist_shade', count: 10, startTime: 1.2, interval: 0.45, hpScale: hp },
+        { enemyId: 'boss_w25_ember_titan', count: 1, startTime: 2.5, interval: 1.0, hpScale: 3.1 },
+        { enemyId: 'elite_warden', count: 6, startTime: 5.5, interval: 0.95, hpScale: hp },
+        { enemyId: 'scroll_summoner', count: 5, startTime: 8.5, interval: 0.9, hpScale: hp },
+      );
+    } else if (w === 30) {
+      // Final Boss 6: 青崖墨主
+      groups.push(
+        { enemyId: 'elite_warden', count: 7, startTime: 0, interval: 0.85, hpScale: hp },
+        { enemyId: 'ward_turtle', count: 10, startTime: 0.8, interval: 0.52, hpScale: hp },
+        { enemyId: 'boss_w30_ink_sovereign', count: 1, startTime: 2.5, interval: 1.0, hpScale: 4.2 },
+        { enemyId: 'lotus_mender', count: 6, startTime: 4.5, interval: 0.85, hpScale: hp },
+        { enemyId: 'gale_moth', count: 14, startTime: 6.5, interval: 0.32, hpScale: hp },
+        { enemyId: 'ember_mite', count: 12, startTime: 9.0, interval: 0.36, hpScale: hp },
+      );
+    } else {
+      // Non-boss waves 6..29 progressively blend all 10 enemy archetypes
+      const swarmCount = Math.min(28, 8 + Math.floor(w * 0.75));
+      const heavyCount = Math.min(12, 3 + Math.floor(w * 0.32));
+      const specCount = Math.min(10, 3 + Math.floor(w * 0.25));
+
+      const primarySpec: EnemyId =
+        w === 6
+          ? 'ward_turtle'
+          : w === 7
+            ? 'ink_slime'
+            : w === 8
+              ? 'lotus_mender'
+              : w === 9
+                ? 'scroll_summoner'
+                : w === 11
+                  ? 'ember_mite'
+                  : w === 13
+                    ? 'elite_warden'
+                    : (
+                        [
+                          'ward_turtle',
+                          'ink_slime',
+                          'lotus_mender',
+                          'scroll_summoner',
+                          'ember_mite',
+                          'mist_shade',
+                          'gale_moth',
+                        ] as const
+                      )[w % 7]!;
+
+      const secondarySpec: EnemyId =
+        w < 11
+          ? w % 2 === 0
+            ? 'gale_moth'
+            : 'mist_shade'
+          : (['lotus_mender', 'ember_mite', 'scroll_summoner', 'ward_turtle', 'ink_slime'] as const)[
+              (w + 2) % 5
+            ]!;
+
+      groups.push(
+        {
+          enemyId: w >= 13 && w % 2 === 1 ? 'elite_warden' : 'stone_brute',
+          count: heavyCount,
+          startTime: 0,
+          interval: Math.max(0.48, 1.25 - w * 0.025),
+          hpScale: hp,
+        },
+        {
+          enemyId: 'ink_runner',
+          count: swarmCount,
+          startTime: 0.5,
+          interval: Math.max(0.14, 0.42 - w * 0.009),
+          hpScale: Number((hp * 0.92).toFixed(2)),
+        },
+        {
+          enemyId: primarySpec,
+          count: specCount,
+          startTime: 4.5,
+          interval: Math.max(0.45, 0.95 - w * 0.016),
+          hpScale: hp,
+        },
+        {
+          enemyId: secondarySpec,
+          count: Math.max(3, specCount - 1),
+          startTime: 8.5,
+          interval: Math.max(0.45, 0.95 - w * 0.015),
+          hpScale: hp,
+        },
+      );
+      if (w >= 14) {
+        groups.push({
+          enemyId: w % 3 === 0 ? 'elite_warden' : w % 3 === 1 ? 'mist_shade' : 'gale_moth',
+          count: Math.min(10, 3 + Math.floor((w - 12) * 0.4)),
+          startTime: 11.5,
+          interval: 0.55,
+          hpScale: Number((hp * 1.06).toFixed(2)),
+        });
+      }
+    }
+
+    waves.push({ wave: w, name, groups });
+  }
+  return waves;
+}
+
+export const M1_FULL_WAVES: readonly WaveDef[] = buildFull30Waves();
+
 export function getWaveSet(waveSet: WaveSetId = 'm0'): readonly WaveDef[] {
-  return waveSet === 'm1_trial' ? M1_TRIAL_WAVES : M0_WAVES;
+  if (waveSet === 'm1_full') return M1_FULL_WAVES;
+  if (waveSet === 'm1_trial') return M1_TRIAL_WAVES;
+  return M0_WAVES;
 }

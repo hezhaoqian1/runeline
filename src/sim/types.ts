@@ -46,7 +46,23 @@ export type HeroSilhouette =
 
 export type HeroStar = 1 | 2 | 3;
 
-export type EnemyId = 'ink_runner' | 'stone_brute';
+export type EnemyId =
+  | 'ink_runner'
+  | 'stone_brute'
+  | 'gale_moth'
+  | 'mist_shade'
+  | 'scroll_summoner'
+  | 'ink_slime'
+  | 'lotus_mender'
+  | 'ward_turtle'
+  | 'ember_mite'
+  | 'elite_warden'
+  | 'boss_w5_rocklord'
+  | 'boss_w10_mistqueen'
+  | 'boss_w15_frostgale'
+  | 'boss_w20_healer_king'
+  | 'boss_w25_ember_titan'
+  | 'boss_w30_ink_sovereign';
 export type GamePhase = 'draft' | 'prep' | 'wave' | 'reward' | 'victory' | 'defeat';
 export type DamageSource = 'basic' | 'splash' | 'burn' | 'ult' | 'synergy';
 export type ZoneKind = 'gold_slash_flash' | 'ult_telegraph_fire' | 'frost_seal' | 'shadow_seal';
@@ -349,6 +365,23 @@ export interface EnemyDef {
   readonly armor: number;
   readonly leakDamage: number;
   readonly radius: number;
+  readonly isFlying?: boolean;
+  readonly isStealth?: boolean;
+  readonly isElite?: boolean;
+  readonly isBoss?: boolean;
+  readonly shieldRatio?: number;
+  readonly ccResist?: number;
+  readonly kbResist?: number;
+  readonly summonInterval?: number;
+  readonly summonCount?: number;
+  readonly maxSummons?: number;
+  readonly splitCount?: number;
+  readonly healInterval?: number;
+  readonly healRadius?: number;
+  readonly healRatio?: number;
+  readonly explodeRadius?: number;
+  readonly bossSkillInterval?: number;
+  readonly bossSkillName?: string;
 }
 
 export interface WaveSpawnGroup {
@@ -389,7 +422,7 @@ export interface SimReplay {
   readonly options?: RunelineSimOptions;
 }
 
-export type WaveSetId = 'm0' | 'm1_trial';
+export type WaveSetId = 'm0' | 'm1_trial' | 'm1_full';
 
 export interface RunelineSimOptions {
   readonly starterHeroes?: readonly HeroId[];
@@ -398,6 +431,7 @@ export interface RunelineSimOptions {
   readonly enableDraft?: boolean;
   readonly enableRewards?: boolean;
   readonly waveSet?: WaveSetId;
+  readonly startWave?: number;
 }
 
 export type SimEvent =
@@ -497,6 +531,25 @@ export type SimEvent =
       readonly name: string;
     }
   | {
+      readonly type: 'boss_skill';
+      readonly tick: number;
+      readonly enemyId: number;
+      readonly enemyType: EnemyId;
+      readonly x: number;
+      readonly y: number;
+      readonly skillName: string;
+    }
+  | {
+      readonly type: 'boss_interrupted';
+      readonly tick: number;
+      readonly enemyId: number;
+      readonly enemyType: EnemyId;
+      readonly heroId: HeroId;
+      readonly x: number;
+      readonly y: number;
+      readonly skillName: string;
+    }
+  | {
       readonly type: 'game_over';
       readonly tick: number;
       readonly victory: boolean;
@@ -539,11 +592,21 @@ export interface EnemyState {
   readonly dangerRatio: number;
   readonly hp: number;
   readonly maxHp: number;
+  readonly shield: number;
+  readonly maxShield: number;
   readonly speed: number;
   readonly armor: number;
   readonly effectiveArmor: number;
   readonly leakDamage: number;
   readonly radius: number;
+  readonly isFlying: boolean;
+  readonly isStealth: boolean;
+  readonly revealedTimer: number;
+  readonly isElite: boolean;
+  readonly isBoss: boolean;
+  readonly hasteTimer: number;
+  readonly bossTelegraphTimer: number;
+  readonly bossSkillName: string;
   readonly slowRatio: number;
   readonly slowTimer: number;
   readonly freezeTimer: number;
@@ -612,6 +675,7 @@ export interface SimSnapshot {
   readonly maxBaseHp: number;
   readonly gateShield: number;
   readonly anyLeakDanger: boolean;
+  readonly anyBossTelegraph: boolean;
   readonly slots: readonly (HeroState | null)[];
   readonly heroes: readonly HeroState[];
   readonly bench: readonly BenchHeroState[];
