@@ -68,4 +68,37 @@ describe('SeededRng', () => {
     expect(rngA.pick(items)).toBe(rngB.pick(items));
     expect(() => rngA.pick([])).toThrow(RangeError);
   });
+
+  it('rejects non-finite and inverted bounds in range() and int()', () => {
+    const rng = new SeededRng(0);
+    expect(rng.getState()).not.toBe(0);
+
+    expect(rng.range(2.5, 2.5)).toBe(2.5);
+    expect(() => rng.range(5, 2)).toThrow(RangeError);
+    expect(() => rng.range(Number.NaN, 5)).toThrow(RangeError);
+    expect(() => rng.range(0, Number.NaN)).toThrow(RangeError);
+    expect(() => rng.range(Number.NEGATIVE_INFINITY, 5)).toThrow(RangeError);
+    expect(() => rng.range(0, Number.POSITIVE_INFINITY)).toThrow(RangeError);
+
+    expect(rng.int(4, 4)).toBe(4);
+    expect(() => rng.int(5, 4)).toThrow(RangeError);
+    expect(() => rng.int(1.2, 5)).toThrow(RangeError);
+    expect(() => rng.int(0, Number.POSITIVE_INFINITY)).toThrow(RangeError);
+    expect(() => rng.int(Number.NaN, 3)).toThrow(RangeError);
+    expect(() => rng.int(-1e308, 1e308)).toThrow(RangeError);
+    expect(() => rng.int(-Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER)).toThrow(RangeError);
+
+    // Extreme opposite-sign finite float bounds where max - min overflows float64
+    for (let i = 0; i < 32; i++) {
+      const wide = rng.range(-1e308, 1e308);
+      expect(Number.isFinite(wide)).toBe(true);
+      expect(wide).toBeGreaterThanOrEqual(-1e308);
+      expect(wide).toBeLessThan(1e308);
+
+      const maxSpan = rng.range(-Number.MAX_VALUE, Number.MAX_VALUE);
+      expect(Number.isFinite(maxSpan)).toBe(true);
+      expect(maxSpan).toBeGreaterThanOrEqual(-Number.MAX_VALUE);
+      expect(maxSpan).toBeLessThan(Number.MAX_VALUE);
+    }
+  });
 });

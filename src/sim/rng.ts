@@ -30,7 +30,12 @@ export class SeededRng {
 
   /** Returns a deterministic integer in [min, maxInclusive]. */
   int(min: number, maxInclusive: number): number {
-    if (!Number.isInteger(min) || !Number.isInteger(maxInclusive) || maxInclusive < min) {
+    if (
+      !Number.isSafeInteger(min) ||
+      !Number.isSafeInteger(maxInclusive) ||
+      maxInclusive < min ||
+      !Number.isSafeInteger(maxInclusive - min + 1)
+    ) {
       throw new RangeError(`Invalid integer range [${min}, ${maxInclusive}]`);
     }
     const span = maxInclusive - min + 1;
@@ -39,10 +44,15 @@ export class SeededRng {
 
   /** Returns a deterministic float in [min, max). */
   range(min: number, max: number): number {
-    if (max < min) {
+    if (!Number.isFinite(min) || !Number.isFinite(max) || max < min) {
       throw new RangeError(`Invalid range [${min}, ${max})`);
     }
-    return min + this.next() * (max - min);
+    const span = max - min;
+    if (!Number.isFinite(span)) {
+      const u = this.next();
+      return min * (1 - u) + max * u;
+    }
+    return min + this.next() * span;
   }
 
   /** Picks one element from a non-empty array. */
