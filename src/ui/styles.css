@@ -886,6 +886,29 @@ body {
   gap: 8px;
 }
 
+.draft-header-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+}
+
+.draft-pool-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.draft-pool-pill {
+  font-size: 0.8em;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(31, 138, 140, 0.14);
+  border: 1px solid rgba(31, 138, 140, 0.45);
+  color: #135c5e;
+}
+
 .draft-syn-preview {
   display: flex;
   flex-wrap: wrap;
@@ -1417,4 +1440,101 @@ body {
   background: rgba(217, 38, 38, 0.1);
   border: 1.5px solid var(--danger-red);
   color: var(--danger-red);
+}
+
+/* 16-Hero Codex Gallery Grid */
+.hero-codex-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.hero-codex-card {
+  background: #fbf6eb;
+  border: 1.5px solid #9b8d75;
+  border-radius: 6px;
+  padding: 7px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hero-codex-card.color-gold {
+  border-top: 3px solid var(--rune-gold);
+}
+
+.hero-codex-card.color-cyan {
+  border-top: 3px solid var(--rune-cyan);
+}
+
+.hero-codex-card.color-vermilion {
+  border-top: 3px solid var(--rune-vermilion);
+}
+
+.hero-codex-card.locked {
+  background: rgba(226, 217, 200, 0.65);
+  border-color: #a99d88;
+  border-top-color: #7c7161;
+  opacity: 0.86;
+}
+
+.codex-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 0.9em;
+}
+
+.codex-badge {
+  font-size: 0.74em;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+
+.codex-badge.unlocked {
+  background: rgba(31, 138, 140, 0.16);
+  color: #135c5e;
+}
+
+.codex-badge.locked {
+  background: rgba(54, 48, 40, 0.16);
+  color: var(--ink-muted);
+}
+
+.codex-sub {
+  font-size: 0.76em;
+  color: var(--ink-muted);
+}
+
+.codex-ult {
+  font-size: 0.78em;
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.codex-cond {
+  font-size: 0.75em;
+  color: #7c4c00;
+  font-weight: 700;
+}
+
+.codex-prog-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(36, 32, 28, 0.14);
+  overflow: hidden;
+}
+
+.codex-prog-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--rune-cyan), var(--rune-gold));
+}
+
+.codex-foot {
+  margin-top: auto;
+  font-size: 0.74em;
+  color: var(--ink-muted);
 }

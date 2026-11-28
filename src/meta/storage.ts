@@ -114,6 +114,15 @@ export interface ReplayBundle {
   readonly replay: SimReplay;
 }
 
+export interface HeroCodexEntry {
+  readonly id: HeroId;
+  readonly unlocked: boolean;
+  readonly source: 'starter' | 'milestone' | 'override';
+  readonly milestone?: MilestoneDef;
+  readonly progressText: string;
+  readonly progressRatio: number;
+}
+
 export const META_STORAGE_KEY = 'runeline.meta.v1';
 const MAX_RECENT_RUNS = 12;
 
@@ -173,6 +182,10 @@ const MILESTONE_BY_ID: Readonly<Record<MilestoneId, MilestoneDef>> = Object.from
 const LOCKED_HERO_SET = new Set<HeroId>(META_MILESTONES.flatMap((m) => m.rewardHeroes));
 const LOCKED_RUNE_SET = new Set<RuneId>(META_MILESTONES.flatMap((m) => m.rewardRunes));
 
+const HERO_MILESTONE_MAP: Readonly<Partial<Record<HeroId, MilestoneDef>>> = Object.fromEntries(
+  META_MILESTONES.flatMap((m) => m.rewardHeroes.map((heroId) => [heroId, m] as const)),
+);
+
 /** 10 starter heroes covering all 6 tags cleanly so every 2/4 synergy works on Run 1. */
 export const STARTER_UNLOCKED_HEROES: readonly HeroId[] = ALL_HERO_IDS.filter(
   (id) => !LOCKED_HERO_SET.has(id),
@@ -182,6 +195,83 @@ export const STARTER_UNLOCKED_HEROES: readonly HeroId[] = ALL_HERO_IDS.filter(
 export const STARTER_UNLOCKED_RUNES: readonly RuneId[] = ALL_RUNE_IDS.filter(
   (id) => !LOCKED_RUNE_SET.has(id),
 );
+
+function computeMilestoneProgress(
+  id: MilestoneId,
+  data: MetaProgressData,
+): { readonly text: string; readonly ratio: number } {
+  switch (id) {
+    case 'reach_wave_5': {
+      const cur = Math.max(0, Math.min(5, data.bestWave));
+      return { text: `进度 ${cur} / 5 波`, ratio: cur / 5 };
+    }
+    case 'clear_boss_5': {
+      const cur = Math.max(0, Math.min(6, data.bestWave));
+      return { text: `破5波首领 (${cur}/6)`, ratio: cur / 6 };
+    }
+    case 'perfect_ults_10': {
+      const cur = Math.max(0, Math.min(10, data.totalPerfectUlts));
+      return { text: `绝机 ${cur} / 10 次`, ratio: cur / 10 };
+    }
+    case 'reach_wave_15': {
+      const cur = Math.max(0, Math.min(15, data.bestWave));
+      return { text: `进度 ${cur} / 15 波`, ratio: cur / 15 };
+    }
+    case 'reach_wave_25': {
+      const cur = Math.max(0, Math.min(25, data.bestWave));
+      return { text: `进度 ${cur} / 25 波`, ratio: cur / 25 };
+    }
+    case 'first_victory': {
+      const cur = Math.max(0, Math.min(1, data.victories));
+      return { text: `通关 ${cur} / 1 次`, ratio: cur };
+    }
+  }
+}
+
+export function getHeroCodexEntries(data: MetaProgressData): HeroCodexEntry[] {
+  const unlockedMilestoneSet = new Set<MilestoneId>(data.unlockedMilestones);
+  return ALL_HERO_IDS.map((id) => {
+    const milestone = HERO_MILESTONE_MAP[id];
+    if (!milestone) {
+      return {
+        id,
+        unlocked: true,
+        source: 'starter',
+        progressText: '初始英雄',
+        progressRatio: 1,
+      };
+    }
+    if (unlockedMilestoneSet.has(milestone.id)) {
+      return {
+        id,
+        unlocked: true,
+        source: 'milestone',
+        milestone,
+        progressText: `已解锁 · ${milestone.title}`,
+        progressRatio: 1,
+      };
+    }
+    if (data.unlockAllOverride) {
+      return {
+        id,
+        unlocked: true,
+        source: 'override',
+        milestone,
+        progressText: '全图鉴体验中',
+        progressRatio: 1,
+      };
+    }
+    const prog = computeMilestoneProgress(milestone.id, data);
+    return {
+      id,
+      unlocked: false,
+      source: 'milestone',
+      milestone,
+      progressText: prog.text,
+      progressRatio: prog.ratio,
+    };
+  });
+}
 
 export function getDailyChallengeDateKey(now = new Date()): string {
   const y = now.getFullYear();

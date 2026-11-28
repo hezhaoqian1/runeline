@@ -127,6 +127,7 @@ export class HudController {
 
   private readonly draftBackdropEl: HTMLElement;
   private readonly draftProgressEl: HTMLElement;
+  private readonly draftPoolPillEl: HTMLElement;
   private readonly draftCardsEl: HTMLElement;
   private readonly draftPreviewEl: HTMLElement;
 
@@ -229,7 +230,13 @@ export class HudController {
               <h2>开局点将 · 五选三</h2>
               <div class="choice-sub" data-role="draft-progress">请选择 3 名首发英雄（可按 1~5 键快速点选）</div>
             </div>
-            <div class="draft-syn-preview" data-role="draft-preview"></div>
+            <div class="draft-header-right">
+              <div class="draft-pool-row">
+                <span class="draft-pool-pill" data-role="draft-pool-pill"></span>
+                <button class="hud-btn mini-btn" type="button" data-action="draft-open-unlocks">英雄图鉴</button>
+              </div>
+              <div class="draft-syn-preview" data-role="draft-preview"></div>
+            </div>
           </div>
           <div class="draft-grid" data-role="draft-cards"></div>
         </div>
@@ -319,6 +326,7 @@ export class HudController {
 
     this.draftBackdropEl = root.querySelector('[data-role="draft-modal"]') as HTMLElement;
     this.draftProgressEl = root.querySelector('[data-role="draft-progress"]') as HTMLElement;
+    this.draftPoolPillEl = root.querySelector('[data-role="draft-pool-pill"]') as HTMLElement;
     this.draftCardsEl = root.querySelector('[data-role="draft-cards"]') as HTMLElement;
     this.draftPreviewEl = root.querySelector('[data-role="draft-preview"]') as HTMLElement;
 
@@ -425,6 +433,11 @@ export class HudController {
     (root.querySelector('[data-action="end-open-meta"]') as HTMLButtonElement).addEventListener(
       'click',
       () => callbacks.onOpenMeta('records'),
+      { signal },
+    );
+    (root.querySelector('[data-action="draft-open-unlocks"]') as HTMLButtonElement).addEventListener(
+      'click',
+      () => callbacks.onOpenMeta('unlocks'),
       { signal },
     );
     (root.querySelector('[data-action="dismiss-guide"]') as HTMLButtonElement).addEventListener(
@@ -546,7 +559,7 @@ export class HudController {
     this.renderInspector(snapshot, options.selectedSlot ?? options.hoveredSlot);
     this.renderBench(snapshot, options.selectedBench);
     this.renderSlots(snapshot, options.selectedSlot, options.ultPreviews);
-    this.renderDraftModal(snapshot);
+    this.renderDraftModal(snapshot, options);
     this.renderRewardModal(snapshot);
     this.renderEndModal(snapshot, options);
     this.renderMetaModal(options.metaModal);
@@ -913,7 +926,7 @@ export class HudController {
     }
   }
 
-  private renderDraftModal(snapshot: SimSnapshot): void {
+  private renderDraftModal(snapshot: SimSnapshot, options: HudViewOptions): void {
     const isDraft = snapshot.phase === 'draft' && snapshot.draft !== null;
     this.draftBackdropEl.classList.toggle('hidden', !isDraft);
     if (!isDraft || !snapshot.draft) {
@@ -922,12 +935,17 @@ export class HudController {
     }
 
     const draft = snapshot.draft;
-    const key = `${draft.candidates.join(',')}|${draft.picked.join(',')}`;
+    const poolCount = options.runMode === 'daily' ? 16 : options.metaModal.unlockedHeroCount;
+    const key = `${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${poolCount}`;
     if (key === this.lastDraftKey) return;
     this.lastDraftKey = key;
 
     const remaining = Math.max(0, draft.picksNeeded - draft.picked.length);
     this.draftProgressEl.textContent = `已选 ${draft.picked.length} / ${draft.picksNeeded} 名（还需选 ${remaining} 名 · 点击卡片或按 [1~5] 点将）`;
+    this.draftPoolPillEl.textContent =
+      options.runMode === 'daily'
+        ? '每日公平池：16/16 英雄'
+        : `图鉴已解锁：${poolCount}/16 英雄`;
 
     const activeSynChips = snapshot.synergies
       .filter((s) => s.count > 0)
@@ -1079,7 +1097,7 @@ export class HudController {
     const rKey = state.replayVerifyResult
       ? `${state.replayVerifyResult.ok ? 1 : 0}:${state.replayVerifyResult.stateHash}:${state.replayVerifyResult.error ?? ''}`
       : 'none';
-    const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.recentRuns.length}`;
+    const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.totalPerfectUlts}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.recentRuns.length}`;
     const key = `${state.activeTab}|${state.runMode}|${state.dailyDate}|${dKey}|${vKey}|${rKey}`;
     if (key === this.lastMetaKey) return;
     this.lastMetaKey = key;

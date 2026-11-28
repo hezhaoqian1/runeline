@@ -1,6 +1,7 @@
 import { HERO_DEFS, RUNE_DEFS, type ReplayVerifyResult } from '../sim';
 import {
   META_MILESTONES,
+  getHeroCodexEntries,
   type MetaProgressData,
   type RunMode,
 } from '../meta/storage';
@@ -99,7 +100,35 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
   }
 
   if (activeTab === 'unlocks') {
+    const codex = getHeroCodexEntries(metaData);
     const unlockedSet = new Set(metaData.unlockedMilestones);
+    const heroGridHtml = codex
+      .map((entry) => {
+        const def = HERO_DEFS[entry.id];
+        const statusCls = entry.unlocked ? 'unlocked' : 'locked';
+        const badgeText = entry.unlocked
+          ? entry.source === 'starter'
+            ? '初始'
+            : entry.source === 'override'
+              ? '体验'
+              : '已解锁 ✓'
+          : '未解锁';
+        const condLine = entry.unlocked
+          ? `<div class="codex-ult">${def.ultName}</div>`
+          : `<div class="codex-cond">${entry.milestone?.conditionDesc ?? ''}</div>
+             <div class="codex-prog-track"><div class="codex-prog-fill" style="width:${Math.round(entry.progressRatio * 100)}%"></div></div>`;
+        return `<div class="hero-codex-card color-${def.color} ${statusCls}" data-codex-hero="${entry.id}" data-unlocked="${entry.unlocked ? '1' : '0'}">
+          <div class="codex-head">
+            <strong>${def.name}</strong>
+            <span class="codex-badge ${statusCls}">${badgeText}</span>
+          </div>
+          <div class="codex-sub">${def.title} · ${def.tags.join('/')}</div>
+          ${condLine}
+          <div class="codex-foot">${escapeHtml(entry.progressText)}</div>
+        </div>`;
+      })
+      .join('');
+
     const itemsHtml = META_MILESTONES.map((m) => {
       const done = unlockedSet.has(m.id);
       const heroChips = m.rewardHeroes
@@ -124,13 +153,16 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
     return `
       <div class="meta-unlock-bar">
         <div>
-          <b>渐进图鉴解锁（初始 10 英雄 + 24 符文，含全部 6 标签）</b>
-          <div class="meta-daily-sub">每日挑战与无头模拟器始终默认全 16 英雄 + 40 符文公平池（切换全图鉴体验于新开局生效）</div>
+          <b>英雄与符文渐进解锁（当前已解锁 ${state.unlockedHeroCount}/16 英雄 · ${state.unlockedRuneCount}/40 符文）</b>
+          <div class="meta-daily-sub">完成里程碑永久解锁对应英雄加入标准抽卡池；每日挑战与无头模拟器始终默认全 16/40 公平池（切换全图鉴体验于新开局生效）</div>
         </div>
         <button class="hud-btn${metaData.unlockAllOverride ? ' primary' : ''}" type="button" data-action="toggle-unlock-all">
           全图鉴体验：${metaData.unlockAllOverride ? '已开启' : '未开启'}
         </button>
       </div>
+      <div class="meta-section-title">英雄图鉴（16 名原创英雄 · 解锁进度实时追踪）</div>
+      <div class="hero-codex-grid" data-role="hero-codex-grid">${heroGridHtml}</div>
+      <div class="meta-section-title">里程碑解锁路线（英雄 + 符文）</div>
       <div class="milestone-list">${itemsHtml}</div>
     `;
   }
