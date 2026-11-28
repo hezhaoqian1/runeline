@@ -7,23 +7,7 @@ import {
   SYNERGY_DEFS,
   TICK_RATE,
   type HeroId,
-  type SimSnapshot,
 } from '../../src/sim';
-
-function maxCluster(snap: SimSnapshot, radius: number): number {
-  const rSq = radius * radius;
-  let best = 0;
-  for (const a of snap.enemies) {
-    let count = 0;
-    for (const b of snap.enemies) {
-      const dx = a.x - b.x;
-      const dy = a.y - b.y;
-      if (dx * dx + dy * dy <= rSq) count += 1;
-    }
-    if (count > best) best = count;
-  }
-  return best;
-}
 
 describe('M1-1: 16 heroes, 6 synergies (2/4/6), and 3-to-1 star-up', () => {
   it('defines 16 unique original heroes covering every unordered pair of the 6 tags', () => {
@@ -271,13 +255,17 @@ describe('M1-1: 16 heroes, 6 synergies (2/4/6), and 3-to-1 star-up', () => {
     expect(frozenLeader.freezeTimer).toBeGreaterThan(0);
     expect(frozenLeader.vulnRatio).toBe(0);
 
-    // Jinge ult hits frozen leader -> 170 * 1.15 (霜2 vs controlled) * 1.20 (霜4 dynamic frozenExtraVuln) = 234.6
+    // Jinge ult hits frozen leader -> 170 * timingGrade * 1.15 (霜2 vs controlled) * 1.20 (霜4 dynamic frozenExtraVuln)
+    const jingeUltPreview = frostDmgSim.previewUlt(6)!;
     frostDmgSim.drainEvents();
     expect(frostDmgSim.issueCommand({ type: 'cast_ult', slotIndex: 6 })).toBe(true);
     const hitWhileFrozen = frostDmgSim
       .drainEvents()
       .find((e) => e.type === 'damage' && e.heroId === 'jinge' && e.enemyId === frozenLeader.id && e.source === 'ult');
-    expect(hitWhileFrozen?.type === 'damage' ? hitWhileFrozen.amount : 0).toBeCloseTo(170 * 1.15 * 1.2, 3);
+    expect(hitWhileFrozen?.type === 'damage' ? hitWhileFrozen.amount : 0).toBeCloseTo(
+      170 * jingeUltPreview.damageMult * 1.15 * 1.2,
+      3,
+    );
   });
 
   it('verifies 影(6) execute credits full executed HP to hero and sim damage totals', () => {
@@ -375,38 +363,22 @@ describe('M1-1: 16 heroes, 6 synergies (2/4/6), and 3-to-1 star-up', () => {
             }
           } else {
             const leading = snap.enemies.reduce((a, b) => (b.progress > a.progress ? b : a));
-            const clusterFire = maxCluster(snap, HERO_DEFS.chizhu.ultRadius);
-            const clusterFrost = maxCluster(snap, HERO_DEFS.linyan.ultRadius);
-            const hasFrozenOrVuln = snap.enemies.some((e) => e.freezeTimer > 0 || e.vulnRatio > 0);
             const emergency = leading.dangerRatio >= 0.72;
-            if (!emergency && snap.tick - lastSmartTick < TICK_RATE * 0.5) continue;
+            if (!emergency && snap.tick - lastSmartTick < TICK_RATE * 0.25) continue;
 
-            const linyan = snap.heroes.find((h) => h.id === 'linyan');
-            if (linyan && linyan.energy >= linyan.maxEnergy && (clusterFrost >= 5 || leading.dangerRatio >= 0.55)) {
-              if (sim.issueCommand({ type: 'cast_ult', slotIndex: linyan.slotIndex })) {
-                lastSmartTick = snap.tick;
-                continue;
-              }
-            }
-            const chizhu = snap.heroes.find((h) => h.id === 'chizhu');
-            if (
-              chizhu &&
-              chizhu.energy >= chizhu.maxEnergy &&
-              (clusterFire >= 5 || (hasFrozenOrVuln && clusterFire >= 3) || (clusterFire >= 4 && leading.dangerRatio >= 0.5))
-            ) {
-              if (sim.issueCommand({ type: 'cast_ult', slotIndex: chizhu.slotIndex })) {
-                lastSmartTick = snap.tick;
-                continue;
-              }
-            }
-            const jinge = snap.heroes.find((h) => h.id === 'jinge');
-            if (
-              jinge &&
-              jinge.energy >= jinge.maxEnergy &&
-              (leading.dangerRatio >= 0.58 || (leading.type === 'stone_brute' && leading.dangerRatio >= 0.44))
-            ) {
-              if (sim.issueCommand({ type: 'cast_ult', slotIndex: jinge.slotIndex })) {
-                lastSmartTick = snap.tick;
+            const ordered = [...snap.heroes].sort(
+              (a, b) =>
+                (a.id === 'linyan' ? 0 : a.id === 'chizhu' ? 1 : 2) -
+                (b.id === 'linyan' ? 0 : b.id === 'chizhu' ? 1 : 2),
+            );
+            for (const h of ordered) {
+              if (h.energy < h.maxEnergy) continue;
+              const preview = sim.previewUlt(h.slotIndex);
+              if (preview && (preview.grade === 'perfect' || (emergency && preview.grade !== 'early'))) {
+                if (sim.issueCommand({ type: 'cast_ult', slotIndex: h.slotIndex })) {
+                  lastSmartTick = snap.tick;
+                  break;
+                }
               }
             }
           }
@@ -423,10 +395,10 @@ describe('M1-1: 16 heroes, 6 synergies (2/4/6), and 3-to-1 star-up', () => {
 
     expect(smartUlt.snap.phase).toBe('victory');
     expect(smartUlt.ultsPerWave).toBeGreaterThanOrEqual(2);
-    expect(smartUlt.ultsPerWave).toBeLessThanOrEqual(4.5);
+    expect(smartUlt.ultsPerWave).toBeLessThanOrEqual(5);
     expect(noUlt.snap.phase).toBe('defeat');
-    // Smart timing preserves strictly more HP or fewer leaks than mindless spam
-    expect(smartUlt.snap.baseHp).toBeGreaterThanOrEqual(spamUlt.snap.baseHp);
-    expect(smartUlt.snap.stats.enemiesLeaked).toBeLessThanOrEqual(spamUlt.snap.stats.enemiesLeaked);
+    // Smart timing STRICTLY beats mindless spam on both survival HP and fewer leaks
+    expect(smartUlt.snap.baseHp).toBeGreaterThan(spamUlt.snap.baseHp);
+    expect(smartUlt.snap.stats.enemiesLeaked).toBeLessThan(spamUlt.snap.stats.enemiesLeaked);
   });
 });

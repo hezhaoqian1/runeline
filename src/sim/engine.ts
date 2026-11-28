@@ -34,6 +34,8 @@ import {
   type SynergyStatus,
   type Tag,
   type TerrainType,
+  type UltPreview,
+  type UltTimingGrade,
   type ZoneKind,
 } from './types';
 
@@ -82,7 +84,14 @@ const ALLY_ULT_ENERGY_WINDOW_SEC = 2.0;
 const ALLY_ULT_ENERGY_WINDOW_CAP = 18;
 const KILL_ENERGY_WINDOW_SEC = 1.5;
 const KILL_ENERGY_WINDOW_CAP = 16;
-const MAX_ULT_SELF_REFUND = 35;
+const MAX_ULT_SELF_REFUND = 25;
+const OVERCHARGE_BONUS = 40;
+const OVERCHARGE_RATE_MULT = 0.8;
+const ULT_PERFECT_DAMAGE_MULT = 1.5;
+const ULT_PERFECT_CONTROL_MULT = 1.25;
+const ULT_PERFECT_REFUND = 22;
+const ULT_EARLY_DAMAGE_MULT = 0.45;
+const ULT_EARLY_CONTROL_MULT = 0.65;
 const BRITTLE_FREEZE_COOLDOWN_SEC = 2.0;
 const FROST_CURRENT_HP_BONUS_CAP = 60;
 
@@ -310,6 +319,8 @@ export class RunelineSim {
     enemiesLeaked: 0,
     totalDamage: 0,
     ultCasts: 0,
+    perfectUlts: 0,
+    earlyUlts: 0,
   };
 
   private readonly commandLog: RecordedCommand[] = [];
@@ -565,6 +576,8 @@ export class RunelineSim {
     h = mixFnvInt(h, this.stats.enemiesLeaked);
     h = mixFnvFloat(h, this.stats.totalDamage);
     h = mixFnvInt(h, this.stats.ultCasts);
+    h = mixFnvInt(h, this.stats.perfectUlts);
+    h = mixFnvInt(h, this.stats.earlyUlts);
     for (let i = 0; i < ALL_TAGS.length; i++) {
       h = mixFnvInt(h, this.bonusTagCounts[ALL_TAGS[i]!]);
     }
@@ -1017,6 +1030,41 @@ export class RunelineSim {
     return true;
   }
 
+  /**
+   * Pure read-only preview of where a hero's manual ult will land right now and its timing grade
+   * (破阵绝机 / 常规施放 / 过早散阵), without mutating state or consuming RNG.
+   */
+  previewUlt(slotIndex: number): UltPreview | null {
+    if (this.phase !== 'wave' || this.enemies.length === 0) return null;
+    if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= RUNE_SLOTS.length) {
+      return null;
+    }
+    const hero = this.slots[slotIndex];
+    if (!hero) return null;
+
+    const def = HERO_DEFS[hero.id];
+    const isFrostHero = def.tags.includes('霜');
+    const radius = def.ultRadius * (isFrostHero ? this.cachedBonuses.frostUltRadiusMult : 1.0);
+    const target = this.selectUltTargetForHero(hero.id, radius, isFrostHero);
+    if (!target) return null;
+
+    const evalRes = this.evaluateUltArea(hero.id, target.x, target.y, radius);
+    return {
+      slotIndex: hero.slotIndex,
+      heroId: hero.id,
+      x: target.x,
+      y: target.y,
+      radius,
+      hitCount: evalRes.hitCount,
+      comboCount: evalRes.comboCount,
+      maxDangerRatio: evalRes.maxDangerRatio,
+      grade: evalRes.grade,
+      damageMult: evalRes.damageMult,
+      refundEnergy: evalRes.refundEnergy,
+      label: evalRes.label,
+    };
+  }
+
   private handleCastUlt(slotIndex: number): boolean {
     if (this.phase !== 'wave') return false;
     if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= RUNE_SLOTS.length) {
@@ -1026,7 +1074,8 @@ export class RunelineSim {
     if (!hero || hero.energy + EPS < hero.maxEnergy) return false;
     if (this.enemies.length === 0) return false;
 
-    hero.energy = 0;
+    // Spend 100 energy while preserving any overcharge buffer earned by holding for a better window
+    hero.energy = Math.max(0, hero.energy - hero.maxEnergy);
     hero.ultCasts += 1;
     this.stats.ultCasts += 1;
 
@@ -1105,20 +1154,160 @@ export class RunelineSim {
     }
   }
 
+  private isLeadingUltHero(heroId: HeroId): boolean {
+    return (
+      heroId === 'jinge' ||
+      heroId === 'luodun' ||
+      heroId === 'hanfeng' ||
+      heroId === 'yingfeng' ||
+      heroId === 'xuanpan' ||
+      heroId === 'moyu'
+    );
+  }
+
+  private selectUltTargetForHero(
+    heroId: HeroId,
+    radius: number,
+    isFrostHero: boolean,
+  ): EnemyInternal | null {
+    if (heroId === 'chizhu') {
+      return this.selectClusterUltTarget(radius, false);
+    }
+    return this.isLeadingUltHero(heroId)
+      ? this.selectLeadingEnemy()
+      : this.selectClusterUltTarget(radius, isFrostHero);
+  }
+
+  private evaluateUltArea(
+    heroId: HeroId,
+    cx: number,
+    cy: number,
+    radius: number,
+  ): {
+    hitCount: number;
+    comboCount: number;
+    maxDangerRatio: number;
+    hasArmored: boolean;
+    grade: UltTimingGrade;
+    damageMult: number;
+    controlMult: number;
+    refundEnergy: number;
+    label: string;
+  } {
+    const rSq = radius * radius;
+    let hitCount = 0;
+    let comboCount = 0;
+    let maxDangerRatio = 0;
+    let hasArmored = false;
+
+    for (let i = 0; i < this.enemies.length; i++) {
+      const enemy = this.enemies[i]!;
+      if (enemy.hp <= 0 || enemy.leaked) continue;
+      if (distSq(enemy.x, enemy.y, cx, cy) > rSq) continue;
+      hitCount += 1;
+      if (enemy.dangerRatio > maxDangerRatio) maxDangerRatio = enemy.dangerRatio;
+      if (enemy.armor > 0) hasArmored = true;
+      // True combo setup requires high-impact team debuff (freeze / vuln / armor-break), not basic slow/burn
+      if (enemy.freezeTimer > 0 || enemy.armorBreakTimer > 0 || enemy.vulnTimer > 0) {
+        comboCount += 1;
+      }
+    }
+
+    const leadingStyle = this.isLeadingUltHero(heroId);
+    let grade: UltTimingGrade = 'good';
+
+    if (leadingStyle) {
+      if (
+        maxDangerRatio >= 0.58 ||
+        (hitCount >= 2 && comboCount >= 2) ||
+        (hasArmored && maxDangerRatio >= 0.48)
+      ) {
+        grade = 'perfect';
+      } else if (
+        comboCount === 0 &&
+        ((maxDangerRatio < 0.45 && hitCount <= 4) || (maxDangerRatio < 0.52 && hitCount <= 2))
+      ) {
+        grade = 'early';
+      }
+    } else {
+      const isControlUlt =
+        heroId === 'linyan' || heroId === 'bingzhang' || heroId === 'shuangxing' || heroId === 'shuangzhu';
+      if (isControlUlt) {
+        if (
+          (hitCount >= 5 && maxDangerRatio >= 0.42) ||
+          (hitCount >= 3 && maxDangerRatio >= 0.58) ||
+          (hitCount >= 3 && comboCount >= 2)
+        ) {
+          grade = 'perfect';
+        } else if (comboCount === 0 && maxDangerRatio < 0.4 && hitCount <= 4) {
+          grade = 'early';
+        }
+      } else {
+        if (
+          (hitCount >= 3 && comboCount >= 2) ||
+          (hitCount >= 6 && maxDangerRatio >= 0.48) ||
+          (hitCount >= 3 && maxDangerRatio >= 0.62)
+        ) {
+          grade = 'perfect';
+        } else if (comboCount === 0 && maxDangerRatio < 0.45 && hitCount <= 4) {
+          grade = 'early';
+        }
+      }
+    }
+
+    if (grade === 'perfect') {
+      return {
+        hitCount,
+        comboCount,
+        maxDangerRatio,
+        hasArmored,
+        grade,
+        damageMult: ULT_PERFECT_DAMAGE_MULT,
+        controlMult: ULT_PERFECT_CONTROL_MULT,
+        refundEnergy: ULT_PERFECT_REFUND,
+        label: '破阵绝机',
+      };
+    }
+    if (grade === 'early') {
+      return {
+        hitCount,
+        comboCount,
+        maxDangerRatio,
+        hasArmored,
+        grade,
+        damageMult: ULT_EARLY_DAMAGE_MULT,
+        controlMult: ULT_EARLY_CONTROL_MULT,
+        refundEnergy: 0,
+        label: '过早散阵',
+      };
+    }
+    return {
+      hitCount,
+      comboCount,
+      maxDangerRatio,
+      hasArmored,
+      grade,
+      damageMult: 1.0,
+      controlMult: 1.0,
+      refundEnergy: 0,
+      label: '常规施放',
+    };
+  }
+
   private executeHeroUlt(hero: HeroInternal): void {
     const def = HERO_DEFS[hero.id];
     const bonus = getTerrainBonus(hero.terrain);
     const starMult = STAR_MULTIPLIERS[hero.star].ult;
     const starBurnMult = STAR_MULTIPLIERS[hero.star].burn;
-    const ultScale = bonus.aoeDamageMult * starMult * this.cachedBonuses.ultDamageMult;
+    const baseUltScale = bonus.aoeDamageMult * starMult * this.cachedBonuses.ultDamageMult;
     const isFrostHero = def.tags.includes('霜');
     const radius = def.ultRadius * (isFrostHero ? this.cachedBonuses.frostUltRadiusMult : 1.0);
-    const kbMult = this.cachedBonuses.knockbackMult;
-    const ctrlMult = this.cachedBonuses.controlDurationMult;
+    const baseKbMult = this.cachedBonuses.knockbackMult;
+    const baseCtrlMult = this.cachedBonuses.controlDurationMult;
 
-    // Delayed telegraph fire ult for Chizhu
+    // Delayed telegraph fire ult for Chizhu (timing grade evaluated at detonation!)
     if (hero.id === 'chizhu') {
-      const target = this.selectClusterUltTarget(radius, false);
+      const target = this.selectUltTargetForHero(hero.id, radius, false);
       if (!target) return;
       hero.facingAngle = Math.atan2(target.y - hero.y, target.x - hero.x);
       this.emitUltCast(hero, target.x, target.y, radius);
@@ -1134,24 +1323,14 @@ export class RunelineSim {
         radius,
         remaining: CHIZHU_ULT_TELEGRAPH_SEC,
         duration: CHIZHU_ULT_TELEGRAPH_SEC,
-        aoeDamageMult: ultScale,
+        aoeDamageMult: baseUltScale,
         vulnRatio: 0,
         starBurnMult,
       });
       return;
     }
 
-    // Select center point cleanly based on hero archetype
-    const prefersLeading =
-      hero.id === 'jinge' ||
-      hero.id === 'luodun' ||
-      hero.id === 'hanfeng' ||
-      hero.id === 'yingfeng' ||
-      hero.id === 'xuanpan' ||
-      hero.id === 'moyu';
-    const target = prefersLeading
-      ? this.selectLeadingEnemy()
-      : this.selectClusterUltTarget(radius, isFrostHero);
+    const target = this.selectUltTargetForHero(hero.id, radius, isFrostHero);
     if (!target) return;
 
     const cx = target.x;
@@ -1159,6 +1338,14 @@ export class RunelineSim {
     const targetAngle = target.angle;
     hero.facingAngle = Math.atan2(cy - hero.y, cx - hero.x);
     this.emitUltCast(hero, cx, cy, radius);
+
+    const evalRes = this.evaluateUltArea(hero.id, cx, cy, radius);
+    if (evalRes.grade === 'perfect') this.stats.perfectUlts += 1;
+    else if (evalRes.grade === 'early') this.stats.earlyUlts += 1;
+
+    const ultScale = baseUltScale * evalRes.damageMult;
+    const kbMult = baseKbMult * evalRes.controlMult;
+    const ctrlMult = baseCtrlMult * evalRes.controlMult;
 
     const rSq = radius * radius;
     let hitCount = 0;
@@ -1327,8 +1514,8 @@ export class RunelineSim {
       this.grantAlliesEnergy(hero.instanceId, 6);
     }
 
-    // Combined hero-specific & 星(6) self-refund capped to prevent infinite loops
-    let selfRefund = 0;
+    // Combined hero-specific, timing-grade, & 星(6) self-refund capped to prevent infinite loops
+    let selfRefund = evalRes.refundEnergy;
     if (hero.id === 'xingren' && hitCount >= 4) {
       selfRefund += 25;
     } else if (hero.id === 'chiwei' && hitCount >= 3) {
@@ -1337,11 +1524,12 @@ export class RunelineSim {
     if (this.cachedBonuses.ultMultiHitRefundRatio > 0 && hitCount >= 4) {
       selfRefund += hero.maxEnergy * this.cachedBonuses.ultMultiHitRefundRatio;
     }
-    if (selfRefund > 0) {
-      this.addHeroEnergy(hero, Math.min(MAX_ULT_SELF_REFUND, selfRefund));
+    const cappedRefund = Math.min(MAX_ULT_SELF_REFUND, selfRefund);
+    if (cappedRefund > 0) {
+      this.addHeroEnergy(hero, cappedRefund);
     }
 
-    // Visual zone spawning
+    // Visual zone spawning (scales with timing grade: 绝机 extends seal, 散阵 shortens seal)
     if (hero.id === 'linyan' || hero.id === 'shuangxing' || hero.id === 'shuangzhu') {
       const baseDur =
         hero.id === 'linyan' ? LINYAN_ULT_ZONE_SEC : hero.id === 'shuangxing' ? 3.2 : 3.0;
@@ -1365,7 +1553,7 @@ export class RunelineSim {
         starBurnMult,
       });
     } else if (hero.id === 'moyu' || hero.id === 'yexing') {
-      const dur = hero.id === 'moyu' ? 4.0 : 3.5;
+      const dur = (hero.id === 'moyu' ? 4.0 : 3.5) * evalRes.controlMult;
       this.zones.push({
         id: this.nextZoneId++,
         kind: 'shadow_seal',
@@ -1410,6 +1598,8 @@ export class RunelineSim {
       radius,
       hitCount,
       color: def.color,
+      timingGrade: evalRes.grade,
+      energyRefund: cappedRefund,
     });
   }
 
@@ -1621,7 +1811,11 @@ export class RunelineSim {
 
   private detonateFireUlt(zone: ActiveZoneInternal): void {
     const rSq = zone.radius * zone.radius;
-    const rawDamage = CHIZHU_ULT_DAMAGE * zone.aoeDamageMult;
+    const evalRes = this.evaluateUltArea(zone.heroId, zone.x, zone.y, zone.radius);
+    if (evalRes.grade === 'perfect') this.stats.perfectUlts += 1;
+    else if (evalRes.grade === 'early') this.stats.earlyUlts += 1;
+
+    const rawDamage = CHIZHU_ULT_DAMAGE * zone.aoeDamageMult * evalRes.damageMult;
     let hitCount = 0;
 
     for (let i = 0; i < this.enemies.length; i++) {
@@ -1636,15 +1830,16 @@ export class RunelineSim {
       }
     }
 
-    // 星(6) synergy refund for delayed fire ult hitting >= 4 enemies (capped)
+    // Timing grade & 星(6) synergy refund for delayed fire ult (capped)
+    let totalRefund = evalRes.refundEnergy;
     if (this.cachedBonuses.ultMultiHitRefundRatio > 0 && hitCount >= 4) {
+      totalRefund += HERO_DEFS[zone.heroId].maxEnergy * this.cachedBonuses.ultMultiHitRefundRatio;
+    }
+    const cappedRefund = Math.min(MAX_ULT_SELF_REFUND, totalRefund);
+    if (cappedRefund > 0) {
       const caster = this.findHeroByInstance(zone.heroInstanceId, zone.heroId);
       if (caster) {
-        const refund = Math.min(
-          MAX_ULT_SELF_REFUND,
-          caster.maxEnergy * this.cachedBonuses.ultMultiHitRefundRatio,
-        );
-        this.addHeroEnergy(caster, refund);
+        this.addHeroEnergy(caster, cappedRefund);
       }
     }
 
@@ -1657,6 +1852,8 @@ export class RunelineSim {
       radius: zone.radius,
       hitCount,
       color: zone.color,
+      timingGrade: evalRes.grade,
+      energyRefund: cappedRefund,
     });
   }
 
@@ -2109,7 +2306,7 @@ export class RunelineSim {
       const starMult = STAR_MULTIPLIERS[hero.star];
       const totalEnergyRate = bonus.energyRateMult * teamEnergyRateMult;
 
-      this.addHeroEnergy(hero, def.passiveEnergyPerSec * totalEnergyRate * DT);
+      this.addHeroEnergy(hero, def.passiveEnergyPerSec * totalEnergyRate * DT, true);
 
       if (hero.allyEnergyWindowTimer > 0) {
         hero.allyEnergyWindowTimer = Math.max(0, hero.allyEnergyWindowTimer - DT);
@@ -2165,9 +2362,9 @@ export class RunelineSim {
             consumed: false,
           });
 
-          this.addHeroEnergy(hero, def.energyPerAttack * totalEnergyRate);
+          this.addHeroEnergy(hero, def.energyPerAttack * totalEnergyRate, true);
           if (hero.id === 'chizhu' && target.burnTimer > 0) {
-            this.addHeroEnergy(hero, CHIZHU_PASSIVE_BONUS_ENERGY * totalEnergyRate);
+            this.addHeroEnergy(hero, CHIZHU_PASSIVE_BONUS_ENERGY * totalEnergyRate, true);
           }
 
           this.events.push({
@@ -2615,10 +2812,30 @@ export class RunelineSim {
     return best;
   }
 
-  private addHeroEnergy(hero: HeroInternal, amount: number): void {
+  private addHeroEnergy(hero: HeroInternal, amount: number, allowOvercharge = false): void {
     if (amount <= 0) return;
-    hero.energy = Math.min(hero.maxEnergy, hero.energy + amount);
-    if (hero.maxEnergy - hero.energy <= EPS) {
+    if (!allowOvercharge) {
+      if (hero.energy >= hero.maxEnergy) return;
+      hero.energy = Math.min(hero.maxEnergy, hero.energy + amount);
+      if (hero.maxEnergy - hero.energy <= EPS) {
+        hero.energy = hero.maxEnergy;
+      }
+      return;
+    }
+
+    const overCap = hero.maxEnergy + OVERCHARGE_BONUS;
+    if (hero.energy < hero.maxEnergy) {
+      const toFull = hero.maxEnergy - hero.energy;
+      if (amount <= toFull) {
+        hero.energy += amount;
+      } else {
+        const excess = amount - toFull;
+        hero.energy = Math.min(overCap, hero.maxEnergy + excess * OVERCHARGE_RATE_MULT);
+      }
+    } else {
+      hero.energy = Math.min(overCap, hero.energy + amount * OVERCHARGE_RATE_MULT);
+    }
+    if (Math.abs(hero.maxEnergy - hero.energy) <= EPS) {
       hero.energy = hero.maxEnergy;
     }
   }
@@ -2708,6 +2925,7 @@ export class RunelineSim {
       effectiveRange: hero.effectiveRange,
       energy: hero.energy,
       maxEnergy: hero.maxEnergy,
+      maxOvercharge: hero.maxEnergy + OVERCHARGE_BONUS,
       attackCooldown: hero.attackCooldown,
       facingAngle: hero.facingAngle,
       totalDamage: hero.totalDamage,

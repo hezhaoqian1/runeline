@@ -1,5 +1,5 @@
 import { getTerrainBonus } from '../map';
-import type { HeroDef, HeroId, HeroStar, TerrainType } from '../types';
+import type { HeroDef, HeroId, HeroStar, HeroTerrainFit, TerrainType } from '../types';
 
 export const STAR_MULTIPLIERS: Readonly<
   Record<HeroStar, { readonly damage: number; readonly ult: number; readonly attackSpeed: number; readonly burn: number }>
@@ -28,8 +28,8 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     splashRadius: 0,
     projectileSpeed: 620,
     maxEnergy: 100,
-    energyPerAttack: 6.8,
-    passiveEnergyPerSec: 1.6,
+    energyPerAttack: 4.3,
+    passiveEnergyPerSec: 1.0,
     canDetectStealth: false,
     passiveName: '镇关',
     passiveDesc: '对有护甲或生命高于70%的目标造成 +35% 伤害',
@@ -50,8 +50,8 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     splashRadius: 58,
     projectileSpeed: 460,
     maxEnergy: 100,
-    energyPerAttack: 5.8,
-    passiveEnergyPerSec: 1.6,
+    energyPerAttack: 3.7,
+    passiveEnergyPerSec: 1.0,
     canDetectStealth: false,
     passiveName: '余烬',
     passiveDesc: '攻击已灼烧的目标时额外回复 3 点能量',
@@ -72,8 +72,8 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     splashRadius: 0,
     projectileSpeed: 540,
     maxEnergy: 100,
-    energyPerAttack: 6.2,
-    passiveEnergyPerSec: 1.65,
+    energyPerAttack: 4.0,
+    passiveEnergyPerSec: 1.05,
     canDetectStealth: true,
     passiveName: '凝墨',
     passiveDesc: '可侦测隐身，对减速或冰封目标造成 +25% 伤害',
@@ -94,8 +94,8 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     splashRadius: 0,
     projectileSpeed: 640,
     maxEnergy: 100,
-    energyPerAttack: 5.0,
-    passiveEnergyPerSec: 1.45,
+    energyPerAttack: 4.0,
+    passiveEnergyPerSec: 1.15,
     canDetectStealth: false,
     passiveName: '连炽',
     passiveDesc: '普攻附加灼烧，攻击灼烧目标造成 +20% 伤害',
@@ -116,8 +116,8 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     splashRadius: 60,
     projectileSpeed: 420,
     maxEnergy: 100,
-    energyPerAttack: 7.0,
-    passiveEnergyPerSec: 1.6,
+    energyPerAttack: 5.5,
+    passiveEnergyPerSec: 1.25,
     canDetectStealth: false,
     passiveName: '熔岩壁',
     passiveDesc: '宽幅火锤溅射点燃周围山魅，配合大招筑盾阻道',
@@ -138,8 +138,8 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     splashRadius: 42,
     projectileSpeed: 540,
     maxEnergy: 100,
-    energyPerAttack: 6.0,
-    passiveEnergyPerSec: 1.55,
+    energyPerAttack: 4.8,
+    passiveEnergyPerSec: 1.2,
     canDetectStealth: true,
     passiveName: '纸灰焚影',
     passiveDesc: '可侦测隐身，对半血以下灼烧目标造成 +35% 伤害',
@@ -160,8 +160,8 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     splashRadius: 0,
     projectileSpeed: 620,
     maxEnergy: 100,
-    energyPerAttack: 5.5,
-    passiveEnergyPerSec: 1.5,
+    energyPerAttack: 4.4,
+    passiveEnergyPerSec: 1.2,
     canDetectStealth: false,
     passiveName: '裂冰锋',
     passiveDesc: '普攻减速25%，对受控敌人无视40%护甲',
@@ -182,8 +182,8 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     splashRadius: 66,
     projectileSpeed: 440,
     maxEnergy: 100,
-    energyPerAttack: 6.8,
-    passiveEnergyPerSec: 1.65,
+    energyPerAttack: 5.4,
+    passiveEnergyPerSec: 1.3,
     canDetectStealth: false,
     passiveName: '雪钟余韵',
     passiveDesc: '范围音波命中使敌减速30%（1.8秒）',
@@ -204,8 +204,8 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     splashRadius: 48,
     projectileSpeed: 560,
     maxEnergy: 100,
-    energyPerAttack: 6.6,
-    passiveEnergyPerSec: 1.75,
+    energyPerAttack: 5.2,
+    passiveEnergyPerSec: 1.35,
     canDetectStealth: false,
     passiveName: '星霜映照',
     passiveDesc: '溅射减速25%，施放大招时为所有友军回复6点能量',
@@ -226,8 +226,8 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     splashRadius: 0,
     projectileSpeed: 720,
     maxEnergy: 100,
-    energyPerAttack: 6.8,
-    passiveEnergyPerSec: 1.7,
+    energyPerAttack: 5.3,
+    passiveEnergyPerSec: 1.35,
     canDetectStealth: false,
     passiveName: '流星贯',
     passiveDesc: '超远射程，每第3箭造成 +45% 无视护甲星伤',
@@ -248,8 +248,8 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     splashRadius: 0,
     projectileSpeed: 700,
     maxEnergy: 100,
-    energyPerAttack: 4.5,
-    passiveEnergyPerSec: 1.45,
+    energyPerAttack: 3.6,
+    passiveEnergyPerSec: 1.15,
     canDetectStealth: true,
     passiveName: '绝影刺',
     passiveDesc: '可侦测隐身，自带25%暴击（1.6×）且对低血目标增伤',
@@ -270,8 +270,8 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     splashRadius: 58,
     projectileSpeed: 460,
     maxEnergy: 100,
-    energyPerAttack: 7.0,
-    passiveEnergyPerSec: 1.75,
+    energyPerAttack: 5.5,
+    passiveEnergyPerSec: 1.4,
     canDetectStealth: false,
     passiveName: '鼓振三军',
     passiveDesc: '范围鼓浪破甲1.5秒，为全队提供稳定节奏',
@@ -292,8 +292,8 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     splashRadius: 60,
     projectileSpeed: 480,
     maxEnergy: 100,
-    energyPerAttack: 6.5,
-    passiveEnergyPerSec: 1.6,
+    energyPerAttack: 5.2,
+    passiveEnergyPerSec: 1.25,
     canDetectStealth: true,
     passiveName: '镇煞青烟',
     passiveDesc: '可侦测隐身，溅射施加15%易伤（2.5秒）',
@@ -314,8 +314,8 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     splashRadius: 50,
     projectileSpeed: 580,
     maxEnergy: 100,
-    energyPerAttack: 6.4,
-    passiveEnergyPerSec: 1.65,
+    energyPerAttack: 4.0,
+    passiveEnergyPerSec: 1.05,
     canDetectStealth: true,
     passiveName: '星墨折光',
     passiveDesc: '可侦测隐身，溅射命中多名敌人时额外回复1.5点能量',
@@ -336,8 +336,8 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     splashRadius: 48,
     projectileSpeed: 500,
     maxEnergy: 100,
-    energyPerAttack: 6.0,
-    passiveEnergyPerSec: 1.55,
+    energyPerAttack: 4.8,
+    passiveEnergyPerSec: 1.25,
     canDetectStealth: false,
     passiveName: '冰火脆爆',
     passiveDesc: '普攻同时施加灼烧与减速，对兼具双状态的目标伤害 +40%',
@@ -358,8 +358,8 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     splashRadius: 56,
     projectileSpeed: 540,
     maxEnergy: 100,
-    energyPerAttack: 6.0,
-    passiveEnergyPerSec: 1.5,
+    energyPerAttack: 4.8,
+    passiveEnergyPerSec: 1.2,
     canDetectStealth: false,
     passiveName: '炽戟横扫',
     passiveDesc: '宽幅火戟溅射并附灼烧，对有护甲敌人额外 +20% 伤',
@@ -375,4 +375,51 @@ export const STARTER_HERO_IDS: readonly HeroId[] = ['jinge', 'chizhu', 'linyan']
 
 export function getHeroEffectiveRange(heroId: HeroId, terrain: TerrainType): number {
   return HERO_DEFS[heroId].range * getTerrainBonus(terrain).rangeMult;
+}
+
+const CHOKE_IDEAL_HEROES: ReadonlySet<HeroId> = new Set([
+  'chizhu',
+  'chiwei',
+  'luodun',
+  'jinsha',
+  'shuangzhu',
+  'moyu',
+]);
+const SPRING_IDEAL_HEROES: ReadonlySet<HeroId> = new Set([
+  'linyan',
+  'xuanpan',
+  'shuangxing',
+  'bingzhang',
+  'yexing',
+]);
+const HIGHLAND_IDEAL_HEROES: ReadonlySet<HeroId> = new Set([
+  'jinge',
+  'xingren',
+  'yingfeng',
+  'hanfeng',
+  'yanzhui',
+]);
+
+export function getHeroTerrainFit(heroId: HeroId, terrain: TerrainType): HeroTerrainFit {
+  const def = HERO_DEFS[heroId];
+  if (terrain === 'highland') {
+    if (HIGHLAND_IDEAL_HEROES.has(heroId)) {
+      return { fit: 'ideal', reason: '高台射程+25%，可跨弯道持续点杀' };
+    }
+    return { fit: 'good', reason: '射程扩大25%，提前拦截山魅' };
+  }
+  if (terrain === 'choke') {
+    if (CHOKE_IDEAL_HEROES.has(heroId)) {
+      return { fit: 'ideal', reason: '隘口放大普攻溅射与大招伤害+25%' };
+    }
+    if (def.splashRadius > 0) {
+      return { fit: 'good', reason: '溅射与大招均享范围增伤+25%' };
+    }
+    return { fit: 'neutral', reason: '仅大招吃+25%范围伤，普攻为单体' };
+  }
+  // spring
+  if (SPRING_IDEAL_HEROES.has(heroId)) {
+    return { fit: 'ideal', reason: '泉眼回能+30%，加速控场与团队大招节奏' };
+  }
+  return { fit: 'good', reason: '回能提速30%，更早蓄满绝机大招' };
 }

@@ -50,6 +50,28 @@ export type EnemyId = 'ink_runner' | 'stone_brute';
 export type GamePhase = 'prep' | 'wave' | 'victory' | 'defeat';
 export type DamageSource = 'basic' | 'splash' | 'burn' | 'ult' | 'synergy';
 export type ZoneKind = 'gold_slash_flash' | 'ult_telegraph_fire' | 'frost_seal' | 'shadow_seal';
+export type UltTimingGrade = 'perfect' | 'good' | 'early';
+export type TerrainFitLevel = 'ideal' | 'good' | 'neutral';
+
+export interface UltPreview {
+  readonly slotIndex: number;
+  readonly heroId: HeroId;
+  readonly x: number;
+  readonly y: number;
+  readonly radius: number;
+  readonly hitCount: number;
+  readonly comboCount: number;
+  readonly maxDangerRatio: number;
+  readonly grade: UltTimingGrade;
+  readonly damageMult: number;
+  readonly refundEnergy: number;
+  readonly label: string;
+}
+
+export interface HeroTerrainFit {
+  readonly fit: TerrainFitLevel;
+  readonly reason: string;
+}
 
 export interface Vec2 {
   readonly x: number;
@@ -248,6 +270,8 @@ export type SimEvent =
       readonly radius: number;
       readonly hitCount: number;
       readonly color: RuneColor;
+      readonly timingGrade: UltTimingGrade;
+      readonly energyRefund: number;
     }
   | {
       readonly type: 'hero_starred_up';
@@ -308,6 +332,7 @@ export interface HeroState {
   readonly effectiveRange: number;
   readonly energy: number;
   readonly maxEnergy: number;
+  readonly maxOvercharge: number;
   readonly attackCooldown: number;
   readonly facingAngle: number;
   readonly totalDamage: number;
@@ -388,6 +413,8 @@ export interface SimStats {
   readonly enemiesLeaked: number;
   readonly totalDamage: number;
   readonly ultCasts: number;
+  readonly perfectUlts: number;
+  readonly earlyUlts: number;
 }
 
 export interface SimSnapshot {

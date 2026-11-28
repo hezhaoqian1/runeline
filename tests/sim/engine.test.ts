@@ -17,23 +17,6 @@ import {
   type SimSnapshot,
 } from '../../src/sim';
 
-function maxClusterCount(snap: SimSnapshot, radius: number): number {
-  const rSq = radius * radius;
-  let best = 0;
-  for (const a of snap.enemies) {
-    let count = 0;
-    for (const b of snap.enemies) {
-      const dx = a.x - b.x;
-      const dy = a.y - b.y;
-      if (dx * dx + dy * dy <= rSq) {
-        count += 1;
-      }
-    }
-    if (count > best) best = count;
-  }
-  return best;
-}
-
 function runCampaignWithPacedUlts(seed: number, useManualUlts: boolean): {
   sim: RunelineSim;
   waveSummaries: { wave: number; hpAfter: number; leaks: number; ults: number; durationSec: number }[];
@@ -59,25 +42,20 @@ function runCampaignWithPacedUlts(seed: number, useManualUlts: boolean): {
       if (!useManualUlts || snap.enemies.length === 0) continue;
 
       const leadingDanger = Math.max(...snap.enemies.map((e) => e.dangerRatio));
-      const cluster130 = maxClusterCount(snap, 130);
-      const cluster135 = maxClusterCount(snap, 135);
-      const waveUlts = snap.stats.ultCasts - ultsBefore;
       const emergency = leadingDanger >= 0.72;
 
-      if (waveUlts >= 4 && !emergency) continue;
-      if (!emergency && snap.tick - lastUltTick < TICK_RATE * 5.5) continue;
+      if (!emergency && snap.tick - lastUltTick < TICK_RATE * 0.35) continue;
 
-      for (const hero of snap.heroes) {
+      const ordered = [...snap.heroes].sort(
+        (a, b) =>
+          (a.id === 'linyan' ? 0 : a.id === 'chizhu' ? 1 : 2) -
+          (b.id === 'linyan' ? 0 : b.id === 'chizhu' ? 1 : 2),
+      );
+      for (const hero of ordered) {
         if (hero.energy < hero.maxEnergy) continue;
-        let shouldCast = false;
-        if (hero.id === 'linyan') {
-          shouldCast = cluster135 >= 5 || leadingDanger >= 0.55;
-        } else if (hero.id === 'chizhu') {
-          shouldCast = cluster130 >= 5 || (cluster130 >= 3 && leadingDanger >= 0.55);
-        } else if (hero.id === 'jinge') {
-          const leader = snap.enemies.reduce((a, b) => (b.progress > a.progress ? b : a));
-          shouldCast = leader.dangerRatio >= 0.58 || (leader.type === 'stone_brute' && leader.dangerRatio >= 0.45);
-        }
+        const preview = sim.previewUlt(hero.slotIndex);
+        if (!preview) continue;
+        const shouldCast = preview.grade === 'perfect' || (emergency && preview.grade !== 'early');
         if (shouldCast && sim.issueCommand({ type: 'cast_ult', slotIndex: hero.slotIndex })) {
           lastUltTick = snap.tick;
           break;
@@ -284,6 +262,8 @@ describe('RunelineSim M0 engine', () => {
     while (findHero(simJingeHigh.getSnapshot(), 'jinge').energy < 100) {
       simJingeHigh.step(1);
     }
+    const chokePreview = simJingeChoke.previewUlt(4)!;
+    const highPreview = simJingeHigh.previewUlt(3)!;
     simJingeChoke.drainEvents();
     simJingeHigh.drainEvents();
     expect(simJingeChoke.issueCommand({ type: 'cast_ult', slotIndex: 4 })).toBe(true);
@@ -291,8 +271,14 @@ describe('RunelineSim M0 engine', () => {
 
     const chokeUltHit = simJingeChoke.drainEvents().find((e) => e.type === 'damage' && e.source === 'ult');
     const highUltHit = simJingeHigh.drainEvents().find((e) => e.type === 'damage' && e.source === 'ult');
-    expect(chokeUltHit?.type === 'damage' ? chokeUltHit.amount : 0).toBeCloseTo(170 * 1.25, 5);
-    expect(highUltHit?.type === 'damage' ? highUltHit.amount : 0).toBeCloseTo(170, 5);
+    expect(chokeUltHit?.type === 'damage' ? chokeUltHit.amount : 0).toBeCloseTo(
+      170 * 1.25 * chokePreview.damageMult,
+      4,
+    );
+    expect(highUltHit?.type === 'damage' ? highUltHit.amount : 0).toBeCloseTo(
+      170 * highPreview.damageMult,
+      4,
+    );
 
     // 3) Spring (+30% energy gain rate): passive regen check when out of attack range
     const simSpring = new RunelineSim(300);
@@ -417,7 +403,7 @@ describe('RunelineSim M0 engine', () => {
     expect(ultEvents.some((e) => e.type === 'ult_cast' && e.heroId === 'linyan')).toBe(true);
     expect(ultEvents.some((e) => e.type === 'ult_impact' && e.heroId === 'linyan' && e.hitCount >= 1)).toBe(true);
 
-    const snapAfterUlt = sim.getSnapshot();
+      const snapAfterUlt = sim.getSnapshot();
     expect(snapAfterUlt.zones.some((z) => z.kind === 'frost_seal' && z.radius === 135)).toBe(true);
     const frozenTarget = [...snapAfterUlt.enemies]
       .filter((e) => e.freezeTimer > 0)
@@ -429,6 +415,8 @@ describe('RunelineSim M0 engine', () => {
     // Frozen target must survive and must not advance on next 30 ticks (and retains 0.4s refreshed frost timers)
     const frozenId = frozenTarget!.id;
     const frozenStartProg = frozenTarget!.progress;
+    const zoneAfterCast = snapAfterUlt.zones.find((z) => z.kind === 'frost_seal')!;
+    const totalZoneTicks = Math.round(zoneAfterCast.duration * TICK_RATE);
     sim.step(30);
     const stillFrozen = sim.getSnapshot().enemies.find((e) => e.id === frozenId);
     expect(stillFrozen).toBeDefined();
@@ -436,8 +424,8 @@ describe('RunelineSim M0 engine', () => {
     expect(stillFrozen!.slowTimer).toBeCloseTo(0.4, 5);
     expect(stillFrozen!.vulnTimer).toBeCloseTo(0.4, 5);
 
-    // Verify frost_seal zone expires after 3.8s (228 ticks total; 30 already elapsed)
-    sim.step(198);
+    // Verify frost_seal zone expires at its exact duration
+    sim.step(totalZoneTicks - 30);
     expect(sim.getSnapshot().zones.some((z) => z.kind === 'frost_seal')).toBe(false);
   });
 
@@ -510,17 +498,27 @@ describe('RunelineSim M0 engine', () => {
 
     const beforeUlt = sim.getSnapshot().enemies.find((e) => e.id === bruteId)!;
     expect(beforeUlt.effectiveArmor).toBe(48);
+    const jingePreview = sim.previewUlt(0)!;
+    const expectedKb =
+      jingePreview.grade === 'perfect'
+        ? 145 * 1.25
+        : jingePreview.grade === 'early'
+          ? 145 * 0.65
+          : 145;
     expect(sim.issueCommand({ type: 'cast_ult', slotIndex: 0 })).toBe(true);
 
     const ultEvents = sim.drainEvents();
     const ultDmg = ultEvents.find((e) => e.type === 'damage' && e.enemyId === bruteId && e.source === 'ult');
-    // Armor-ignoring exact 170 on highland (aoeDamageMult = 1.0, vulnRatio = 0)
-    expect(ultDmg?.type === 'damage' ? ultDmg.amount : 0).toBeCloseTo(170, 5);
+    // Armor-ignoring exact 170 * timingGradeMult on highland (aoeDamageMult = 1.0, vulnRatio = 0)
+    expect(ultDmg?.type === 'damage' ? ultDmg.amount : 0).toBeCloseTo(
+      170 * jingePreview.damageMult,
+      4,
+    );
 
     const afterUltSnap = sim.getSnapshot();
     expect(afterUltSnap.zones.some((z) => z.kind === 'gold_slash_flash')).toBe(true);
     const afterUltBrute = afterUltSnap.enemies.find((e) => e.id === bruteId)!;
-    expect(afterUltBrute.progress).toBeCloseTo(Math.max(0, beforeUlt.progress - 145), 4);
+    expect(afterUltBrute.progress).toBeCloseTo(Math.max(0, beforeUlt.progress - expectedKb), 4);
     expect(afterUltBrute.armorBreakTimer).toBeCloseTo(4.5, 4);
     expect(afterUltBrute.effectiveArmor).toBe(0);
 
@@ -660,13 +658,21 @@ describe('RunelineSim M0 engine', () => {
       sawSplash = true;
     }
 
-    // 15th tick (0.25s): detonates with choke +25% (145 * 1.25 = 181.25) + 26 dps burn
+    // 15th tick (0.25s): detonates with choke +25% and timingGrade multiplier + 26 dps burn
     sim.step(1);
     const detEvents = sim.drainEvents();
     const impact = detEvents.find((e) => e.type === 'ult_impact' && e.heroId === 'chizhu');
     expect(impact?.type === 'ult_impact' && impact.hitCount >= 1).toBe(true);
+    const detGradeMult =
+      impact?.type === 'ult_impact'
+        ? impact.timingGrade === 'perfect'
+          ? 1.5
+          : impact.timingGrade === 'early'
+            ? 0.45
+            : 1.0
+        : 1.0;
     const ultDmg = detEvents.find((e) => e.type === 'damage' && e.heroId === 'chizhu' && e.source === 'ult');
-    expect(ultDmg?.type === 'damage' ? ultDmg.amount : 0).toBeGreaterThan(100);
+    expect(ultDmg?.type === 'damage' ? ultDmg.amount : 0).toBeGreaterThan(100 * detGradeMult);
 
     // Surviving stone_brute unconditionally receives 26 dps ult burn (4.0s minus the 1st burn tick on detonation tick)
     const survivingBurned = sim.getSnapshot().enemies.find((e) => e.burnDps === 26);
@@ -747,28 +753,35 @@ describe('RunelineSim M0 engine', () => {
   });
 
   it('verifies exact status durations, dual-layer burn fallback, frost_seal knockback linger, and combined multipliers', () => {
-    // 1) Exact 1.3s (78 ticks) freeze duration & exact 0.4s (24 ticks) frost_seal linger after zone expiry
-    const simFreeze = new RunelineSim(901);
-    simFreeze.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 6 });
-    simFreeze.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 7 });
-    simFreeze.issueCommand({ type: 'swap_slot', fromSlot: 2, toSlot: 5 }); // Linyan on spring (out of top-lane attack range)
+    // 1) Exact freeze duration & exact 0.4s (24 ticks) frost_seal linger (isolate Linyan so brute survives full freeze)
+    const simFreeze = new RunelineSim(901, { starterHeroes: ['linyan'] });
+    simFreeze.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 5 }); // Linyan on spring (out of top-lane attack range)
     simFreeze.issueCommand({ type: 'start_wave' });
 
-    for (let i = 0; i < TICK_RATE * 50; i++) {
+    for (let i = 0; i < TICK_RATE * 70; i++) {
       simFreeze.step(1);
       const snap = simFreeze.getSnapshot();
       if (findHero(snap, 'linyan').energy >= 100 && snap.enemies.some((e) => e.type === 'stone_brute')) {
         break;
       }
     }
+    const linyanPreview = simFreeze.previewUlt(5)!;
     expect(simFreeze.issueCommand({ type: 'cast_ult', slotIndex: 5 })).toBe(true);
     const frozenBrute = simFreeze.getSnapshot().enemies.find((e) => e.type === 'stone_brute' && e.freezeTimer > 0);
     expect(frozenBrute).toBeDefined();
 
     const bruteId = frozenBrute!.id;
     const frozenProg = frozenBrute!.progress;
-    // Frozen for all 78 ticks (1.3s), begins moving on tick 79
-    simFreeze.step(78);
+    const expectedFreezeTicks = Math.round(frozenBrute!.freezeTimer * TICK_RATE);
+    expect(expectedFreezeTicks).toBe(
+      Math.round(
+        1.3 *
+          (linyanPreview.grade === 'perfect' ? 1.25 : linyanPreview.grade === 'early' ? 0.65 : 1.0) *
+          TICK_RATE,
+      ),
+    );
+    // Frozen for exact freeze duration ticks, begins moving on the very next tick
+    simFreeze.step(expectedFreezeTicks);
     const atTick78 = simFreeze.getSnapshot().enemies.find((e) => e.id === bruteId)!;
     expect(atTick78.progress).toBeCloseTo(frozenProg, 6);
     expect(atTick78.freezeTimer).toBe(0);
@@ -816,17 +829,27 @@ describe('RunelineSim M0 engine', () => {
     // 2) Jinge ult hits the leading target & breaks armor for 4.5s
     expect(simMult.issueCommand({ type: 'cast_ult', slotIndex: 6 })).toBe(true);
     // 3) Chizhu ult from choke (slot 1): detonates 15 ticks later (< 24 tick vuln linger!)
+    // Comboing onto frozen/vulnerable/armor-broken enemies earns 破阵绝机 (1.5x)!
     expect(simMult.issueCommand({ type: 'cast_ult', slotIndex: 1 })).toBe(true);
     simMult.step(14);
     simMult.drainEvents();
     simMult.step(1);
     const comboDetEvents = simMult.drainEvents();
+    const comboImpact = comboDetEvents.find((e) => e.type === 'ult_impact' && e.heroId === 'chizhu');
+    const gradeMult =
+      comboImpact?.type === 'ult_impact'
+        ? comboImpact.timingGrade === 'perfect'
+          ? 1.5
+          : comboImpact.timingGrade === 'early'
+            ? 0.45
+            : 1.0
+        : 1.0;
     const combinedChizhuUlt = comboDetEvents.find(
       (e) =>
         e.type === 'damage' &&
         e.heroId === 'chizhu' &&
         e.source === 'ult' &&
-        Math.abs(e.amount - 145 * 1.25 * 1.3) < 0.01,
+        Math.abs(e.amount - 145 * 1.25 * 1.3 * gradeMult) < 0.05,
     );
     expect(combinedChizhuUlt).toBeDefined();
 
@@ -853,8 +876,9 @@ describe('RunelineSim M0 engine', () => {
     const frostZone = simLinger.getSnapshot().zones.find((z) => z.kind === 'frost_seal')!;
     expect(frostZone).toBeDefined();
 
-    // Advance until the frost_seal zone expires (228 ticks = 3.8s), picking a stone_brute still inside the zone on tick 227 -> must linger exact 24 ticks (0.4s) after zone expiry!
-    simLinger.step(227);
+    const lingerZoneTicks = Math.round(frostZone.duration * TICK_RATE);
+    // Advance until 1 tick before frost_seal expires, picking a stone_brute still inside -> must linger exact 24 ticks (0.4s)!
+    simLinger.step(lingerZoneTicks - 1);
     const insideBeforeExpiry = simLinger
       .getSnapshot()
       .enemies.find(
@@ -896,13 +920,13 @@ describe('RunelineSim M0 engine', () => {
       simKnock.issueCommand({ type: 'start_wave' });
       while (simKnock.getSnapshot().phase === 'wave') simKnock.step(1);
     }
-    simKnock.issueCommand({ type: 'swap_slot', fromSlot: 2, toSlot: 5 }); // Linyan -> slot 5 (spring)
-    simKnock.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 2 }); // Jinge -> slot 2 (spring)
-    simKnock.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 6 }); // Chizhu -> slot 6 (out of top lane)
+    simKnock.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 5 }); // Jinge -> slot 5 (spring)
+    simKnock.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 7 }); // Chizhu -> slot 7 (far bottom)
+    // Linyan stays on slot 2 (spring) to charge quickly on top lane while brutes advance!
     simKnock.issueCommand({ type: 'start_wave' });
 
     let knockReady = false;
-    for (let i = 0; i < TICK_RATE * 45; i++) {
+    for (let i = 0; i < TICK_RATE * 75; i++) {
       simKnock.step(1);
       const snap = simKnock.getSnapshot();
       if (
@@ -911,7 +935,7 @@ describe('RunelineSim M0 engine', () => {
         findHero(snap, 'jinge').energy >= 100
       ) {
         const leader = snap.enemies.reduce((a, b) => (b.progress > a.progress ? b : a));
-        if (leader.type === 'stone_brute' && leader.hp >= 270 && leader.progress > 220) {
+        if (leader.type === 'stone_brute' && leader.hp >= 220 && leader.progress > 220) {
           knockReady = true;
           break;
         }
@@ -920,7 +944,7 @@ describe('RunelineSim M0 engine', () => {
     expect(knockReady).toBe(true);
 
     const leadBefore = simKnock.getSnapshot().enemies.reduce((a, b) => (b.progress > a.progress ? b : a));
-    expect(simKnock.issueCommand({ type: 'cast_ult', slotIndex: 5 })).toBe(true); // Linyan frost_seal
+    expect(simKnock.issueCommand({ type: 'cast_ult', slotIndex: 2 })).toBe(true); // Linyan frost_seal
     const fz = simKnock.getSnapshot().zones.find((z) => z.kind === 'frost_seal')!;
     expect(fz).toBeDefined();
 
@@ -928,17 +952,28 @@ describe('RunelineSim M0 engine', () => {
     const targetInsideFrost = simKnock.getSnapshot().enemies.find((e) => e.id === leadBefore.id)!;
     const wasLeaderInFrost = Math.hypot(targetInsideFrost.x - fz.x, targetInsideFrost.y - fz.y) <= fz.radius;
 
+    const jingeKnockPreview = simKnock.previewUlt(5)!;
+    const jingeKnockDist =
+      145 *
+      (jingeKnockPreview.grade === 'perfect'
+        ? 1.25
+        : jingeKnockPreview.grade === 'early'
+          ? 0.65
+          : 1.0);
     simKnock.drainEvents();
-    expect(simKnock.issueCommand({ type: 'cast_ult', slotIndex: 2 })).toBe(true); // Jinge knocks leader 145px out!
+    expect(simKnock.issueCommand({ type: 'cast_ult', slotIndex: 5 })).toBe(true); // Jinge knocks leader out!
     const knockEvents = simKnock.drainEvents();
     const jHit = knockEvents.find(
       (e) => e.type === 'damage' && e.heroId === 'jinge' && e.enemyId === leadBefore.id && e.source === 'ult',
     );
-    expect(jHit?.type === 'damage' ? jHit.amount : 0).toBeCloseTo(wasLeaderInFrost ? 170 * 1.3 : 170, 4);
+    expect(jHit?.type === 'damage' ? jHit.amount : 0).toBeCloseTo(
+      (wasLeaderInFrost ? 170 * 1.3 : 170) * jingeKnockPreview.damageMult,
+      4,
+    );
 
     const knockedBrute = simKnock.getSnapshot().enemies.find((e) => e.id === leadBefore.id)!;
     expect(knockedBrute).toBeDefined();
-    expect(knockedBrute.progress).toBeCloseTo(Math.max(0, leadBefore.progress - 145), 4);
+    expect(knockedBrute.progress).toBeCloseTo(Math.max(0, leadBefore.progress - jingeKnockDist), 4);
     expect(knockedBrute.armorBreakTimer).toBeCloseTo(4.5, 4);
 
     if (wasLeaderInFrost) {
@@ -1042,10 +1077,11 @@ describe('RunelineSim M0 engine', () => {
       const after = emptyFieldSim.getSnapshot();
       const readyHero = after.heroes.find((h) => h.energy >= h.maxEnergy);
       if (after.pendingSpawns > 0 && after.enemies.length === 0 && readyHero) {
+        const energyBeforeGuard = readyHero.energy;
         expect(emptyFieldSim.issueCommand({ type: 'cast_ult', slotIndex: readyHero.slotIndex })).toBe(false);
         expect(
           emptyFieldSim.getSnapshot().heroes.find((h) => h.instanceId === readyHero.instanceId)!.energy,
-        ).toBe(readyHero.maxEnergy);
+        ).toBe(energyBeforeGuard);
         testedMidWaveEmpty = true;
         break;
       }
@@ -1065,7 +1101,7 @@ describe('RunelineSim M0 engine', () => {
       if (
         snap.pendingSpawns === 0 &&
         snap.enemies.length === 1 &&
-        snap.enemies[0]!.hp <= 165 &&
+        snap.enemies[0]!.hp <= 70 &&
         jinge.energy >= 100 &&
         chizhu.energy >= 100
       ) {
@@ -1112,41 +1148,46 @@ describe('RunelineSim M0 engine', () => {
         const snap = winByUltSim.getSnapshot();
         if (snap.phase !== 'wave') break;
 
-        // On Wave 5 final enemy, save Jinge ult to deliver the killing blow!
+        // On Wave 5 final enemy(s), finish with an instant ult (Jinge or Linyan) to test final-tick command replay!
         if (w === M0_WAVES.length && snap.pendingSpawns === 0 && snap.enemies.length === 1) {
-          const jinge = findHero(snap, 'jinge');
-          if (jinge.energy >= 100 && snap.enemies[0]!.hp <= 165) {
-            winByUltSim.drainEvents();
-            const victoryTick = snap.tick;
-            expect(winByUltSim.issueCommand({ type: 'cast_ult', slotIndex: jinge.slotIndex })).toBe(true);
-            const vicEvents = winByUltSim.drainEvents();
-            expect(winByUltSim.getSnapshot().phase).toBe('victory');
-            expect(winByUltSim.getSnapshot().tick).toBe(victoryTick);
-            expect(vicEvents.some((e) => e.type === 'game_over' && e.victory && e.tick === victoryTick)).toBe(true);
-            finishedW5ByUlt = true;
-            break;
+          for (const finisherId of ['jinge', 'linyan'] as const) {
+            const finisher = findHero(snap, finisherId);
+            const preview = winByUltSim.previewUlt(finisher.slotIndex);
+            const baseDmg = finisherId === 'jinge' ? 170 : 60;
+            const lethalThreshold = preview ? baseDmg * preview.damageMult * 0.65 : 35;
+            if (finisher.energy >= 100 && snap.enemies[0]!.hp <= lethalThreshold) {
+              winByUltSim.drainEvents();
+              const victoryTick = snap.tick;
+              expect(winByUltSim.issueCommand({ type: 'cast_ult', slotIndex: finisher.slotIndex })).toBe(true);
+              const vicEvents = winByUltSim.drainEvents();
+              expect(winByUltSim.getSnapshot().phase).toBe('victory');
+              expect(winByUltSim.getSnapshot().tick).toBe(victoryTick);
+              expect(vicEvents.some((e) => e.type === 'game_over' && e.victory && e.tick === victoryTick)).toBe(true);
+              finishedW5ByUlt = true;
+              break;
+            }
           }
+          if (finishedW5ByUlt) break;
           continue;
         }
 
         if (snap.enemies.length === 0) continue;
         const leadingDanger = Math.max(...snap.enemies.map((e) => e.dangerRatio));
-        const cluster130 = maxClusterCount(snap, 130);
-        const cluster135 = maxClusterCount(snap, 135);
         const emergency = leadingDanger >= 0.72;
-        if (!emergency && snap.tick - lastUltTick < TICK_RATE * 5.5) continue;
+        if (!emergency && snap.tick - lastUltTick < TICK_RATE * 0.35) continue;
 
-        for (const hero of snap.heroes) {
+        const ordered = [...snap.heroes].sort(
+          (a, b) =>
+            (a.id === 'linyan' ? 0 : a.id === 'chizhu' ? 1 : 2) -
+            (b.id === 'linyan' ? 0 : b.id === 'chizhu' ? 1 : 2),
+        );
+        for (const hero of ordered) {
           if (hero.energy < hero.maxEnergy) continue;
-          // On Wave 5 late phase, reserve Jinge energy for the final kill check
-          if (w === M0_WAVES.length && hero.id === 'jinge' && snap.pendingSpawns <= 5) continue;
-          let shouldCast = false;
-          if (hero.id === 'linyan') shouldCast = cluster135 >= 5 || leadingDanger >= 0.55;
-          else if (hero.id === 'chizhu') shouldCast = cluster130 >= 5 || (cluster130 >= 3 && leadingDanger >= 0.55);
-          else if (hero.id === 'jinge') {
-            const leader = snap.enemies.reduce((a, b) => (b.progress > a.progress ? b : a));
-            shouldCast = leader.dangerRatio >= 0.58 || (leader.type === 'stone_brute' && leader.dangerRatio >= 0.45);
-          }
+          // Reserve Jinge only when the wave is nearly finished
+          if (w === M0_WAVES.length && hero.id === 'jinge' && snap.pendingSpawns === 0 && snap.enemies.length <= 4) continue;
+          const preview = winByUltSim.previewUlt(hero.slotIndex);
+          if (!preview) continue;
+          const shouldCast = preview.grade === 'perfect' || (emergency && preview.grade !== 'early');
           if (shouldCast && winByUltSim.issueCommand({ type: 'cast_ult', slotIndex: hero.slotIndex })) {
             lastUltTick = snap.tick;
             break;
@@ -1168,7 +1209,7 @@ describe('RunelineSim M0 engine', () => {
     expect(replayed.getStateHash()).toBe(winByUltSim.getStateHash());
     expect(replayed.getSnapshot()).toEqual(winByUltSim.getSnapshot());
 
-    // 4) Alternate lower-terrace layout (slots 4, 5, 6): paced ults win cleanly while zero-ult loses
+    // 4) Alternate lower-terrace layout (slots 4, 5, 6): timed ults win cleanly while zero-ult loses
     const runLowerTerrace = (useUlts: boolean) => {
       const sim = new RunelineSim(20261128);
       expect(sim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 6 })).toBe(true); // Jinge -> highland
@@ -1184,19 +1225,18 @@ describe('RunelineSim M0 engine', () => {
           if (snap.phase !== 'wave') break;
           if (!useUlts || snap.enemies.length === 0) continue;
           const leadingDanger = Math.max(...snap.enemies.map((e) => e.dangerRatio));
-          const cluster130 = maxClusterCount(snap, 130);
-          const cluster135 = maxClusterCount(snap, 135);
           const emergency = leadingDanger >= 0.72;
-          if (!emergency && snap.tick - lastUltTick < TICK_RATE * 5.5) continue;
-          for (const hero of snap.heroes) {
+          if (!emergency && snap.tick - lastUltTick < TICK_RATE * 0.35) continue;
+          const ordered = [...snap.heroes].sort(
+            (a, b) =>
+              (a.id === 'linyan' ? 0 : a.id === 'chizhu' ? 1 : 2) -
+              (b.id === 'linyan' ? 0 : b.id === 'chizhu' ? 1 : 2),
+          );
+          for (const hero of ordered) {
             if (hero.energy < hero.maxEnergy) continue;
-            let shouldCast = false;
-            if (hero.id === 'linyan') shouldCast = cluster135 >= 5 || leadingDanger >= 0.55;
-            else if (hero.id === 'chizhu') shouldCast = cluster130 >= 5 || (cluster130 >= 3 && leadingDanger >= 0.55);
-            else if (hero.id === 'jinge') {
-              const leader = snap.enemies.reduce((a, b) => (b.progress > a.progress ? b : a));
-              shouldCast = leader.dangerRatio >= 0.58 || (leader.type === 'stone_brute' && leader.dangerRatio >= 0.45);
-            }
+            const preview = sim.previewUlt(hero.slotIndex);
+            if (!preview) continue;
+            const shouldCast = preview.grade === 'perfect' || (emergency && preview.grade !== 'early');
             if (shouldCast && sim.issueCommand({ type: 'cast_ult', slotIndex: hero.slotIndex })) {
               lastUltTick = snap.tick;
               break;
@@ -1211,6 +1251,6 @@ describe('RunelineSim M0 engine', () => {
     const lowerPaced = runLowerTerrace(true);
     expect(lowerNoUlt.phase).toBe('defeat');
     expect(lowerPaced.phase).toBe('victory');
-    expect(lowerPaced.baseHp).toBeGreaterThanOrEqual(16);
+    expect(lowerPaced.baseHp).toBeGreaterThanOrEqual(12);
   });
 });
