@@ -47,11 +47,120 @@ export type HeroSilhouette =
 export type HeroStar = 1 | 2 | 3;
 
 export type EnemyId = 'ink_runner' | 'stone_brute';
-export type GamePhase = 'prep' | 'wave' | 'victory' | 'defeat';
+export type GamePhase = 'draft' | 'prep' | 'wave' | 'reward' | 'victory' | 'defeat';
 export type DamageSource = 'basic' | 'splash' | 'burn' | 'ult' | 'synergy';
 export type ZoneKind = 'gold_slash_flash' | 'ult_telegraph_fire' | 'frost_seal' | 'shadow_seal';
 export type UltTimingGrade = 'perfect' | 'good' | 'early';
 export type TerrainFitLevel = 'ideal' | 'good' | 'neutral';
+export type RuneCategory = 'stat' | 'mechanic' | 'economy' | 'synergy';
+export type RuneRarity = 'common' | 'rare' | 'epic';
+
+export type RuneId =
+  | 'rune_ult_tri_refund'
+  | 'rune_perfect_echo'
+  | 'rune_overcharge_amp'
+  | 'rune_combo_chain'
+  | 'rune_highland_crown'
+  | 'rune_choke_furnace'
+  | 'rune_spring_surge'
+  | 'rune_splash_edge'
+  | 'rune_burn_spread'
+  | 'rune_shatter_chill'
+  | 'rune_keen_blade'
+  | 'rune_gate_bastion';
+
+export interface RuneEffectPatch {
+  readonly attackSpeedMult?: number;
+  readonly burnDamageMult?: number;
+  readonly controlDurationMult?: number;
+  readonly waveStartShield?: number;
+  readonly maxGateShield?: number;
+  readonly critChance?: number;
+  readonly armorPenetration?: number;
+  readonly aoeRadiusMult?: number;
+  readonly ultTriHitRefundRatio?: number;
+  readonly perfectUltExtraMult?: number;
+  readonly highlandDamageBonus?: number;
+  readonly highlandExtraRange?: number;
+  readonly chokeExtraAoe?: number;
+  readonly springExtraEnergy?: number;
+  readonly extraOvercharge?: number;
+  readonly vsControlledDamageMult?: number;
+  readonly vsControlledArmorPen?: number;
+  readonly extraBurnExplodeRatio?: number;
+  readonly knockbackMult?: number;
+  readonly overchargeAmpPer10?: number;
+  readonly perfectUltAllyEnergy?: number;
+  readonly splashSecondaryBonus?: number;
+  readonly nearGateDamageMult?: number;
+  readonly grantRerolls?: number;
+  readonly healBaseHp?: number;
+}
+
+export interface RuneDef {
+  readonly id: RuneId;
+  readonly name: string;
+  readonly category: RuneCategory;
+  readonly rarity: RuneRarity;
+  readonly color: RuneColor;
+  readonly shortEffect: string;
+  readonly desc: string;
+  readonly effects: RuneEffectPatch;
+}
+
+export interface RuneBonuses {
+  readonly attackSpeedMult: number;
+  readonly burnDamageMult: number;
+  readonly controlDurationMult: number;
+  readonly waveStartShield: number;
+  readonly maxGateShield: number;
+  readonly critChance: number;
+  readonly armorPenetration: number;
+  readonly aoeRadiusMult: number;
+  readonly ultTriHitRefundRatio: number;
+  readonly perfectUltExtraMult: number;
+  readonly highlandDamageBonus: number;
+  readonly highlandExtraRange: number;
+  readonly chokeExtraAoe: number;
+  readonly springExtraEnergy: number;
+  readonly extraOvercharge: number;
+  readonly vsControlledDamageMult: number;
+  readonly vsControlledArmorPen: number;
+  readonly extraBurnExplodeRatio: number;
+  readonly knockbackMult: number;
+  readonly overchargeAmpPer10: number;
+  readonly perfectUltAllyEnergy: number;
+  readonly splashSecondaryBonus: number;
+  readonly nearGateDamageMult: number;
+}
+
+export interface SynergyDeltaPreview {
+  readonly tag: Tag;
+  readonly fromCount: number;
+  readonly toCount: number;
+  readonly activatesTier: 0 | 2 | 4 | 6;
+  readonly missingForNext: number;
+}
+
+export interface RewardChoice {
+  readonly index: number;
+  readonly kind: 'rune' | 'hero';
+  readonly runeId?: RuneId;
+  readonly heroId?: HeroId;
+  readonly title: string;
+  readonly badge: string;
+  readonly color: RuneColor;
+  readonly headline: string;
+  readonly subline: string;
+  readonly willStarUp: HeroStar | null;
+  readonly synergyDeltas: readonly SynergyDeltaPreview[];
+}
+
+export interface DraftState {
+  readonly candidates: readonly HeroId[];
+  readonly picked: readonly HeroId[];
+  readonly picksNeeded: number;
+}
 
 export interface UltPreview {
   readonly slotIndex: number;
@@ -199,11 +308,15 @@ export interface WaveDef {
 }
 
 export type SimCommand =
+  | { readonly type: 'pick_draft_hero'; readonly heroId: HeroId }
   | { readonly type: 'start_wave' }
   | { readonly type: 'swap_slot'; readonly fromSlot: number; readonly toSlot: number }
   | { readonly type: 'deploy_bench'; readonly benchIndex: number; readonly slotIndex: number }
   | { readonly type: 'move_to_bench'; readonly slotIndex: number }
   | { readonly type: 'recruit_hero'; readonly heroId: HeroId }
+  | { readonly type: 'pick_reward'; readonly choiceIndex: number }
+  | { readonly type: 'reroll_reward' }
+  | { readonly type: 'skip_reward' }
   | { readonly type: 'cast_ult'; readonly slotIndex: number };
 
 export interface RecordedCommand {
@@ -220,7 +333,10 @@ export interface SimReplay {
 
 export interface RunelineSimOptions {
   readonly starterHeroes?: readonly HeroId[];
+  readonly starterRunes?: readonly RuneId[];
   readonly bonusTagCounts?: Readonly<Partial<Record<Tag, number>>>;
+  readonly enableDraft?: boolean;
+  readonly enableRewards?: boolean;
 }
 
 export type SimEvent =
@@ -312,6 +428,12 @@ export type SimEvent =
       readonly tick: number;
       readonly wave: number;
       readonly baseHp: number;
+    }
+  | {
+      readonly type: 'rune_acquired';
+      readonly tick: number;
+      readonly runeId: RuneId;
+      readonly name: string;
     }
   | {
       readonly type: 'game_over';
@@ -437,5 +559,10 @@ export interface SimSnapshot {
   readonly zones: readonly ActiveZoneState[];
   readonly synergies: readonly SynergyStatus[];
   readonly synergyBonuses: SynergyBonuses;
+  readonly runes: readonly RuneId[];
+  readonly runeBonuses: RuneBonuses;
+  readonly rerolls: number;
+  readonly draft: DraftState | null;
+  readonly rewardChoices: readonly RewardChoice[];
   readonly stats: SimStats;
 }

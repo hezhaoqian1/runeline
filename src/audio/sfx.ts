@@ -91,6 +91,9 @@ export class ProceduralAudio {
         case 'hero_starred_up':
           this.playArpeggio([523.25, 659.25, 783.99, 1046.5], 0.06, 0.08);
           break;
+        case 'rune_acquired':
+          this.playArpeggio([440, 554.37, 659.25], 0.055, 0.065);
+          break;
         case 'damage':
           break;
       }

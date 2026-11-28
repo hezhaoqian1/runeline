@@ -512,6 +512,10 @@ export class BattleScene extends Phaser.Scene {
           }
           break;
         }
+        case 'rune_acquired': {
+          this.showBanner(`获得符文 · ${ev.name}`);
+          break;
+        }
         case 'game_over': {
           this.showBanner(ev.victory ? '青崖无恙 · 守关成功' : '封山阵破 · 墨潮覆径');
           break;
