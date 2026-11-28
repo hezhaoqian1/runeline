@@ -1,0 +1,251 @@
+import { describe, expect, it } from 'vitest';
+import {
+  ALL_HERO_IDS,
+  ALL_RUNE_IDS,
+  ALL_TAGS,
+  HERO_DEFS,
+  RunelineSim,
+  TICK_RATE,
+  type HeroId,
+  type RuneId,
+} from '../../src/sim';
+import {
+  META_MILESTONES,
+  MetaProgressStore,
+  STARTER_UNLOCKED_HEROES,
+  STARTER_UNLOCKED_RUNES,
+  getDailyChallengeDateKey,
+  getDailyChallengeSeed,
+  parseAndVerifyReplayJson,
+  serializeReplayBundle,
+} from '../../src/meta/storage';
+import type { StorageLike } from '../../src/ui/onboarding';
+
+class MemoryStorage implements StorageLike {
+  private readonly map = new Map<string, string>();
+  getItem(key: string): string | null {
+    return this.map.get(key) ?? null;
+  }
+  setItem(key: string, value: string): void {
+    this.map.set(key, value);
+  }
+}
+
+describe('M3: Meta persistence, progressive unlocks, daily challenge, and replay verification', () => {
+  it('partitions all 16 heroes and 40 runes cleanly between starter pool and 6 milestones with full tag coverage', () => {
+    const unlockedByMilestonesH = META_MILESTONES.flatMap((m) => m.rewardHeroes);
+    const unlockedByMilestonesR = META_MILESTONES.flatMap((m) => m.rewardRunes);
+
+    expect(STARTER_UNLOCKED_HEROES).toHaveLength(10);
+    expect(unlockedByMilestonesH).toHaveLength(6);
+    expect(new Set([...STARTER_UNLOCKED_HEROES, ...unlockedByMilestonesH]).size).toBe(
+      ALL_HERO_IDS.length,
+    );
+
+    expect(STARTER_UNLOCKED_RUNES).toHaveLength(24);
+    expect(unlockedByMilestonesR).toHaveLength(16);
+    expect(new Set([...STARTER_UNLOCKED_RUNES, ...unlockedByMilestonesR]).size).toBe(
+      ALL_RUNE_IDS.length,
+    );
+
+    // Every synergy tag has at least 2 starter heroes so Run 1 can activate every 2-tier synergy
+    for (const tag of ALL_TAGS) {
+      const count = STARTER_UNLOCKED_HEROES.filter((id) => HERO_DEFS[id].tags.includes(tag)).length;
+      expect(count).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  it('restricts draft and rewards to unlockedHeroes/unlockedRunes and preserves bit-exact replay', () => {
+    const allowedHeroes: HeroId[] = ['jinge', 'chizhu', 'linyan', 'yanzhui', 'hanfeng', 'bingzhang'];
+    const allowedRunes: RuneId[] = ['rune_ink_weight', 'rune_rapid_brush', 'rune_long_sight', 'rune_keen_blade'];
+
+    const sim = new RunelineSim(8088, {
+      enableDraft: true,
+      enableRewards: true,
+      waveSet: 'm1_full',
+      unlockedHeroes: allowedHeroes,
+      unlockedRunes: allowedRunes,
+    });
+
+    const draft = sim.getSnapshot().draft!;
+    expect(draft.candidates).toHaveLength(5);
+    for (const h of draft.candidates) {
+      expect(allowedHeroes).toContain(h);
+    }
+
+    for (const h of draft.candidates.slice(0, 3)) {
+      expect(sim.issueCommand({ type: 'pick_draft_hero', heroId: h })).toBe(true);
+    }
+    expect(sim.issueCommand({ type: 'start_wave' })).toBe(true);
+    for (let i = 0; i < TICK_RATE * 65 && sim.getSnapshot().phase === 'wave'; i++) {
+      sim.step(1);
+    }
+    const rewardSnap = sim.getSnapshot();
+    expect(rewardSnap.phase).toBe('reward');
+    for (const c of rewardSnap.rewardChoices) {
+      if (c.kind === 'hero' && c.heroId) expect(allowedHeroes).toContain(c.heroId);
+      if (c.kind === 'rune' && c.runeId) expect(allowedRunes).toContain(c.runeId);
+    }
+
+    const hash = sim.getStateHash();
+    const replay = sim.exportReplay();
+    expect(replay.options?.unlockedHeroes).toEqual(allowedHeroes);
+    expect(replay.options?.unlockedRunes).toEqual(allowedRunes);
+
+    const verified = RunelineSim.verifyReplay(replay, hash);
+    expect(verified.ok).toBe(true);
+    expect(verified.hashMatched).toBe(true);
+    expect(verified.stateHash).toBe(hash);
+
+    // Tampering with hash or replay commands must fail verification cleanly
+    const badHash = RunelineSim.verifyReplay(replay, '00000000');
+    expect(badHash.ok).toBe(false);
+    expect(badHash.hashMatched).toBe(false);
+
+    const bundleJson = serializeReplayBundle(replay, hash);
+    const parsedOk = parseAndVerifyReplayJson(bundleJson);
+    expect(parsedOk.ok).toBe(true);
+    expect(parsedOk.stateHash).toBe(hash);
+
+    const tamperedJson = bundleJson.replace(hash, 'deadbeef');
+    const parsedBad = parseAndVerifyReplayJson(tamperedJson);
+    expect(parsedBad.ok).toBe(false);
+    expect(parsedBad.hashMatched).toBe(false);
+
+    // Empty or stripped stateHash in bundle JSON must NEVER bypass hash verification
+    const emptyHashRes = parseAndVerifyReplayJson(JSON.stringify({ version: 1, stateHash: '', replay }));
+    expect(emptyHashRes.ok).toBe(false);
+    expect(emptyHashRes.hashMatched).toBe(false);
+
+    const strippedHashRes = parseAndVerifyReplayJson(JSON.stringify({ version: 1, replay }));
+    expect(strippedHashRes.ok).toBe(false);
+    expect(strippedHashRes.hashMatched).toBe(false);
+
+    // Excessive totalTicks must be rejected immediately without hanging the thread
+    const dosRes = RunelineSim.verifyReplay({ ...replay, totalTicks: 999_999_999 });
+    expect(dosRes.ok).toBe(false);
+    expect(dosRes.error).toContain('超限');
+
+    // Direct empty expectedHash string must fail verification
+    const directEmpty = RunelineSim.verifyReplay(replay, '');
+    expect(directEmpty.ok).toBe(false);
+    expect(directEmpty.hashMatched).toBe(false);
+  });
+
+  it('persists best wave, run history, milestone unlocks, unlock-all toggle, and daily challenge bests', () => {
+    const storage = new MemoryStorage();
+    const store = new MetaProgressStore(storage);
+
+    expect(store.getUnlockedHeroes()).toHaveLength(10);
+    expect(store.getUnlockedRunes()).toHaveLength(24);
+
+    // Daily seed determinism
+    const dateKey = getDailyChallengeDateKey(new Date(2026, 10, 29));
+    expect(dateKey).toBe('2026-11-29');
+    const dailySeedA = getDailyChallengeSeed('2026-11-29');
+    const dailySeedB = getDailyChallengeSeed('2026-11-29');
+    const dailySeedNext = getDailyChallengeSeed('2026-11-30');
+    expect(dailySeedA).toBe(dailySeedB);
+    expect(dailySeedA).not.toBe(dailySeedNext);
+
+    // Run 1: Standard run reaching Wave 6 with 10 perfect ults -> unlocks reach_wave_5, clear_boss_5, perfect_ults_10
+    const sim1 = new RunelineSim(9001, {
+      starterHeroes: ['jinge', 'chizhu', 'linyan'],
+      waveSet: 'm1_full',
+      startWave: 6,
+    });
+    sim1.issueCommand({ type: 'start_wave' });
+    sim1.step(TICK_RATE * 2);
+    const snap1 = {
+      ...sim1.getSnapshot(),
+      phase: 'defeat' as const,
+      wave: 6,
+      baseHp: 0,
+      stats: { ...sim1.getSnapshot().stats, enemiesKilled: 48, ultCasts: 12, perfectUlts: 10 },
+    };
+    const out1 = store.recordCompletedRun({
+      mode: 'standard',
+      snapshot: snap1,
+      stateHash: sim1.getStateHash(),
+      replay: sim1.exportReplay(),
+      nowMs: 1795860000000,
+    });
+
+    expect(out1.isNewBestWave).toBe(true);
+    expect(out1.newlyUnlockedMilestones.map((m) => m.id)).toEqual([
+      'reach_wave_5',
+      'clear_boss_5',
+      'perfect_ults_10',
+    ]);
+    expect(out1.newlyUnlockedHeroes).toEqual(['xingren', 'luodun', 'moyu']);
+    expect(store.getUnlockedHeroes()).toHaveLength(13);
+    expect(store.getUnlockedRunes()).toHaveLength(33);
+
+    // Run 2: Daily challenge victory on 2026-11-29 -> unlocks remaining 3 milestones & sets daily record
+    const dailySim = new RunelineSim(dailySeedA, {
+      starterHeroes: ['jinge', 'chizhu', 'linyan'],
+      waveSet: 'm1_full',
+      startWave: 30,
+    });
+    const dailySnap = {
+      ...dailySim.getSnapshot(),
+      phase: 'victory' as const,
+      wave: 30,
+      baseHp: 14,
+      stats: { ...dailySim.getSnapshot().stats, enemiesKilled: 320, ultCasts: 60, perfectUlts: 42 },
+    };
+    const out2 = store.recordCompletedRun({
+      mode: 'daily',
+      dailyDate: '2026-11-29',
+      snapshot: dailySnap,
+      stateHash: dailySim.getStateHash(),
+      replay: dailySim.exportReplay(),
+      nowMs: 1795863600000,
+    });
+
+    expect(out2.isNewDailyBest).toBe(true);
+    expect(store.getUnlockedHeroes()).toHaveLength(16);
+    expect(store.getUnlockedRunes()).toHaveLength(40);
+    expect(store.getData().victories).toBe(1);
+    expect(store.getData().bestWave).toBe(30);
+    expect(store.getData().bestVictoryHp).toBe(14);
+
+    // Reload from storage verifies full persistence
+    const reloaded = new MetaProgressStore(storage);
+    expect(reloaded.getData().totalRuns).toBe(2);
+    expect(reloaded.getData().recentRuns).toHaveLength(2);
+    expect(reloaded.getDailyRecord('2026-11-29')?.victory).toBe(true);
+    expect(reloaded.getDailyRecord('2026-11-29')?.baseHp).toBe(14);
+    expect(reloaded.getUnlockedHeroes()).toHaveLength(16);
+
+    // Reset + unlockAllOverride works cleanly
+    reloaded.resetProgress();
+    expect(reloaded.getUnlockedHeroes()).toHaveLength(10);
+    reloaded.setUnlockAllOverride(true);
+    expect(reloaded.getUnlockedHeroes()).toHaveLength(16);
+    expect(reloaded.getUnlockedRunes()).toHaveLength(40);
+
+    // Corrupt persisted JSON with non-finite numbers, malformed records, and prototype keys is sanitized safely
+    const corruptStorage = new MemoryStorage();
+    corruptStorage.setItem(
+      'runeline.meta.v1',
+      JSON.stringify({
+        version: 1,
+        totalRuns: null,
+        bestWave: 1e309,
+        recentRuns: [
+          { id: 'bad', seed: 1, heroes: [{ id: 'jinge', star: 99 }], runes: [] },
+        ],
+        dailyRecords: {
+          __proto__: { dateKey: '__proto__', seed: 1, replay: { seed: 1, totalTicks: 0, commands: [] } },
+          'bad-date': { dateKey: 'bad-date', seed: 1, replay: { seed: 1, totalTicks: 0, commands: [] } },
+        },
+      }),
+    );
+    const sanitized = new MetaProgressStore(corruptStorage);
+    expect(sanitized.getData().totalRuns).toBe(0);
+    expect(sanitized.getData().bestWave).toBe(0);
+    expect(sanitized.getData().recentRuns).toHaveLength(0);
+    expect(Object.keys(sanitized.getData().dailyRecords)).toHaveLength(0);
+  });
+});

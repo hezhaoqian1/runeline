@@ -21,6 +21,7 @@ import { SeededRng } from './rng';
 import {
   ALL_TAGS,
   DT,
+  TICK_RATE,
   type ActiveZoneState,
   type DamageSource,
   type EnemyId,
@@ -31,6 +32,7 @@ import {
   type HeroState,
   type ProjectileState,
   type RecordedCommand,
+  type ReplayVerifyResult,
   type RewardChoice,
   type RuneBonuses,
   type RuneColor,
@@ -113,6 +115,7 @@ const ULT_EARLY_CONTROL_MULT = 0.65;
 const BRITTLE_FREEZE_COOLDOWN_SEC = 3.0;
 const FROST_CURRENT_HP_BONUS_CAP = 30;
 const MAX_ACTIVE_ENEMIES = 400;
+const MAX_VERIFY_REPLAY_TICKS = TICK_RATE * 7200; // 2 hours @ 60Hz DoS guard for untrusted replay JSON
 const BOSS_TELEGRAPH_SEC = 1.2;
 const BOSS_INTERRUPT_STUN_SEC = 1.0;
 const ULT_REVEAL_SEC = 3.0;
@@ -320,6 +323,8 @@ function mixFnvStr(hash: number, str: string): number {
 export class RunelineSim {
   readonly seed: number;
   private readonly options: RunelineSimOptions;
+  private readonly heroPool: readonly HeroId[];
+  private readonly runePool: readonly RuneId[];
   private readonly rng: SeededRng;
   private readonly rewardRng: SeededRng;
   private tick = 0;
@@ -383,9 +388,32 @@ export class RunelineSim {
 
   constructor(seed = DEFAULT_SEED, options: RunelineSimOptions = {}) {
     this.seed = seed >>> 0;
+    const normalizedHeroes =
+      options.unlockedHeroes !== undefined
+        ? [...new Set(options.unlockedHeroes.filter((id) => Boolean(HERO_DEFS[id])))]
+        : undefined;
+    const normalizedRunes =
+      options.unlockedRunes !== undefined
+        ? [...new Set(options.unlockedRunes.filter((id) => Boolean(RUNE_DEFS[id])))]
+        : undefined;
+    const effectiveHeroPool =
+      normalizedHeroes && normalizedHeroes.length >= DRAFT_POOL_SIZE
+        ? normalizedHeroes
+        : ALL_HERO_IDS;
+    const effectiveRunePool =
+      normalizedRunes && normalizedRunes.length > 0 ? normalizedRunes : ALL_RUNE_IDS;
+
+    this.heroPool = effectiveHeroPool;
+    this.runePool = effectiveRunePool;
     this.options = {
       starterHeroes: options.starterHeroes ? [...options.starterHeroes] : undefined,
       starterRunes: options.starterRunes ? [...options.starterRunes] : undefined,
+      unlockedHeroes:
+        normalizedHeroes && normalizedHeroes.length >= DRAFT_POOL_SIZE
+          ? [...normalizedHeroes]
+          : undefined,
+      unlockedRunes:
+        normalizedRunes && normalizedRunes.length > 0 ? [...normalizedRunes] : undefined,
       bonusTagCounts: options.bonusTagCounts ? { ...options.bonusTagCounts } : undefined,
       enableDraft: options.enableDraft,
       enableRewards: options.enableRewards,
@@ -415,7 +443,7 @@ export class RunelineSim {
 
     if (options.enableDraft) {
       this.phase = 'draft';
-      this.draftCandidates = this.rewardRng.shuffle(ALL_HERO_IDS).slice(0, DRAFT_POOL_SIZE);
+      this.draftCandidates = this.rewardRng.shuffle(this.heroPool).slice(0, DRAFT_POOL_SIZE);
       this.draftPicked = [];
     } else {
       const starters = options.starterHeroes ?? STARTER_HERO_IDS;
@@ -662,6 +690,8 @@ export class RunelineSim {
     const hasOptions =
       this.options.starterHeroes !== undefined ||
       this.options.starterRunes !== undefined ||
+      this.options.unlockedHeroes !== undefined ||
+      this.options.unlockedRunes !== undefined ||
       this.options.bonusTagCounts !== undefined ||
       this.options.enableDraft !== undefined ||
       this.options.enableRewards !== undefined ||
@@ -679,6 +709,10 @@ export class RunelineSim {
             options: {
               ...(this.options.starterHeroes ? { starterHeroes: [...this.options.starterHeroes] } : {}),
               ...(this.options.starterRunes ? { starterRunes: [...this.options.starterRunes] } : {}),
+              ...(this.options.unlockedHeroes
+                ? { unlockedHeroes: [...this.options.unlockedHeroes] }
+                : {}),
+              ...(this.options.unlockedRunes ? { unlockedRunes: [...this.options.unlockedRunes] } : {}),
               ...(this.options.bonusTagCounts ? { bonusTagCounts: { ...this.options.bonusTagCounts } } : {}),
               ...(this.options.enableDraft !== undefined ? { enableDraft: this.options.enableDraft } : {}),
               ...(this.options.enableRewards !== undefined ? { enableRewards: this.options.enableRewards } : {}),
@@ -688,6 +722,71 @@ export class RunelineSim {
           }
         : {}),
     };
+  }
+
+  static verifyReplay(replay: SimReplay, expectedHash?: string): ReplayVerifyResult {
+    try {
+      if (
+        !replay ||
+        typeof replay.seed !== 'number' ||
+        !Number.isFinite(replay.seed) ||
+        !Number.isInteger(replay.totalTicks) ||
+        replay.totalTicks < 0 ||
+        !Array.isArray(replay.commands)
+      ) {
+        return {
+          ok: false,
+          stateHash: '',
+          phase: 'prep',
+          wave: 0,
+          totalWaves: 0,
+          baseHp: 0,
+          victory: false,
+          hashMatched: false,
+          error: '回放数据结构不完整',
+        };
+      }
+      if (replay.totalTicks > MAX_VERIFY_REPLAY_TICKS) {
+        return {
+          ok: false,
+          stateHash: '',
+          phase: 'prep',
+          wave: 0,
+          totalWaves: 0,
+          baseHp: 0,
+          victory: false,
+          hashMatched: false,
+          error: `回放时长超限（最大允许 ${MAX_VERIFY_REPLAY_TICKS} ticks）`,
+        };
+      }
+      const sim = RunelineSim.replay(replay);
+      const stateHash = sim.getStateHash();
+      const snap = sim.getSnapshot();
+      const hashMatched = expectedHash === undefined ? true : expectedHash.length > 0 && stateHash === expectedHash;
+      return {
+        ok: hashMatched,
+        stateHash,
+        phase: snap.phase,
+        wave: snap.wave,
+        totalWaves: snap.totalWaves,
+        baseHp: snap.baseHp,
+        victory: snap.phase === 'victory',
+        hashMatched,
+        ...(hashMatched ? {} : { error: `校验哈希不匹配（期望 ${expectedHash || '空'}，实得 ${stateHash}）` }),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        stateHash: '',
+        phase: 'prep',
+        wave: 0,
+        totalWaves: 0,
+        baseHp: 0,
+        victory: false,
+        hashMatched: false,
+        error: err instanceof Error ? err.message : '回放执行异常',
+      };
+    }
   }
 
   static replay(replay: SimReplay): RunelineSim {
@@ -757,6 +856,18 @@ export class RunelineSim {
     h = mixFnvInt(h, this.draftCandidates.length);
     for (let i = 0; i < this.draftCandidates.length; i++) {
       h = mixFnvStr(h, this.draftCandidates[i]!);
+    }
+    if (this.options.unlockedHeroes !== undefined) {
+      h = mixFnvInt(h, this.options.unlockedHeroes.length);
+      for (let i = 0; i < this.options.unlockedHeroes.length; i++) {
+        h = mixFnvStr(h, this.options.unlockedHeroes[i]!);
+      }
+    }
+    if (this.options.unlockedRunes !== undefined) {
+      h = mixFnvInt(h, this.options.unlockedRunes.length);
+      for (let i = 0; i < this.options.unlockedRunes.length; i++) {
+        h = mixFnvStr(h, this.options.unlockedRunes[i]!);
+      }
     }
     h = mixFnvInt(h, this.draftPicked.length);
     for (let i = 0; i < this.draftPicked.length; i++) {
@@ -1266,14 +1377,14 @@ export class RunelineSim {
     deprioritizeRunes?: ReadonlySet<RuneId>,
   ): void {
     const choices: RewardChoice[] = [];
-    const availableRunes = ALL_RUNE_IDS.filter((id) => !this.ownedRunes.includes(id));
+    const availableRunes = this.runePool.filter((id) => !this.ownedRunes.includes(id));
     const shuffledRunes = this.rewardRng.shuffle(availableRunes);
     if (deprioritizeRunes && deprioritizeRunes.size > 0) {
       shuffledRunes.sort(
         (a, b) => (deprioritizeRunes.has(a) ? 1 : 0) - (deprioritizeRunes.has(b) ? 1 : 0),
       );
     }
-    const shuffledHeroes = this.rewardRng.shuffle(ALL_HERO_IDS);
+    const shuffledHeroes = this.rewardRng.shuffle(this.heroPool);
 
     const deployedCount = this.slots.reduce((acc, s) => acc + (s ? 1 : 0), 0);
     // Offer 2 heroes + 1 rune on even waves while squad has <6 deployed; otherwise 1 hero + 2 runes

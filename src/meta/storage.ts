@@ -1,0 +1,634 @@
+import {
+  ALL_HERO_IDS,
+  ALL_RUNE_IDS,
+  ALL_TAGS,
+  HERO_DEFS,
+  RUNE_DEFS,
+  RunelineSim,
+  type HeroId,
+  type HeroStar,
+  type ReplayVerifyResult,
+  type RuneId,
+  type SimReplay,
+  type SimSnapshot,
+  type Tag,
+} from '../sim';
+import type { StorageLike } from '../ui/onboarding';
+
+export type RunMode = 'standard' | 'daily';
+
+export type MilestoneId =
+  | 'reach_wave_5'
+  | 'clear_boss_5'
+  | 'perfect_ults_10'
+  | 'reach_wave_15'
+  | 'reach_wave_25'
+  | 'first_victory';
+
+export interface MilestoneDef {
+  readonly id: MilestoneId;
+  readonly title: string;
+  readonly conditionDesc: string;
+  readonly rewardHeroes: readonly HeroId[];
+  readonly rewardRunes: readonly RuneId[];
+}
+
+export interface RunCompHero {
+  readonly id: HeroId;
+  readonly star: HeroStar;
+}
+
+export interface RunSynergyBadge {
+  readonly tag: Tag;
+  readonly tier: 2 | 4 | 6;
+}
+
+export interface RunRecord {
+  readonly id: string;
+  readonly timestamp: number;
+  readonly mode: RunMode;
+  readonly dailyDate?: string;
+  readonly seed: number;
+  readonly victory: boolean;
+  readonly waveReached: number;
+  readonly totalWaves: number;
+  readonly baseHp: number;
+  readonly enemiesKilled: number;
+  readonly ultCasts: number;
+  readonly perfectUlts: number;
+  readonly heroes: readonly RunCompHero[];
+  readonly runes: readonly RuneId[];
+  readonly synergies: readonly RunSynergyBadge[];
+  readonly stateHash: string;
+  readonly replay: SimReplay;
+}
+
+export interface DailyBestRecord {
+  readonly dateKey: string;
+  readonly seed: number;
+  readonly victory: boolean;
+  readonly waveReached: number;
+  readonly totalWaves: number;
+  readonly baseHp: number;
+  readonly perfectUlts: number;
+  readonly stateHash: string;
+  readonly updatedAt: number;
+  readonly replay: SimReplay;
+}
+
+export interface MetaProgressData {
+  readonly version: 1;
+  readonly totalRuns: number;
+  readonly victories: number;
+  readonly bestWave: number;
+  readonly bestVictoryHp: number;
+  readonly totalKills: number;
+  readonly totalPerfectUlts: number;
+  readonly unlockAllOverride: boolean;
+  readonly unlockedMilestones: readonly MilestoneId[];
+  readonly recentRuns: readonly RunRecord[];
+  readonly dailyRecords: Readonly<Record<string, DailyBestRecord>>;
+}
+
+export interface RecordRunInput {
+  readonly mode: RunMode;
+  readonly dailyDate?: string;
+  readonly snapshot: SimSnapshot;
+  readonly stateHash: string;
+  readonly replay: SimReplay;
+  readonly nowMs?: number;
+}
+
+export interface RecordRunOutcome {
+  readonly record: RunRecord;
+  readonly newlyUnlockedMilestones: readonly MilestoneDef[];
+  readonly newlyUnlockedHeroes: readonly HeroId[];
+  readonly newlyUnlockedRunes: readonly RuneId[];
+  readonly isNewBestWave: boolean;
+  readonly isNewDailyBest: boolean;
+}
+
+export interface ReplayBundle {
+  readonly version: 1;
+  readonly stateHash: string;
+  readonly replay: SimReplay;
+}
+
+export const META_STORAGE_KEY = 'runeline.meta.v1';
+const MAX_RECENT_RUNS = 12;
+
+/**
+ * 6 Progression Milestones unlocking the 6 non-starter heroes + 16 non-starter runes.
+ * Headless simulations & Daily Challenges always run with all 16 heroes + 40 runes unlocked.
+ */
+export const META_MILESTONES: readonly MilestoneDef[] = [
+  {
+    id: 'reach_wave_5',
+    title: '初登青崖',
+    conditionDesc: '单局抵达第 5 波',
+    rewardHeroes: ['xingren'],
+    rewardRunes: ['rune_highland_crown', 'rune_first_strike', 'rune_wave_charge'],
+  },
+  {
+    id: 'clear_boss_5',
+    title: '破石镇关',
+    conditionDesc: '击败第 5 波首领（闯过第 5 波）',
+    rewardHeroes: ['luodun'],
+    rewardRunes: ['rune_choke_knock', 'rune_ult_shield', 'rune_jade_repair'],
+  },
+  {
+    id: 'perfect_ults_10',
+    title: '绝机初成',
+    conditionDesc: '累计触发 10 次「破阵绝机」',
+    rewardHeroes: ['moyu'],
+    rewardRunes: ['rune_combo_chain', 'rune_overcharge_amp', 'rune_kill_siphon'],
+  },
+  {
+    id: 'reach_wave_15',
+    title: '裂风御空',
+    conditionDesc: '单局抵达第 15 波',
+    rewardHeroes: ['shuangxing'],
+    rewardRunes: ['rune_ult_tri_refund', 'rune_deep_frost', 'rune_tri_terrain'],
+  },
+  {
+    id: 'reach_wave_25',
+    title: '焚山问鼎',
+    conditionDesc: '单局抵达第 25 波',
+    rewardHeroes: ['yexing'],
+    rewardRunes: ['rune_execute_seal', 'rune_blood_pact'],
+  },
+  {
+    id: 'first_victory',
+    title: '封山大捷',
+    conditionDesc: '首次通关第 30 波完整战役',
+    rewardHeroes: ['chiwei'],
+    rewardRunes: ['rune_star_resonance', 'rune_vanguard_oath'],
+  },
+];
+
+const MILESTONE_BY_ID: Readonly<Record<MilestoneId, MilestoneDef>> = Object.fromEntries(
+  META_MILESTONES.map((m) => [m.id, m]),
+) as Readonly<Record<MilestoneId, MilestoneDef>>;
+
+const LOCKED_HERO_SET = new Set<HeroId>(META_MILESTONES.flatMap((m) => m.rewardHeroes));
+const LOCKED_RUNE_SET = new Set<RuneId>(META_MILESTONES.flatMap((m) => m.rewardRunes));
+
+/** 10 starter heroes covering all 6 tags cleanly so every 2/4 synergy works on Run 1. */
+export const STARTER_UNLOCKED_HEROES: readonly HeroId[] = ALL_HERO_IDS.filter(
+  (id) => !LOCKED_HERO_SET.has(id),
+);
+
+/** 24 starter runes including all 6 Synergy Emblems and core terrain/stat/reroll runes. */
+export const STARTER_UNLOCKED_RUNES: readonly RuneId[] = ALL_RUNE_IDS.filter(
+  (id) => !LOCKED_RUNE_SET.has(id),
+);
+
+export function getDailyChallengeDateKey(now = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function getDailyChallengeSeed(dateKey: string): number {
+  let h = 0x811c9dc5;
+  const input = `runeline-daily-${dateKey}`;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  const positive = (h >>> 0) % 899_999_999;
+  return 100_000_000 + positive;
+}
+
+export function serializeReplayBundle(replay: SimReplay, stateHash: string): string {
+  const bundle: ReplayBundle = {
+    version: 1,
+    stateHash,
+    replay,
+  };
+  return JSON.stringify(bundle);
+}
+
+export function parseAndVerifyReplayJson(
+  rawJson: string,
+  overrideExpectedHash?: string,
+): ReplayVerifyResult {
+  try {
+    const parsed = JSON.parse(rawJson.trim()) as Partial<ReplayBundle & SimReplay>;
+    if (!parsed || typeof parsed !== 'object') {
+      return {
+        ok: false,
+        stateHash: '',
+        phase: 'prep',
+        wave: 0,
+        totalWaves: 0,
+        baseHp: 0,
+        victory: false,
+        hashMatched: false,
+        error: '回放内容不是有效 JSON 对象',
+      };
+    }
+
+    const isBundleShape =
+      Object.prototype.hasOwnProperty.call(parsed, 'replay') ||
+      parsed.version !== undefined;
+    if (isBundleShape) {
+      if (!parsed.replay || typeof parsed.replay !== 'object') {
+        return {
+          ok: false,
+          stateHash: '',
+          phase: 'prep',
+          wave: 0,
+          totalWaves: 0,
+          baseHp: 0,
+          victory: false,
+          hashMatched: false,
+          error: '回放包缺少有效 replay 字段',
+        };
+      }
+      if (
+        overrideExpectedHash === undefined &&
+        (typeof parsed.stateHash !== 'string' || parsed.stateHash.trim().length === 0)
+      ) {
+        return {
+          ok: false,
+          stateHash: '',
+          phase: 'prep',
+          wave: 0,
+          totalWaves: 0,
+          baseHp: 0,
+          victory: false,
+          hashMatched: false,
+          error: '回放包缺少非空 stateHash 校验摘要',
+        };
+      }
+      const expected =
+        overrideExpectedHash !== undefined ? overrideExpectedHash : parsed.stateHash!.trim();
+      return RunelineSim.verifyReplay(parsed.replay, expected);
+    }
+
+    return RunelineSim.verifyReplay(parsed as SimReplay, overrideExpectedHash);
+  } catch (err) {
+    return {
+      ok: false,
+      stateHash: '',
+      phase: 'prep',
+      wave: 0,
+      totalWaves: 0,
+      baseHp: 0,
+      victory: false,
+      hashMatched: false,
+      error: err instanceof Error ? `JSON 解析失败：${err.message}` : 'JSON 解析失败',
+    };
+  }
+}
+
+const DATE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const VALID_TAG_SET = new Set<string>(ALL_TAGS);
+
+function safeNonNegInt(v: unknown): number {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0;
+}
+
+function isValidReplayObject(v: unknown): v is SimReplay {
+  if (!v || typeof v !== 'object') return false;
+  const r = v as Partial<SimReplay>;
+  return (
+    typeof r.seed === 'number' &&
+    Number.isFinite(r.seed) &&
+    typeof r.totalTicks === 'number' &&
+    Number.isInteger(r.totalTicks) &&
+    r.totalTicks >= 0 &&
+    Array.isArray(r.commands)
+  );
+}
+
+function isValidRunRecord(r: unknown): r is RunRecord {
+  if (!r || typeof r !== 'object') return false;
+  const rec = r as Partial<RunRecord>;
+  return (
+    typeof rec.id === 'string' &&
+    typeof rec.timestamp === 'number' &&
+    Number.isFinite(rec.timestamp) &&
+    (rec.mode === 'standard' || rec.mode === 'daily') &&
+    (rec.dailyDate === undefined ||
+      (typeof rec.dailyDate === 'string' && DATE_KEY_PATTERN.test(rec.dailyDate))) &&
+    typeof rec.seed === 'number' &&
+    Number.isFinite(rec.seed) &&
+    typeof rec.victory === 'boolean' &&
+    typeof rec.waveReached === 'number' &&
+    Number.isFinite(rec.waveReached) &&
+    typeof rec.totalWaves === 'number' &&
+    Number.isFinite(rec.totalWaves) &&
+    typeof rec.baseHp === 'number' &&
+    Number.isFinite(rec.baseHp) &&
+    typeof rec.enemiesKilled === 'number' &&
+    Number.isFinite(rec.enemiesKilled) &&
+    typeof rec.ultCasts === 'number' &&
+    Number.isFinite(rec.ultCasts) &&
+    typeof rec.perfectUlts === 'number' &&
+    Number.isFinite(rec.perfectUlts) &&
+    typeof rec.stateHash === 'string' &&
+    Array.isArray(rec.heroes) &&
+    rec.heroes.every(
+      (h: unknown) =>
+        Boolean(h) &&
+        typeof (h as RunCompHero).id === 'string' &&
+        Boolean(HERO_DEFS[(h as RunCompHero).id]) &&
+        ((h as RunCompHero).star === 1 ||
+          (h as RunCompHero).star === 2 ||
+          (h as RunCompHero).star === 3),
+    ) &&
+    Array.isArray(rec.runes) &&
+    rec.runes.every(
+      (rid: unknown) => typeof rid === 'string' && Boolean(RUNE_DEFS[rid as RuneId]),
+    ) &&
+    Array.isArray(rec.synergies) &&
+    rec.synergies.every(
+      (s: unknown) =>
+        Boolean(s) &&
+        typeof (s as RunSynergyBadge).tag === 'string' &&
+        VALID_TAG_SET.has((s as RunSynergyBadge).tag) &&
+        ((s as RunSynergyBadge).tier === 2 ||
+          (s as RunSynergyBadge).tier === 4 ||
+          (s as RunSynergyBadge).tier === 6),
+    ) &&
+    isValidReplayObject(rec.replay)
+  );
+}
+
+function isValidDailyRecord(key: string, v: unknown): v is DailyBestRecord {
+  if (!DATE_KEY_PATTERN.test(key) || !v || typeof v !== 'object') return false;
+  const d = v as Partial<DailyBestRecord>;
+  return (
+    d.dateKey === key &&
+    typeof d.seed === 'number' &&
+    Number.isFinite(d.seed) &&
+    typeof d.victory === 'boolean' &&
+    typeof d.waveReached === 'number' &&
+    Number.isFinite(d.waveReached) &&
+    typeof d.totalWaves === 'number' &&
+    Number.isFinite(d.totalWaves) &&
+    typeof d.baseHp === 'number' &&
+    Number.isFinite(d.baseHp) &&
+    typeof d.perfectUlts === 'number' &&
+    Number.isFinite(d.perfectUlts) &&
+    typeof d.stateHash === 'string' &&
+    typeof d.updatedAt === 'number' &&
+    Number.isFinite(d.updatedAt) &&
+    isValidReplayObject(d.replay)
+  );
+}
+
+function defaultMetaData(): MetaProgressData {
+  return {
+    version: 1,
+    totalRuns: 0,
+    victories: 0,
+    bestWave: 0,
+    bestVictoryHp: 0,
+    totalKills: 0,
+    totalPerfectUlts: 0,
+    unlockAllOverride: false,
+    unlockedMilestones: [],
+    recentRuns: [],
+    dailyRecords: {},
+  };
+}
+
+function getDefaultStorage(): StorageLike | null {
+  try {
+    if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis && globalThis.localStorage) {
+      return globalThis.localStorage;
+    }
+  } catch {
+    // Ignore restricted environments
+  }
+  return null;
+}
+
+function isBetterDailyScore(next: DailyBestRecord, prev: DailyBestRecord | undefined): boolean {
+  if (!prev) return true;
+  if (next.victory !== prev.victory) return next.victory;
+  if (next.waveReached !== prev.waveReached) return next.waveReached > prev.waveReached;
+  if (next.baseHp !== prev.baseHp) return next.baseHp > prev.baseHp;
+  return next.perfectUlts > prev.perfectUlts;
+}
+
+export class MetaProgressStore {
+  private readonly storage: StorageLike | null;
+  private data: MetaProgressData;
+
+  constructor(storage: StorageLike | null = getDefaultStorage()) {
+    this.storage = storage;
+    this.data = this.load();
+  }
+
+  getData(): MetaProgressData {
+    return this.data;
+  }
+
+  getUnlockedHeroes(): readonly HeroId[] {
+    if (this.data.unlockAllOverride) return ALL_HERO_IDS;
+    const set = new Set<HeroId>(STARTER_UNLOCKED_HEROES);
+    for (const mid of this.data.unlockedMilestones) {
+      const def = MILESTONE_BY_ID[mid];
+      if (!def) continue;
+      for (const h of def.rewardHeroes) set.add(h);
+    }
+    return ALL_HERO_IDS.filter((id) => set.has(id));
+  }
+
+  getUnlockedRunes(): readonly RuneId[] {
+    if (this.data.unlockAllOverride) return ALL_RUNE_IDS;
+    const set = new Set<RuneId>(STARTER_UNLOCKED_RUNES);
+    for (const mid of this.data.unlockedMilestones) {
+      const def = MILESTONE_BY_ID[mid];
+      if (!def) continue;
+      for (const r of def.rewardRunes) set.add(r);
+    }
+    return ALL_RUNE_IDS.filter((id) => set.has(id));
+  }
+
+  isMilestoneUnlocked(id: MilestoneId): boolean {
+    return this.data.unlockedMilestones.includes(id);
+  }
+
+  getDailyRecord(dateKey: string): DailyBestRecord | null {
+    return this.data.dailyRecords[dateKey] ?? null;
+  }
+
+  setUnlockAllOverride(enabled: boolean): void {
+    if (this.data.unlockAllOverride === enabled) return;
+    this.data = { ...this.data, unlockAllOverride: enabled };
+    this.save();
+  }
+
+  resetProgress(): void {
+    this.data = defaultMetaData();
+    this.save();
+  }
+
+  recordCompletedRun(input: RecordRunInput): RecordRunOutcome {
+    const snap = input.snapshot;
+    const victory = snap.phase === 'victory';
+    const waveReached = victory ? snap.totalWaves : snap.wave;
+    const timestamp = input.nowMs ?? Date.now();
+
+    const activeSynergies: RunSynergyBadge[] = snap.synergies
+      .filter((s) => s.activeTier > 0)
+      .sort((a, b) => b.activeTier - a.activeTier || b.count - a.count)
+      .map((s) => ({ tag: s.tag, tier: s.activeTier as 2 | 4 | 6 }));
+
+    const record: RunRecord = {
+      id: `${timestamp}-${snap.seed}-${this.data.totalRuns + 1}`,
+      timestamp,
+      mode: input.mode,
+      ...(input.dailyDate ? { dailyDate: input.dailyDate } : {}),
+      seed: snap.seed,
+      victory,
+      waveReached,
+      totalWaves: snap.totalWaves,
+      baseHp: snap.baseHp,
+      enemiesKilled: snap.stats.enemiesKilled,
+      ultCasts: snap.stats.ultCasts,
+      perfectUlts: snap.stats.perfectUlts,
+      heroes: snap.heroes.map((h) => ({ id: h.id, star: h.star })),
+      runes: [...snap.runes],
+      synergies: activeSynergies,
+      stateHash: input.stateHash,
+      replay: input.replay,
+    };
+
+    const prevBestWave = this.data.bestWave;
+    const nextBestWave = Math.max(prevBestWave, waveReached);
+    const nextTotalPerfectUlts = this.data.totalPerfectUlts + snap.stats.perfectUlts;
+    const nextVictories = this.data.victories + (victory ? 1 : 0);
+    const nextBestVictoryHp = victory
+      ? Math.max(this.data.bestVictoryHp, snap.baseHp)
+      : this.data.bestVictoryHp;
+
+    const existingMilestones = new Set<MilestoneId>(this.data.unlockedMilestones);
+    const newlyUnlockedMilestones: MilestoneDef[] = [];
+    const newlyUnlockedHeroes: HeroId[] = [];
+    const newlyUnlockedRunes: RuneId[] = [];
+
+    const clearedBoss5 = victory || waveReached >= 6;
+    const checks: Readonly<Record<MilestoneId, boolean>> = {
+      reach_wave_5: waveReached >= 5,
+      clear_boss_5: clearedBoss5,
+      perfect_ults_10: nextTotalPerfectUlts >= 10,
+      reach_wave_15: waveReached >= 15,
+      reach_wave_25: waveReached >= 25,
+      first_victory: nextVictories >= 1,
+    };
+
+    for (const def of META_MILESTONES) {
+      if (!existingMilestones.has(def.id) && checks[def.id]) {
+        existingMilestones.add(def.id);
+        newlyUnlockedMilestones.push(def);
+        for (const h of def.rewardHeroes) newlyUnlockedHeroes.push(h);
+        for (const r of def.rewardRunes) newlyUnlockedRunes.push(r);
+      }
+    }
+
+    const nextDailyRecords: Record<string, DailyBestRecord> = { ...this.data.dailyRecords };
+    let isNewDailyBest = false;
+    if (input.mode === 'daily' && input.dailyDate) {
+      const candidate: DailyBestRecord = {
+        dateKey: input.dailyDate,
+        seed: snap.seed,
+        victory,
+        waveReached,
+        totalWaves: snap.totalWaves,
+        baseHp: snap.baseHp,
+        perfectUlts: snap.stats.perfectUlts,
+        stateHash: input.stateHash,
+        updatedAt: timestamp,
+        replay: input.replay,
+      };
+      if (isBetterDailyScore(candidate, nextDailyRecords[input.dailyDate])) {
+        nextDailyRecords[input.dailyDate] = candidate;
+        isNewDailyBest = true;
+      }
+    }
+
+    this.data = {
+      version: 1,
+      totalRuns: this.data.totalRuns + 1,
+      victories: nextVictories,
+      bestWave: nextBestWave,
+      bestVictoryHp: nextBestVictoryHp,
+      totalKills: this.data.totalKills + snap.stats.enemiesKilled,
+      totalPerfectUlts: nextTotalPerfectUlts,
+      unlockAllOverride: this.data.unlockAllOverride,
+      unlockedMilestones: META_MILESTONES.map((m) => m.id).filter((id) => existingMilestones.has(id)),
+      recentRuns: [record, ...this.data.recentRuns].slice(0, MAX_RECENT_RUNS),
+      dailyRecords: nextDailyRecords,
+    };
+    this.save();
+
+    return {
+      record,
+      newlyUnlockedMilestones,
+      newlyUnlockedHeroes,
+      newlyUnlockedRunes,
+      isNewBestWave: nextBestWave > prevBestWave,
+      isNewDailyBest,
+    };
+  }
+
+  private load(): MetaProgressData {
+    if (!this.storage) return defaultMetaData();
+    try {
+      const raw = this.storage.getItem(META_STORAGE_KEY);
+      if (!raw) return defaultMetaData();
+      const parsed = JSON.parse(raw) as Partial<MetaProgressData>;
+      if (!parsed || parsed.version !== 1) return defaultMetaData();
+
+      const validMilestones = Array.isArray(parsed.unlockedMilestones)
+        ? (parsed.unlockedMilestones.filter((id) =>
+            Boolean(MILESTONE_BY_ID[id as MilestoneId]),
+          ) as MilestoneId[])
+        : [];
+      const recentRuns = Array.isArray(parsed.recentRuns)
+        ? parsed.recentRuns.filter(isValidRunRecord).slice(0, MAX_RECENT_RUNS)
+        : [];
+
+      const dailyRecords: Record<string, DailyBestRecord> = Object.create(null);
+      if (parsed.dailyRecords && typeof parsed.dailyRecords === 'object') {
+        for (const [k, v] of Object.entries(parsed.dailyRecords)) {
+          if (isValidDailyRecord(k, v)) {
+            dailyRecords[k] = v;
+          }
+        }
+      }
+
+      return {
+        version: 1,
+        totalRuns: safeNonNegInt(parsed.totalRuns),
+        victories: safeNonNegInt(parsed.victories),
+        bestWave: safeNonNegInt(parsed.bestWave),
+        bestVictoryHp: safeNonNegInt(parsed.bestVictoryHp),
+        totalKills: safeNonNegInt(parsed.totalKills),
+        totalPerfectUlts: safeNonNegInt(parsed.totalPerfectUlts),
+        unlockAllOverride: Boolean(parsed.unlockAllOverride),
+        unlockedMilestones: [...new Set(validMilestones)],
+        recentRuns,
+        dailyRecords: { ...dailyRecords },
+      };
+    } catch {
+      return defaultMetaData();
+    }
+  }
+
+  private save(): void {
+    if (!this.storage) return;
+    try {
+      this.storage.setItem(META_STORAGE_KEY, JSON.stringify(this.data));
+    } catch {
+      // Ignore quota / privacy mode errors
+    }
+  }
+}

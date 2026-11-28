@@ -427,11 +427,25 @@ export type WaveSetId = 'm0' | 'm1_trial' | 'm1_full';
 export interface RunelineSimOptions {
   readonly starterHeroes?: readonly HeroId[];
   readonly starterRunes?: readonly RuneId[];
+  readonly unlockedHeroes?: readonly HeroId[];
+  readonly unlockedRunes?: readonly RuneId[];
   readonly bonusTagCounts?: Readonly<Partial<Record<Tag, number>>>;
   readonly enableDraft?: boolean;
   readonly enableRewards?: boolean;
   readonly waveSet?: WaveSetId;
   readonly startWave?: number;
+}
+
+export interface ReplayVerifyResult {
+  readonly ok: boolean;
+  readonly stateHash: string;
+  readonly phase: GamePhase;
+  readonly wave: number;
+  readonly totalWaves: number;
+  readonly baseHp: number;
+  readonly victory: boolean;
+  readonly hashMatched: boolean;
+  readonly error?: string;
 }
 
 export type SimEvent =
