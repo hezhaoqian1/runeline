@@ -255,10 +255,14 @@ describe('M1-6b-1: 10 enemy archetypes, 6 interruptible bosses, and 30-wave camp
     healSim.issueCommand({ type: 'start_wave' });
     const prevHpById = new Map<number, number>();
     let sawEnemyHeal = false;
+    let sawDamagedHealer = false;
     let sawSelfHealerHeal = false;
     for (let i = 0; i < TICK_RATE * 25; i++) {
       healSim.step(1);
       for (const e of healSim.getSnapshot().enemies) {
+        if (e.type === 'lotus_mender' && e.hp < e.maxHp) {
+          sawDamagedHealer = true;
+        }
         const prev = prevHpById.get(e.id);
         if (prev !== undefined && e.hp > prev + 0.5) {
           if (e.type === 'lotus_mender') sawSelfHealerHeal = true;
@@ -268,6 +272,7 @@ describe('M1-6b-1: 10 enemy archetypes, 6 interruptible bosses, and 30-wave camp
       }
     }
     expect(sawEnemyHeal).toBe(true);
+    expect(sawDamagedHealer).toBe(true);
     expect(sawSelfHealerHeal).toBe(false);
 
     // 4) Summoner scroll_summoner (Wave 9): summons ink_runners when alive

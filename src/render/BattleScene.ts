@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import {
+  ENEMY_DEFS,
   HERO_DEFS,
   LEAK_DANGER_RATIO,
   PATH_TOTAL_LENGTH,
@@ -93,6 +94,7 @@ export class BattleScene extends Phaser.Scene {
 
   private hpBgPool: Phaser.GameObjects.Image[] = [];
   private hpFillPool: Phaser.GameObjects.Image[] = [];
+  private shieldFillPool: Phaser.GameObjects.Image[] = [];
   private armorFillPool: Phaser.GameObjects.Image[] = [];
   private dangerRingPool: Phaser.GameObjects.Image[] = [];
   private armorBreakRingPool: Phaser.GameObjects.Image[] = [];
@@ -100,6 +102,7 @@ export class BattleScene extends Phaser.Scene {
   private burstSpritePool: Phaser.GameObjects.Image[] = [];
 
   private prevHpCount = 0;
+  private prevShieldCount = 0;
   private prevArmorCount = 0;
   private prevDangerCount = 0;
   private prevArmorBreakCount = 0;
@@ -211,12 +214,14 @@ export class BattleScene extends Phaser.Scene {
       this.projectileFreePool = [];
       this.hpBgPool = [];
       this.hpFillPool = [];
+      this.shieldFillPool = [];
       this.armorFillPool = [];
       this.dangerRingPool = [];
       this.armorBreakRingPool = [];
       this.vulnTriPool = [];
       this.burstSpritePool = [];
       this.prevHpCount = 0;
+      this.prevShieldCount = 0;
       this.prevArmorCount = 0;
       this.prevDangerCount = 0;
       this.prevArmorBreakCount = 0;
@@ -587,15 +592,16 @@ export class BattleScene extends Phaser.Scene {
           break;
         }
         case 'enemy_killed': {
+          const kDef = ENEMY_DEFS[ev.enemyType];
           this.pushBurst({
             x: ev.x,
             y: ev.y,
-            maxRadius: ev.enemyType === 'stone_brute' ? 36 : 22,
-            color: 0x26282e,
+            maxRadius: kDef.isBoss ? 72 : kDef.isElite || ev.enemyType === 'stone_brute' ? 38 : 22,
+            color: kDef.isBoss ? GOLD_PERFECT : 0x26282e,
             age: 0,
-            duration: 0.24,
+            duration: kDef.isBoss ? 0.48 : 0.24,
             isDanger: false,
-            isPriority: false,
+            isPriority: Boolean(kDef.isBoss),
             filled: true,
           });
           break;
@@ -743,26 +749,34 @@ export class BattleScene extends Phaser.Scene {
       const enemy = snapshot.enemies[i]!;
       let entry = this.enemyMap.get(enemy.id);
       const texKey = enemyTextureKey(enemy.type);
+      const drawY = enemy.isFlying ? enemy.y - 6 : enemy.y;
       if (!entry) {
         const sprite =
-          this.enemyFreePool.pop() ?? this.add.image(enemy.x, enemy.y, texKey).setDepth(30);
+          this.enemyFreePool.pop() ?? this.add.image(enemy.x, drawY, texKey).setDepth(30);
         if (sprite.texture.key !== texKey) {
           sprite.setTexture(texKey);
         }
         sprite.setVisible(true);
-        sprite.setPosition(enemy.x, enemy.y);
+        sprite.setPosition(enemy.x, drawY);
         entry = { sprite, lastSeen: stamp };
         this.enemyMap.set(enemy.id, entry);
       } else {
         entry.lastSeen = stamp;
-        entry.sprite.setPosition(enemy.x, enemy.y);
+        entry.sprite.setPosition(enemy.x, drawY);
       }
       const sprite = entry.sprite;
+      sprite.setDepth(enemy.isBoss ? 32 : enemy.isFlying ? 31 : 30);
       sprite.setRotation(enemy.angle);
+      sprite.setAlpha(enemy.isStealth ? 0.36 : 1.0);
+      const telegraphScale =
+        enemy.bossTelegraphTimer > 0 ? 1 + 0.06 * Math.sin(this.pulseTime * 18) : 1.0;
+      sprite.setScale(telegraphScale);
       if (enemy.freezeTimer > 0) {
         sprite.setTint(0x7be8e3);
       } else if (enemy.burnTimer > 0) {
         sprite.setTint(0xff9f85);
+      } else if (enemy.hasteTimer > 0) {
+        sprite.setTint(0xffd27d);
       } else if (enemy.slowRatio > 0) {
         sprite.setTint(0xa7dfdd);
       } else {
@@ -773,6 +787,8 @@ export class BattleScene extends Phaser.Scene {
     this.enemyMap.forEach((entry, id) => {
       if (entry.lastSeen !== stamp) {
         entry.sprite.setVisible(false);
+        entry.sprite.setAlpha(1);
+        entry.sprite.setScale(1);
         this.enemyFreePool.push(entry.sprite);
         this.enemyMap.delete(id);
       }
@@ -1040,6 +1056,7 @@ export class BattleScene extends Phaser.Scene {
     gate.clear();
 
     let hpIdx = 0;
+    let shieldIdx = 0;
     let armorIdx = 0;
     let dangerIdx = 0;
     let armorBreakIdx = 0;
@@ -1049,17 +1066,18 @@ export class BattleScene extends Phaser.Scene {
     for (let i = 0; i < snapshot.enemies.length; i++) {
       const e = snapshot.enemies[i]!;
       const isBrute = e.type === 'stone_brute';
-      const visualRadius = isBrute ? 28 : 19;
-      const barW = isBrute ? 46 : 30;
-      const barH = 5;
+      const drawY = e.isFlying ? e.y - 6 : e.y;
+      const visualRadius = e.isBoss ? 38 : e.isElite ? 30 : isBrute ? 28 : e.type === 'ward_turtle' ? 24 : 19;
+      const barW = e.isBoss ? 70 : e.isElite ? 52 : isBrute ? 46 : e.type === 'ward_turtle' ? 40 : 30;
+      const barH = e.isBoss ? 7 : 5;
       const barX = e.x - barW / 2;
-      const barY = e.y - visualRadius - 10;
+      const barY = drawY - visualRadius - 10;
 
-      // Red outline STRICTLY reserved for imminent leak danger (pooled sprite, 2 tris)
-      if (e.dangerRatio >= LEAK_DANGER_RATIO) {
+      // Red outline STRICTLY reserved for imminent leak danger or boss skill telegraph (pooled sprite, 2 tris)
+      if (e.dangerRatio >= LEAK_DANGER_RATIO || e.bossTelegraphTimer > 0) {
         const ring = this.acquirePooledImage(this.dangerRingPool, dangerIdx++, 'vfx_danger_ring', 40);
-        ring.setPosition(e.x, e.y);
-        ring.setScale((visualRadius + 5) / 42);
+        ring.setPosition(e.x, drawY);
+        ring.setScale((visualRadius + (e.bossTelegraphTimer > 0 ? 11 : 5)) / 42);
         ring.setAlpha(dangerPulseAlpha);
         ring.setVisible(true);
       }
@@ -1071,18 +1089,18 @@ export class BattleScene extends Phaser.Scene {
           'vfx_armor_break_ring',
           41,
         );
-        ring.setPosition(e.x, e.y);
+        ring.setPosition(e.x, drawY);
         ring.setScale((visualRadius + 2) / 40);
         ring.setVisible(true);
       }
 
       if (e.vulnTimer > 0) {
         const tri = this.acquirePooledImage(this.vulnTriPool, vulnIdx++, 'vfx_vuln_tri', 44);
-        tri.setPosition(e.x, barY - 6);
+        tri.setPosition(e.x, barY - (e.shield > 0 ? 10 : 6));
         tri.setVisible(true);
       }
 
-      if (e.hp < e.maxHp || isBrute) {
+      if (e.hp < e.maxHp || e.shield > 0 || e.isBoss || e.isElite || isBrute) {
         const hpRatio = Math.max(0, Math.min(1, e.hp / e.maxHp));
         const bg = this.acquirePooledImage(this.hpBgPool, hpIdx, 'ui_pixel', 42);
         bg.setOrigin(0, 0);
@@ -1096,16 +1114,33 @@ export class BattleScene extends Phaser.Scene {
         fill.setOrigin(0, 0);
         fill.setPosition(barX, barY);
         fill.setDisplaySize(Math.max(0.5, barW * hpRatio), barH);
-        fill.setTint(e.dangerRatio >= LEAK_DANGER_RATIO ? DANGER_RED : 0x5c5346);
+        fill.setTint(
+          e.dangerRatio >= LEAK_DANGER_RATIO || e.bossTelegraphTimer > 0
+            ? DANGER_RED
+            : e.isBoss
+              ? 0xc5422c
+              : 0x5c5346,
+        );
         fill.setAlpha(1);
         fill.setVisible(true);
         hpIdx += 1;
 
+        if (e.shield > 0 && e.maxShield > 0) {
+          const shRatio = Math.max(0, Math.min(1, e.shield / e.maxShield));
+          const sh = this.acquirePooledImage(this.shieldFillPool, shieldIdx++, 'ui_pixel', 44);
+          sh.setOrigin(0, 0);
+          sh.setPosition(barX, barY - 4);
+          sh.setDisplaySize(Math.max(1, barW * shRatio), 3);
+          sh.setTint(0x6fe6df);
+          sh.setAlpha(0.95);
+          sh.setVisible(true);
+        }
+
         if (e.effectiveArmor > 0) {
           const armor = this.acquirePooledImage(this.armorFillPool, armorIdx++, 'ui_pixel', 43);
           armor.setOrigin(0, 0);
-          armor.setPosition(barX, barY - 3);
-          armor.setDisplaySize(barW * 0.45, 2.4);
+          armor.setPosition(barX, barY + barH + 1);
+          armor.setDisplaySize(barW * 0.45, 2.2);
           armor.setTint(0xe8b84b);
           armor.setAlpha(0.95);
           armor.setVisible(true);
@@ -1115,12 +1150,14 @@ export class BattleScene extends Phaser.Scene {
 
     this.hideUnused(this.hpBgPool, hpIdx, this.prevHpCount);
     this.hideUnused(this.hpFillPool, hpIdx, this.prevHpCount);
+    this.hideUnused(this.shieldFillPool, shieldIdx, this.prevShieldCount);
     this.hideUnused(this.armorFillPool, armorIdx, this.prevArmorCount);
     this.hideUnused(this.dangerRingPool, dangerIdx, this.prevDangerCount);
     this.hideUnused(this.armorBreakRingPool, armorBreakIdx, this.prevArmorBreakCount);
     this.hideUnused(this.vulnTriPool, vulnIdx, this.prevVulnCount);
 
     this.prevHpCount = hpIdx;
+    this.prevShieldCount = shieldIdx;
     this.prevArmorCount = armorIdx;
     this.prevDangerCount = dangerIdx;
     this.prevArmorBreakCount = armorBreakIdx;
@@ -1202,11 +1239,14 @@ export class BattleScene extends Phaser.Scene {
       g.strokePath();
     }
 
-    const labelText = isPerfect
-      ? `[${previewSlot + 1}] ${def.name} · 破阵绝机 ×${preview.hitCount}`
-      : isEarly
-        ? `[${previewSlot + 1}] ${def.name} · 过早散阵 ×${preview.hitCount}`
-        : `[${previewSlot + 1}] ${def.name} · 常规 ×${preview.hitCount}`;
+    const labelText =
+      snapshot.anyBossTelegraph && isPerfect
+        ? `[${previewSlot + 1}] ${def.name} · 破招打断! ×${preview.hitCount}`
+        : isPerfect
+          ? `[${previewSlot + 1}] ${def.name} · 破阵绝机 ×${preview.hitCount}`
+          : isEarly
+            ? `[${previewSlot + 1}] ${def.name} · 过早散阵 ×${preview.hitCount}`
+            : `[${previewSlot + 1}] ${def.name} · 常规 ×${preview.hitCount}`;
 
     this.reticleLabel
       .setText(labelText)

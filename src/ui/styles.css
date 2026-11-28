@@ -185,6 +185,83 @@ body {
   border: 1px dashed #8d806a;
 }
 
+/* Boss Health, Barrier Shield & Red Telegraph Interrupt Bar */
+.boss-bar {
+  position: absolute;
+  top: 57px;
+  left: 160px;
+  width: 420px;
+  max-width: calc(100% - 390px);
+  padding: 4px 10px;
+  border-radius: 6px;
+  border-color: #7c3b28;
+  pointer-events: none;
+  z-index: 8;
+}
+
+.boss-bar.hidden {
+  display: none;
+}
+
+.boss-bar.telegraphing {
+  border-color: var(--danger-red);
+  box-shadow: 0 0 16px rgba(217, 38, 38, 0.55);
+  background: rgba(255, 245, 242, 0.97);
+}
+
+.boss-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.84em;
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
+.boss-name {
+  color: #7c2718;
+}
+
+.boss-nums {
+  color: var(--ink-muted);
+}
+
+.boss-track {
+  position: relative;
+  width: 100%;
+  height: 9px;
+  border-radius: 4px;
+  background: rgba(36, 32, 28, 0.22);
+  overflow: hidden;
+}
+
+.boss-hp-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #b63622, #d85a3a);
+  transition: width 0.08s linear;
+}
+
+.boss-shield-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 3.5px;
+  background: #6fe6df;
+  transition: width 0.08s linear;
+}
+
+.boss-telegraph {
+  margin-top: 4px;
+  font-size: 0.82em;
+  font-weight: 700;
+  color: var(--danger-red);
+  text-align: center;
+}
+
+.boss-telegraph.hidden {
+  display: none;
+}
+
 /* Right Synergy + Runes + Inspector Panel */
 .hud-right {
   position: absolute;

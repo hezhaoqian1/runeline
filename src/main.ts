@@ -27,7 +27,9 @@ function isStructuralHudEvent(ev: SimEvent): boolean {
     ev.type === 'ult_impact' ||
     ev.type === 'enemy_leaked' ||
     ev.type === 'hero_starred_up' ||
-    ev.type === 'rune_acquired'
+    ev.type === 'rune_acquired' ||
+    ev.type === 'boss_skill' ||
+    ev.type === 'boss_interrupted'
   );
 }
 
@@ -121,7 +123,7 @@ class RunelineApp {
     return new RunelineSim(seed, {
       enableDraft: true,
       enableRewards: true,
-      waveSet: 'm1_trial',
+      waveSet: 'm1_full',
     });
   }
 

@@ -629,6 +629,439 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
     ctx.fillRect(cx + 15, cy + 4.2, 6, 3.8);
   });
 
+  // 3. 风纸蛾 (gale_moth): 64x64 origami flying ink-paper moth with wide swept wings
+  createCanvasTexture(scene, enemyTextureKey('gale_moth'), 64, 64, (ctx, w, h) => {
+    const cx = w / 2;
+    const cy = h / 2;
+    ctx.fillStyle = 'rgba(20, 24, 28, 0.16)';
+    ctx.beginPath();
+    ctx.ellipse(cx - 2, cy + 12, 16, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Wide twin origami paper wings spanning ±Y
+    ctx.fillStyle = '#242930';
+    ctx.strokeStyle = '#f6eedb';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(cx + 16, cy);
+    ctx.lineTo(cx + 4, cy - 26);
+    ctx.lineTo(cx - 16, cy - 20);
+    ctx.lineTo(cx - 9, cy - 5);
+    ctx.lineTo(cx - 20, cy - 11);
+    ctx.lineTo(cx - 12, cy);
+    ctx.lineTo(cx - 20, cy + 11);
+    ctx.lineTo(cx - 9, cy + 5);
+    ctx.lineTo(cx - 16, cy + 20);
+    ctx.lineTo(cx + 4, cy + 26);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Pale parchment wind veins + cyan wing-eye markings
+    ctx.strokeStyle = '#5cd1ca';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(cx + 4, cy - 6);
+    ctx.lineTo(cx - 7, cy - 17);
+    ctx.moveTo(cx + 4, cy + 6);
+    ctx.lineTo(cx - 7, cy + 17);
+    ctx.stroke();
+    ctx.fillStyle = '#f8efd4';
+    ctx.beginPath();
+    ctx.arc(cx + 9, cy - 3, 2.2, 0, Math.PI * 2);
+    ctx.arc(cx + 9, cy + 3, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // 4. 隐雾魅 (mist_shade): 60x60 wispy hooded ink-mist phantom with trailing tendrils
+  createCanvasTexture(scene, enemyTextureKey('mist_shade'), 60, 60, (ctx, w, h) => {
+    const cx = w / 2 + 2;
+    const cy = h / 2;
+    ctx.fillStyle = '#1f262e';
+    ctx.strokeStyle = '#8ad8d3';
+    ctx.lineWidth = 1.7;
+    ctx.beginPath();
+    ctx.moveTo(cx + 18, cy);
+    ctx.quadraticCurveTo(cx + 8, cy - 16, cx - 10, cy - 14);
+    ctx.lineTo(cx - 24, cy - 10);
+    ctx.lineTo(cx - 14, cy - 3);
+    ctx.lineTo(cx - 26, cy);
+    ctx.lineTo(cx - 14, cy + 3);
+    ctx.lineTo(cx - 24, cy + 10);
+    ctx.lineTo(cx - 10, cy + 14);
+    ctx.quadraticCurveTo(cx + 8, cy + 16, cx + 18, cy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#6fe6df';
+    ctx.beginPath();
+    ctx.arc(cx + 9, cy - 4, 2.5, 0, Math.PI * 2);
+    ctx.arc(cx + 9, cy + 4, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // 5. 招魂符师 (scroll_summoner): 66x66 hooded ink robe + unfurled summoning scroll & orbiting talismans
+  createCanvasTexture(scene, enemyTextureKey('scroll_summoner'), 66, 66, (ctx, w, h) => {
+    const cx = w / 2;
+    const cy = h / 2;
+    ctx.fillStyle = 'rgba(20, 22, 26, 0.22)';
+    ctx.beginPath();
+    ctx.ellipse(cx - 2, cy + 4, 21, 16, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Unfurled paper scroll behind body
+    ctx.fillStyle = '#f2e8d2';
+    ctx.strokeStyle = '#6e6250';
+    ctx.lineWidth = 1.6;
+    ctx.fillRect(cx - 19, cy - 22, 12, 44);
+    ctx.strokeRect(cx - 19, cy - 22, 12, 44);
+
+    // Hooded ink cloak
+    ctx.fillStyle = '#1b1d24';
+    ctx.strokeStyle = '#efe7d6';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(cx + 18, cy);
+    ctx.lineTo(cx + 4, cy - 16);
+    ctx.lineTo(cx - 14, cy - 12);
+    ctx.lineTo(cx - 14, cy + 12);
+    ctx.lineTo(cx + 4, cy + 16);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Two orbiting golden summon talismans
+    ctx.fillStyle = '#f0c762';
+    ctx.fillRect(cx + 8, cy - 24, 9, 5);
+    ctx.fillRect(cx + 8, cy + 19, 9, 5);
+    ctx.fillStyle = '#f9eed2';
+    ctx.fillRect(cx + 8, cy - 5, 4, 3);
+    ctx.fillRect(cx + 8, cy + 2, 4, 3);
+  });
+
+  // 6. 裂墨魁 (ink_slime): 66x66 twin-lobed dividing ink creature with bright fissure line
+  createCanvasTexture(scene, enemyTextureKey('ink_slime'), 66, 66, (ctx, w, h) => {
+    const cx = w / 2;
+    const cy = h / 2;
+    ctx.fillStyle = 'rgba(20, 22, 26, 0.24)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 4, 24, 20, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#191c22';
+    ctx.strokeStyle = '#efe7d6';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(cx + 2, cy - 9, 13.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx + 2, cy + 9, 13.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Central splitting fissure line
+    ctx.strokeStyle = '#e8c468';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx - 12, cy);
+    ctx.lineTo(cx - 2, cy - 3);
+    ctx.lineTo(cx + 6, cy + 2);
+    ctx.lineTo(cx + 15, cy);
+    ctx.stroke();
+
+    // Twin pairs of eyes (hints 1 -> 2 split)
+    ctx.fillStyle = '#f8efd4';
+    ctx.beginPath();
+    ctx.arc(cx + 9, cy - 11, 2.4, 0, Math.PI * 2);
+    ctx.arc(cx + 9, cy - 6, 2.0, 0, Math.PI * 2);
+    ctx.arc(cx + 9, cy + 6, 2.0, 0, Math.PI * 2);
+    ctx.arc(cx + 9, cy + 11, 2.4, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // 7. 青莲医魅 (lotus_mender): 64x64 ink spirit crowned with cyan-jade healing lotus petals
+  createCanvasTexture(scene, enemyTextureKey('lotus_mender'), 64, 64, (ctx, w, h) => {
+    const cx = w / 2;
+    const cy = h / 2;
+    ctx.fillStyle = 'rgba(24, 72, 70, 0.22)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 24, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 6-petal cyan-jade lotus aura
+    ctx.fillStyle = '#259691';
+    ctx.strokeStyle = '#eafbf8';
+    ctx.lineWidth = 1.4;
+    for (let k = 0; k < 6; k++) {
+      const a = (k * Math.PI) / 3;
+      ctx.save();
+      ctx.translate(cx + Math.cos(a) * 14, cy + Math.sin(a) * 14);
+      ctx.rotate(a);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 9.5, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Inner ink core + bright jade healing crest
+    ctx.fillStyle = '#1b1f24';
+    ctx.strokeStyle = '#efe7d6';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#8ef5eb';
+    ctx.fillRect(cx - 2, cy - 6, 4, 12);
+    ctx.fillRect(cx - 6, cy - 2, 12, 4);
+  });
+
+  // 8. 玄盾龟魅 (ward_turtle): 72x72 hexagonal runed barrier-shell turtle
+  createCanvasTexture(scene, enemyTextureKey('ward_turtle'), 72, 72, (ctx, w, h) => {
+    const cx = w / 2;
+    const cy = h / 2;
+    ctx.fillStyle = 'rgba(20, 24, 28, 0.26)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 4, 26, 22, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Head protruding +X
+    ctx.fillStyle = '#1d2026';
+    ctx.strokeStyle = '#efe7d6';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(cx + 22, cy, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Hexagonal armored ward shell
+    ctx.beginPath();
+    for (let k = 0; k < 6; k++) {
+      const a = (k * Math.PI) / 3;
+      const px = cx - 2 + Math.cos(a) * 23;
+      const py = cy + Math.sin(a) * 21;
+      if (k === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fillStyle = '#242b33';
+    ctx.fill();
+    ctx.strokeStyle = '#6fe6df';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    // Inner cyan ward hexagon
+    ctx.beginPath();
+    for (let k = 0; k < 6; k++) {
+      const a = (k * Math.PI) / 3;
+      const px = cx - 2 + Math.cos(a) * 12;
+      const py = cy + Math.sin(a) * 11;
+      if (k === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.strokeStyle = '#bfeff0';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+  });
+
+  // 9. 爆炭魅 (ember_mite): 58x58 spiky ink charcoal beetle with glowing amber-vermilion core
+  createCanvasTexture(scene, enemyTextureKey('ember_mite'), 58, 58, (ctx, w, h) => {
+    const cx = w / 2;
+    const cy = h / 2;
+    ctx.fillStyle = '#1c1816';
+    ctx.strokeStyle = '#f5e4c8';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    const spikes = 10;
+    for (let k = 0; k < spikes * 2; k++) {
+      const a = (k * Math.PI) / spikes;
+      const r = k % 2 === 0 ? 21 : 13;
+      const px = cx + Math.cos(a) * r;
+      const py = cy + Math.sin(a) * r;
+      if (k === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Glowing ember core (amber-vermilion, NOT danger-red)
+    const grad = ctx.createRadialGradient(cx, cy, 2, cx, cy, 11);
+    grad.addColorStop(0, '#fff4cc');
+    grad.addColorStop(0.55, '#f08a30');
+    grad.addColorStop(1, '#c5422c');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 10, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // 10. 赤纹巡山魁 (elite_warden): 84x84 horned elite armored mountain warden with gold/vermilion crest
+  createCanvasTexture(scene, enemyTextureKey('elite_warden'), 84, 84, (ctx, w, h) => {
+    const cx = w / 2;
+    const cy = h / 2;
+    ctx.fillStyle = 'rgba(18, 20, 24, 0.3)';
+    ctx.beginPath();
+    ctx.ellipse(cx - 1, cy + 4, 33, 28, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#18191e';
+    ctx.strokeStyle = '#f0c762';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(cx + 31, cy);
+    ctx.lineTo(cx + 22, cy - 13);
+    ctx.lineTo(cx + 34, cy - 23);
+    ctx.lineTo(cx + 12, cy - 28);
+    ctx.lineTo(cx - 14, cy - 30);
+    ctx.lineTo(cx - 30, cy - 16);
+    ctx.lineTo(cx - 32, cy);
+    ctx.lineTo(cx - 30, cy + 16);
+    ctx.lineTo(cx - 14, cy + 30);
+    ctx.lineTo(cx + 12, cy + 28);
+    ctx.lineTo(cx + 34, cy + 23);
+    ctx.lineTo(cx + 22, cy + 13);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Vermilion-gold warden crest stripes
+    ctx.fillStyle = '#c5422c';
+    ctx.fillRect(cx - 16, cy - 14, 18, 28);
+    ctx.strokeStyle = '#f6d475';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(cx - 16, cy - 14, 18, 28);
+    ctx.fillStyle = '#fff3cf';
+    ctx.fillRect(cx + 14, cy - 9, 7, 4);
+    ctx.fillRect(cx + 14, cy + 5, 7, 4);
+  });
+
+  // ===== 6 Oversized Towering Boss Silhouettes (104x104) =====
+  const bossSpecs: readonly {
+    id: EnemyId;
+    accent: string;
+    rim: string;
+    shape: 'rocklord' | 'mistqueen' | 'frostgale' | 'healer_king' | 'ember_titan' | 'sovereign';
+  }[] = [
+    { id: 'boss_w5_rocklord', accent: '#c88a1c', rim: '#f6d475', shape: 'rocklord' },
+    { id: 'boss_w10_mistqueen', accent: '#1f8a8c', rim: '#7be8e3', shape: 'mistqueen' },
+    { id: 'boss_w15_frostgale', accent: '#2c9aa0', rim: '#c4faf6', shape: 'frostgale' },
+    { id: 'boss_w20_healer_king', accent: '#239485', rim: '#99f6e4', shape: 'healer_king' },
+    { id: 'boss_w25_ember_titan', accent: '#c5422c', rim: '#f6b352', shape: 'ember_titan' },
+    { id: 'boss_w30_ink_sovereign', accent: '#c88a1c', rim: '#fff2c2', shape: 'sovereign' },
+  ];
+
+  for (const b of bossSpecs) {
+    createCanvasTexture(scene, enemyTextureKey(b.id), 104, 104, (ctx, w, h) => {
+      const cx = w / 2;
+      const cy = h / 2;
+
+      // Ground boss shadow + aura ring
+      ctx.fillStyle = 'rgba(18, 20, 24, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(cx - 2, cy + 5, 42, 36, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = b.rim;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 44, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = '#17191f';
+      ctx.strokeStyle = b.rim;
+      ctx.lineWidth = 2.6;
+      ctx.lineJoin = 'round';
+
+      if (b.shape === 'frostgale') {
+        // Giant sweeping ink-roc wings
+        ctx.beginPath();
+        ctx.moveTo(cx + 38, cy);
+        ctx.lineTo(cx + 12, cy - 14);
+        ctx.lineTo(cx + 6, cy - 44);
+        ctx.lineTo(cx - 24, cy - 34);
+        ctx.lineTo(cx - 16, cy - 10);
+        ctx.lineTo(cx - 38, cy - 16);
+        ctx.lineTo(cx - 26, cy);
+        ctx.lineTo(cx - 38, cy + 16);
+        ctx.lineTo(cx - 16, cy + 10);
+        ctx.lineTo(cx - 24, cy + 34);
+        ctx.lineTo(cx + 6, cy + 44);
+        ctx.lineTo(cx + 12, cy + 14);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else if (b.shape === 'mistqueen') {
+        // Ceremonial fan veil + twin scroll sleeves
+        ctx.beginPath();
+        ctx.moveTo(cx + 34, cy);
+        ctx.quadraticCurveTo(cx + 18, cy - 36, cx - 22, cy - 34);
+        ctx.lineTo(cx - 36, cy - 16);
+        ctx.lineTo(cx - 24, cy);
+        ctx.lineTo(cx - 36, cy + 16);
+        ctx.lineTo(cx - 22, cy + 34);
+        ctx.quadraticCurveTo(cx + 18, cy + 36, cx + 34, cy);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else if (b.shape === 'healer_king') {
+        // 8-petal lotus dharma halo + armored central idol
+        ctx.fillStyle = b.accent;
+        for (let k = 0; k < 8; k++) {
+          const a = (k * Math.PI) / 4;
+          ctx.save();
+          ctx.translate(cx + Math.cos(a) * 26, cy + Math.sin(a) * 26);
+          ctx.rotate(a);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 14, 7, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.fillStyle = '#17191f';
+        ctx.beginPath();
+        ctx.arc(cx, cy, 24, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        // Towering horned monolith (rocklord / ember_titan / ink_sovereign)
+        ctx.beginPath();
+        ctx.moveTo(cx + 40, cy);
+        ctx.lineTo(cx + 28, cy - 16);
+        ctx.lineTo(cx + 42, cy - 30);
+        ctx.lineTo(cx + 14, cy - 36);
+        ctx.lineTo(cx - 16, cy - 38);
+        ctx.lineTo(cx - 36, cy - 22);
+        ctx.lineTo(cx - 40, cy);
+        ctx.lineTo(cx - 36, cy + 22);
+        ctx.lineTo(cx - 16, cy + 38);
+        ctx.lineTo(cx + 14, cy + 36);
+        ctx.lineTo(cx + 42, cy + 30);
+        ctx.lineTo(cx + 28, cy + 16);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Inner boss seal emblem
+      ctx.fillStyle = b.accent;
+      ctx.beginPath();
+      ctx.arc(cx - 4, cy, b.shape === 'sovereign' ? 16 : 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = b.rim;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Piercing glowing boss eyes
+      ctx.fillStyle = '#fff9df';
+      ctx.fillRect(cx + 16, cy - 11, 9, 4.5);
+      ctx.fillRect(cx + 16, cy + 6.5, 9, 4.5);
+    });
+  }
+
   // Bold, unmistakable flying talisman projectiles (44x28, aligned along +X)
   const colors: RuneColor[] = ['cyan', 'gold', 'vermilion'];
   for (const color of colors) {

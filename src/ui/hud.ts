@@ -1,4 +1,5 @@
 import {
+  ENEMY_DEFS,
   HERO_DEFS,
   RUNE_DEFS,
   RUNE_SLOTS,
@@ -77,6 +78,12 @@ export class HudController {
   private readonly speedBtn: HTMLButtonElement;
   private readonly muteBtn: HTMLButtonElement;
   private readonly prepStripEl: HTMLElement;
+  private readonly bossBarEl: HTMLElement;
+  private readonly bossNameEl: HTMLElement;
+  private readonly bossNumbersEl: HTMLElement;
+  private readonly bossHpFillEl: HTMLElement;
+  private readonly bossShieldFillEl: HTMLElement;
+  private readonly bossTelegraphEl: HTMLElement;
   private readonly synergyListEl: HTMLElement;
   private readonly runeCountEl: HTMLElement;
   private readonly runeTrayEl: HTMLElement;
@@ -101,6 +108,7 @@ export class HudController {
   private readonly modalHeroesEl: HTMLElement;
 
   private lastTopKey = '';
+  private lastBossKey = '';
   private lastSynergyKey = '';
   private lastRuneKey = '';
   private lastInspectorKey = '';
@@ -118,7 +126,7 @@ export class HudController {
       <div class="hud-top hud-panel">
         <div class="brand-group">
           <span class="brand-seal">符阵一线</span>
-          <span class="stat-pill" data-role="wave">第 1 / 10 波</span>
+          <span class="stat-pill" data-role="wave">第 1 / 30 波</span>
           <span class="stat-pill" data-role="hp-pill">阵眼 <span data-role="hp">20 / 20</span></span>
           <span class="stat-pill" data-role="enemies">山魅 0</span>
         </div>
@@ -132,6 +140,18 @@ export class HudController {
       </div>
 
       <div class="prep-strip" data-role="prep-strip"></div>
+
+      <div class="boss-bar hud-panel hidden" data-role="boss-bar">
+        <div class="boss-head">
+          <span class="boss-name" data-role="boss-name"></span>
+          <span class="boss-nums" data-role="boss-nums"></span>
+        </div>
+        <div class="boss-track">
+          <div class="boss-hp-fill" data-role="boss-hp"></div>
+          <div class="boss-shield-fill" data-role="boss-shield"></div>
+        </div>
+        <div class="boss-telegraph hidden" data-role="boss-telegraph"></div>
+      </div>
 
       <aside class="hud-right">
         <section class="synergy-box hud-panel">
@@ -200,6 +220,12 @@ export class HudController {
     this.speedBtn = root.querySelector('[data-action="speed"]') as HTMLButtonElement;
     this.muteBtn = root.querySelector('[data-action="mute"]') as HTMLButtonElement;
     this.prepStripEl = root.querySelector('[data-role="prep-strip"]') as HTMLElement;
+    this.bossBarEl = root.querySelector('[data-role="boss-bar"]') as HTMLElement;
+    this.bossNameEl = root.querySelector('[data-role="boss-name"]') as HTMLElement;
+    this.bossNumbersEl = root.querySelector('[data-role="boss-nums"]') as HTMLElement;
+    this.bossHpFillEl = root.querySelector('[data-role="boss-hp"]') as HTMLElement;
+    this.bossShieldFillEl = root.querySelector('[data-role="boss-shield"]') as HTMLElement;
+    this.bossTelegraphEl = root.querySelector('[data-role="boss-telegraph"]') as HTMLElement;
     this.synergyListEl = root.querySelector('[data-role="synergies"]') as HTMLElement;
     this.runeCountEl = root.querySelector('[data-role="rune-count"]') as HTMLElement;
     this.runeTrayEl = root.querySelector('[data-role="runes"]') as HTMLElement;
@@ -345,6 +371,7 @@ export class HudController {
 
   render(snapshot: SimSnapshot, options: HudViewOptions): void {
     this.renderTopBar(snapshot, options);
+    this.renderBossBar(snapshot);
     this.renderSynergies(snapshot);
     this.renderRunes(snapshot);
     this.renderInspector(snapshot, options.selectedSlot ?? options.hoveredSlot);
@@ -369,7 +396,9 @@ export class HudController {
             .join(' ')
         : '';
 
-    const topKey = `${snapshot.phase}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.baseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${options.selectedSlot}|${options.selectedBench}|${readySummary}`;
+    const hasActiveBoss =
+      snapshot.phase === 'wave' && snapshot.enemies.some((e) => e.isBoss);
+    const topKey = `${snapshot.phase}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.baseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${options.selectedSlot}|${options.selectedBench}|${readySummary}`;
     if (topKey === this.lastTopKey) return;
     this.lastTopKey = topKey;
 
@@ -412,10 +441,15 @@ export class HudController {
     } else if (snapshot.phase === 'wave') {
       this.startWaveBtn.disabled = true;
       this.startWaveBtn.textContent = '波次进行中';
-      this.prepStripEl.textContent = readySummary
-        ? `大招就绪：${readySummary} · 瞄准「破阵绝机」按 [1~8] 施放`
-        : '英雄自动迎敌中 · 攒满能量后看准聚怪/连招按 [1~8] 触发破阵绝机';
-      this.prepStripEl.style.display = 'block';
+      if (hasActiveBoss) {
+        // Boss bar occupies the top sky strip above the road; avoid overlap or duplicate telegraph text
+        this.prepStripEl.style.display = 'none';
+      } else {
+        this.prepStripEl.textContent = readySummary
+          ? `大招就绪：${readySummary} · 瞄准「破阵绝机」按 [1~8] 施放`
+          : '英雄自动迎敌中 · 攒满能量后看准聚怪/连招按 [1~8] 触发破阵绝机';
+        this.prepStripEl.style.display = 'block';
+      }
     } else {
       this.startWaveBtn.disabled = true;
       this.startWaveBtn.textContent =
@@ -427,6 +461,50 @@ export class HudController {
               ? '点将中'
               : '选符中';
       this.prepStripEl.style.display = 'none';
+    }
+  }
+
+  private renderBossBar(snapshot: SimSnapshot): void {
+    const boss = snapshot.phase === 'wave' ? snapshot.enemies.find((e) => e.isBoss) ?? null : null;
+    if (!boss) {
+      if (this.lastBossKey !== '') {
+        this.lastBossKey = '';
+        this.bossBarEl.classList.add('hidden');
+        this.bossBarEl.classList.remove('telegraphing');
+      }
+      return;
+    }
+
+    const hpInt = Math.ceil(boss.hp);
+    const shInt = Math.ceil(boss.shield);
+    const telTenths = Math.ceil(boss.bossTelegraphTimer * 10);
+    const key = `${boss.id}|${hpInt}/${boss.maxHp}|${shInt}/${boss.maxShield}|${telTenths}|${boss.isStealth ? 1 : 0}`;
+    if (key === this.lastBossKey) return;
+    this.lastBossKey = key;
+
+    this.bossBarEl.classList.remove('hidden');
+    const def = ENEMY_DEFS[boss.type];
+    const tags: string[] = [];
+    if (boss.isFlying) tags.push('飞行');
+    if (boss.isStealth) tags.push('隐身');
+    const tagStr = tags.length > 0 ? ` [${tags.join('·')}]` : '';
+    this.bossNameEl.textContent = `首领 · ${def.name}${tagStr}`;
+    this.bossNumbersEl.textContent =
+      shInt > 0 ? `${hpInt} / ${boss.maxHp} (+${shInt}盾)` : `${hpInt} / ${boss.maxHp}`;
+
+    const hpPct = boss.maxHp > 0 ? Math.max(0, Math.min(100, (boss.hp / boss.maxHp) * 100)) : 0;
+    const shPct =
+      boss.maxShield > 0 && boss.shield > 0
+        ? Math.max(0, Math.min(100, (boss.shield / boss.maxShield) * 100))
+        : 0;
+    this.bossHpFillEl.style.width = `${hpPct}%`;
+    this.bossShieldFillEl.style.width = `${shPct}%`;
+
+    const isTelegraph = boss.bossTelegraphTimer > 0;
+    this.bossBarEl.classList.toggle('telegraphing', isTelegraph);
+    this.bossTelegraphEl.classList.toggle('hidden', !isTelegraph);
+    if (isTelegraph) {
+      this.bossTelegraphEl.textContent = `⚠ 施法「${boss.bossSkillName}」· 按 [1~8] 破招打断 (${(telTenths / 10).toFixed(1)}s)`;
     }
   }
 
