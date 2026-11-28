@@ -1,0 +1,172 @@
+import type { RuneColor, SimEvent } from '../sim';
+
+const RUNE_BASE_FREQ: Record<RuneColor, number> = {
+  gold: 523.25,
+  vermilion: 392.0,
+  cyan: 659.25,
+};
+
+export class ProceduralAudio {
+  private ctx: AudioContext | null = null;
+  private muted = false;
+  private lastAttackAt = -1;
+  private lastKillAt = -1;
+
+  isMuted(): boolean {
+    return this.muted;
+  }
+
+  toggleMute(): boolean {
+    this.muted = !this.muted;
+    return this.muted;
+  }
+
+  unlock(): void {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (ctx && ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+  }
+
+  destroy(): void {
+    if (this.ctx) {
+      void this.ctx.close().catch(() => {});
+      this.ctx = null;
+    }
+  }
+
+  playSwap(): void {
+    this.tone(330, 440, 0.075, 'triangle', 0.08);
+  }
+
+  playInvalid(): void {
+    this.tone(175, 130, 0.08, 'sine', 0.06);
+  }
+
+  playEvents(events: readonly SimEvent[]): void {
+    if (this.muted || events.length === 0) return;
+    const ctx = this.ensureContext();
+    if (!ctx || ctx.state !== 'running') return;
+
+    const now = ctx.currentTime;
+    for (let i = 0; i < events.length; i++) {
+      const ev = events[i]!;
+      switch (ev.type) {
+        case 'attack':
+          if (now - this.lastAttackAt >= 0.085) {
+            this.lastAttackAt = now;
+            const base = RUNE_BASE_FREQ[ev.color];
+            this.tone(base, base * 0.72, 0.055, 'triangle', 0.035);
+          }
+          break;
+        case 'ult_cast':
+          this.playUltCast(ev.color);
+          break;
+        case 'ult_impact':
+          this.playUltImpact(ev.color);
+          break;
+        case 'enemy_killed':
+          if (now - this.lastKillAt >= 0.07) {
+            this.lastKillAt = now;
+            this.tone(240, 140, 0.07, 'sine', 0.04);
+          }
+          break;
+        case 'enemy_leaked':
+          this.tone(150, 72, 0.24, 'sawtooth', 0.1);
+          break;
+        case 'wave_started':
+          this.playChord([293.66, 440, 587.33], 0.22, 'triangle', 0.065);
+          break;
+        case 'wave_cleared':
+          this.playArpeggio([392.0, 493.88, 587.33, 783.99], 0.075, 0.06);
+          break;
+        case 'game_over':
+          if (ev.victory) {
+            this.playArpeggio([392.0, 493.88, 587.33, 783.99, 987.77], 0.09, 0.08);
+          } else {
+            this.playArpeggio([329.63, 293.66, 220.0, 164.81], 0.12, 0.08);
+          }
+          break;
+        case 'damage':
+          break;
+      }
+    }
+  }
+
+  private ensureContext(): AudioContext | null {
+    if (this.ctx) return this.ctx;
+    if (typeof window === 'undefined') return null;
+    const AudioCtx =
+      window.AudioContext ??
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return null;
+    this.ctx = new AudioCtx();
+    return this.ctx;
+  }
+
+  private playUltCast(color: RuneColor): void {
+    const base = RUNE_BASE_FREQ[color];
+    this.tone(base * 0.5, base * 1.5, 0.28, 'triangle', 0.11);
+    this.tone(base, base * 2.0, 0.22, 'sine', 0.07);
+  }
+
+  private playUltImpact(color: RuneColor): void {
+    const base = RUNE_BASE_FREQ[color];
+    this.tone(base * 0.45, 78, 0.26, 'sawtooth', 0.09);
+    this.tone(base * 1.25, base * 0.75, 0.18, 'triangle', 0.06);
+  }
+
+  private playChord(freqs: readonly number[], duration: number, type: OscillatorType, gainPeak: number): void {
+    for (let i = 0; i < freqs.length; i++) {
+      this.tone(freqs[i]!, freqs[i]!, duration, type, gainPeak / freqs.length);
+    }
+  }
+
+  private playArpeggio(freqs: readonly number[], stepSec: number, gainPeak: number): void {
+    const ctx = this.ensureContext();
+    if (!ctx || ctx.state !== 'running') return;
+    const baseTime = ctx.currentTime;
+    for (let i = 0; i < freqs.length; i++) {
+      const start = baseTime + i * stepSec;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freqs[i]!, start);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(gainPeak, start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.24);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.26);
+    }
+  }
+
+  private tone(
+    startFreq: number,
+    endFreq: number,
+    duration: number,
+    type: OscillatorType,
+    gainPeak: number,
+  ): void {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(startFreq, now);
+    if (endFreq !== startFreq) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(30, endFreq), now + duration);
+    }
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(gainPeak, now + Math.min(0.014, duration * 0.3));
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+  }
+}
