@@ -1,4 +1,5 @@
 import {
+  ALL_RUNE_IDS,
   HERO_DEFS,
   RUNE_DEFS,
   RunelineSim,
@@ -62,6 +63,7 @@ export interface StatBucket {
   readonly id: string;
   readonly name: string;
   readonly picks: number;
+  readonly pickRate: number;
   readonly wins: number;
   readonly winRate: number;
 }
@@ -227,16 +229,24 @@ export function runSingleSimulation(config: SimRunConfig): SimRunResult {
 
 function buildBuckets(
   counts: Map<string, { name: string; picks: number; wins: number }>,
+  totalRuns: number,
 ): StatBucket[] {
   return [...counts.entries()]
     .map(([id, v]) => ({
       id,
       name: v.name,
       picks: v.picks,
+      pickRate: totalRuns > 0 ? v.picks / totalRuns : 0,
       wins: v.wins,
       winRate: v.picks > 0 ? v.wins / v.picks : 0,
     }))
-    .sort((a, b) => b.winRate - a.winRate || b.picks - a.picks || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    .sort(
+      (a, b) =>
+        (b.picks > 0 ? 1 : 0) - (a.picks > 0 ? 1 : 0) ||
+        b.winRate - a.winRate ||
+        b.picks - a.picks ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    );
 }
 
 function aggregateTelemetry(results: readonly SimRunResult[]): {
@@ -247,6 +257,12 @@ function aggregateTelemetry(results: readonly SimRunResult[]): {
   const heroMap = new Map<string, { name: string; picks: number; wins: number }>();
   const runeMap = new Map<string, { name: string; picks: number; wins: number }>();
   const synMap = new Map<string, { name: string; picks: number; wins: number }>();
+
+  // Pre-seed all 40 runes so even 0-pick runes appear transparently in the audit table
+  for (let i = 0; i < ALL_RUNE_IDS.length; i++) {
+    const id = ALL_RUNE_IDS[i]!;
+    runeMap.set(id, { name: RUNE_DEFS[id].name, picks: 0, wins: 0 });
+  }
 
   for (const r of results) {
     const seenHeroes = new Set<HeroId>();
@@ -275,10 +291,11 @@ function aggregateTelemetry(results: readonly SimRunResult[]): {
     }
   }
 
+  const totalRuns = results.length;
   return {
-    heroStats: buildBuckets(heroMap),
-    runeStats: buildBuckets(runeMap),
-    synergyStats: buildBuckets(synMap),
+    heroStats: buildBuckets(heroMap, totalRuns),
+    runeStats: buildBuckets(runeMap, totalRuns),
+    synergyStats: buildBuckets(synMap, totalRuns),
   };
 }
 
@@ -502,27 +519,28 @@ export function formatSuiteMarkdown(report: SuiteReport): string {
   }
 
   lines.push('');
-  lines.push('## 3. 40原创符文胜率与选取统计（全构筑局汇总）');
-  lines.push('| 符文 | 选取次数 | 胜率 |');
-  lines.push('|---|---:|---:|');
+  lines.push('## 3. 40原创符文出场率与胜率统计（全构筑局汇总）');
+  lines.push('| 符文 | 选取次数 | 出场率 | 胜率 |');
+  lines.push('|---|---:|---:|---:|');
   for (const r of report.aggregateRuneStats) {
-    lines.push(`| ${r.name} | ${r.picks} | ${pct(r.winRate)} |`);
+    const wr = r.picks > 0 ? pct(r.winRate) : '-';
+    lines.push(`| ${r.name} | ${r.picks} | ${pct(r.pickRate)} | ${wr} |`);
   }
 
   lines.push('');
   lines.push('## 4. 羁绊阶数胜率统计');
-  lines.push('| 羁绊阶 | 激活局数 | 胜率 |');
-  lines.push('|---|---:|---:|');
+  lines.push('| 羁绊阶 | 激活局数 | 出场率 | 胜率 |');
+  lines.push('|---|---:|---:|---:|');
   for (const s of report.aggregateSynergyStats) {
-    lines.push(`| ${s.name} | ${s.picks} | ${pct(s.winRate)} |`);
+    lines.push(`| ${s.name} | ${s.picks} | ${pct(s.pickRate)} | ${pct(s.winRate)} |`);
   }
 
   lines.push('');
   lines.push('## 5. 16英雄胜率统计（Top/Bottom 检查超模）');
-  lines.push('| 英雄 | 登场局数 | 胜率 |');
-  lines.push('|---|---:|---:|');
+  lines.push('| 英雄 | 登场局数 | 出场率 | 胜率 |');
+  lines.push('|---|---:|---:|---:|');
   for (const h of report.aggregateHeroStats) {
-    lines.push(`| ${h.name} | ${h.picks} | ${pct(h.winRate)} |`);
+    lines.push(`| ${h.name} | ${h.picks} | ${pct(h.pickRate)} | ${pct(h.winRate)} |`);
   }
 
   return lines.join('\n');

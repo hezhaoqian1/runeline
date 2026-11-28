@@ -25,7 +25,7 @@ describe('M1-3 & M1-6a: 40 original combo runes, 5-choose-3 draft, and 2s-readab
     }
   });
 
-  it('combos 三曜回潮符 (50% refund on >=3 hits) + 绝机回响符 (+30% perfect dmg) + 连环阵印符 while preserving 0-tick anti-loop', () => {
+  it('combos 三曜回潮符 (35% refund on >=3 hits) + 绝机回响符 (+18% perfect dmg) + 连环阵印符 (+5 ally energy) while preserving 0-tick anti-loop', () => {
     const baseSim = new RunelineSim(7101, { starterHeroes: ['jinge', 'linyan'] });
     const comboSim = new RunelineSim(7101, {
       starterHeroes: ['jinge', 'linyan'],
@@ -92,11 +92,11 @@ describe('M1-3 & M1-6a: 40 original combo runes, 5-choose-3 draft, and 2s-readab
         const allyComboBefore = comboSim.getSnapshot().slots[1]!.energy;
         expect(allyComboBefore).toBeLessThan(90);
 
-        expect(pCombo.damageMult).toBeCloseTo(1.8, 4); // 1.5 + 0.30 from 绝机回响符
+        expect(pCombo.damageMult).toBeCloseTo(1.68, 4); // 1.5 + 0.18 from 绝机回响符
         expect(pBase.damageMult).toBeCloseTo(1.5, 4);
         const expectedRefund = pCombo.refundEnergy;
-        expect(expectedRefund).toBeGreaterThanOrEqual(25);
-        expect(expectedRefund).toBeLessThanOrEqual(50);
+        expect(expectedRefund).toBeGreaterThanOrEqual(22);
+        expect(expectedRefund).toBeLessThanOrEqual(35);
 
         // 2) Cast jinge's 破阵绝机 into the frozen pack
         expect(baseSim.issueCommand({ type: 'cast_ult', slotIndex: 2 })).toBe(true);
@@ -114,7 +114,7 @@ describe('M1-3 & M1-6a: 40 original combo runes, 5-choose-3 draft, and 2s-readab
         expect(
           (comboDmg?.type === 'damage' ? comboDmg.amount : 0) /
             (baseDmg?.type === 'damage' ? baseDmg.amount : 1),
-        ).toBeCloseTo(1.8 / 1.5, 2);
+        ).toBeCloseTo(1.68 / 1.5, 2);
         expect(comboImp?.type === 'ult_impact' ? comboImp.energyRefund : -1).toBeCloseTo(
           expectedRefund,
           4,
@@ -123,9 +123,9 @@ describe('M1-3 & M1-6a: 40 original combo runes, 5-choose-3 draft, and 2s-readab
         expect(comboSim.getSnapshot().slots[2]!.energy).toBeLessThanOrEqual(65.01);
         expect(comboSim.issueCommand({ type: 'cast_ult', slotIndex: 2 })).toBe(false);
 
-        // 连环阵印符 unconditionally granted ally (linyan) +10 energy
+        // 连环阵印符 unconditionally granted ally (linyan) +5 energy
         const allyComboAfter = comboSim.getSnapshot().slots[1]!.energy;
-        expect(allyComboAfter - allyComboBefore).toBeCloseTo(10, 2);
+        expect(allyComboAfter - allyComboBefore).toBeCloseTo(5, 2);
         expect(baseSim.getSnapshot().slots[1]!.energy).toBeCloseTo(allyBaseBefore, 4);
         castDone = true;
       }
@@ -133,7 +133,7 @@ describe('M1-3 & M1-6a: 40 original combo runes, 5-choose-3 draft, and 2s-readab
     expect(castDone).toBe(true);
   });
 
-  it('combos 泉眼涌流符 (+25% spring energy & +15 overcharge cap) with 蓄势待发符 (+10% ult dmg per 10 overcharge)', () => {
+  it('combos 泉眼涌流符 (+25% spring energy & +15 overcharge cap) with 蓄势待发符 (+6% ult dmg per 10 overcharge)', () => {
     const sim = new RunelineSim(7102, {
       starterHeroes: ['jinge'],
       starterRunes: ['rune_spring_surge', 'rune_overcharge_amp'],
@@ -150,7 +150,7 @@ describe('M1-3 & M1-6a: 40 original combo runes, 5-choose-3 draft, and 2s-readab
         const preview = sim.previewUlt(5)!;
         const baseGradeMult =
           preview.grade === 'perfect' ? 1.5 : preview.grade === 'early' ? 0.45 : 1.0;
-        expect(preview.damageMult / baseGradeMult).toBeGreaterThanOrEqual(1.5);
+        expect(preview.damageMult / baseGradeMult).toBeGreaterThanOrEqual(1.3);
 
         sim.drainEvents();
         expect(sim.issueCommand({ type: 'cast_ult', slotIndex: 5 })).toBe(true);
@@ -198,7 +198,7 @@ describe('M1-3 & M1-6a: 40 original combo runes, 5-choose-3 draft, and 2s-readab
     }
     expect(runeHit / baseHit).toBeCloseTo(1.2, 3);
 
-    // 2) 隘口焚炉符 (+25% choke AoE) + 墨澜余波符 (secondary splash 60% -> 85%) + 燎原纸符 (burn death explode without 焰4)
+    // 2) 隘口焚炉符 (+16% choke AoE) + 墨澜余波符 (secondary splash 60% -> 85%) + 燎原纸符 (burn death explode without 焰4)
     const fireCombo = new RunelineSim(7104, {
       starterHeroes: ['chizhu'],
       starterRunes: ['rune_choke_furnace', 'rune_splash_edge', 'rune_burn_spread'],
@@ -220,9 +220,9 @@ describe('M1-3 & M1-6a: 40 original combo runes, 5-choose-3 draft, and 2s-readab
         }
       }
     }
-    // Primary on choke with 隘口焚炉符 = 22 * (1.25 + 0.25) = 33; secondary = 33 * 0.85 = 28.05
-    expect(chokePrimary).toBeCloseTo(HERO_DEFS.chizhu.damage * 1.5, 4);
-    expect(chokeSecondary).toBeCloseTo(HERO_DEFS.chizhu.damage * 1.5 * 0.85, 4);
+    // Primary on choke with 隘口焚炉符 = 22 * (1.25 + 0.16) = 31.02; secondary = 31.02 * 0.85
+    expect(chokePrimary).toBeCloseTo(HERO_DEFS.chizhu.damage * 1.41, 4);
+    expect(chokeSecondary).toBeCloseTo(HERO_DEFS.chizhu.damage * 1.41 * 0.85, 4);
     expect(sawBurnExplode).toBe(true);
 
     // 3) 镇岳血誓符 grants +2 wave shield & +2 rerolls, and 破锋锐符 + 寒脆裂甲符 boost DPS & pen cleanly
@@ -233,8 +233,8 @@ describe('M1-3 & M1-6a: 40 original combo runes, 5-choose-3 draft, and 2s-readab
     expect(bastionSim.getSnapshot().rerolls).toBe(4); // 2 initial + 2 from rune_gate_bastion
     bastionSim.issueCommand({ type: 'start_wave' });
     expect(bastionSim.getSnapshot().gateShield).toBe(2);
-    expect(bastionSim.getSnapshot().runeBonuses.attackSpeedMult).toBeCloseTo(1.14, 5);
-    expect(bastionSim.getSnapshot().runeBonuses.vsControlledArmorPen).toBeCloseTo(0.2, 5);
+    expect(bastionSim.getSnapshot().runeBonuses.attackSpeedMult).toBeCloseTo(1.08, 5);
+    expect(bastionSim.getSnapshot().runeBonuses.vsControlledArmorPen).toBeCloseTo(0.14, 5);
   });
 
   it('runs deterministic 5-choose-3 opening draft, post-wave 3-choose-1 rewards with reroll, and replays bit-exactly', () => {
@@ -385,7 +385,7 @@ describe('M1-3 & M1-6a: 40 original combo runes, 5-choose-3 draft, and 2s-readab
     // 2★ jinge gains both 重墨凝锋符 (1.14) and 聚星升华符 (1.22) -> 1.14 * 1.22 = 1.3908x
     expect(buffDmg / baseDmg).toBeCloseTo(1.14 * 1.22, 2);
 
-    // 3) 化劲筑垣符 grants +1 gate shield on 破阵绝机 ult; 绝命断煞符 sets 10% execute; 汲墨蓄灵符 stays capped
+    // 3) 化劲筑垣符 grants +1 gate shield on 破阵绝机 ult; 绝命断煞符 sets 7% execute; 汲墨蓄灵符 stays capped
     const shieldSim = new RunelineSim(7203, {
       starterHeroes: ['jinge'],
       starterRunes: ['rune_ult_shield', 'rune_execute_seal', 'rune_kill_siphon'],
@@ -407,7 +407,7 @@ describe('M1-3 & M1-6a: 40 original combo runes, 5-choose-3 draft, and 2s-readab
       }
     }
     expect(gotPerfectShield).toBe(true);
-    expect(shieldSim.getSnapshot().runeBonuses.executeThreshold).toBeCloseTo(0.1, 5);
+    expect(shieldSim.getSnapshot().runeBonuses.executeThreshold).toBeCloseTo(0.07, 5);
 
     // 4) Verify emblem reward card computes exact synergyDeltas & activatesTier preview in 3-choose-1 rewards
     const emblemRewardSim = new RunelineSim(7204, {
