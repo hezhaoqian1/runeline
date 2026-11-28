@@ -331,12 +331,15 @@ export interface SimReplay {
   readonly options?: RunelineSimOptions;
 }
 
+export type WaveSetId = 'm0' | 'm1_trial';
+
 export interface RunelineSimOptions {
   readonly starterHeroes?: readonly HeroId[];
   readonly starterRunes?: readonly RuneId[];
   readonly bonusTagCounts?: Readonly<Partial<Record<Tag, number>>>;
   readonly enableDraft?: boolean;
   readonly enableRewards?: boolean;
+  readonly waveSet?: WaveSetId;
 }
 
 export type SimEvent =

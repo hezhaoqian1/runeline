@@ -8,7 +8,7 @@ import {
 } from './data/heroes';
 import { ALL_RUNE_IDS, computeRuneBonuses, createEmptyRuneBonuses, RUNE_DEFS } from './data/runes';
 import { computeSynergyBonuses, SYNERGY_DEFS } from './data/synergies';
-import { M0_WAVES } from './data/waves';
+import { getWaveSet } from './data/waves';
 import {
   getTerrainBonus,
   LEAK_DANGER_RATIO,
@@ -47,6 +47,7 @@ import {
   type TerrainType,
   type UltPreview,
   type UltTimingGrade,
+  type WaveDef,
   type ZoneKind,
 } from './types';
 
@@ -293,7 +294,8 @@ export class RunelineSim {
   private tick = 0;
   private phase: GamePhase = 'prep';
   private wave = 1;
-  private readonly totalWaves: number = M0_WAVES.length;
+  private readonly waves: readonly WaveDef[];
+  private readonly totalWaves: number;
   private waveTime = 0;
   private baseHp = INITIAL_BASE_HP;
   private readonly maxBaseHp = INITIAL_BASE_HP;
@@ -356,7 +358,10 @@ export class RunelineSim {
       bonusTagCounts: options.bonusTagCounts ? { ...options.bonusTagCounts } : undefined,
       enableDraft: options.enableDraft,
       enableRewards: options.enableRewards,
+      waveSet: options.waveSet,
     };
+    this.waves = getWaveSet(options.waveSet);
+    this.totalWaves = this.waves.length;
     this.enableRewards = Boolean(options.enableRewards);
     this.rng = new SeededRng(this.seed);
 
@@ -612,7 +617,8 @@ export class RunelineSim {
       this.options.starterRunes !== undefined ||
       this.options.bonusTagCounts !== undefined ||
       this.options.enableDraft !== undefined ||
-      this.options.enableRewards !== undefined;
+      this.options.enableRewards !== undefined ||
+      this.options.waveSet !== undefined;
     return {
       seed: this.seed,
       totalTicks: this.tick,
@@ -628,6 +634,7 @@ export class RunelineSim {
               ...(this.options.bonusTagCounts ? { bonusTagCounts: { ...this.options.bonusTagCounts } } : {}),
               ...(this.options.enableDraft !== undefined ? { enableDraft: this.options.enableDraft } : {}),
               ...(this.options.enableRewards !== undefined ? { enableRewards: this.options.enableRewards } : {}),
+              ...(this.options.waveSet !== undefined ? { waveSet: this.options.waveSet } : {}),
             },
           }
         : {}),
@@ -671,6 +678,8 @@ export class RunelineSim {
     h = mixFnvInt(h, this.tick);
     h = mixFnvStr(h, this.phase);
     h = mixFnvInt(h, this.wave);
+    h = mixFnvInt(h, this.totalWaves);
+    h = mixFnvStr(h, this.options.waveSet ?? 'm0');
     h = mixFnvInt(h, this.baseHp);
     h = mixFnvInt(h, this.gateShield);
     h = mixFnvInt(h, this.leakHalfCarry);
@@ -1337,7 +1346,7 @@ export class RunelineSim {
 
   private handleStartWave(): boolean {
     if (this.phase !== 'prep') return false;
-    const waveDef = M0_WAVES[this.wave - 1];
+    const waveDef = this.waves[this.wave - 1];
     if (!waveDef) return false;
 
     const queue: SpawnEntry[] = [];

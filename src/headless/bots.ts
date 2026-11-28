@@ -1,0 +1,502 @@
+import {
+  HERO_DEFS,
+  RUNE_SLOTS,
+  getHeroTerrainFit,
+  type HeroId,
+  type RewardChoice,
+  type RuneId,
+  type RunelineSim,
+  type SimSnapshot,
+  type Tag,
+  type TerrainType,
+} from '../sim';
+
+export type BuildArchetypeId =
+  | 'flame_choke'
+  | 'star_chain'
+  | 'frost_shatter'
+  | 'blade_highland'
+  | 'bastion_guard';
+
+export type UltPolicy = 'smart_ult' | 'spam_ult' | 'no_ult';
+export type PlacementPolicy = 'optimal' | 'mismatched';
+
+export interface BuildArchetype {
+  readonly id: BuildArchetypeId;
+  readonly name: string;
+  readonly primaryTags: readonly Tag[];
+  readonly secondaryTags: readonly Tag[];
+  readonly preferredHeroes: readonly HeroId[];
+  readonly preferredRunes: readonly RuneId[];
+  readonly preferredTerrainWeight: Readonly<Record<TerrainType, number>>;
+}
+
+export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>> = {
+  flame_choke: {
+    id: 'flame_choke',
+    name: '焰爆隘口流',
+    primaryTags: ['焰'],
+    secondaryTags: ['星', '锋', '霜'],
+    preferredHeroes: ['chizhu', 'chiwei', 'shuangzhu', 'luodun', 'jinsha', 'yanzhui', 'linyan'],
+    preferredRunes: [
+      'rune_choke_furnace',
+      'rune_splash_edge',
+      'rune_burn_spread',
+      'rune_perfect_echo',
+      'rune_ult_tri_refund',
+      'rune_combo_chain',
+    ],
+    preferredTerrainWeight: { choke: 1.35, spring: 1.05, highland: 0.95 },
+  },
+  star_chain: {
+    id: 'star_chain',
+    name: '绝机连环星流',
+    primaryTags: ['星'],
+    secondaryTags: ['霜', '盾', '焰'],
+    preferredHeroes: ['xuanpan', 'shuangxing', 'chizhu', 'xingren', 'yexing', 'linyan', 'jinge'],
+    preferredRunes: [
+      'rune_ult_tri_refund',
+      'rune_combo_chain',
+      'rune_perfect_echo',
+      'rune_spring_surge',
+      'rune_overcharge_amp',
+      'rune_shatter_chill',
+    ],
+    preferredTerrainWeight: { spring: 1.35, choke: 1.05, highland: 1.0 },
+  },
+  frost_shatter: {
+    id: 'frost_shatter',
+    name: '玄霜控杀流',
+    primaryTags: ['霜'],
+    secondaryTags: ['锋', '星', '影'],
+    preferredHeroes: ['linyan', 'shuangxing', 'bingzhang', 'hanfeng', 'shuangzhu', 'jinge', 'moyu'],
+    preferredRunes: [
+      'rune_shatter_chill',
+      'rune_spring_surge',
+      'rune_combo_chain',
+      'rune_perfect_echo',
+      'rune_ult_tri_refund',
+      'rune_keen_blade',
+    ],
+    preferredTerrainWeight: { spring: 1.25, highland: 1.1, choke: 1.05 },
+  },
+  blade_highland: {
+    id: 'blade_highland',
+    name: '高台利锋狙杀流',
+    primaryTags: ['锋', '影'],
+    secondaryTags: ['盾', '星'],
+    preferredHeroes: ['jinge', 'xingren', 'yingfeng', 'hanfeng', 'chiwei', 'moyu', 'yanzhui'],
+    preferredRunes: [
+      'rune_highland_crown',
+      'rune_keen_blade',
+      'rune_perfect_echo',
+      'rune_overcharge_amp',
+      'rune_ult_tri_refund',
+      'rune_shatter_chill',
+    ],
+    preferredTerrainWeight: { highland: 1.4, choke: 1.0, spring: 0.95 },
+  },
+  bastion_guard: {
+    id: 'bastion_guard',
+    name: '镇岳守关反冲流',
+    primaryTags: ['盾'],
+    secondaryTags: ['霜', '星', '锋'],
+    preferredHeroes: ['jinge', 'xuanpan', 'bingzhang', 'luodun', 'moyu', 'linyan', 'shuangxing'],
+    preferredRunes: [
+      'rune_gate_bastion',
+      'rune_perfect_echo',
+      'rune_ult_tri_refund',
+      'rune_choke_furnace',
+      'rune_combo_chain',
+      'rune_shatter_chill',
+    ],
+    preferredTerrainWeight: { choke: 1.25, spring: 1.2, highland: 1.0 },
+  },
+};
+
+export const ALL_ARCHETYPE_IDS: readonly BuildArchetypeId[] = Object.keys(
+  BUILD_ARCHETYPES,
+) as BuildArchetypeId[];
+
+const SETUP_ULT_HEROES: ReadonlySet<HeroId> = new Set([
+  'linyan',
+  'shuangxing',
+  'bingzhang',
+  'shuangzhu',
+  'moyu',
+  'yexing',
+  'xuanpan',
+]);
+
+// Front-to-mid lane slots (0, 1, 2) anchor the opening bend; mid slots (4, 5) cover double bends; rear slots (3, 6, 7) finish leaks
+const SLOT_LANE_PRIORITY: readonly number[] = [1.24, 1.24, 1.24, 1.0, 1.12, 1.12, 0.98, 0.94];
+
+export function scoreHeroForArchetype(
+  heroId: HeroId,
+  archetype: BuildArchetype,
+  snapshot: SimSnapshot,
+): number {
+  const def = HERO_DEFS[heroId];
+  let score = 0;
+
+  const prefIdx = archetype.preferredHeroes.indexOf(heroId);
+  if (prefIdx >= 0) {
+    score += 18 - prefIdx * 1.6;
+  }
+
+  for (const tag of def.tags) {
+    if (archetype.primaryTags.includes(tag)) score += 14;
+    else if (archetype.secondaryTags.includes(tag)) score += 6;
+  }
+
+  // Value unique heroes until board reaches 6 deployed; also value pairs & star-ups
+  const ownedCopies1 =
+    snapshot.heroes.filter((h) => h.id === heroId && h.star === 1).length +
+    snapshot.bench.filter((b) => b.id === heroId && b.star === 1).length;
+  if (ownedCopies1 >= 2) {
+    score += 36; // immediate 2★ or 3★ merge!
+  } else if (ownedCopies1 === 1 && snapshot.heroes.length >= 4) {
+    score += 11;
+  }
+
+  // Reward having at least one control/setup hero for reliable 破阵绝机 combos
+  const hasSetup = snapshot.heroes.some((h) => SETUP_ULT_HEROES.has(h.id));
+  if (!hasSetup && SETUP_ULT_HEROES.has(heroId)) {
+    score += 12;
+  }
+
+  // Reward AoE wave-clear early
+  const hasSplash = snapshot.heroes.some((h) => HERO_DEFS[h.id].splashRadius > 0);
+  if (!hasSplash && def.splashRadius > 0) {
+    score += 9;
+  }
+
+  return score;
+}
+
+export function scoreRuneForArchetype(
+  runeId: RuneId,
+  archetype: BuildArchetype,
+  snapshot: SimSnapshot,
+): number {
+  let score = 14;
+  const prefIdx = archetype.preferredRunes.indexOf(runeId);
+  if (prefIdx >= 0) {
+    score += 24 - prefIdx * 2.5;
+  }
+
+  // Synergy with already owned combo pieces
+  const owned = new Set(snapshot.runes);
+  if (runeId === 'rune_overcharge_amp' && owned.has('rune_spring_surge')) score += 12;
+  if (runeId === 'rune_spring_surge' && owned.has('rune_overcharge_amp')) score += 12;
+  if (runeId === 'rune_combo_chain' && (owned.has('rune_ult_tri_refund') || owned.has('rune_perfect_echo'))) {
+    score += 14;
+  }
+  if (runeId === 'rune_perfect_echo' && (owned.has('rune_ult_tri_refund') || owned.has('rune_combo_chain'))) {
+    score += 12;
+  }
+  if (runeId === 'rune_burn_spread' && (owned.has('rune_choke_furnace') || owned.has('rune_splash_edge'))) {
+    score += 12;
+  }
+  if (runeId === 'rune_splash_edge' && owned.has('rune_choke_furnace')) score += 12;
+
+  // Low HP makes 镇岳血誓符 high priority
+  if (runeId === 'rune_gate_bastion' && snapshot.baseHp <= 14) {
+    score += 16;
+  }
+
+  return score;
+}
+
+export function scoreRewardChoice(
+  choice: RewardChoice,
+  archetype: BuildArchetype,
+  snapshot: SimSnapshot,
+): number {
+  if (choice.kind === 'rune' && choice.runeId) {
+    let score = scoreRuneForArchetype(choice.runeId, archetype, snapshot);
+    // Once we have 5+ deployed heroes, combo runes carry huge multiplicative value
+    if (snapshot.heroes.length >= 5) score += 6;
+    return score;
+  }
+  if (choice.kind === 'hero' && choice.heroId) {
+    let score = scoreHeroForArchetype(choice.heroId, archetype, snapshot);
+    if (choice.willStarUp !== null) score += 24;
+    for (const d of choice.synergyDeltas) {
+      if (d.activatesTier > 0) {
+        const tierBoost = archetype.primaryTags.includes(d.tag) ? 22 : 13;
+        score += tierBoost + (d.activatesTier >= 4 ? 10 : 0);
+      }
+    }
+    // Filling the board up to 5-6 units early is critical
+    if (snapshot.heroes.length < 5) score += 10;
+    return score;
+  }
+  return 0;
+}
+
+export function performDraft(sim: RunelineSim, archetype: BuildArchetype): void {
+  let guard = 0;
+  while (guard++ < 10) {
+    const snap = sim.getSnapshot();
+    if (snap.phase !== 'draft' || !snap.draft) return;
+    const remaining = snap.draft.candidates.filter((id) => !snap.draft!.picked.includes(id));
+    if (remaining.length === 0) return;
+
+    let bestId = remaining[0]!;
+    let bestScore = -Infinity;
+    for (const id of remaining) {
+      const s = scoreHeroForArchetype(id, archetype, snap);
+      if (s > bestScore) {
+        bestScore = s;
+        bestId = id;
+      }
+    }
+    if (!sim.issueCommand({ type: 'pick_draft_hero', heroId: bestId })) return;
+  }
+}
+
+export function performRewardPick(sim: RunelineSim, archetype: BuildArchetype): void {
+  let snap = sim.getSnapshot();
+  if (snap.phase !== 'reward') return;
+
+  const pickBest = (s: SimSnapshot): { index: number; score: number } => {
+    let bestIdx = 0;
+    let bestScore = -Infinity;
+    for (let i = 0; i < s.rewardChoices.length; i++) {
+      const sc = scoreRewardChoice(s.rewardChoices[i]!, archetype, s);
+      if (sc > bestScore) {
+        bestScore = sc;
+        bestIdx = i;
+      }
+    }
+    return { index: bestIdx, score: bestScore };
+  };
+
+  let best = pickBest(snap);
+  // Spend 1 reroll if all offered choices are off-plan (< 28 score)
+  if (best.score < 28 && snap.rerolls > 0) {
+    if (sim.issueCommand({ type: 'reroll_reward' })) {
+      snap = sim.getSnapshot();
+      best = pickBest(snap);
+    }
+  }
+
+  if (
+    snap.rewardChoices.length === 0 ||
+    !sim.issueCommand({ type: 'pick_reward', choiceIndex: best.index })
+  ) {
+    sim.issueCommand({ type: 'skip_reward' });
+  }
+}
+
+function scoreHeroSlotPlacement(
+  heroId: HeroId,
+  slotIndex: number,
+  archetype: BuildArchetype,
+  snapshot: SimSnapshot,
+  policy: PlacementPolicy,
+): number {
+  const slot = RUNE_SLOTS[slotIndex]!;
+  const terrain = slot.terrain;
+  const fit = getHeroTerrainFit(heroId, terrain).fit;
+  const fitScore = fit === 'ideal' ? 42 : fit === 'good' ? 16 : 2;
+  const owned = new Set(snapshot.runes);
+
+  let runeTerrainBonus = 0;
+  if (terrain === 'highland' && owned.has('rune_highland_crown')) runeTerrainBonus += 16;
+  if (terrain === 'choke' && owned.has('rune_choke_furnace')) {
+    runeTerrainBonus += HERO_DEFS[heroId].splashRadius > 0 ? 20 : 8;
+  }
+  if (terrain === 'spring' && owned.has('rune_spring_surge')) runeTerrainBonus += 16;
+
+  // Mild archetype terrain tiebreaker (1.00 - 1.12) so ideal hero-terrain fit always wins
+  const archTie = 1 + (archetype.preferredTerrainWeight[terrain] - 1) * 0.3;
+  const lanePriority = SLOT_LANE_PRIORITY[slotIndex] ?? 1;
+
+  if (policy === 'mismatched') {
+    // Deliberately invert hero-terrain fit across the same upper/mid slots without stacking everyone on the exit
+    const antiFit = fit === 'ideal' ? -36 : fit === 'good' ? 4 : 26;
+    const antiSlot = slotIndex === 3 || slotIndex === 4 || slotIndex === 5 ? 10 : 4;
+    return antiFit - runeTerrainBonus + antiSlot;
+  }
+  return (fitScore + runeTerrainBonus) * archTie * lanePriority;
+}
+
+/**
+ * Arranges deployed heroes across the 8 terrain slots via deterministic greedy swap passes
+ * during prep phase.
+ */
+export function arrangeBoardPlacement(
+  sim: RunelineSim,
+  archetype: BuildArchetype,
+  policy: PlacementPolicy,
+): void {
+  // First deploy bench units into any empty board slots
+  let snap = sim.getSnapshot();
+  if (snap.phase !== 'prep') return;
+
+  while (snap.bench.length > 0) {
+    const emptyIdx = snap.slots.findIndex((s) => s === null);
+    if (emptyIdx === -1) break;
+    if (sim.issueCommand({ type: 'deploy_bench', benchIndex: 0, slotIndex: emptyIdx })) {
+      snap = sim.getSnapshot();
+    } else {
+      break;
+    }
+  }
+
+  // If the board is full, swap any higher-star bench hero over the lowest-star board hero
+  for (let guard = 0; guard < snap.bench.length; guard++) {
+    let bestBenchIdx = -1;
+    let bestBenchStar = 0;
+    for (let b = 0; b < snap.bench.length; b++) {
+      const st = snap.bench[b]!.star;
+      if (st > bestBenchStar) {
+        bestBenchStar = st;
+        bestBenchIdx = b;
+      }
+    }
+    if (bestBenchIdx < 0) break;
+    let worstSlot = -1;
+    let worstStar = bestBenchStar;
+    for (let i = 0; i < snap.slots.length; i++) {
+      const h = snap.slots[i];
+      if (h && h.star < worstStar) {
+        worstStar = h.star;
+        worstSlot = i;
+      }
+    }
+    if (worstSlot < 0) break;
+    if (sim.issueCommand({ type: 'deploy_bench', benchIndex: bestBenchIdx, slotIndex: worstSlot })) {
+      snap = sim.getSnapshot();
+    } else {
+      break;
+    }
+  }
+
+  // Pairwise improvement hill-climb (at most 16 swaps, strictly increasing total score)
+  for (let pass = 0; pass < 16; pass++) {
+    snap = sim.getSnapshot();
+    let bestGain = 0.01;
+    let swapA = -1;
+    let swapB = -1;
+
+    for (let i = 0; i < RUNE_SLOTS.length; i++) {
+      const hA = snap.slots[i];
+      for (let j = i + 1; j < RUNE_SLOTS.length; j++) {
+        const hB = snap.slots[j];
+        if (!hA && !hB) continue;
+
+        const cur =
+          (hA ? scoreHeroSlotPlacement(hA.id, i, archetype, snap, policy) : 0) +
+          (hB ? scoreHeroSlotPlacement(hB.id, j, archetype, snap, policy) : 0);
+        const swapped =
+          (hA ? scoreHeroSlotPlacement(hA.id, j, archetype, snap, policy) : 0) +
+          (hB ? scoreHeroSlotPlacement(hB.id, i, archetype, snap, policy) : 0);
+        const gain = swapped - cur;
+        if (gain > bestGain) {
+          bestGain = gain;
+          swapA = i;
+          swapB = j;
+        }
+      }
+    }
+
+    if (swapA >= 0 && swapB >= 0) {
+      if (!sim.issueCommand({ type: 'swap_slot', fromSlot: swapA, toSlot: swapB })) break;
+    } else {
+      break;
+    }
+  }
+}
+
+/**
+ * Decides at most 1 manual ult cast per reaction check according to UltPolicy.
+ * Returns true if an ult was cast.
+ */
+export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
+  if (policy === 'no_ult') return false;
+
+  const snap = sim.getSnapshot();
+  if (snap.phase !== 'wave' || snap.enemies.length === 0) return false;
+
+  if (policy === 'spam_ult') {
+    let castAny = false;
+    for (let i = 0; i < snap.heroes.length; i++) {
+      const h = snap.heroes[i]!;
+      if (h.energy >= h.maxEnergy) {
+        if (sim.issueCommand({ type: 'cast_ult', slotIndex: h.slotIndex })) {
+          castAny = true;
+        }
+      }
+    }
+    return castAny;
+  }
+
+  // smart_ult: setup -> 破阵绝机 chains, overcharge awareness, and clutch gate defense
+  const hasOverchargeAmp = snap.runeBonuses.overchargeAmpPer10 > 0;
+  const hasReadyBurstAlly = snap.heroes.some(
+    (h) => !SETUP_ULT_HEROES.has(h.id) && h.energy >= h.maxEnergy * 0.88,
+  );
+  let leadingDanger = 0;
+  for (let i = 0; i < snap.enemies.length; i++) {
+    const dr = snap.enemies[i]!.dangerRatio;
+    if (dr > leadingDanger) leadingDanger = dr;
+  }
+  const waveEmergency = leadingDanger >= 0.72;
+
+  let bestSlot = -1;
+  let bestPriority = -Infinity;
+
+  for (let i = 0; i < snap.heroes.length; i++) {
+    const h = snap.heroes[i]!;
+    if (h.energy < h.maxEnergy) continue;
+    const preview = sim.previewUlt(h.slotIndex);
+    if (!preview || preview.hitCount <= 0) continue;
+
+    const isSetup = SETUP_ULT_HEROES.has(h.id);
+    const isLastDitch = preview.maxDangerRatio >= 0.86;
+
+    if (preview.grade === 'early' && !isLastDitch) {
+      continue;
+    }
+
+    let priority = -Infinity;
+    if (preview.grade === 'perfect') {
+      priority = 110 + preview.hitCount * 6 + preview.comboCount * 9 + preview.maxDangerRatio * 20;
+      // Fire control/vuln/armor-break setup ults first so burst allies immediately hit frozen/debuffed packs
+      if (isSetup && hasReadyBurstAlly) priority += 30;
+      // When holding 蓄势待发符, let burst ults build overcharge briefly while the lane is safe
+      if (
+        hasOverchargeAmp &&
+        !isSetup &&
+        !waveEmergency &&
+        preview.maxDangerRatio < 0.62 &&
+        h.energy < h.maxOvercharge - 10
+      ) {
+        priority = -Infinity;
+      }
+    } else if (preview.grade === 'good') {
+      if (waveEmergency) {
+        priority = 92 + (isSetup ? 12 : 0) + preview.maxDangerRatio * 22;
+      } else if (isSetup && hasReadyBurstAlly && preview.hitCount >= 3) {
+        priority = 96 + preview.hitCount * 5;
+      } else if (h.energy >= h.maxOvercharge - 2 && preview.hitCount >= 3 && preview.maxDangerRatio >= 0.48) {
+        priority = 65 + preview.hitCount * 4;
+      }
+    } else if (isLastDitch) {
+      priority = 98 + preview.maxDangerRatio * 20;
+    }
+
+    if (priority > bestPriority) {
+      bestPriority = priority;
+      bestSlot = h.slotIndex;
+    }
+  }
+
+  if (bestSlot >= 0) {
+    return sim.issueCommand({ type: 'cast_ult', slotIndex: bestSlot });
+  }
+  return false;
+}
