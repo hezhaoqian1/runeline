@@ -1,6 +1,7 @@
 import type { PathSample, RuneSlotDef, TerrainBonus, TerrainType, Vec2 } from './types';
 
 export const MAP_NAME = '青崖山径';
+export const LEAK_DANGER_RATIO = 0.78;
 
 export const PATH_WAYPOINTS: readonly Vec2[] = [
   { x: 80, y: 145 },
@@ -50,30 +51,46 @@ const PATH_SEGMENTS: readonly PathSegment[] = (() => {
 export const PATH_TOTAL_LENGTH: number =
   PATH_SEGMENTS.length > 0 ? PATH_SEGMENTS[PATH_SEGMENTS.length - 1]!.endDist : 0;
 
-export function samplePath(progress: number): PathSample {
+export function samplePathInto(
+  progress: number,
+  out: { x: number; y: number; angle: number },
+): void {
   if (Number.isNaN(progress)) {
     throw new RangeError('Path progress must not be NaN');
   }
   const first = PATH_SEGMENTS[0]!;
   if (progress <= 0) {
-    return { x: first.from.x, y: first.from.y, angle: first.angle };
+    out.x = first.from.x;
+    out.y = first.from.y;
+    out.angle = first.angle;
+    return;
   }
   const last = PATH_SEGMENTS[PATH_SEGMENTS.length - 1]!;
   if (progress >= PATH_TOTAL_LENGTH) {
-    return { x: last.to.x, y: last.to.y, angle: last.angle };
+    out.x = last.to.x;
+    out.y = last.to.y;
+    out.angle = last.angle;
+    return;
   }
   for (let i = 0; i < PATH_SEGMENTS.length; i++) {
     const seg = PATH_SEGMENTS[i]!;
     if (progress <= seg.endDist) {
       const t = seg.length > 0 ? (progress - seg.startDist) / seg.length : 0;
-      return {
-        x: seg.from.x + (seg.to.x - seg.from.x) * t,
-        y: seg.from.y + (seg.to.y - seg.from.y) * t,
-        angle: seg.angle,
-      };
+      out.x = seg.from.x + (seg.to.x - seg.from.x) * t;
+      out.y = seg.from.y + (seg.to.y - seg.from.y) * t;
+      out.angle = seg.angle;
+      return;
     }
   }
-  return { x: last.to.x, y: last.to.y, angle: last.angle };
+  out.x = last.to.x;
+  out.y = last.to.y;
+  out.angle = last.angle;
+}
+
+export function samplePath(progress: number): PathSample {
+  const out = { x: 0, y: 0, angle: 0 };
+  samplePathInto(progress, out);
+  return out;
 }
 
 export const RUNE_SLOTS: readonly RuneSlotDef[] = [

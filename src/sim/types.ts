@@ -181,6 +181,7 @@ export type SimCommand =
   | { readonly type: 'swap_slot'; readonly fromSlot: number; readonly toSlot: number }
   | { readonly type: 'deploy_bench'; readonly benchIndex: number; readonly slotIndex: number }
   | { readonly type: 'move_to_bench'; readonly slotIndex: number }
+  | { readonly type: 'recruit_hero'; readonly heroId: HeroId }
   | { readonly type: 'cast_ult'; readonly slotIndex: number };
 
 export interface RecordedCommand {
@@ -400,6 +401,7 @@ export interface SimSnapshot {
   readonly baseHp: number;
   readonly maxBaseHp: number;
   readonly gateShield: number;
+  readonly anyLeakDanger: boolean;
   readonly slots: readonly (HeroState | null)[];
   readonly heroes: readonly HeroState[];
   readonly bench: readonly BenchHeroState[];

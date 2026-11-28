@@ -127,7 +127,7 @@ describe('M1-1: 16 heroes, 6 synergies (2/4/6), and 3-to-1 star-up', () => {
     const replayed = RunelineSim.replay(replay);
     expect(replayed.getStateHash()).toBe(simBench.getStateHash());
 
-    // Behavioral DPS proof: 2★ jinge deals 1.65x single-hit damage vs 1★ jinge on identical enemy
+    // Behavioral DPS proof: 2★ jinge deals 1.55x single-hit damage vs 1★ jinge on identical enemy
     const sim1 = new RunelineSim(8801, { starterHeroes: ['jinge'] });
     const sim2 = new RunelineSim(8801, { starterHeroes: ['jinge', 'jinge', 'jinge'] });
     expect(sim2.getSnapshot().slots[0]?.star).toBe(2);
@@ -145,7 +145,7 @@ describe('M1-1: 16 heroes, 6 synergies (2/4/6), and 3-to-1 star-up', () => {
     const dmg1 = firstHitDmg(sim1);
     const dmg2 = firstHitDmg(sim2);
     expect(dmg1).toBeGreaterThan(0);
-    expect(dmg2 / dmg1).toBeCloseTo(1.65, 2);
+    expect(dmg2 / dmg1).toBeCloseTo(1.55, 2);
   });
 
   it('activates 盾(2/4/6) gate shield, 星(4) ally energy grant, 锋(2) attack speed, and 焰(4) burn explosion', () => {
@@ -177,7 +177,7 @@ describe('M1-1: 16 heroes, 6 synergies (2/4/6), and 3-to-1 star-up', () => {
     }
     expect(sawBlockedLeak).toBe(true);
 
-    // 2) 星(4) grants +14 energy to all OTHER deployed heroes when anyone casts an ult
+    // 2) 星(4) grants +8 energy to all OTHER deployed heroes when anyone casts an ult (capped 18/2s)
     const starTeam: HeroId[] = ['chizhu', 'shuangxing', 'xingren', 'xuanpan']; // 4× 星
     const starSim = new RunelineSim(5002, { starterHeroes: starTeam });
     expect(starSim.getSnapshot().synergies.find((s) => s.tag === '星')?.activeTier).toBe(4);
@@ -195,7 +195,7 @@ describe('M1-1: 16 heroes, 6 synergies (2/4/6), and 3-to-1 star-up', () => {
         const afterReceiver = starSim
           .getSnapshot()
           .heroes.find((h) => h.instanceId === receiver.instanceId)!;
-        expect(afterReceiver.energy).toBeGreaterThanOrEqual(beforeEnergy + 14 - 0.01);
+        expect(afterReceiver.energy).toBeGreaterThanOrEqual(beforeEnergy + 8 - 0.01);
         verifiedGrant = true;
         break;
       }
