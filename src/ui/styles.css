@@ -226,18 +226,41 @@ body {
 }
 
 .guide-banner.placement-modal {
-  top: 76px;
+  top: 70px;
   left: 50%;
   transform: translateX(-50%);
   max-width: 92%;
-  z-index: 30;
+  z-index: 28;
 }
 
 .guide-banner.placement-boss-sky {
-  top: 59px;
-  left: 592px;
-  max-width: calc(100% - 822px);
+  bottom: 112px;
+  right: 226px;
+  left: auto;
+  max-width: min(500px, calc(100% - 460px));
   z-index: 12;
+}
+
+.live-unlock-toast {
+  position: absolute;
+  bottom: 112px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 78%;
+  padding: 6px 14px;
+  border-radius: 6px;
+  background: rgba(255, 250, 236, 0.97);
+  border: 1.5px solid var(--rune-gold);
+  box-shadow: 0 6px 18px rgba(36, 30, 22, 0.25);
+  color: #7c4c00;
+  font-size: 0.86em;
+  font-weight: 700;
+  pointer-events: none;
+  z-index: 29;
+}
+
+.live-unlock-toast.hidden {
+  display: none;
 }
 
 .guide-banner.tone-perfect {
@@ -842,12 +865,18 @@ body {
   display: none;
 }
 
+.modal-backdrop[data-role="meta-modal"] {
+  z-index: 35;
+}
+
 .choice-scroll {
   background: #f6efe0;
   border: 2px solid #70634e;
   border-radius: 10px;
   padding: 18px 20px;
   box-shadow: 0 18px 44px rgba(24, 20, 16, 0.45);
+  max-height: 88%;
+  overflow-y: auto;
 }
 
 .draft-scroll {
@@ -1114,8 +1143,10 @@ body {
 }
 
 .modal-scroll {
-  width: 440px;
-  max-width: 90%;
+  width: 480px;
+  max-width: 92%;
+  max-height: 88%;
+  overflow-y: auto;
   background: #f6efe0;
   border: 2px solid #70634e;
   border-radius: 8px;
@@ -1368,6 +1399,10 @@ body {
   color: var(--rune-cyan);
 }
 
+.meta-verify-chip.fail {
+  color: var(--danger-red);
+}
+
 .milestone-state {
   margin-left: auto;
   font-size: 0.84em;
@@ -1518,6 +1553,11 @@ body {
   font-size: 0.78em;
   color: var(--ink);
   font-weight: 700;
+}
+
+.codex-ult.muted {
+  color: var(--ink-muted);
+  font-weight: 400;
 }
 
 .codex-cond {

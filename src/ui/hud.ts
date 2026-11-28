@@ -35,6 +35,7 @@ export interface HudCallbacks {
   readonly onSwitchMetaTab: (tab: MetaTab) => void;
   readonly onSwitchCodexSubTab: (subTab: CodexSubTab) => void;
   readonly onToggleUnlockAll: () => void;
+  readonly onApplyPoolRestart: () => void;
   readonly onVerifyRecordedRun: (runId: string) => void;
   readonly onVerifyReplayJson: (rawJson: string) => void;
   readonly onLoadCurrentReplay: () => string;
@@ -60,7 +61,10 @@ export interface HudViewOptions {
   readonly guideEnabled: boolean;
   readonly guideTip: GuideTip | null;
   readonly runMode: RunMode;
-  readonly dailyDate: string;
+  readonly activeRunDailyDate: string;
+  readonly activeHeroPoolCount: number;
+  readonly activeRunePoolCount: number;
+  readonly liveUnlockToast: string;
   readonly lastRunOutcome: RecordRunOutcome | null;
   readonly endReplayStatus: string;
   readonly metaModal: MetaModalViewState;
@@ -114,6 +118,7 @@ export class HudController {
   private readonly guideBadgeEl: HTMLElement;
   private readonly guideTitleEl: HTMLElement;
   private readonly guideTextEl: HTMLElement;
+  private readonly liveUnlockToastEl: HTMLElement;
   private readonly bossBarEl: HTMLElement;
   private readonly bossNameEl: HTMLElement;
   private readonly bossNumbersEl: HTMLElement;
@@ -153,6 +158,7 @@ export class HudController {
 
   private lastTopKey = '';
   private lastGuideKey = '';
+  private lastUnlockToastKey = '';
   private lastBossKey = '';
   private lastSynergyKey = '';
   private lastRuneKey = '';
@@ -198,6 +204,8 @@ export class HudController {
         </div>
         <button class="hud-btn mini-btn guide-dismiss" type="button" data-action="dismiss-guide">跳过指引</button>
       </div>
+
+      <div class="live-unlock-toast hud-panel hidden" data-role="live-unlock-toast"></div>
 
       <div class="boss-bar hud-panel hidden" data-role="boss-bar">
         <div class="boss-head">
@@ -277,6 +285,7 @@ export class HudController {
           <div class="modal-actions">
             <button class="hud-btn primary" type="button" data-action="replay-same">同种子重战</button>
             <button class="hud-btn" type="button" data-action="replay-new">换种子开局</button>
+            <button class="hud-btn" type="button" data-action="end-open-unlocks">查看图鉴</button>
             <button class="hud-btn" type="button" data-action="end-open-meta">查看战绩</button>
           </div>
         </div>
@@ -316,6 +325,7 @@ export class HudController {
     this.guideBadgeEl = root.querySelector('[data-role="guide-badge"]') as HTMLElement;
     this.guideTitleEl = root.querySelector('[data-role="guide-title"]') as HTMLElement;
     this.guideTextEl = root.querySelector('[data-role="guide-text"]') as HTMLElement;
+    this.liveUnlockToastEl = root.querySelector('[data-role="live-unlock-toast"]') as HTMLElement;
     this.bossBarEl = root.querySelector('[data-role="boss-bar"]') as HTMLElement;
     this.bossNameEl = root.querySelector('[data-role="boss-name"]') as HTMLElement;
     this.bossNumbersEl = root.querySelector('[data-role="boss-nums"]') as HTMLElement;
@@ -437,6 +447,11 @@ export class HudController {
       callbacks.onVerifyCurrentRun,
       { signal },
     );
+    (root.querySelector('[data-action="end-open-unlocks"]') as HTMLButtonElement).addEventListener(
+      'click',
+      () => callbacks.onOpenMeta('unlocks', 'heroes'),
+      { signal },
+    );
     (root.querySelector('[data-action="end-open-meta"]') as HTMLButtonElement).addEventListener(
       'click',
       () => callbacks.onOpenMeta('records'),
@@ -534,9 +549,17 @@ export class HudController {
           this.callbacks.onToggleUnlockAll();
           return;
         }
+        const applyRestartBtn = target.closest<HTMLButtonElement>('[data-action="apply-pool-restart"]');
+        if (applyRestartBtn) {
+          this.callbacks.onApplyPoolRestart();
+          return;
+        }
         const subTabBtn = target.closest<HTMLButtonElement>('[data-codex-subtab]');
-        if (subTabBtn && subTabBtn.dataset.codexSubtab) {
-          this.callbacks.onSwitchCodexSubTab(subTabBtn.dataset.codexSubtab as CodexSubTab);
+        if (subTabBtn) {
+          const val = subTabBtn.dataset.codexSubtab;
+          if (val === 'heroes' || val === 'runes' || val === 'milestones') {
+            this.callbacks.onSwitchCodexSubTab(val);
+          }
           return;
         }
         const verifyRunBtn = target.closest<HTMLButtonElement>('[data-verify-run]');
@@ -546,9 +569,10 @@ export class HudController {
         }
         const loadCurBtn = target.closest<HTMLButtonElement>('[data-action="load-current-replay"]');
         if (loadCurBtn) {
+          const json = this.callbacks.onLoadCurrentReplay();
           const area = this.metaBodyEl.querySelector<HTMLTextAreaElement>('[data-role="replay-input"]');
           if (area) {
-            area.value = this.callbacks.onLoadCurrentReplay();
+            area.value = json;
           }
           return;
         }
@@ -570,6 +594,7 @@ export class HudController {
   render(snapshot: SimSnapshot, options: HudViewOptions): void {
     this.renderTopBar(snapshot, options);
     this.renderGuideBanner(options.guideTip);
+    this.renderLiveUnlockToast(options.liveUnlockToast);
     this.renderBossBar(snapshot);
     this.renderSynergies(snapshot);
     this.renderRunes(snapshot);
@@ -599,7 +624,7 @@ export class HudController {
     const hasActiveBoss =
       snapshot.phase === 'wave' && snapshot.enemies.some((e) => e.isBoss);
     const skyGuideActive = options.guideTip !== null && options.guideTip.placement === 'sky';
-    const topKey = `${snapshot.phase}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.baseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.runMode}|${options.dailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${options.selectedSlot}|${options.selectedBench}|${readySummary}`;
+    const topKey = `${snapshot.phase}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.baseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${options.selectedSlot}|${options.selectedBench}|${readySummary}`;
     if (topKey === this.lastTopKey) return;
     this.lastTopKey = topKey;
 
@@ -627,7 +652,7 @@ export class HudController {
 
     this.seedEl.textContent =
       options.runMode === 'daily'
-        ? `每日 ${options.dailyDate.slice(5)} · #${snapshot.seed}`
+        ? `每日 ${options.activeRunDailyDate.slice(5)} · #${snapshot.seed}`
         : `种子 ${snapshot.seed}`;
     this.seedEl.classList.toggle('daily-seed', options.runMode === 'daily');
     this.speedBtn.textContent = `${options.speedMultiplier}×`;
@@ -686,6 +711,13 @@ export class HudController {
     this.guideBadgeEl.textContent = `指引 ${tip.stepNumber}/${tip.totalSteps}`;
     this.guideTitleEl.textContent = tip.title;
     this.guideTextEl.textContent = tip.message;
+  }
+
+  private renderLiveUnlockToast(message: string): void {
+    if (message === this.lastUnlockToastKey) return;
+    this.lastUnlockToastKey = message;
+    this.liveUnlockToastEl.classList.toggle('hidden', !message);
+    this.liveUnlockToastEl.textContent = message;
   }
 
   private renderBossBar(snapshot: SimSnapshot): void {
@@ -952,7 +984,7 @@ export class HudController {
     }
 
     const draft = snapshot.draft;
-    const poolCount = options.runMode === 'daily' ? 16 : options.metaModal.unlockedHeroCount;
+    const poolCount = options.activeHeroPoolCount;
     const key = `${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${poolCount}`;
     if (key === this.lastDraftKey) return;
     this.lastDraftKey = key;
@@ -962,7 +994,7 @@ export class HudController {
     this.draftPoolPillEl.textContent =
       options.runMode === 'daily'
         ? '每日公平池：16/16 英雄'
-        : `图鉴已解锁：${poolCount}/16 英雄`;
+        : `本局英雄池：${poolCount}/16`;
 
     const activeSynChips = snapshot.synergies
       .filter((s) => s.count > 0)
@@ -998,13 +1030,13 @@ export class HudController {
       return;
     }
 
-    const runePoolCount = options.runMode === 'daily' ? 40 : options.metaModal.unlockedRuneCount;
+    const runePoolCount = options.activeRunePoolCount;
     const key = `${snapshot.wave}|${snapshot.rerolls}|${options.runMode}|${runePoolCount}|${snapshot.rewardChoices.map((c) => `${c.kind}:${c.heroId ?? c.runeId}:${c.badge}`).join('|')}`;
     if (key === this.lastRewardKey) return;
     this.lastRewardKey = key;
 
     this.rewardSubEl.textContent = `第 ${snapshot.wave - 1} 波已克 · 两秒看懂构筑增益 · 点击或按 [Q / W / E] 三选一`;
-    this.rewardRunesCodexBtn.textContent = `符文图鉴 (${runePoolCount}/40)`;
+    this.rewardRunesCodexBtn.textContent = `本局符文池 (${runePoolCount}/40)`;
     this.rewardRerollBtn.disabled = snapshot.rerolls <= 0;
     this.rewardRerollBtn.textContent = `重随（剩 ${snapshot.rerolls} 次）[R]`;
 
@@ -1056,11 +1088,11 @@ export class HudController {
     const unlockKey = outcome
       ? `${outcome.isNewBestWave ? 1 : 0}:${outcome.isNewDailyBest ? 1 : 0}:${outcome.newlyUnlockedMilestones.map((m) => m.id).join(',')}`
       : 'none';
-    const key = `${snapshot.phase}:${snapshot.seed}:${snapshot.wave}:${snapshot.baseHp}:${snapshot.stats.ultCasts}:${snapshot.stats.enemiesKilled}:${options.runMode}:${unlockKey}:${options.endReplayStatus}`;
+    const key = `${snapshot.phase}:${snapshot.seed}:${snapshot.wave}:${snapshot.baseHp}:${snapshot.stats.ultCasts}:${snapshot.stats.enemiesKilled}:${options.runMode}:${options.activeRunDailyDate}:${unlockKey}:${options.endReplayStatus}`;
     if (key === this.lastModalKey) return;
     this.lastModalKey = key;
 
-    const modeLabel = options.runMode === 'daily' ? `每日挑战 ${options.dailyDate} · ` : '';
+    const modeLabel = options.runMode === 'daily' ? `每日挑战 ${options.activeRunDailyDate} · ` : '';
     this.modalTitleEl.textContent = snapshot.phase === 'victory' ? '守关大捷' : '封山失守';
     this.modalSubEl.textContent =
       snapshot.phase === 'victory'
@@ -1073,8 +1105,14 @@ export class HudController {
     if (outcome && outcome.newlyUnlockedMilestones.length > 0) {
       const mTitles = outcome.newlyUnlockedMilestones.map((m) => `「${m.title}」`).join(' ');
       const heroNames = outcome.newlyUnlockedHeroes.map((id) => HERO_DEFS[id].name).join('、');
+      const runeNames = outcome.newlyUnlockedRunes
+        .slice(0, 6)
+        .map((id) => RUNE_DEFS[id].name)
+        .join('、');
+      const runeMore =
+        outcome.newlyUnlockedRunes.length > 6 ? ` 等 ${outcome.newlyUnlockedRunes.length} 块符文` : '';
       badges.push(
-        `新解锁里程碑 ${mTitles}：${heroNames ? `英雄 ${heroNames} + ` : ''}${outcome.newlyUnlockedRunes.length} 块符文`,
+        `新解锁里程碑 ${mTitles}：${heroNames ? `英雄 ${heroNames}` : ''}${runeNames ? ` · 符文 ${runeNames}${runeMore}` : ''}`,
       );
     }
     this.modalUnlocksEl.classList.toggle('hidden', badges.length === 0);
@@ -1111,13 +1149,13 @@ export class HudController {
     }
 
     const vKey = Object.entries(state.verifiedRunStatuses)
-      .map(([k, v]) => `${k}=${v}`)
+      .map(([k, v]) => `${k}=${v.ok ? 1 : 0}:${v.text}`)
       .join('|');
     const rKey = state.replayVerifyResult
-      ? `${state.replayVerifyResult.ok ? 1 : 0}:${state.replayVerifyResult.stateHash}:${state.replayVerifyResult.error ?? ''}`
+      ? `${state.replayVerifyResult.ok ? 1 : 0}:${state.replayVerifyResult.isStandardRules ? 1 : 0}:${state.replayVerifyResult.stateHash}:${state.replayVerifyResult.error ?? ''}`
       : 'none';
-    const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.totalPerfectUlts}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.recentRuns.length}`;
-    const key = `${state.activeTab}|${state.codexSubTab}|${state.runMode}|${state.dailyDate}|${dKey}|${vKey}|${rKey}`;
+    const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.totalPerfectUlts}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.activeHeroPoolCount}/${state.activeRunePoolCount}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.recentRuns.length}`;
+    const key = `${state.activeTab}|${state.codexSubTab}|${state.runMode}|${state.todayDailyDate}|${dKey}|${vKey}|${rKey}`;
     if (key === this.lastMetaKey) return;
     this.lastMetaKey = key;
 

@@ -116,6 +116,11 @@ const BRITTLE_FREEZE_COOLDOWN_SEC = 3.0;
 const FROST_CURRENT_HP_BONUS_CAP = 30;
 const MAX_ACTIVE_ENEMIES = 400;
 const MAX_VERIFY_REPLAY_TICKS = TICK_RATE * 7200; // 2 hours @ 60Hz DoS guard for untrusted replay JSON
+const MAX_VERIFY_REPLAY_COMMANDS = 20_000;
+
+function hasOwnKey(obj: object, key: unknown): boolean {
+  return typeof key === 'string' && Object.prototype.hasOwnProperty.call(obj, key);
+}
 const BOSS_TELEGRAPH_SEC = 1.2;
 const BOSS_INTERRUPT_STUN_SEC = 1.0;
 const ULT_REVEAL_SEC = 3.0;
@@ -390,11 +395,11 @@ export class RunelineSim {
     this.seed = seed >>> 0;
     const normalizedHeroes =
       options.unlockedHeroes !== undefined
-        ? [...new Set(options.unlockedHeroes.filter((id) => Boolean(HERO_DEFS[id])))]
+        ? [...new Set(options.unlockedHeroes.filter((id) => hasOwnKey(HERO_DEFS, id)))]
         : undefined;
     const normalizedRunes =
       options.unlockedRunes !== undefined
-        ? [...new Set(options.unlockedRunes.filter((id) => Boolean(RUNE_DEFS[id])))]
+        ? [...new Set(options.unlockedRunes.filter((id) => hasOwnKey(RUNE_DEFS, id)))]
         : undefined;
     const effectiveHeroPool =
       normalizedHeroes && normalizedHeroes.length >= DRAFT_POOL_SIZE
@@ -457,8 +462,8 @@ export class RunelineSim {
 
   private applyRuneInternal(runeId: RuneId, emitEvent: boolean): boolean {
     if (this.ownedRunes.includes(runeId)) return false;
+    if (!hasOwnKey(RUNE_DEFS, runeId)) return false;
     const def = RUNE_DEFS[runeId];
-    if (!def) return false;
     this.ownedRunes.push(runeId);
     this.cachedRuneBonuses = computeRuneBonuses(this.ownedRunes);
 
@@ -515,7 +520,12 @@ export class RunelineSim {
   }
 
   private handleRecruitHero(heroId: HeroId): RecruitResult {
-    if (this.phase !== 'prep') {
+    if (
+      this.phase !== 'prep' ||
+      this.options.enableDraft ||
+      !hasOwnKey(HERO_DEFS, heroId) ||
+      !this.heroPool.includes(heroId)
+    ) {
       return { mergedTo: null, slotIndex: null, benchIndex: null };
     }
     const result = this.placeHeroAndMerge(heroId);
@@ -725,43 +735,82 @@ export class RunelineSim {
   }
 
   static verifyReplay(replay: SimReplay, expectedHash?: string): ReplayVerifyResult {
+    const fail = (error: string): ReplayVerifyResult => ({
+      ok: false,
+      stateHash: '',
+      phase: 'prep',
+      wave: 0,
+      totalWaves: 0,
+      baseHp: 0,
+      victory: false,
+      hashMatched: false,
+      isStandardRules: false,
+      error,
+    });
     try {
       if (
         !replay ||
+        typeof replay !== 'object' ||
         typeof replay.seed !== 'number' ||
         !Number.isFinite(replay.seed) ||
         !Number.isInteger(replay.totalTicks) ||
         replay.totalTicks < 0 ||
         !Array.isArray(replay.commands)
       ) {
-        return {
-          ok: false,
-          stateHash: '',
-          phase: 'prep',
-          wave: 0,
-          totalWaves: 0,
-          baseHp: 0,
-          victory: false,
-          hashMatched: false,
-          error: '回放数据结构不完整',
-        };
+        return fail('回放数据结构不完整');
       }
       if (replay.totalTicks > MAX_VERIFY_REPLAY_TICKS) {
-        return {
-          ok: false,
-          stateHash: '',
-          phase: 'prep',
-          wave: 0,
-          totalWaves: 0,
-          baseHp: 0,
-          victory: false,
-          hashMatched: false,
-          error: `回放时长超限（最大允许 ${MAX_VERIFY_REPLAY_TICKS} ticks）`,
-        };
+        return fail(`回放时长超限（最大允许 ${MAX_VERIFY_REPLAY_TICKS} ticks）`);
       }
+      if (replay.commands.length > MAX_VERIFY_REPLAY_COMMANDS) {
+        return fail(`回放命令数超限（最大允许 ${MAX_VERIFY_REPLAY_COMMANDS} 条）`);
+      }
+      if (replay.options !== undefined) {
+        if (!replay.options || typeof replay.options !== 'object' || Array.isArray(replay.options)) {
+          return fail('回放配置 options 字段格式无效');
+        }
+        const opt = replay.options;
+        if (
+          (opt.unlockedHeroes !== undefined && !Array.isArray(opt.unlockedHeroes)) ||
+          (opt.unlockedRunes !== undefined && !Array.isArray(opt.unlockedRunes)) ||
+          (opt.starterHeroes !== undefined &&
+            (!Array.isArray(opt.starterHeroes) ||
+              !opt.starterHeroes.every((id) => hasOwnKey(HERO_DEFS, id)))) ||
+          (opt.starterRunes !== undefined &&
+            (!Array.isArray(opt.starterRunes) ||
+              !opt.starterRunes.every((id) => hasOwnKey(RUNE_DEFS, id))))
+        ) {
+          return fail('回放配置中含非法英雄或符文标识');
+        }
+      }
+      for (let i = 0; i < replay.commands.length; i++) {
+        const entry = replay.commands[i];
+        if (
+          !entry ||
+          typeof entry !== 'object' ||
+          !Number.isInteger(entry.tick) ||
+          entry.tick < 0 ||
+          entry.tick > replay.totalTicks ||
+          !entry.command ||
+          typeof entry.command !== 'object' ||
+          typeof entry.command.type !== 'string'
+        ) {
+          return fail(`第 ${i + 1} 条回放命令格式无效`);
+        }
+      }
+
       const sim = RunelineSim.replay(replay);
       const stateHash = sim.getStateHash();
       const snap = sim.getSnapshot();
+      const opt = replay.options;
+      const isStandardRules =
+        Boolean(opt?.enableDraft) &&
+        Boolean(opt?.enableRewards) &&
+        opt?.waveSet === 'm1_full' &&
+        (opt?.startWave === undefined || opt.startWave === 1) &&
+        opt?.starterHeroes === undefined &&
+        opt?.starterRunes === undefined &&
+        opt?.bonusTagCounts === undefined;
       const hashMatched = expectedHash === undefined ? true : expectedHash.length > 0 && stateHash === expectedHash;
       return {
         ok: hashMatched,
@@ -772,20 +821,11 @@ export class RunelineSim {
         baseHp: snap.baseHp,
         victory: snap.phase === 'victory',
         hashMatched,
+        isStandardRules,
         ...(hashMatched ? {} : { error: `校验哈希不匹配（期望 ${expectedHash || '空'}，实得 ${stateHash}）` }),
       };
-    } catch (err) {
-      return {
-        ok: false,
-        stateHash: '',
-        phase: 'prep',
-        wave: 0,
-        totalWaves: 0,
-        baseHp: 0,
-        victory: false,
-        hashMatched: false,
-        error: err instanceof Error ? err.message : '回放执行异常',
-      };
+    } catch {
+      return fail('回放执行异常（数据格式不合法）');
     }
   }
 
@@ -815,7 +855,11 @@ export class RunelineSim {
         sim.issueCommand(ordered[cursor]!.command);
         cursor += 1;
       }
+      if (targetTick % 300 === 0) {
+        sim.drainEvents();
+      }
     }
+    sim.drainEvents();
 
     return sim;
   }

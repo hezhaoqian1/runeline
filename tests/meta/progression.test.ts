@@ -130,6 +130,36 @@ describe('M3: Meta persistence, progressive unlocks, daily challenge, and replay
     const directEmpty = RunelineSim.verifyReplay(replay, '');
     expect(directEmpty.ok).toBe(false);
     expect(directEmpty.hashMatched).toBe(false);
+
+    // Raw SimReplay JSON without stateHash must NOT bypass parseAndVerifyReplayJson
+    const bareReplayRes = parseAndVerifyReplayJson(JSON.stringify(replay));
+    expect(bareReplayRes.ok).toBe(false);
+    expect(bareReplayRes.hashMatched).toBe(false);
+
+    // Locked hero recruit_hero cheat in draft run must be blocked
+    expect(sim.issueCommand({ type: 'recruit_hero', heroId: 'chiwei' })).toBe(false);
+
+    // Prototype chain keys in unlockedHeroes must never enter draftCandidates
+    const protoSim = new RunelineSim(8089, {
+      enableDraft: true,
+      unlockedHeroes: ['toString', 'valueOf', 'constructor', 'hasOwnProperty', 'isPrototypeOf'] as unknown as HeroId[],
+    });
+    expect(protoSim.getSnapshot().draft!.candidates.every((id) => ALL_HERO_IDS.includes(id))).toBe(true);
+
+    // Excessive commands array must be rejected cleanly with friendly Chinese error
+    const bigCmds = Array.from({ length: 20_005 }, () => ({
+      tick: 0,
+      command: { type: 'swap_slot' as const, fromSlot: 0, toSlot: 1 },
+    }));
+    const cmdDosRes = RunelineSim.verifyReplay({ seed: 1, totalTicks: 0, commands: bigCmds });
+    expect(cmdDosRes.ok).toBe(false);
+    expect(cmdDosRes.error).toContain('命令数超限');
+
+    // Debug startWave/starterRunes replay is flagged as non-standard rules
+    const debugSim = new RunelineSim(99, { startWave: 30, starterHeroes: ['jinge'], waveSet: 'm1_full' });
+    const debugVerify = RunelineSim.verifyReplay(debugSim.exportReplay(), debugSim.getStateHash());
+    expect(debugVerify.ok).toBe(true);
+    expect(debugVerify.isStandardRules).toBe(false);
   });
 
   it('persists best wave, run history, milestone unlocks, unlock-all toggle, and daily challenge bests', () => {
@@ -225,7 +255,7 @@ describe('M3: Meta persistence, progressive unlocks, daily challenge, and replay
     expect(reloaded.getUnlockedHeroes()).toHaveLength(16);
     expect(reloaded.getUnlockedRunes()).toHaveLength(40);
 
-    // Corrupt persisted JSON with non-finite numbers, malformed records, and prototype keys is sanitized safely
+    // Corrupt persisted JSON with non-finite numbers, prototype keys ("toString"), mismatched daily seed, etc.
     const corruptStorage = new MemoryStorage();
     corruptStorage.setItem(
       'runeline.meta.v1',
@@ -233,19 +263,74 @@ describe('M3: Meta persistence, progressive unlocks, daily challenge, and replay
         version: 1,
         totalRuns: null,
         bestWave: 1e309,
+        unlockedMilestones: ['toString', 'constructor', 'reach_wave_5'],
         recentRuns: [
           { id: 'bad', seed: 1, heroes: [{ id: 'jinge', star: 99 }], runes: [] },
         ],
         dailyRecords: {
-          __proto__: { dateKey: '__proto__', seed: 1, replay: { seed: 1, totalTicks: 0, commands: [] } },
-          'bad-date': { dateKey: 'bad-date', seed: 1, replay: { seed: 1, totalTicks: 0, commands: [] } },
+          __proto__: { dateKey: '__proto__', seed: 1 },
+          'bad-date': { dateKey: 'bad-date', seed: 1 },
+          '2026-11-29': {
+            dateKey: '2026-11-29',
+            seed: getDailyChallengeSeed('2026-11-28'), // mismatched yesterday seed!
+            victory: true,
+            waveReached: 30,
+            totalWaves: 30,
+            baseHp: 20,
+            perfectUlts: 50,
+            stateHash: 'abcd',
+            updatedAt: 1,
+          },
         },
       }),
     );
     const sanitized = new MetaProgressStore(corruptStorage);
     expect(sanitized.getData().totalRuns).toBe(0);
     expect(sanitized.getData().bestWave).toBe(0);
+    expect(sanitized.getData().unlockedMilestones).toEqual(['reach_wave_5']);
+    expect(sanitized.getUnlockedHeroes()).toHaveLength(11); // Must NOT throw TypeError on "toString"!
     expect(sanitized.getData().recentRuns).toHaveLength(0);
     expect(Object.keys(sanitized.getData().dailyRecords)).toHaveLength(0);
+
+    // Midnight mismatch in recordCompletedRun must NOT pollute today's dailyRecords
+    const mismatchOutcome = sanitized.recordCompletedRun({
+      mode: 'daily',
+      dailyDate: '2026-11-29',
+      snapshot: { ...dailySnap, seed: getDailyChallengeSeed('2026-11-28') },
+      stateHash: 'abc',
+      replay: dailySim.exportReplay(),
+      nowMs: 1795863700000,
+    });
+    expect(mismatchOutcome.isNewDailyBest).toBe(false);
+    expect(sanitized.getDailyRecord('2026-11-29')).toBeNull();
+
+    // QuotaExceededError fallback trims old recentRuns replays while preserving unlocked milestones!
+    const quotaStorage: StorageLike = {
+      getItem: (k) => storage.getItem(k),
+      setItem: (k, v) => {
+        if (v.length > 900) throw new Error('QuotaExceededError');
+        storage.setItem(k, v);
+      },
+    };
+    const qStore = new MetaProgressStore(quotaStorage);
+    qStore.resetProgress();
+    qStore.recordCompletedRun({
+      mode: 'standard',
+      snapshot: { ...dailySnap, wave: 30, phase: 'victory' },
+      stateHash: dailySim.getStateHash(),
+      replay: {
+        seed: dailySim.seed,
+        totalTicks: 50,
+        commands: Array.from({ length: 40 }, () => ({
+          tick: 0,
+          command: { type: 'swap_slot' as const, fromSlot: 0, toSlot: 1 },
+        })),
+      },
+      nowMs: 1795863800000,
+    });
+    const qReloaded = new MetaProgressStore(quotaStorage);
+    expect(qReloaded.getData().victories).toBe(1);
+    expect(qReloaded.getUnlockedHeroes()).toHaveLength(16);
+    expect(qReloaded.getData().recentRuns).toHaveLength(0); // Trimmed replay blob to fit quota!
   });
 });

@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import './ui/styles.css';
 import {
   DT,
+  HERO_DEFS,
   RUNE_SLOTS,
   RunelineSim,
   WORLD_HEIGHT,
@@ -15,16 +16,18 @@ import {
 import { ProceduralAudio } from './audio/sfx';
 import {
   MetaProgressStore,
+  evaluateLiveMilestones,
   getDailyChallengeDateKey,
   getDailyChallengeSeed,
   parseAndVerifyReplayJson,
   serializeReplayBundle,
+  type MilestoneId,
   type RecordRunOutcome,
   type RunMode,
 } from './meta/storage';
 import { BattleScene } from './render/BattleScene';
 import { HudController } from './ui/hud';
-import type { CodexSubTab, MetaTab } from './ui/metaModal';
+import type { CodexSubTab, MetaTab, VerifiedRunBadge } from './ui/metaModal';
 import { OnboardingTracker } from './ui/onboarding';
 
 const DEFAULT_SEED = 20261128;
@@ -55,15 +58,22 @@ class RunelineApp {
   private readonly game: Phaser.Game;
 
   private runMode: RunMode = 'standard';
-  private dailyDate = getDailyChallengeDateKey();
+  private activeRunDailyDate = getDailyChallengeDateKey();
+  private todayDailyDate = getDailyChallengeDateKey();
+  private activeHeroPoolCount = 16;
+  private activeRunePoolCount = 40;
   private runRecorded = false;
   private lastRunOutcome: RecordRunOutcome | null = null;
   private endReplayStatus = '';
 
+  private announcedLiveMilestones = new Set<MilestoneId>();
+  private liveUnlockToast = '';
+  private liveUnlockToastTimer = 0;
+
   private metaModalOpen = false;
   private metaTab: MetaTab = 'records';
   private codexSubTab: CodexSubTab = 'heroes';
-  private verifiedRunStatuses: Record<string, string> = {};
+  private verifiedRunStatuses: Record<string, VerifiedRunBadge> = {};
   private replayVerifyResult: ReplayVerifyResult | null = null;
 
   private selectedSlot: number | null = null;
@@ -129,16 +139,18 @@ class RunelineApp {
         if (tab) this.metaTab = tab;
         if (codexSubTab) this.codexSubTab = codexSubTab;
         this.metaModalOpen = true;
-        this.dailyDate = getDailyChallengeDateKey();
+        this.todayDailyDate = getDailyChallengeDateKey();
         this.renderHudNow();
       },
       onCloseMeta: () => {
         this.metaModalOpen = false;
+        this.replayVerifyResult = null;
         this.lastFrameMs = performance.now();
         this.renderHudNow();
       },
       onSwitchMetaTab: (tab) => {
         this.metaTab = tab;
+        this.replayVerifyResult = null;
         this.renderHudNow();
       },
       onSwitchCodexSubTab: (subTab) => {
@@ -148,24 +160,47 @@ class RunelineApp {
       onToggleUnlockAll: () => {
         const next = !this.meta.getData().unlockAllOverride;
         this.meta.setUnlockAllOverride(next);
-        this.renderHudNow();
+        const snap = this.sim.getSnapshot();
+        // If player hasn't picked a draft hero yet in a standard run, immediately apply the new pool
+        if (this.runMode === 'standard' && snap.phase === 'draft' && snap.draft && snap.draft.picked.length === 0) {
+          this.startFreshRun(this.sim.seed, 'standard');
+        } else {
+          this.renderHudNow();
+        }
+      },
+      onApplyPoolRestart: () => {
+        this.metaModalOpen = false;
+        this.recordProgressBeforeAbandon();
+        this.runMode = 'standard';
+        this.startFreshRun((this.sim.seed + 7919) >>> 0, 'standard');
       },
       onVerifyRecordedRun: (runId) => {
         const run = this.meta.getData().recentRuns.find((r) => r.id === runId);
         if (!run) return;
         const res = RunelineSim.verifyReplay(run.replay, run.stateHash);
-        this.verifiedRunStatuses = {
-          ...this.verifiedRunStatuses,
-          [runId]: res.ok ? `✓ 一致 #${res.stateHash.slice(0, 8)}` : `✗ 失败`,
+        const pruned: Record<string, VerifiedRunBadge> = {};
+        const validIds = new Set(this.meta.getData().recentRuns.map((r) => r.id));
+        for (const [k, v] of Object.entries(this.verifiedRunStatuses)) {
+          if (validIds.has(k)) pruned[k] = v;
+        }
+        pruned[runId] = {
+          ok: res.ok,
+          text: res.ok
+            ? `✓ 一致 #${res.stateHash.slice(0, 8)}`
+            : `✗ ${res.error ?? '校验失败'}`,
         };
+        this.verifiedRunStatuses = pruned;
         this.renderHudNow();
       },
       onVerifyReplayJson: (rawJson) => {
         this.replayVerifyResult = parseAndVerifyReplayJson(rawJson);
         this.renderHudNow();
       },
-      onLoadCurrentReplay: () =>
-        serializeReplayBundle(this.sim.exportReplay(), this.sim.getStateHash()),
+      onLoadCurrentReplay: () => {
+        this.replayVerifyResult = null;
+        this.renderHudNow();
+        return serializeReplayBundle(this.sim.exportReplay(), this.sim.getStateHash());
+      },
       onCopyCurrentReplay: () => this.copyCurrentReplay(),
       onVerifyCurrentRun: () => {
         const hash = this.sim.getStateHash();
@@ -211,25 +246,52 @@ class RunelineApp {
 
   private createRunSim(seed: number, mode: RunMode = this.runMode): RunelineSim {
     if (mode === 'daily') {
+      this.activeHeroPoolCount = 16;
+      this.activeRunePoolCount = 40;
       return new RunelineSim(seed, {
         enableDraft: true,
         enableRewards: true,
         waveSet: 'm1_full',
       });
     }
+    const unlockedHeroes = this.meta.getUnlockedHeroes();
+    const unlockedRunes = this.meta.getUnlockedRunes();
+    this.activeHeroPoolCount = unlockedHeroes.length;
+    this.activeRunePoolCount = unlockedRunes.length;
     return new RunelineSim(seed, {
       enableDraft: true,
       enableRewards: true,
       waveSet: 'm1_full',
-      unlockedHeroes: this.meta.getUnlockedHeroes(),
-      unlockedRunes: this.meta.getUnlockedRunes(),
+      unlockedHeroes,
+      unlockedRunes,
     });
+  }
+
+  private recordProgressBeforeAbandon(): void {
+    if (this.runRecorded) return;
+    const snap = this.sim.getSnapshot();
+    if (snap.phase === 'victory' || snap.phase === 'defeat') {
+      this.maybeRecordFinishedRun(snap);
+      return;
+    }
+    // Preserve earned milestones (e.g. clearing Wave 5 boss or 10 perfect ults) if player restarts mid-run!
+    if (snap.wave >= 2 || snap.stats.ultCasts > 0) {
+      this.runRecorded = true;
+      this.meta.recordCompletedRun({
+        mode: this.runMode,
+        ...(this.runMode === 'daily' ? { dailyDate: this.activeRunDailyDate } : {}),
+        snapshot: { ...snap, phase: 'defeat', baseHp: 0 },
+        stateHash: this.sim.getStateHash(),
+        replay: this.sim.exportReplay(),
+      });
+    }
   }
 
   private toggleDailyMode(): void {
     this.audio.unlock();
     this.metaModalOpen = false;
-    this.dailyDate = getDailyChallengeDateKey();
+    this.recordProgressBeforeAbandon();
+    this.todayDailyDate = getDailyChallengeDateKey();
     if (this.runMode === 'daily') {
       this.runMode = 'standard';
       this.startFreshRun(DEFAULT_SEED, 'standard');
@@ -241,9 +303,11 @@ class RunelineApp {
   private startDailyChallenge(): void {
     this.audio.unlock();
     this.metaModalOpen = false;
-    this.dailyDate = getDailyChallengeDateKey();
+    this.recordProgressBeforeAbandon();
+    this.todayDailyDate = getDailyChallengeDateKey();
+    this.activeRunDailyDate = this.todayDailyDate;
     this.runMode = 'daily';
-    this.startFreshRun(getDailyChallengeSeed(this.dailyDate), 'daily');
+    this.startFreshRun(getDailyChallengeSeed(this.activeRunDailyDate), 'daily');
   }
 
   private copyCurrentReplay(): void {
@@ -274,11 +338,32 @@ class RunelineApp {
     this.runRecorded = true;
     this.lastRunOutcome = this.meta.recordCompletedRun({
       mode: this.runMode,
-      ...(this.runMode === 'daily' ? { dailyDate: this.dailyDate } : {}),
+      ...(this.runMode === 'daily' ? { dailyDate: this.activeRunDailyDate } : {}),
       snapshot: snap,
       stateHash: this.sim.getStateHash(),
       replay: this.sim.exportReplay(),
     });
+  }
+
+  private checkLiveMilestoneToast(snap: SimSnapshot): void {
+    if (snap.phase === 'victory' || snap.phase === 'defeat') {
+      this.liveUnlockToast = '';
+      this.liveUnlockToastTimer = 0;
+      return;
+    }
+    const reached = evaluateLiveMilestones(this.meta.getData(), snap).filter(
+      (m) => !this.announcedLiveMilestones.has(m.id),
+    );
+    if (reached.length === 0) return;
+    for (const m of reached) this.announcedLiveMilestones.add(m.id);
+    const titles = reached.map((m) => `「${m.title}」`).join(' ');
+    const heroNames = reached
+      .flatMap((m) => m.rewardHeroes)
+      .map((id) => HERO_DEFS[id].name)
+      .join('、');
+    const runeCount = reached.reduce((acc, m) => acc + m.rewardRunes.length, 0);
+    this.liveUnlockToast = `✦ 达成里程碑 ${titles}：解锁 ${heroNames ? `英雄 ${heroNames} + ` : ''}${runeCount} 块符文（本局结束后永久入池）`;
+    this.liveUnlockToastTimer = 5.0;
   }
 
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
@@ -287,6 +372,7 @@ class RunelineApp {
     if (this.metaModalOpen) {
       if (event.key === 'Escape') {
         this.metaModalOpen = false;
+        this.replayVerifyResult = null;
         this.lastFrameMs = performance.now();
         this.renderHudNow();
       }
@@ -514,9 +600,10 @@ class RunelineApp {
 
   private restart(newSeed: boolean): void {
     this.audio.unlock();
+    this.recordProgressBeforeAbandon();
     if (this.runMode === 'daily' && !newSeed) {
-      this.dailyDate = getDailyChallengeDateKey();
-      this.startFreshRun(getDailyChallengeSeed(this.dailyDate), 'daily');
+      // Preserve active daily run's seed when replaying same seed
+      this.startFreshRun(getDailyChallengeSeed(this.activeRunDailyDate), 'daily');
       return;
     }
     this.runMode = 'standard';
@@ -529,6 +616,10 @@ class RunelineApp {
     this.runRecorded = false;
     this.lastRunOutcome = null;
     this.endReplayStatus = '';
+    this.replayVerifyResult = null;
+    this.announcedLiveMilestones.clear();
+    this.liveUnlockToast = '';
+    this.liveUnlockToastTimer = 0;
     this.selectedSlot = null;
     this.selectedBench = null;
     this.accumulator = 0;
@@ -554,6 +645,7 @@ class RunelineApp {
     const events = this.sim.drainEvents();
     const snap = this.sim.getSnapshot();
     this.maybeRecordFinishedRun(snap);
+    this.checkLiveMilestoneToast(snap);
     this.onboarding.syncFromSnapshot(snap, events);
     const ultPreviews = this.computeUltPreviews(snap);
     if (events.some((e) => e.type === 'wave_cleared' || e.type === 'game_over')) {
@@ -569,6 +661,7 @@ class RunelineApp {
   private renderHudNow(): void {
     const snap = this.sim.getSnapshot();
     this.maybeRecordFinishedRun(snap);
+    this.checkLiveMilestoneToast(snap);
     this.onboarding.syncFromSnapshot(snap);
     const ultPreviews = this.computeUltPreviews(snap);
     this.hud.render(snap, this.hudOptions(snap, ultPreviews));
@@ -584,7 +677,10 @@ class RunelineApp {
       guideEnabled: this.onboarding.isEnabled(),
       guideTip: this.metaModalOpen ? null : this.onboarding.getActiveTip(snap, ultPreviews),
       runMode: this.runMode,
-      dailyDate: this.dailyDate,
+      activeRunDailyDate: this.activeRunDailyDate,
+      activeHeroPoolCount: this.activeHeroPoolCount,
+      activeRunePoolCount: this.activeRunePoolCount,
+      liveUnlockToast: this.metaModalOpen ? '' : this.liveUnlockToast,
       lastRunOutcome: this.lastRunOutcome,
       endReplayStatus: this.endReplayStatus,
       metaModal: {
@@ -592,11 +688,13 @@ class RunelineApp {
         activeTab: this.metaTab,
         codexSubTab: this.codexSubTab,
         runMode: this.runMode,
-        dailyDate: this.dailyDate,
-        dailySeed: getDailyChallengeSeed(this.dailyDate),
+        todayDailyDate: this.todayDailyDate,
+        dailySeed: getDailyChallengeSeed(this.todayDailyDate),
         metaData: this.meta.getData(),
         unlockedHeroCount: this.meta.getUnlockedHeroes().length,
         unlockedRuneCount: this.meta.getUnlockedRunes().length,
+        activeHeroPoolCount: this.activeHeroPoolCount,
+        activeRunePoolCount: this.activeRunePoolCount,
         verifiedRunStatuses: this.verifiedRunStatuses,
         replayVerifyResult: this.replayVerifyResult,
       },
@@ -613,6 +711,23 @@ class RunelineApp {
       return;
     }
 
+    if (this.liveUnlockToastTimer > 0) {
+      this.liveUnlockToastTimer = Math.max(0, this.liveUnlockToastTimer - rawDt);
+      if (this.liveUnlockToastTimer === 0) {
+        this.liveUnlockToast = '';
+        this.renderHudNow();
+      }
+    }
+
+    // Only advance simulation ticks during active combat waves; still sync Phaser scene so prep hover rings & wave-clear banners animate smoothly!
+    const preSnap = this.sim.getSnapshot();
+    if (preSnap.phase !== 'wave') {
+      this.accumulator = 0;
+      this.scene.syncState(preSnap, [], rawDt);
+      this.rafId = requestAnimationFrame(this.loop);
+      return;
+    }
+
     const scaledDt = rawDt * this.speedMultiplier;
     this.accumulator += scaledDt;
 
@@ -621,6 +736,7 @@ class RunelineApp {
       this.sim.step(1);
       this.accumulator -= DT;
       steps += 1;
+      if (this.sim.getSnapshot().phase !== 'wave') break;
     }
     if (steps >= MAX_CATCHUP_STEPS) {
       this.accumulator = Math.min(this.accumulator, DT);
@@ -629,6 +745,7 @@ class RunelineApp {
     const events: SimEvent[] = this.sim.drainEvents();
     const snap = this.sim.getSnapshot();
     this.maybeRecordFinishedRun(snap);
+    this.checkLiveMilestoneToast(snap);
     this.onboarding.syncFromSnapshot(snap, events);
     const ultPreviews = this.computeUltPreviews(snap);
     let hasStructural = false;

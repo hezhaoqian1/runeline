@@ -445,6 +445,7 @@ export interface ReplayVerifyResult {
   readonly baseHp: number;
   readonly victory: boolean;
   readonly hashMatched: boolean;
+  readonly isStandardRules?: boolean;
   readonly error?: string;
 }
 

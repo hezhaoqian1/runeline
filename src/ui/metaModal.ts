@@ -10,17 +10,24 @@ import {
 export type MetaTab = 'records' | 'unlocks' | 'replay';
 export type CodexSubTab = 'heroes' | 'runes' | 'milestones';
 
+export interface VerifiedRunBadge {
+  readonly ok: boolean;
+  readonly text: string;
+}
+
 export interface MetaModalViewState {
   readonly open: boolean;
   readonly activeTab: MetaTab;
   readonly codexSubTab: CodexSubTab;
   readonly runMode: RunMode;
-  readonly dailyDate: string;
+  readonly todayDailyDate: string;
   readonly dailySeed: number;
   readonly metaData: MetaProgressData;
   readonly unlockedHeroCount: number;
   readonly unlockedRuneCount: number;
-  readonly verifiedRunStatuses: Readonly<Record<string, string>>;
+  readonly activeHeroPoolCount: number;
+  readonly activeRunePoolCount: number;
+  readonly verifiedRunStatuses: Readonly<Record<string, VerifiedRunBadge>>;
   readonly replayVerifyResult: ReplayVerifyResult | null;
 }
 
@@ -47,8 +54,8 @@ export function escapeHtml(raw: string): string {
 }
 
 export function renderMetaModalBody(state: MetaModalViewState): string {
-  const { metaData, activeTab, codexSubTab, dailyDate, dailySeed, runMode } = state;
-  const dailyBest = metaData.dailyRecords[dailyDate] ?? null;
+  const { metaData, activeTab, codexSubTab, todayDailyDate, dailySeed, runMode } = state;
+  const dailyBest = metaData.dailyRecords[todayDailyDate] ?? null;
 
   if (activeTab === 'records') {
     const dailySummary = dailyBest
@@ -59,7 +66,6 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
       metaData.recentRuns.length === 0
         ? '<div class="meta-empty">暂无完结战绩，完成一局后自动记录阵容与可验证回放。</div>'
         : metaData.recentRuns
-            .slice(0, 6)
             .map((run) => {
               const modeTag =
                 run.mode === 'daily'
@@ -75,7 +81,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
               const heroStr = run.heroes
                 .map((h) => `${HERO_DEFS[h.id].name}${h.star > 1 ? '★'.repeat(h.star) : ''}`)
                 .join(' / ');
-              const verifiedMsg = state.verifiedRunStatuses[run.id];
+              const verified = state.verifiedRunStatuses[run.id];
               return `<div class="meta-run-row">
                 <div class="meta-run-main">
                   <div class="meta-run-head">${modeTag}${resTag}<span class="meta-run-seed">种子 ${run.seed} · 绝机 ${run.perfectUlts}/${run.ultCasts} · 符文 ${run.runes.length}</span></div>
@@ -83,8 +89,8 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
                 </div>
                 <div class="meta-run-actions">
                   ${
-                    verifiedMsg
-                      ? `<span class="meta-verify-chip">${escapeHtml(verifiedMsg)}</span>`
+                    verified
+                      ? `<span class="meta-verify-chip${verified.ok ? '' : ' fail'}">${escapeHtml(verified.text)}</span>`
                       : `<button class="hud-btn mini-btn" type="button" data-verify-run="${escapeHtml(run.id)}">校验回放</button>`
                   }
                 </div>
@@ -102,7 +108,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
 
       <div class="meta-daily-card">
         <div>
-          <div class="meta-daily-title">每日固定种子挑战 · ${escapeHtml(dailyDate)}（种子 ${dailySeed}）</div>
+          <div class="meta-daily-title">每日固定种子挑战 · ${escapeHtml(todayDailyDate)}（种子 ${dailySeed}）</div>
           <div class="meta-daily-sub">${escapeHtml(dailySummary)}</div>
         </div>
         <button class="hud-btn primary" type="button" data-action="start-daily">
@@ -110,13 +116,17 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
         </button>
       </div>
 
-      <div class="meta-section-title">最近战绩与回放校验</div>
+      <div class="meta-section-title">最近战绩与回放校验（最近 ${metaData.recentRuns.length} 局）</div>
       <div class="meta-run-list">${runsHtml}</div>
     `;
   }
 
   if (activeTab === 'unlocks') {
     const unlockedSet = new Set(metaData.unlockedMilestones);
+    const poolDiffers =
+      runMode === 'standard' &&
+      (state.activeHeroPoolCount !== state.unlockedHeroCount ||
+        state.activeRunePoolCount !== state.unlockedRuneCount);
     const subTabsHtml = `
       <div class="codex-subtabs">
         <button class="hud-btn mini-btn${codexSubTab === 'heroes' ? ' primary' : ''}" type="button" data-codex-subtab="heroes">英雄图鉴 (${state.unlockedHeroCount}/16)</button>
@@ -139,11 +149,13 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
                 ? '体验'
                 : '已解锁 ✓'
             : '未解锁';
+          const tooltip = `${def.name}（${def.title} · ${def.tags.join('/')}）\n被动·${def.passiveName}：${def.passiveDesc}\n大招·${def.ultName}：${def.ultDesc}`;
           const condLine = entry.unlocked
-            ? `<div class="codex-ult">${def.ultName}</div>`
-            : `<div class="codex-cond">${entry.milestone?.conditionDesc ?? ''}</div>
+            ? `<div class="codex-ult">大招·${def.ultName}</div>`
+            : `<div class="codex-ult muted">大招·${def.ultName}</div>
+               <div class="codex-cond">${entry.milestone?.conditionDesc ?? ''}</div>
                <div class="codex-prog-track"><div class="codex-prog-fill" style="width:${Math.round(entry.progressRatio * 100)}%"></div></div>`;
-          return `<div class="hero-codex-card color-${def.color} ${statusCls}" data-codex-hero="${entry.id}" data-unlocked="${entry.unlocked ? '1' : '0'}">
+          return `<div class="hero-codex-card color-${def.color} ${statusCls}" data-codex-hero="${entry.id}" data-unlocked="${entry.unlocked ? '1' : '0'}" title="${escapeHtml(tooltip)}">
             <div class="codex-head">
               <strong>${def.name}</strong>
               <span class="codex-badge ${statusCls}">${badgeText}</span>
@@ -170,7 +182,8 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
             : '未解锁';
           const condLine = entry.unlocked
             ? `<div class="codex-ult">${def.shortEffect}</div>`
-            : `<div class="codex-cond">${entry.milestone?.conditionDesc ?? ''}</div>
+            : `<div class="codex-ult muted">${def.shortEffect}</div>
+               <div class="codex-cond">${entry.milestone?.conditionDesc ?? ''}</div>
                <div class="codex-prog-track"><div class="codex-prog-fill" style="width:${Math.round(entry.progressRatio * 100)}%"></div></div>`;
           return `<div class="hero-codex-card color-${def.color} ${statusCls}" data-codex-rune="${entry.id}" data-unlocked="${entry.unlocked ? '1' : '0'}" title="${escapeHtml(def.desc)}">
             <div class="codex-head">
@@ -211,12 +224,15 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
     return `
       <div class="meta-unlock-bar">
         <div>
-          <b>英雄与符文渐进解锁（当前已解锁 ${state.unlockedHeroCount}/16 英雄 · ${state.unlockedRuneCount}/40 符文）</b>
-          <div class="meta-daily-sub">完成里程碑永久解锁英雄与符文加入标准卡池；每日挑战与无头模拟器始终默认全 16/40 公平池（切换全图鉴体验于新开局生效）</div>
+          <b>英雄与符文渐进解锁（全局已解锁 ${state.unlockedHeroCount}/16 英雄 · ${state.unlockedRuneCount}/40 符文）</b>
+          <div class="meta-daily-sub">本局实际卡池：${state.activeHeroPoolCount}/16 英雄 · ${state.activeRunePoolCount}/40 符文；悬停卡片可看完整被动与大招说明</div>
         </div>
-        <button class="hud-btn${metaData.unlockAllOverride ? ' primary' : ''}" type="button" data-action="toggle-unlock-all">
-          全图鉴体验：${metaData.unlockAllOverride ? '已开启' : '未开启'}
-        </button>
+        <div class="choice-actions-inline">
+          ${poolDiffers ? '<button class="hud-btn primary" type="button" data-action="apply-pool-restart">按新卡池重开</button>' : ''}
+          <button class="hud-btn${metaData.unlockAllOverride ? ' primary' : ''}" type="button" data-action="toggle-unlock-all">
+            全图鉴体验：${metaData.unlockAllOverride ? '已开启' : '未开启'}
+          </button>
+        </div>
       </div>
       ${subTabsHtml}
       ${sectionHtml}
@@ -225,11 +241,12 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
 
   // Tab 3: replay verification
   const v = state.replayVerifyResult;
+  const rulesTag = v && v.ok && v.isStandardRules === false ? '（调试配置回放）' : '';
   const resultHtml = v
     ? v.ok
-      ? `<div class="verify-box ok">✓ 比特级确定性重放一致！阶段：${v.victory ? '通关胜利' : v.phase} · 第 ${v.wave}/${v.totalWaves} 波 · 剩余阵眼 ${v.baseHp} · 哈希 <code>${escapeHtml(v.stateHash)}</code></div>`
+      ? `<div class="verify-box ok">✓ 比特级确定性重放一致${rulesTag}！阶段：${v.victory ? '通关胜利' : v.phase} · 第 ${v.wave}/${v.totalWaves} 波 · 剩余阵眼 ${v.baseHp} · 哈希 <code>${escapeHtml(v.stateHash)}</code></div>`
       : `<div class="verify-box fail">✗ 校验失败：${escapeHtml(v.error ?? '哈希不一致或数据损坏')}</div>`
-    : '<div class="verify-box idle">点击「载入本局回放」或粘贴回放 JSON 摘要，以 60Hz 确定性内核重新演算核验。</div>';
+    : '<div class="verify-box idle">点击「载入当前对局回放」或粘贴含 stateHash 的回放 JSON，以 60Hz 确定性内核重新演算核验。</div>';
 
   return `
     <div class="meta-section-title">确定性战绩回放校验（60Hz 比特级重放）</div>

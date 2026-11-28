@@ -73,7 +73,6 @@ export interface DailyBestRecord {
   readonly perfectUlts: number;
   readonly stateHash: string;
   readonly updatedAt: number;
-  readonly replay: SimReplay;
 }
 
 export interface MetaProgressData {
@@ -134,6 +133,11 @@ export interface RuneCodexEntry {
 
 export const META_STORAGE_KEY = 'runeline.meta.v1';
 const MAX_RECENT_RUNS = 12;
+const MAX_DAILY_RECORDS = 30;
+
+function hasOwn(obj: object, key: unknown): boolean {
+  return typeof key === 'string' && Object.prototype.hasOwnProperty.call(obj, key);
+}
 
 /**
  * 6 Progression Milestones unlocking the 6 non-starter heroes + 16 non-starter runes.
@@ -219,8 +223,12 @@ function computeMilestoneProgress(
       return { text: `进度 ${cur} / 5 波`, ratio: cur / 5 };
     }
     case 'clear_boss_5': {
-      const cur = Math.max(0, Math.min(6, data.bestWave));
-      return { text: `破5波首领 (${cur}/6)`, ratio: cur / 6 };
+      const cur = Math.max(0, Math.min(5, data.bestWave));
+      const cleared = data.unlockedMilestones.includes('clear_boss_5') || data.bestWave >= 6;
+      return {
+        text: cleared ? '已突破第 5 波首领' : `需击败第 5 波首领（最高第 ${cur} 波）`,
+        ratio: cleared ? 1 : cur / 6,
+      };
     }
     case 'perfect_ults_10': {
       const cur = Math.max(0, Math.min(10, data.totalPerfectUlts));
@@ -331,6 +339,25 @@ export function getRuneCodexEntries(data: MetaProgressData): RuneCodexEntry[] {
   });
 }
 
+export function evaluateLiveMilestones(
+  data: MetaProgressData,
+  snapshot: SimSnapshot,
+): MilestoneDef[] {
+  const existing = new Set<MilestoneId>(data.unlockedMilestones);
+  const victory = snapshot.phase === 'victory';
+  const waveReached = victory ? snapshot.totalWaves : snapshot.wave;
+  const livePerfectUlts = data.totalPerfectUlts + snapshot.stats.perfectUlts;
+  const checks: Readonly<Record<MilestoneId, boolean>> = {
+    reach_wave_5: waveReached >= 5,
+    clear_boss_5: victory || waveReached >= 6,
+    perfect_ults_10: livePerfectUlts >= 10,
+    reach_wave_15: waveReached >= 15,
+    reach_wave_25: waveReached >= 25,
+    first_victory: victory || data.victories >= 1,
+  };
+  return META_MILESTONES.filter((m) => !existing.has(m.id) && checks[m.id]);
+}
+
 export function getDailyChallengeDateKey(now = new Date()): string {
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, '0');
@@ -416,7 +443,22 @@ export function parseAndVerifyReplayJson(
       return RunelineSim.verifyReplay(parsed.replay, expected);
     }
 
-    return RunelineSim.verifyReplay(parsed as SimReplay, overrideExpectedHash);
+    // Raw SimReplay without ReplayBundle wrapper must provide an explicit expected hash
+    if (overrideExpectedHash === undefined || overrideExpectedHash.trim().length === 0) {
+      return {
+        ok: false,
+        stateHash: '',
+        phase: 'prep',
+        wave: 0,
+        totalWaves: 0,
+        baseHp: 0,
+        victory: false,
+        hashMatched: false,
+        isStandardRules: false,
+        error: '缺少 stateHash 校验摘要（请粘贴含 stateHash 的完整回放码）',
+      };
+    }
+    return RunelineSim.verifyReplay(parsed as SimReplay, overrideExpectedHash.trim());
   } catch (err) {
     return {
       ok: false,
@@ -483,14 +525,14 @@ function isValidRunRecord(r: unknown): r is RunRecord {
       (h: unknown) =>
         Boolean(h) &&
         typeof (h as RunCompHero).id === 'string' &&
-        Boolean(HERO_DEFS[(h as RunCompHero).id]) &&
+        hasOwn(HERO_DEFS, (h as RunCompHero).id) &&
         ((h as RunCompHero).star === 1 ||
           (h as RunCompHero).star === 2 ||
           (h as RunCompHero).star === 3),
     ) &&
     Array.isArray(rec.runes) &&
     rec.runes.every(
-      (rid: unknown) => typeof rid === 'string' && Boolean(RUNE_DEFS[rid as RuneId]),
+      (rid: unknown) => typeof rid === 'string' && hasOwn(RUNE_DEFS, rid),
     ) &&
     Array.isArray(rec.synergies) &&
     rec.synergies.every(
@@ -513,6 +555,7 @@ function isValidDailyRecord(key: string, v: unknown): v is DailyBestRecord {
     d.dateKey === key &&
     typeof d.seed === 'number' &&
     Number.isFinite(d.seed) &&
+    d.seed === getDailyChallengeSeed(key) &&
     typeof d.victory === 'boolean' &&
     typeof d.waveReached === 'number' &&
     Number.isFinite(d.waveReached) &&
@@ -524,9 +567,23 @@ function isValidDailyRecord(key: string, v: unknown): v is DailyBestRecord {
     Number.isFinite(d.perfectUlts) &&
     typeof d.stateHash === 'string' &&
     typeof d.updatedAt === 'number' &&
-    Number.isFinite(d.updatedAt) &&
-    isValidReplayObject(d.replay)
+    Number.isFinite(d.updatedAt)
   );
+}
+
+function pruneDailyRecords(
+  records: Readonly<Record<string, DailyBestRecord>>,
+): Record<string, DailyBestRecord> {
+  const keys = Object.keys(records)
+    .filter((k) => DATE_KEY_PATTERN.test(k))
+    .sort()
+    .slice(-MAX_DAILY_RECORDS);
+  const out: Record<string, DailyBestRecord> = Object.create(null);
+  for (const k of keys) {
+    const rec = records[k];
+    if (rec) out[k] = rec;
+  }
+  return { ...out };
 }
 
 function defaultMetaData(): MetaProgressData {
@@ -604,7 +661,7 @@ export class MetaProgressStore {
   }
 
   getDailyRecord(dateKey: string): DailyBestRecord | null {
-    return this.data.dailyRecords[dateKey] ?? null;
+    return hasOwn(this.data.dailyRecords, dateKey) ? (this.data.dailyRecords[dateKey] ?? null) : null;
   }
 
   setUnlockAllOverride(enabled: boolean): void {
@@ -683,7 +740,12 @@ export class MetaProgressStore {
 
     const nextDailyRecords: Record<string, DailyBestRecord> = { ...this.data.dailyRecords };
     let isNewDailyBest = false;
-    if (input.mode === 'daily' && input.dailyDate) {
+    if (
+      input.mode === 'daily' &&
+      input.dailyDate &&
+      DATE_KEY_PATTERN.test(input.dailyDate) &&
+      snap.seed === getDailyChallengeSeed(input.dailyDate)
+    ) {
       const candidate: DailyBestRecord = {
         dateKey: input.dailyDate,
         seed: snap.seed,
@@ -694,7 +756,6 @@ export class MetaProgressStore {
         perfectUlts: snap.stats.perfectUlts,
         stateHash: input.stateHash,
         updatedAt: timestamp,
-        replay: input.replay,
       };
       if (isBetterDailyScore(candidate, nextDailyRecords[input.dailyDate])) {
         nextDailyRecords[input.dailyDate] = candidate;
@@ -713,7 +774,7 @@ export class MetaProgressStore {
       unlockAllOverride: this.data.unlockAllOverride,
       unlockedMilestones: META_MILESTONES.map((m) => m.id).filter((id) => existingMilestones.has(id)),
       recentRuns: [record, ...this.data.recentRuns].slice(0, MAX_RECENT_RUNS),
-      dailyRecords: nextDailyRecords,
+      dailyRecords: pruneDailyRecords(nextDailyRecords),
     };
     this.save();
 
@@ -736,9 +797,7 @@ export class MetaProgressStore {
       if (!parsed || parsed.version !== 1) return defaultMetaData();
 
       const validMilestones = Array.isArray(parsed.unlockedMilestones)
-        ? (parsed.unlockedMilestones.filter((id) =>
-            Boolean(MILESTONE_BY_ID[id as MilestoneId]),
-          ) as MilestoneId[])
+        ? (parsed.unlockedMilestones.filter((id) => hasOwn(MILESTONE_BY_ID, id)) as MilestoneId[])
         : [];
       const recentRuns = Array.isArray(parsed.recentRuns)
         ? parsed.recentRuns.filter(isValidRunRecord).slice(0, MAX_RECENT_RUNS)
@@ -748,7 +807,17 @@ export class MetaProgressStore {
       if (parsed.dailyRecords && typeof parsed.dailyRecords === 'object') {
         for (const [k, v] of Object.entries(parsed.dailyRecords)) {
           if (isValidDailyRecord(k, v)) {
-            dailyRecords[k] = v;
+            dailyRecords[k] = {
+              dateKey: v.dateKey,
+              seed: v.seed,
+              victory: v.victory,
+              waveReached: v.waveReached,
+              totalWaves: v.totalWaves,
+              baseHp: v.baseHp,
+              perfectUlts: v.perfectUlts,
+              stateHash: v.stateHash,
+              updatedAt: v.updatedAt,
+            };
           }
         }
       }
@@ -764,7 +833,7 @@ export class MetaProgressStore {
         unlockAllOverride: Boolean(parsed.unlockAllOverride),
         unlockedMilestones: [...new Set(validMilestones)],
         recentRuns,
-        dailyRecords: { ...dailyRecords },
+        dailyRecords: pruneDailyRecords(dailyRecords),
       };
     } catch {
       return defaultMetaData();
@@ -775,8 +844,21 @@ export class MetaProgressStore {
     if (!this.storage) return;
     try {
       this.storage.setItem(META_STORAGE_KEY, JSON.stringify(this.data));
+      return;
     } catch {
-      // Ignore quota / privacy mode errors
+      // QuotaExceededError fallback: progressively trim oldest recentRuns so unlocked milestones & best stats are NEVER lost!
+    }
+    let runs = [...this.data.recentRuns];
+    while (runs.length > 0) {
+      runs = runs.slice(0, Math.floor(runs.length / 2));
+      const trimmed: MetaProgressData = { ...this.data, recentRuns: runs };
+      try {
+        this.storage.setItem(META_STORAGE_KEY, JSON.stringify(trimmed));
+        this.data = trimmed;
+        return;
+      } catch {
+        // Keep trimming until it fits
+      }
     }
   }
 }
