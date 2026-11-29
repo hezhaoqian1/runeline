@@ -26,8 +26,8 @@ export const SYNERGY_DEFS: Readonly<Record<Tag, SynergyDef>> = {
     name: '利锋',
     color: 'gold',
     tiers: [
-      { tier: 2, label: '疾刃', desc: '全队攻速 +15%，护甲穿透 +20%' },
-      { tier: 4, label: '连斩', desc: '每第 4 次普攻对主目标造成 160% 无视护甲打击' },
+      { tier: 2, label: '疾刃', desc: '全队攻速 +15%，护甲穿透 +25%' },
+      { tier: 4, label: '连斩', desc: '每第 4 次普攻对主目标造成 190% 无视护甲打击' },
       { tier: 6, label: '绝锋', desc: '全队攻速 +45%，护甲穿透 +50%，暴击率 +30%' },
     ],
   },
@@ -91,8 +91,8 @@ export function computeSynergyBonuses(synergies: readonly SynergyStatus[]): Syne
     controlledHitCurrentHpRatio: frost >= 6 ? 0.015 : 0,
     // 锋
     attackSpeedMult: blade >= 6 ? 1.45 : blade >= 2 ? 1.15 : 1.0,
-    armorPenetration: blade >= 6 ? 0.5 : blade >= 2 ? 0.2 : 0,
-    fourthHitBonusRatio: blade >= 4 ? 0.6 : 0,
+    armorPenetration: blade >= 6 ? 0.5 : blade >= 2 ? 0.25 : 0,
+    fourthHitBonusRatio: blade >= 4 ? 0.9 : 0,
     critChance,
     critMult,
     // 盾

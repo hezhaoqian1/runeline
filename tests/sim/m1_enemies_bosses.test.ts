@@ -436,4 +436,63 @@ describe('M1-6b-1: 10 enemy archetypes, 6 interruptible bosses, and 30-wave camp
     expect(snapB.phase).toBe('reward');
     expect(snapA.rewardChoices).toEqual(snapB.rewardChoices);
   });
+
+  it('weights splitlings/summons at 0.5 for multi-hit ult refund and verifies blade(4) 190% strike', () => {
+    // Verify 锋(2) 25% armor pen and 锋(4) 190% armor-ignoring 4th hit bonus
+    const bladeSim = new RunelineSim(6201, {
+      starterHeroes: ['jinge', 'hanfeng', 'xingren', 'yingfeng'],
+      waveSet: 'm1_full',
+    });
+    const bonuses = bladeSim.getSnapshot().synergyBonuses;
+    expect(bonuses.armorPenetration).toBeCloseTo(0.25, 3);
+    expect(bonuses.fourthHitBonusRatio).toBeCloseTo(0.9, 3);
+
+    // 1) Normal Wave 1 non-summon enemies: 3 ink_runners DO trigger 三曜回潮符 (28 refund)
+    const normalRefundSim = new RunelineSim(6202, {
+      starterHeroes: ['xingren'],
+      starterRunes: ['rune_ult_tri_refund'],
+      waveSet: 'm1_full',
+      startWave: 1,
+    });
+    normalRefundSim.issueCommand({ type: 'start_wave' });
+    let checkedNormalCluster = false;
+    for (let i = 0; i < TICK_RATE * 15 && !checkedNormalCluster; i++) {
+      normalRefundSim.step(1);
+      const p = normalRefundSim.previewUlt(0);
+      if (p && p.hitCount >= 3 && p.hitCount <= 5) {
+        expect(p.refundEnergy).toBeGreaterThanOrEqual(28);
+        checkedNormalCluster = true;
+      }
+    }
+    expect(checkedNormalCluster).toBe(true);
+
+    // 2) Wave 10 has ZERO regular ink_runners; every ink_runner is an isSummon (boss_w10_mistqueen summon or ink_slime splitling).
+    // When yingfeng's ult hits 3..5 enemies with effectiveHitCount < 3 (due to 0.5 summon weight),
+    // 三曜回潮符 (28 refund for >=3 effective hits) MUST NOT fire (refundEnergy stays < 28, i.e. 0 or 22)!
+    const splitRefundSim = new RunelineSim(6202, {
+      starterHeroes: ['yingfeng', 'yingfeng', 'yingfeng', 'jinge'],
+      starterRunes: ['rune_ult_tri_refund'],
+      waveSet: 'm1_full',
+      startWave: 10,
+    });
+    splitRefundSim.issueCommand({ type: 'start_wave' });
+    let checkedSummonCluster = false;
+    for (let i = 0; i < TICK_RATE * 40 && !checkedSummonCluster; i++) {
+      splitRefundSim.step(1);
+      const snap = splitRefundSim.getSnapshot();
+      const p = splitRefundSim.previewUlt(0); // yingfeng (leading target, r=105)
+      if (p && p.hitCount >= 3 && p.hitCount <= 5) {
+        const inside = snap.enemies.filter(
+          (e) => Math.hypot(e.x - p.x, e.y - p.y) <= p.radius + 1e-6,
+        );
+        const summonRunners = inside.filter((e) => e.type === 'ink_runner').length;
+        const effectiveHits = inside.length - summonRunners + summonRunners * 0.5;
+        if (inside.length === p.hitCount && summonRunners >= 2 && effectiveHits < 3) {
+          expect(p.refundEnergy).toBeLessThan(28);
+          checkedSummonCluster = true;
+        }
+      }
+    }
+    expect(checkedSummonCluster).toBe(true);
+  });
 });

@@ -1708,7 +1708,7 @@ export class RunelineSim {
     const overchargeMult = 1 + (overchargeAmt / 10) * this.cachedRuneBonuses.overchargeAmpPer10;
     const rawRefund = this.computeUltSelfRefund(
       hero.id,
-      evalRes.hitCount,
+      evalRes.effectiveHitCount,
       evalRes.refundEnergy,
       hero.maxEnergy,
     );
@@ -1868,6 +1868,7 @@ export class RunelineSim {
     radius: number,
   ): {
     hitCount: number;
+    effectiveHitCount: number;
     comboCount: number;
     maxDangerRatio: number;
     hasArmored: boolean;
@@ -1879,7 +1880,9 @@ export class RunelineSim {
   } {
     const rSq = radius * radius;
     let hitCount = 0;
+    let effectiveHitCount = 0;
     let comboCount = 0;
+    let effectiveComboCount = 0;
     let maxDangerRatio = 0;
     let hasArmored = false;
     let hasBossTelegraph = false;
@@ -1888,13 +1891,16 @@ export class RunelineSim {
       const enemy = this.enemies[i]!;
       if (enemy.hp <= 0 || enemy.leaked) continue;
       if (distSq(enemy.x, enemy.y, cx, cy) > rSq) continue;
+      const weight = enemy.isSummon ? 0.5 : 1.0;
       hitCount += 1;
+      effectiveHitCount += weight;
       if (enemy.dangerRatio > maxDangerRatio) maxDangerRatio = enemy.dangerRatio;
       if (enemy.armor > 0) hasArmored = true;
       if (enemy.bossTelegraphTimer > 0) hasBossTelegraph = true;
       // True combo setup requires high-impact team debuff (freeze / vuln / armor-break), not basic slow/burn
       if (enemy.freezeTimer > 0 || enemy.armorBreakTimer > 0 || enemy.vulnTimer > 0) {
         comboCount += 1;
+        effectiveComboCount += weight;
       }
     }
 
@@ -1906,13 +1912,14 @@ export class RunelineSim {
     } else if (leadingStyle) {
       if (
         maxDangerRatio >= 0.58 ||
-        (hitCount >= 2 && comboCount >= 2) ||
+        (effectiveHitCount >= 2 && effectiveComboCount >= 2) ||
         (hasArmored && maxDangerRatio >= 0.48)
       ) {
         grade = 'perfect';
       } else if (
-        comboCount === 0 &&
-        ((maxDangerRatio < 0.45 && hitCount <= 4) || (maxDangerRatio < 0.52 && hitCount <= 2))
+        effectiveComboCount < 1 &&
+        ((maxDangerRatio < 0.45 && effectiveHitCount <= 4) ||
+          (maxDangerRatio < 0.52 && effectiveHitCount <= 2))
       ) {
         grade = 'early';
       }
@@ -1921,22 +1928,22 @@ export class RunelineSim {
         heroId === 'linyan' || heroId === 'bingzhang' || heroId === 'shuangxing' || heroId === 'shuangzhu';
       if (isControlUlt) {
         if (
-          (hitCount >= 5 && maxDangerRatio >= 0.42) ||
-          (hitCount >= 3 && maxDangerRatio >= 0.58) ||
-          (hitCount >= 3 && comboCount >= 2)
+          (effectiveHitCount >= 5 && maxDangerRatio >= 0.42) ||
+          (effectiveHitCount >= 3 && maxDangerRatio >= 0.58) ||
+          (effectiveHitCount >= 3 && effectiveComboCount >= 2)
         ) {
           grade = 'perfect';
-        } else if (comboCount === 0 && maxDangerRatio < 0.4 && hitCount <= 4) {
+        } else if (effectiveComboCount < 1 && maxDangerRatio < 0.4 && effectiveHitCount <= 4) {
           grade = 'early';
         }
       } else {
         if (
-          (hitCount >= 3 && comboCount >= 2) ||
-          (hitCount >= 6 && maxDangerRatio >= 0.48) ||
-          (hitCount >= 3 && maxDangerRatio >= 0.62)
+          (effectiveHitCount >= 3 && effectiveComboCount >= 2) ||
+          (effectiveHitCount >= 6 && maxDangerRatio >= 0.48) ||
+          (effectiveHitCount >= 3 && maxDangerRatio >= 0.62)
         ) {
           grade = 'perfect';
-        } else if (comboCount === 0 && maxDangerRatio < 0.45 && hitCount <= 4) {
+        } else if (effectiveComboCount < 1 && maxDangerRatio < 0.45 && effectiveHitCount <= 4) {
           grade = 'early';
         }
       }
@@ -1945,6 +1952,7 @@ export class RunelineSim {
     if (grade === 'perfect') {
       return {
         hitCount,
+        effectiveHitCount,
         comboCount,
         maxDangerRatio,
         hasArmored,
@@ -1958,6 +1966,7 @@ export class RunelineSim {
     if (grade === 'early') {
       return {
         hitCount,
+        effectiveHitCount,
         comboCount,
         maxDangerRatio,
         hasArmored,
@@ -1970,6 +1979,7 @@ export class RunelineSim {
     }
     return {
       hitCount,
+      effectiveHitCount,
       comboCount,
       maxDangerRatio,
       hasArmored,
@@ -2248,7 +2258,7 @@ export class RunelineSim {
     // Combined hero-specific, timing-grade, 三曜回潮符, & 星(6) self-refund capped for anti-loop safety
     const rawRefund = this.computeUltSelfRefund(
       hero.id,
-      hitCount,
+      evalRes.effectiveHitCount,
       evalRes.refundEnergy,
       hero.maxEnergy,
     );
@@ -2632,7 +2642,7 @@ export class RunelineSim {
     // Timing grade, 三曜回潮符, & 星(6) synergy refund for delayed fire ult (capped)
     const rawRefund = this.computeUltSelfRefund(
       zone.heroId,
-      hitCount,
+      evalRes.effectiveHitCount,
       evalRes.refundEnergy,
       HERO_DEFS[zone.heroId].maxEnergy,
     );
