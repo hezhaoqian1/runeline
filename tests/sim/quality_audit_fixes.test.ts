@@ -162,7 +162,7 @@ describe('4-Axis Quality Audit Reproduction & Regression Suite', () => {
     );
     checkNoBossExecute(
       { starterRunes: ['rune_execute_seal', 'rune_rapid_brush'] },
-      ['yingfeng', 'chizhu', 'linyan', 'luodun', 'xuanpan', 'moyu'],
+      ['yingfeng', 'chizhu', 'linyan', 'luodun', 'xuanpan', 'moyu', 'jinge'],
     );
   });
 

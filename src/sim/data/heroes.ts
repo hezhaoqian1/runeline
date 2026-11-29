@@ -274,7 +274,7 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     passiveEnergyPerSec: 1.4,
     canDetectStealth: false,
     passiveName: '鼓振三军',
-    passiveDesc: '范围鼓浪破甲1.5秒，为全队提供稳定节奏',
+    passiveDesc: '范围鼓浪削甲30%（1.5秒，受护盾与首领韧性制约），为全队提供稳定节奏',
     ultName: '磐鼓齐鸣',
     ultDesc: '击退领跑敌群110并造成105范围伤，同时全队回复8能量且阵眼护盾+1',
     ultRadius: 135,
