@@ -101,6 +101,7 @@ export interface MetaProgressData {
   readonly pendingSpotlightHeroes: readonly HeroId[];
   readonly manualUnlockedRunes: readonly RuneId[];
   readonly pendingSpotlightRunes: readonly RuneId[];
+  readonly pendingSpotlightDifficulties: readonly DifficultyId[];
   readonly clearedDifficulties: readonly string[];
   readonly recentRuns: readonly RunRecord[];
   readonly dailyRecords: Readonly<Record<string, DailyBestRecord>>;
@@ -864,6 +865,7 @@ function defaultMetaData(): MetaProgressData {
     pendingSpotlightHeroes: [],
     manualUnlockedRunes: [],
     pendingSpotlightRunes: [],
+    pendingSpotlightDifficulties: [],
     clearedDifficulties: [],
     recentRuns: [],
     dailyRecords: {},
@@ -1082,6 +1084,21 @@ export class MetaProgressStore {
     this.save();
   }
 
+  getPendingSpotlightDifficulties(): readonly DifficultyId[] {
+    if (this.data.unlockAllOverride) return [];
+    return this.data.pendingSpotlightDifficulties.filter(
+      (id) => id !== 'normal' && isDifficultyUnlocked(this.data, id),
+    );
+  }
+
+  markSpotlightDifficultySeen(difficulty: DifficultyId): void {
+    if (this.data.pendingSpotlightDifficulties.length === 0) return;
+    const remaining = this.data.pendingSpotlightDifficulties.filter((id) => id !== difficulty);
+    if (remaining.length === this.data.pendingSpotlightDifficulties.length) return;
+    this.data = { ...this.data, pendingSpotlightDifficulties: remaining };
+    this.save();
+  }
+
   isMilestoneUnlocked(id: MilestoneId): boolean {
     return this.data.unlockedMilestones.includes(id);
   }
@@ -1248,6 +1265,21 @@ export class MetaProgressStore {
     if (recordVictory && input.mode === 'standard') {
       nextClearedSet.add(`${snap.mapId}:${snap.difficulty}`);
     }
+    const nextClearedList = [...nextClearedSet].sort();
+    const nextClearedHasTier = (tier: DifficultyId): boolean =>
+      nextClearedList.some((entry) => entry.endsWith(`:${tier}`));
+    const newlyUnlockedDifficulty: DifficultyId | null =
+      !wasAbyssUnlocked && nextClearedHasTier('ink_tribulation')
+        ? 'abyss_seal'
+        : !wasInkUnlocked && nextClearedHasTier('normal')
+          ? 'ink_tribulation'
+          : null;
+    const nextSpotlightDifficulties = newlyUnlockedDifficulty
+      ? [
+          newlyUnlockedDifficulty,
+          ...this.data.pendingSpotlightDifficulties.filter((id) => id !== newlyUnlockedDifficulty),
+        ]
+      : this.data.pendingSpotlightDifficulties;
 
     const baseRuns = base
       ? this.data.recentRuns.filter((r) => r.id !== base.recordId)
@@ -1269,18 +1301,12 @@ export class MetaProgressStore {
       pendingSpotlightHeroes: nextSpotlight,
       manualUnlockedRunes: this.data.manualUnlockedRunes,
       pendingSpotlightRunes: nextSpotlightRunes,
-      clearedDifficulties: [...nextClearedSet].sort(),
+      pendingSpotlightDifficulties: nextSpotlightDifficulties,
+      clearedDifficulties: nextClearedList,
       recentRuns: [record, ...baseRuns].slice(0, MAX_RECENT_RUNS),
       dailyRecords: pruneDailyRecords(nextDailyRecords),
     };
     this.save();
-
-    const newlyUnlockedDifficulty: DifficultyId | null =
-      !wasAbyssUnlocked && isDifficultyUnlocked(this.data, 'abyss_seal')
-        ? 'abyss_seal'
-        : !wasInkUnlocked && isDifficultyUnlocked(this.data, 'ink_tribulation')
-          ? 'ink_tribulation'
-          : null;
 
     return {
       record,
@@ -1403,6 +1429,18 @@ export class MetaProgressStore {
       if (!hasExplicitClearedList && victories > 0 && !onlyDailyVictories) {
         validClearedDifficulties.push(`${DEFAULT_MAP_ID}:${DEFAULT_DIFFICULTY_ID}`);
       }
+      const sortedClearedDifficulties = [...new Set(validClearedDifficulties)].sort();
+      const validSpotlightDifficulties = Array.isArray(parsed.pendingSpotlightDifficulties)
+        ? [
+            ...new Set(
+              parsed.pendingSpotlightDifficulties.filter((id): id is DifficultyId => {
+                if (!isValidDifficultyId(id) || id === 'normal') return false;
+                const req = DIFFICULTY_DEFS[id].unlockRequiresTier;
+                return req !== null && sortedClearedDifficulties.some((k) => k.endsWith(`:${req}`));
+              }),
+            ),
+          ]
+        : [];
 
       const rawBestEndless = safeNonNegInt(parsed.bestEndlessWave);
       const bestWave = safeNonNegInt(parsed.bestWave);
@@ -1431,7 +1469,8 @@ export class MetaProgressStore {
         pendingSpotlightHeroes: validSpotlightHeroes,
         manualUnlockedRunes: ALL_RUNE_IDS.filter((id) => validManualRunes.includes(id)),
         pendingSpotlightRunes: validSpotlightRunes,
-        clearedDifficulties: [...new Set(validClearedDifficulties)].sort(),
+        pendingSpotlightDifficulties: validSpotlightDifficulties,
+        clearedDifficulties: sortedClearedDifficulties,
         recentRuns,
         dailyRecords: pruneDailyRecords(dailyRecords),
       };
@@ -1459,6 +1498,20 @@ export class MetaProgressStore {
       } catch {
         // Keep trimming until it fits
       }
+    }
+    // Ultra-tight quota fallback: drop transient spotlight queues so permanent unlocks, shards, and victories are never lost
+    const minimal: MetaProgressData = {
+      ...this.data,
+      recentRuns: [],
+      pendingSpotlightRunes: [],
+      pendingSpotlightHeroes: [],
+      pendingSpotlightDifficulties: [],
+    };
+    try {
+      this.storage.setItem(META_STORAGE_KEY, JSON.stringify(minimal));
+      this.data = minimal;
+    } catch {
+      // Storage completely unwritable
     }
   }
 }

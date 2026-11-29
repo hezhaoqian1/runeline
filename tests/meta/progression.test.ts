@@ -983,5 +983,67 @@ describe('M3: Meta persistence, progressive unlocks, daily challenge, and replay
     expect(loadedLegacy.getData().inkShards).toBe(
       STARTER_INK_SHARDS + 30 * 15 + MAX_LEGACY_BACKFILL_PERFECT_ULT_SHARDS + 100,
     );
+
+    // 5. Fresh store on Ascension 2 verifies milestone bonus (+30 each) is NOT double-scaled by 1.2x
+    const freshAsc2Store = new MetaProgressStore(new MemoryStorage());
+    const freshAsc2Out = freshAsc2Store.recordCompletedRun({
+      mode: 'standard',
+      snapshot: asc2WinSnap,
+      stateHash: simAsc2.getStateHash(),
+      replay: simAsc2.exportReplay(),
+      nowMs: 1795913000000,
+    });
+    expect(freshAsc2Out.inkShardsEarned).toBe(Math.round(700 * 1.2) + 6 * 30); // 840 + 180 = 1020
+  });
+
+  it('persists pendingSpotlightDifficulties across reload, sanitizes unearned/bogus entries, and consumes on selection', () => {
+    const storage = new MemoryStorage();
+    const store = new MetaProgressStore(storage);
+    expect(store.getPendingSpotlightDifficulties()).toEqual([]);
+
+    // Clearing Wave 30 on normal unlocks ink_tribulation and queues it for next-run Draft spotlight
+    const winSim = new RunelineSim(9550, { waveSet: 'm1_full', startWave: 30 });
+    const winSnap = { ...winSim.getSnapshot(), phase: 'victory' as const, wave: 30 };
+    const out1 = store.recordCompletedRun({
+      mode: 'standard',
+      snapshot: winSnap,
+      stateHash: winSim.getStateHash(),
+      replay: winSim.exportReplay(),
+      nowMs: 1795920000000,
+    });
+    expect(out1.newlyUnlockedDifficulty).toBe('ink_tribulation');
+    expect(store.getPendingSpotlightDifficulties()).toEqual(['ink_tribulation']);
+
+    // Survives full storage reload (F5 persistence)
+    const reloaded = new MetaProgressStore(storage);
+    expect(reloaded.getPendingSpotlightDifficulties()).toEqual(['ink_tribulation']);
+
+    // Hidden while unlockAllOverride is active, preserved when turned back off, and cleared once seen
+    reloaded.setUnlockAllOverride(true);
+    expect(reloaded.getPendingSpotlightDifficulties()).toEqual([]);
+    reloaded.setUnlockAllOverride(false);
+    expect(reloaded.getPendingSpotlightDifficulties()).toEqual(['ink_tribulation']);
+    reloaded.markSpotlightDifficultySeen('ink_tribulation');
+    expect(reloaded.getPendingSpotlightDifficulties()).toEqual([]);
+    expect(new MetaProgressStore(storage).getPendingSpotlightDifficulties()).toEqual([]);
+
+    // Sanitization drops normal, prototype keys, duplicates, and unearned abyss_seal
+    const dirty = new MemoryStorage();
+    dirty.setItem(
+      META_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        clearedDifficulties: ['qingya_trail:normal'],
+        pendingSpotlightDifficulties: [
+          'normal',
+          'toString',
+          'abyss_seal',
+          'ink_tribulation',
+          'ink_tribulation',
+        ],
+      }),
+    );
+    const cleaned = new MetaProgressStore(dirty);
+    expect(cleaned.getData().pendingSpotlightDifficulties).toEqual(['ink_tribulation']);
   });
 });

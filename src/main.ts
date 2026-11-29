@@ -165,13 +165,7 @@ class RunelineApp {
         this.todayDailyDate = getDailyChallengeDateKey();
         this.renderHudNow();
       },
-      onCloseMeta: () => {
-        this.metaModalOpen = false;
-        this.metaUnlockNotice = '';
-        this.replayVerifyResult = null;
-        this.lastFrameMs = performance.now();
-        this.renderHudNow();
-      },
+      onCloseMeta: () => this.closeMetaModal(),
       onSwitchMetaTab: (tab) => {
         this.metaTab = tab;
         this.metaUnlockNotice = '';
@@ -480,6 +474,7 @@ class RunelineApp {
       return;
     }
     this.lockedDiffNotice = '';
+    this.meta.markSpotlightDifficultySeen(difficulty);
     if (this.selectedDifficulty === difficulty && snap.difficulty === difficulty) {
       this.renderHudNow();
       return;
@@ -487,6 +482,29 @@ class RunelineApp {
     this.selectedDifficulty = difficulty;
     this.audio.playSwap();
     this.startFreshRun(this.sim.seed, 'standard');
+  }
+
+  private closeMetaModal(): void {
+    this.metaModalOpen = false;
+    this.metaUnlockNotice = '';
+    this.replayVerifyResult = null;
+    this.lastFrameMs = performance.now();
+    const snap = this.sim.getSnapshot();
+    const unlockedHeroCount = this.meta.getUnlockedHeroes().length;
+    const unlockedRuneCount = this.meta.getUnlockedRunes().length;
+    // If player unlocked a hero/rune while still on an untouched Draft screen and hit Esc/关闭,
+    // immediately refresh Draft so their new unlock spotlights right away without hunting for a restart button.
+    if (
+      this.runMode === 'standard' &&
+      snap.phase === 'draft' &&
+      snap.draft &&
+      snap.draft.picked.length === 0 &&
+      (this.activeHeroPoolCount !== unlockedHeroCount || this.activeRunePoolCount !== unlockedRuneCount)
+    ) {
+      this.startFreshRun(this.sim.seed, 'standard');
+      return;
+    }
+    this.renderHudNow();
   }
 
   private enterEndless(): void {
@@ -558,11 +576,7 @@ class RunelineApp {
 
     if (this.metaModalOpen) {
       if (event.key === 'Escape') {
-        this.metaModalOpen = false;
-        this.metaUnlockNotice = '';
-        this.replayVerifyResult = null;
-        this.lastFrameMs = performance.now();
-        this.renderHudNow();
+        this.closeMetaModal();
       }
       return;
     }

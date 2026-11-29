@@ -153,6 +153,7 @@ export class HudController {
   private readonly guideBtn: HTMLButtonElement;
   private readonly dailyBtn: HTMLButtonElement;
   private readonly metaBtn: HTMLButtonElement;
+  private readonly restartBtn: HTMLButtonElement;
   private readonly prepStripEl: HTMLElement;
   private readonly guideBannerEl: HTMLElement;
   private readonly guideBadgeEl: HTMLElement;
@@ -388,6 +389,7 @@ export class HudController {
     this.guideBtn = root.querySelector('[data-action="guide"]') as HTMLButtonElement;
     this.dailyBtn = root.querySelector('[data-action="daily"]') as HTMLButtonElement;
     this.metaBtn = root.querySelector('[data-action="open-meta"]') as HTMLButtonElement;
+    this.restartBtn = root.querySelector('[data-action="restart"]') as HTMLButtonElement;
     this.prepStripEl = root.querySelector('[data-role="prep-strip"]') as HTMLElement;
     this.guideBannerEl = root.querySelector('[data-role="guide-banner"]') as HTMLElement;
     this.guideBadgeEl = root.querySelector('[data-role="guide-badge"]') as HTMLElement;
@@ -552,11 +554,7 @@ export class HudController {
       callbacks.onDismissGuide,
       { signal },
     );
-    (root.querySelector('[data-action="restart"]') as HTMLButtonElement).addEventListener(
-      'click',
-      () => callbacks.onRestart(false),
-      { signal },
-    );
+    this.restartBtn.addEventListener('click', () => callbacks.onRestart(false), { signal });
     this.enterEndlessBtn.addEventListener('click', callbacks.onEnterEndless, { signal });
     (root.querySelector('[data-action="replay-same"]') as HTMLButtonElement).addEventListener(
       'click',
@@ -784,10 +782,15 @@ export class HudController {
         : (cheapestHeroCost ?? cheapestRuneCost);
     const canAffordMetaUnlock =
       !metaData.unlockAllOverride && minUnlockCost !== null && metaData.inkShards >= minUnlockCost;
+    const hasPendingPoolRestart =
+      options.runMode === 'standard' &&
+      snapshot.phase !== 'draft' &&
+      (options.activeHeroPoolCount !== options.metaModal.unlockedHeroCount ||
+        options.activeRunePoolCount !== options.metaModal.unlockedRuneCount);
     const perfShardCapped =
       computePerfectUltShardBonus(snapshot.stats.perfectUlts, false) >= MAX_CAMPAIGN_PERFECT_ULT_SHARDS;
     const ascShardMult = getAscensionShardMult(snapshot.difficulty);
-    const topKey = `${snapshot.phase}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${options.selectedSlot}|${options.selectedBench}|${prepMismatchCount}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${readySummary}`;
+    const topKey = `${snapshot.phase}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${options.selectedSlot}|${options.selectedBench}|${prepMismatchCount}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
     if (topKey === this.lastTopKey) return;
     this.lastTopKey = topKey;
 
@@ -840,6 +843,10 @@ export class HudController {
     this.metaBtn.title = canAffordMetaUnlock
       ? `当前 ${metaData.inkShards} 墨晶，可前往「图鉴与解锁」直接解锁新英雄或新符文`
       : '最高波次、通关阵容、图鉴解锁与回放校验';
+    this.restartBtn.classList.toggle('has-unlock', hasPendingPoolRestart);
+    this.restartBtn.title = hasPendingPoolRestart
+      ? '已解锁新英雄或新符文 · 点击重开即可在开局点将与首波三选一看到'
+      : '同种子重开本局';
 
     if (snapshot.phase === 'prep') {
       this.startWaveBtn.disabled = false;
@@ -1267,6 +1274,12 @@ export class HudController {
               metaData.pendingSpotlightRunes.includes(id),
           )
         : [];
+    const spotlightDiffs =
+      options.runMode === 'standard' && !metaData.unlockAllOverride
+        ? metaData.pendingSpotlightDifficulties.filter(
+            (id) => id !== 'normal' && isDifficultyUnlocked(metaData, id),
+          )
+        : [];
     const newUnlockKey = draft.candidates
       .filter((id) => options.sessionNewUnlockIds.has(id) || spotlightInDraft.includes(id))
       .join(',');
@@ -1274,7 +1287,7 @@ export class HudController {
     const clearedKey = metaData.clearedDifficulties.join(',');
     const cheapestLockedCost = getCheapestLockedHeroCost(metaData);
     const cheapestLockedRuneCost = getCheapestLockedRuneCost(metaData);
-    const key = `${snapshot.mapId}|${snapshot.difficulty}|${clearedKey}|${metaData.unlockAllOverride ? 1 : 0}|${metaData.bestWave}|${metaData.victories}|${metaData.inkShards}|${cheapestLockedCost ?? 'none'}|${cheapestLockedRuneCost ?? 'none'}|${metaData.pendingSpotlightHeroes.join(',')}|${spotlightRunesInPool.join(',')}|${options.lockedDifficultyNotice}|${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${poolCount}|${options.activeRunePoolCount}|${newUnlockKey}`;
+    const key = `${snapshot.mapId}|${snapshot.difficulty}|${clearedKey}|${metaData.unlockAllOverride ? 1 : 0}|${metaData.bestWave}|${metaData.victories}|${metaData.inkShards}|${cheapestLockedCost ?? 'none'}|${cheapestLockedRuneCost ?? 'none'}|${metaData.pendingSpotlightHeroes.join(',')}|${spotlightRunesInPool.join(',')}|${spotlightDiffs.join(',')}|${options.lockedDifficultyNotice}|${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${poolCount}|${options.activeRunePoolCount}|${newUnlockKey}`;
     if (key === this.lastDraftKey) return;
     this.lastDraftKey = key;
 
@@ -1292,12 +1305,17 @@ export class HudController {
         const unlocked = isDifficultyUnlocked(metaData, id);
         const active = unlocked && snapshot.difficulty === id ? ' active' : '';
         const lockedCls = unlocked ? '' : ' locked';
+        const isNewDiff = unlocked && spotlightDiffs.includes(id);
+        const newDiffCls = isNewDiff ? ' new-unlock-pill' : '';
         const cleared = clearedSet.has(`${snapshot.mapId}:${id}`) ? ' ✓' : '';
-        const pillText = unlocked ? `${d.tierLabel}${cleared}` : `🔒 ${d.tierLabel} · ${d.unlockShortHint}`;
+        const newTagHtml = isNewDiff ? '<span class="diff-new-dot">新解锁</span>' : '';
+        const pillText = unlocked
+          ? `${d.tierLabel}${cleared}${newTagHtml}`
+          : `🔒 ${d.tierLabel} · ${d.unlockShortHint}`;
         const pillTitle = unlocked
-          ? `飞升 ${d.tier}/3 · ${d.shortDesc}`
+          ? `飞升 ${d.tier}/3 · ${d.shortDesc}${isNewDiff ? '\n✦ 新解锁层级，点击即可切换挑战！' : ''}`
           : `🔒 未解锁：${d.unlockConditionDesc}\n词缀：${d.shortDesc}`;
-        return `<button class="rune-filter-pill diff-pill-${id}${active}${lockedCls}" type="button" data-select-difficulty="${id}" data-locked="${unlocked ? '0' : '1'}" title="${escapeHtml(pillTitle)}">${pillText}</button>`;
+        return `<button class="rune-filter-pill diff-pill-${id}${active}${lockedCls}${newDiffCls}" type="button" data-select-difficulty="${id}" data-locked="${unlocked ? '0' : '1'}" data-new-unlock="${isNewDiff ? '1' : '0'}" title="${escapeHtml(pillTitle)}">${pillText}</button>`;
       }).join('');
       const curDiffDesc = getDifficultyDef(snapshot.difficulty).shortDesc;
       const nextGoal = getNextAscensionGoal(metaData);
@@ -1307,6 +1325,11 @@ export class HudController {
           ? `<div class="draft-next-tier-strip">下一层 <b>${escapeHtml(nextGoal.tierLabel)}</b> 解锁条件：${escapeHtml(nextGoal.conditionDesc)}（${escapeHtml(nextGoal.progressText)}）</div>`
           : '';
       const spotlightParts: string[] = [];
+      if (spotlightDiffs.length > 0) {
+        spotlightParts.push(
+          `新解锁飞升层级已开放：<b>${escapeHtml(spotlightDiffs.map((id) => DIFFICULTY_DEFS[id].tierLabel).join('、'))}</b>（点击上方层级即可切换挑战！）`,
+        );
+      }
       if (spotlightInDraft.length > 0) {
         spotlightParts.push(
           `新解锁英雄已入池亮相：<b>${escapeHtml(spotlightInDraft.map((id) => HERO_DEFS[id].name).join('、'))}</b>（已置顶至本次五选三，点击即可点将出战）`,
@@ -1519,10 +1542,16 @@ export class HudController {
             .slice(0, 3)
             .map((id) => RUNE_DEFS[id].name)
         : [];
+    const queuedDiffLabels =
+      options.runMode === 'standard' && !endMeta.unlockAllOverride
+        ? endMeta.pendingSpotlightDifficulties
+            .filter((id) => id !== 'normal' && isDifficultyUnlocked(endMeta, id))
+            .map((id) => DIFFICULTY_DEFS[id].tierLabel)
+        : [];
     const unlockKey = outcome
       ? `${outcome.isNewBestWave ? 1 : 0}:${outcome.isNewBestEndlessWave ? 1 : 0}:${outcome.isNewDailyBest ? 1 : 0}:${outcome.newlyUnlockedDifficulty ?? ''}:${outcome.inkShardsEarned}:${outcome.newlyUnlockedMilestones.map((m) => m.id).join(',')}`
       : 'none';
-    const key = `${snapshot.phase}:${snapshot.endlessMode ? 1 : 0}:${snapshot.mapId}:${snapshot.difficulty}:${snapshot.seed}:${snapshot.wave}:${snapshot.baseHp}:${snapshot.stats.ultCasts}:${snapshot.stats.enemiesKilled}:${options.runMode}:${options.activeRunDailyDate}:${endMeta.inkShards}:${queuedHeroNames.join(',')}:${queuedRuneNames.join(',')}:${unlockKey}:${nextAscensionGoal?.nextTier ?? ''}:${nextAscensionGoal?.progressText ?? ''}:${options.endReplayStatus}`;
+    const key = `${snapshot.phase}:${snapshot.endlessMode ? 1 : 0}:${snapshot.mapId}:${snapshot.difficulty}:${snapshot.seed}:${snapshot.wave}:${snapshot.baseHp}:${snapshot.stats.ultCasts}:${snapshot.stats.enemiesKilled}:${options.runMode}:${options.activeRunDailyDate}:${endMeta.inkShards}:${queuedHeroNames.join(',')}:${queuedRuneNames.join(',')}:${queuedDiffLabels.join(',')}:${unlockKey}:${nextAscensionGoal?.nextTier ?? ''}:${nextAscensionGoal?.progressText ?? ''}:${options.endReplayStatus}`;
     if (key === this.lastModalKey) return;
     this.lastModalKey = key;
 
@@ -1579,8 +1608,9 @@ export class HudController {
         `获得局外墨晶 +${outcome.inkShardsEarned}（当前余额 ${endMeta.inkShards}，可在「查看图鉴」直接解锁英雄与符文）`,
       );
     }
-    if (queuedHeroNames.length > 0 || queuedRuneNames.length > 0) {
+    if (queuedHeroNames.length > 0 || queuedRuneNames.length > 0 || queuedDiffLabels.length > 0) {
       const queuedParts = [
+        queuedDiffLabels.length > 0 ? `飞升 ${queuedDiffLabels.join('、')}` : '',
         queuedHeroNames.length > 0 ? `英雄 ${queuedHeroNames.join('、')}` : '',
         queuedRuneNames.length > 0 ? `符文 ${queuedRuneNames.join('、')}` : '',
       ].filter(Boolean);

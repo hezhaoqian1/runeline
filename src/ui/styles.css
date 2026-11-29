@@ -1207,6 +1207,26 @@ body {
   color: #fffdf5;
 }
 
+.rune-filter-pill.new-unlock-pill {
+  border-color: var(--rune-gold);
+  background: rgba(246, 212, 117, 0.34);
+  color: #6f4200;
+  box-shadow: 0 0 0 2px rgba(212, 146, 32, 0.24);
+}
+
+.diff-new-dot {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 0.78em;
+  font-weight: 800;
+  line-height: 1.35;
+  background: var(--rune-gold);
+  color: #fffdf5;
+  vertical-align: middle;
+}
+
 .draft-grid {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
