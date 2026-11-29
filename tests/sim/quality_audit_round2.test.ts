@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DIFFICULTY_DEFS, ENEMY_DEFS, RUNE_DEFS, RunelineSim, TICK_RATE, type DifficultyId } from '../../src/sim';
+import { decideAndCastUlt } from '../../src/headless';
 import { computeRewardImpact } from '../../src/ui/rewardPreview';
 
 describe('4-Axis Strict Quality Audit Round 2 — Regression Repro Suite', () => {
@@ -313,5 +314,550 @@ describe('4-Axis Strict Quality Audit Round 2 — Regression Repro Suite', () =>
     const impact8 = computeRewardImpact(bloodChoice, base8.snap);
     expect(impact8.tone).toBe('good');
     expect(impact8.text).toContain('立刻生效 +30%伤');
+  });
+});
+
+describe('M5-9a: Deep Audit Round-2 Core & Bot Fixes', () => {
+  it('[Defect A] requires chizhu 0.25s fuse margin on enemy.ultSetupTimer so <0.25s setup never falsely claims combo or steals ultResonanceComboUsed', () => {
+    // 1) When enemy.ultSetupTimer is strictly in (0, 0.25s]:
+    //    - instant hero (xingren) STILL sees comboCount >= 2 and ultConflict === undefined
+    //    - delayed chizhu (0.25s fuse) MUST see comboCount === 0 and ultConflict === true
+    //    - forcing chizhu cast MUST NOT consume ultResonanceComboUsed (so xingren STILL gets combo exempt right after),
+    //      and chizhu's detonation 0.25s later emits ultConflict === true consistent with preview!
+    const sim = new RunelineSim(9501, {
+      difficulty: 'abyss_seal',
+      waveSet: 'm1_full',
+      startWave: 4,
+      starterHeroes: ['linyan', 'chizhu', 'xingren'],
+      starterRunes: ['rune_wave_charge', 'rune_spring_surge'],
+    });
+    sim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 7 });
+    sim.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 6 });
+    sim.issueCommand({ type: 'swap_slot', fromSlot: 2, toSlot: 5 });
+    sim.issueCommand({ type: 'start_wave' });
+
+    let linyanCast = false;
+    let linyanFreezeDur = 0;
+    for (let t = 0; t < TICK_RATE * 35; t++) {
+      sim.step(1);
+      sim.drainEvents();
+      const snap = sim.getSnapshot();
+      const linyan = snap.slots[7];
+      const chizhu = snap.slots[6];
+      const xingren = snap.slots[5];
+      const lp = linyan && linyan.energy >= linyan.maxEnergy ? sim.previewUlt(7) : null;
+      if (
+        lp &&
+        lp.grade !== 'early' &&
+        lp.hitCount >= 4 &&
+        lp.maxDangerRatio >= 0.38 &&
+        chizhu &&
+        chizhu.energy >= chizhu.maxEnergy &&
+        xingren &&
+        xingren.energy >= xingren.maxEnergy
+      ) {
+        expect(sim.issueCommand({ type: 'cast_ult', slotIndex: 7 })).toBe(true);
+        const frozen = sim.getSnapshot().enemies.filter((e) => e.freezeTimer > 0);
+        expect(frozen.length).toBeGreaterThanOrEqual(3);
+        linyanFreezeDur = Math.max(...frozen.map((e) => e.freezeTimer));
+        linyanCast = true;
+        break;
+      }
+    }
+    expect(linyanCast).toBe(true);
+    expect(linyanFreezeDur).toBeGreaterThan(0.5);
+
+    // Positive check right after linyan cast (ultSetupTimer >> 0.25s): BOTH chizhu & xingren see combo exempt!
+    const earlyChizhuPreview = sim.previewUlt(6);
+    expect(earlyChizhuPreview).not.toBeNull();
+    expect(earlyChizhuPreview!.comboCount).toBeGreaterThanOrEqual(2);
+    expect(earlyChizhuPreview!.ultConflict).toBeUndefined();
+
+    // Advance until remaining freeze/ultSetupTimer is strictly inside (0.05s, 0.20s] (< 0.25s fuse!)
+    let checkedSub250 = false;
+    for (let t = 0; t < TICK_RATE * 3; t++) {
+      sim.step(1);
+      sim.drainEvents();
+      const snap = sim.getSnapshot();
+      const maxFreeze = snap.enemies.reduce((m, e) => Math.max(m, e.freezeTimer), 0);
+      if (maxFreeze > 0.05 && maxFreeze <= 0.18 && snap.ultResonanceTimer > 0.5) {
+        // Instant hero (xingren) can STILL chain before setup expires!
+        const xpBefore = sim.previewUlt(5);
+        expect(xpBefore).not.toBeNull();
+        expect(xpBefore!.comboCount).toBeGreaterThanOrEqual(2);
+        expect(xpBefore!.ultConflict).toBeUndefined();
+
+        // Delayed chizhu (0.25s fuse) CANNOT land before setup expires -> MUST see comboCount === 0 & ultConflict === true!
+        const cp = sim.previewUlt(6);
+        expect(cp).not.toBeNull();
+        expect(cp!.comboCount).toBe(0);
+        expect(cp!.ultConflict).toBe(true);
+
+        // Even if forced to cast, chizhu MUST NOT steal ultResonanceComboUsed from instant xingren!
+        expect(sim.issueCommand({ type: 'cast_ult', slotIndex: 6 })).toBe(true);
+        const xpAfterChizhuCast = sim.previewUlt(5);
+        expect(xpAfterChizhuCast).not.toBeNull();
+        expect(xpAfterChizhuCast!.comboCount).toBeGreaterThanOrEqual(2);
+        expect(xpAfterChizhuCast!.ultConflict).toBeUndefined();
+
+        // 0.25s later, chizhu's detonation MUST match its cast-time preview (ultConflict === true)!
+        let detConflict = false;
+        for (let d = 0; d < TICK_RATE; d++) {
+          sim.step(1);
+          const imp = sim.drainEvents().find((e) => e.type === 'ult_impact' && e.heroId === 'chizhu');
+          if (imp && imp.type === 'ult_impact') {
+            expect(imp.ultConflict).toBe(true);
+            detConflict = true;
+            break;
+          }
+        }
+        expect(detConflict).toBe(true);
+        checkedSub250 = true;
+        break;
+      }
+    }
+    expect(checkedSub250).toBe(true);
+
+    // 2) Consistency check when ultSetupTimer > 0.30s: chizhu casting consumes ultResonanceComboUsed
+    //    AND detonates cleanly with ultConflict === undefined & timingGrade === 'perfect'
+    const simValid = new RunelineSim(9501, {
+      difficulty: 'abyss_seal',
+      waveSet: 'm1_full',
+      startWave: 4,
+      starterHeroes: ['linyan', 'chizhu', 'xingren'],
+      starterRunes: ['rune_wave_charge', 'rune_spring_surge'],
+    });
+    simValid.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 7 });
+    simValid.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 6 });
+    simValid.issueCommand({ type: 'swap_slot', fromSlot: 2, toSlot: 5 });
+    simValid.issueCommand({ type: 'start_wave' });
+
+    let checkedValidChizhuCombo = false;
+    for (let t = 0; t < TICK_RATE * 35; t++) {
+      simValid.step(1);
+      simValid.drainEvents();
+      const snap = simValid.getSnapshot();
+      const linyan = snap.slots[7];
+      const chizhu = snap.slots[6];
+      const xingren = snap.slots[5];
+      const lp = linyan && linyan.energy >= linyan.maxEnergy ? simValid.previewUlt(7) : null;
+      if (
+        lp &&
+        lp.grade !== 'early' &&
+        lp.hitCount >= 4 &&
+        lp.maxDangerRatio >= 0.38 &&
+        chizhu &&
+        chizhu.energy >= chizhu.maxEnergy &&
+        xingren &&
+        xingren.energy >= xingren.maxEnergy
+      ) {
+        expect(simValid.issueCommand({ type: 'cast_ult', slotIndex: 7 })).toBe(true);
+        const cp = simValid.previewUlt(6);
+        expect(cp).not.toBeNull();
+        expect(cp!.comboCount).toBeGreaterThanOrEqual(2);
+        expect(cp!.ultConflict).toBeUndefined();
+        expect(simValid.issueCommand({ type: 'cast_ult', slotIndex: 6 })).toBe(true);
+
+        // Chizhu legitimately claimed the single resonance combo slot -> 3rd hero xingren hits 灵脉冲突!
+        const xp = simValid.previewUlt(5);
+        expect(xp).not.toBeNull();
+        expect(xp!.ultConflict).toBe(true);
+
+        // 0.25s later, chizhu detonates cleanly without 灵脉冲突
+        let detClean = false;
+        for (let d = 0; d < TICK_RATE; d++) {
+          simValid.step(1);
+          const imp = simValid.drainEvents().find((e) => e.type === 'ult_impact' && e.heroId === 'chizhu');
+          if (imp && imp.type === 'ult_impact') {
+            expect(imp.ultConflict).toBeUndefined();
+            expect(imp.timingGrade).toBe('perfect');
+            detClean = true;
+            break;
+          }
+        }
+        expect(detClean).toBe(true);
+        checkedValidChizhuCombo = true;
+        break;
+      }
+    }
+    expect(checkedValidChizhuCombo).toBe(true);
+  });
+
+  it('[Defect B] scales yanzhui burn detonation by evalRes.damageMult and suppresses 3.5s burn re-application when canSetup is false on Ascension', () => {
+    // 1) On abyss_seal during 灵脉冲突 (canSetup === false), yanzhui detonating chizhu's ult burn on Wave 5 Boss
+    //    must scale detonateBurn by preview.damageMult AND must NOT re-apply a fresh 3.5s ult burn!
+    const conflictSim = new RunelineSim(9502, {
+      difficulty: 'abyss_seal',
+      waveSet: 'm1_full',
+      startWave: 5,
+      starterHeroes: ['chizhu', 'yanzhui'],
+      starterRunes: ['rune_wave_charge', 'rune_spring_surge'],
+    });
+    // Both on highland/spring far from entrance so boss arrives intact with no terrain mismatch on yanzhui (slot 3 highland = ideal)
+    conflictSim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 6 }); // chizhu -> slot 6
+    conflictSim.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 3 }); // yanzhui -> slot 3 (highland ideal, 1.0x aoe)
+    conflictSim.issueCommand({ type: 'start_wave' });
+
+    let checkedConflictDetonate = false;
+    for (let t = 0; t < TICK_RATE * 40; t++) {
+      conflictSim.step(1);
+      conflictSim.drainEvents();
+      const snap = conflictSim.getSnapshot();
+      const boss = snap.enemies.find((e) => e.isBoss);
+      const chizhu = snap.slots[6];
+      const yanzhui = snap.slots[3];
+      // Cast chizhu while boss is NOT telegraphing so chizhu sets ultResonanceTimer=3.0s and applies 4.0s burn
+      if (
+        boss &&
+        !snap.anyBossTelegraph &&
+        chizhu &&
+        chizhu.energy >= chizhu.maxEnergy &&
+        yanzhui &&
+        yanzhui.energy >= yanzhui.maxEnergy &&
+        boss.burnTimer === 0
+      ) {
+        expect(conflictSim.issueCommand({ type: 'cast_ult', slotIndex: 6 })).toBe(true);
+        // Step 16 ticks so chizhu's 0.25s fire ult detonates and puts 26 DPS / ~4.0s burn onto the boss
+        conflictSim.step(16);
+        conflictSim.drainEvents();
+        const midSnap = conflictSim.getSnapshot();
+        const burnedBoss = midSnap.enemies.find((e) => e.isBoss);
+        expect(burnedBoss).toBeDefined();
+        expect(burnedBoss!.burnTimer).toBeGreaterThan(3.0);
+        expect(midSnap.ultResonanceTimer).toBeGreaterThan(2.0);
+        expect(midSnap.anyBossTelegraph).toBe(false);
+
+        const yp = conflictSim.previewUlt(3);
+        expect(yp).not.toBeNull();
+        expect(yp!.ultConflict).toBe(true);
+        const bossBurnDpsBefore = burnedBoss!.burnDps;
+        const bossBurnTimerBefore = burnedBoss!.burnTimer;
+        const bossArmor = burnedBoss!.effectiveArmor;
+        const burnMult = midSnap.synergyBonuses.burnDamageMult * midSnap.runeBonuses.burnDamageMult;
+
+        expect(conflictSim.issueCommand({ type: 'cast_ult', slotIndex: 3 })).toBe(true);
+        const bossUltDmgs = conflictSim
+          .drainEvents()
+          .filter(
+            (e): e is Extract<typeof e, { type: 'damage' }> =>
+              e.type === 'damage' && e.heroId === 'yanzhui' && e.source === 'ult' && e.enemyId === burnedBoss!.id,
+          );
+        // Expect 2 ult damage events on boss: [0]=125 burst, [1]=detonateBurn
+        expect(bossUltDmgs.length).toBe(2);
+        const expectedDetonate =
+          bossBurnDpsBefore * bossBurnTimerBefore * 0.9 * burnMult * yp!.damageMult * (100 / (100 + bossArmor));
+        expect(bossUltDmgs[1]!.amount).toBeCloseTo(expectedDetonate, 2);
+
+        // Because canSetup === false on Ascension conflict, boss must NOT receive a free 3.5s burn refresh!
+        const bossAfter = conflictSim.getSnapshot().enemies.find((e) => e.id === burnedBoss!.id)!;
+        expect(bossAfter.burnTimer).toBe(0);
+        checkedConflictDetonate = true;
+        break;
+      }
+    }
+    expect(checkedConflictDetonate).toBe(true);
+
+    // 2) Positive control: on abyss_seal with valid non-conflict perfect timing (canSetup === true),
+    //    detonateBurn scales UP by perfect damageMult AND refreshes 3.5s ult burn!
+    const perfectSim = new RunelineSim(9502, {
+      difficulty: 'abyss_seal',
+      waveSet: 'm1_full',
+      startWave: 5,
+      starterHeroes: ['chizhu', 'yanzhui'],
+      starterRunes: ['rune_wave_charge', 'rune_spring_surge'],
+    });
+    perfectSim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 6 });
+    perfectSim.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 3 });
+    perfectSim.issueCommand({ type: 'start_wave' });
+
+    let chizhuBurnedBoss = false;
+    let checkedPerfectDetonate = false;
+    for (let t = 0; t < TICK_RATE * 45; t++) {
+      perfectSim.step(1);
+      perfectSim.drainEvents();
+      const snap = perfectSim.getSnapshot();
+      const boss = snap.enemies.find((e) => e.isBoss);
+      const chizhu = snap.slots[6];
+      const yanzhui = snap.slots[3];
+      if (!chizhuBurnedBoss && boss && !snap.anyBossTelegraph && chizhu && chizhu.energy >= chizhu.maxEnergy) {
+        expect(perfectSim.issueCommand({ type: 'cast_ult', slotIndex: 6 })).toBe(true);
+        perfectSim.step(16);
+        perfectSim.drainEvents();
+        chizhuBurnedBoss = true;
+        continue;
+      }
+      // Wait for boss telegraph (exempt from resonance, grade === 'perfect', canSetup === true) while boss is still burning!
+      if (
+        chizhuBurnedBoss &&
+        boss &&
+        boss.burnTimer > 0.3 &&
+        boss.bossTelegraphTimer > 0.1 &&
+        yanzhui &&
+        yanzhui.energy >= yanzhui.maxEnergy
+      ) {
+        const yp = perfectSim.previewUlt(3);
+        expect(yp).not.toBeNull();
+        expect(yp!.grade).toBe('perfect');
+        expect(yp!.ultConflict).toBeUndefined();
+        const bossBurnDpsBefore = boss.burnDps;
+        const bossBurnTimerBefore = boss.burnTimer;
+        const bossArmor = boss.effectiveArmor;
+        const burnMult = snap.synergyBonuses.burnDamageMult * snap.runeBonuses.burnDamageMult;
+
+        expect(perfectSim.issueCommand({ type: 'cast_ult', slotIndex: 3 })).toBe(true);
+        const bossUltDmgs = perfectSim
+          .drainEvents()
+          .filter(
+            (e): e is Extract<typeof e, { type: 'damage' }> =>
+              e.type === 'damage' && e.heroId === 'yanzhui' && e.source === 'ult' && e.enemyId === boss.id,
+          );
+        expect(bossUltDmgs.length).toBe(2);
+        const expectedDetonate =
+          bossBurnDpsBefore * bossBurnTimerBefore * 0.9 * burnMult * yp!.damageMult * (100 / (100 + bossArmor));
+        expect(bossUltDmgs[1]!.amount).toBeCloseTo(expectedDetonate, 2);
+
+        const bossAfter = perfectSim.getSnapshot().enemies.find((e) => e.id === boss.id)!;
+        expect(bossAfter.burnTimer).toBeCloseTo(3.5, 4);
+        checkedPerfectDetonate = true;
+        break;
+      }
+    }
+    expect(checkedPerfectDetonate).toBe(true);
+  });
+
+  it('[Defect C1] preserves real self-refund gains for 星(6), xingren, and chiwei on 破阵绝机 while keeping post-cast energy <=65', () => {
+    const measurePerfectMultiHitRefund = (
+      heroId: 'chizhu' | 'xingren' | 'chiwei',
+      starBonus: number,
+      extraRunes: ('rune_ult_tri_refund')[] = [],
+    ) => {
+      // Park hero alone on slot 7 (far back) on Wave 4 m1_full so enemy waves cluster undisturbed identically,
+      // reaching natural >=4-hit 破阵绝机 regardless of 星(6) damage bonus!
+      const sim = new RunelineSim(9503, {
+        waveSet: 'm1_full',
+        startWave: 4,
+        starterHeroes: [heroId],
+        bonusTagCounts: starBonus > 0 ? { 星: starBonus } : undefined,
+        starterRunes: ['rune_wave_charge', 'rune_spring_surge', ...extraRunes],
+      });
+      sim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 5 }); // spring for faster passive charge without early hits
+      sim.issueCommand({ type: 'start_wave' });
+
+      for (let t = 0; t < TICK_RATE * 55; t++) {
+        sim.step(1);
+        sim.drainEvents();
+        const snap = sim.getSnapshot();
+        const tester = snap.slots[5];
+        if (tester && tester.energy >= tester.maxEnergy) {
+          const tp = sim.previewUlt(5);
+          if (tp && tp.grade === 'perfect' && tp.hitCount >= 4) {
+            expect(sim.issueCommand({ type: 'cast_ult', slotIndex: 5 })).toBe(true);
+            let actualRefund = -1;
+            const initialEvs = sim.drainEvents();
+            const immediateImp = initialEvs.find((e) => e.type === 'ult_impact' && e.heroId === heroId);
+            if (immediateImp && immediateImp.type === 'ult_impact') {
+              actualRefund = immediateImp.energyRefund;
+            } else {
+              // chizhu has 0.25s detonation fuse
+              for (let d = 0; d < TICK_RATE; d++) {
+                sim.step(1);
+                const detImp = sim.drainEvents().find((e) => e.type === 'ult_impact' && e.heroId === heroId);
+                if (detImp && detImp.type === 'ult_impact') {
+                  actualRefund = detImp.energyRefund;
+                  break;
+                }
+              }
+            }
+            const afterHero = sim.getSnapshot().slots[5]!;
+            return {
+              previewRefund: tp.refundEnergy,
+              actualRefund,
+              postEnergy: afterHero.energy,
+              canRecastImmediately: sim.issueCommand({ type: 'cast_ult', slotIndex: 5 }),
+            };
+          }
+        }
+      }
+      return null;
+    };
+
+    // 1) 星(6) must add full +18 refund on top of 破阵绝机 (22 -> 40, NOT truncated at 25!)
+    const chizhuNoStar = measurePerfectMultiHitRefund('chizhu', 0);
+    const chizhuStar6 = measurePerfectMultiHitRefund('chizhu', 5); // chizhu(星) + 5 = 星(6)
+    expect(chizhuNoStar).not.toBeNull();
+    expect(chizhuStar6).not.toBeNull();
+    expect(chizhuNoStar!.previewRefund).toBeCloseTo(22, 4);
+    expect(chizhuStar6!.previewRefund).toBeGreaterThanOrEqual(38);
+    expect(chizhuStar6!.actualRefund).toBeGreaterThan(chizhuNoStar!.actualRefund + 12);
+
+    // 2) xingren (+25 on >=4 hits) + 破阵绝机 (22) must strictly exceed 25 (e.g. 45)
+    const xingrenPerf = measurePerfectMultiHitRefund('xingren', 0);
+    expect(xingrenPerf).not.toBeNull();
+    expect(xingrenPerf!.previewRefund).toBeGreaterThanOrEqual(40);
+    expect(xingrenPerf!.actualRefund).toBeGreaterThanOrEqual(40);
+
+    // 3) chiwei (+20 on >=3 hits) + 破阵绝机 (22) must strictly exceed 25 (exact 42)
+    const chiweiPerf = measurePerfectMultiHitRefund('chiwei', 0);
+    expect(chiweiPerf).not.toBeNull();
+    expect(chiweiPerf!.previewRefund).toBeGreaterThanOrEqual(40);
+    expect(chiweiPerf!.actualRefund).toBeGreaterThanOrEqual(40);
+
+    // 4) Anti-loop safety: xingren + 星(6) + 三曜回潮符 MUST remain <= 65 post-cast energy and cannot recast in 0 ticks!
+    const stackedStar = measurePerfectMultiHitRefund('xingren', 5, ['rune_ult_tri_refund']);
+    expect(stackedStar).not.toBeNull();
+    expect(stackedStar!.postEnergy).toBeLessThanOrEqual(65.01);
+    expect(stackedStar!.canRecastImmediately).toBe(false);
+  });
+
+  it('[Defect C2] stacks 焰(4) + rune_burn_spread death explosion cap synergistically instead of +0.0 on capped high-HP targets', () => {
+    // On m1_full Wave 5, Boss 镇崖石王 has maxHp=1400, hpScale=1.0 -> 1400*0.14=196 > 75 (strictly capped!).
+    // 3★ yanzhui (slot 0) burns the boss and 3★ jinge (slot 3, single-target) helps finish it off;
+    // any surviving stone_brute inside 92px takes ONLY the exact burn-explosion damage!
+    const measureCappedBurnExplosionRaw = (withBurnSpread: boolean) => {
+      const sim = new RunelineSim(9505, {
+        waveSet: 'm1_full',
+        startWave: 5,
+        starterHeroes: [
+          'yanzhui', 'yanzhui', 'yanzhui', 'yanzhui', 'yanzhui', 'yanzhui', 'yanzhui', 'yanzhui', 'yanzhui',
+          'jinge', 'jinge', 'jinge', 'jinge', 'jinge', 'jinge', 'jinge', 'jinge', 'jinge',
+        ],
+        bonusTagCounts: { 焰: 3 }, // yanzhui(焰) + 3 = 焰(4)
+        starterRunes: withBurnSpread
+          ? ['rune_burn_spread', 'rune_ink_weight', 'rune_rapid_brush', 'rune_highland_crown']
+          : ['rune_ink_weight', 'rune_rapid_brush', 'rune_highland_crown'],
+      });
+      sim.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 3 });
+      sim.issueCommand({ type: 'start_wave' });
+
+      for (let t = 0; t < TICK_RATE * 45; t++) {
+        const preSnap = sim.getSnapshot();
+        sim.step(1);
+        const evs = sim.drainEvents();
+        const killedBoss = evs.find((e) => e.type === 'enemy_killed' && e.enemyType === 'boss_w5_rocklord');
+        const synEv = evs.find((e) => e.type === 'damage' && e.source === 'synergy');
+        if (killedBoss && killedBoss.type === 'enemy_killed' && synEv && synEv.type === 'damage') {
+          const postSnap = sim.getSnapshot();
+          const postById = new Map(postSnap.enemies.map((e) => [e.id, e]));
+          const directHitIds = new Set<number>();
+          for (const e of evs) {
+            if (e.type === 'damage' && e.source !== 'synergy' && e.source !== 'burn') {
+              directHitIds.add(e.enemyId);
+            }
+          }
+          for (const pre of preSnap.enemies) {
+            if (pre.id === killedBoss.enemyId || directHitIds.has(pre.id)) continue;
+            if (Math.hypot(pre.x - synEv.x, pre.y - synEv.y) > 92) continue;
+            const post = postById.get(pre.id);
+            if (post && post.hp < pre.hp - 10) {
+              const hpDrop = pre.hp - post.hp;
+              const effArmor = pre.effectiveArmor * (1 - preSnap.synergyBonuses.armorPenetration);
+              return (hpDrop * (100 + effArmor)) / 100;
+            }
+          }
+        }
+      }
+      return null;
+    };
+
+    const onlyFlame4 = measureCappedBurnExplosionRaw(false);
+    const flame4PlusSpread = measureCappedBurnExplosionRaw(true);
+    expect(onlyFlame4).not.toBeNull();
+    expect(flame4PlusSpread).not.toBeNull();
+
+    // Before fix, both hit identical BURN_EXPLODE_CAP=75 (rawExplode ~75 -> +0.0 gain!).
+    // After fix, 焰(4) + 燎原纸符 scales cap synergistically (75 -> 110, ~1.467x) while staying capped (< 2.0x).
+    expect(onlyFlame4!).toBeCloseTo(75, 0);
+    expect(flame4PlusSpread!).toBeGreaterThan(onlyFlame4! * 1.3);
+    expect(flame4PlusSpread!).toBeLessThan(onlyFlame4! * 2.0);
+  });
+
+  it('[Defect D] excludes non-setup xuanpan from SETUP_ULT_HEROES and gates smart_ult boss interrupt on preview.willInterruptBoss', () => {
+    // D1) xuanpan has NO ultSetupTimer -> smart_ult must NOT fire xuanpan on a 'good' window to "set up" a ready burst ally
+    //     (which previously triggered 3.0s 灵脉震荡 and self-locked the burst ally into 灵脉冲突!).
+    const xuanpanSim = new RunelineSim(9506, {
+      difficulty: 'abyss_seal',
+      waveSet: 'm1_full',
+      startWave: 2, // dense unarmored ink_runner packs so xuanpan hits >=3 with grade === 'good'
+      starterHeroes: ['xuanpan', 'xingren'],
+      starterRunes: ['rune_wave_charge', 'rune_spring_surge'],
+    });
+    xuanpanSim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 5 }); // spring -> charges quickly without thinning front pack
+    xuanpanSim.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 7 }); // far rear -> stays below maxOvercharge
+    xuanpanSim.issueCommand({ type: 'start_wave' });
+
+    let checkedXuanpanNoFakeSetup = false;
+    for (let t = 0; t < TICK_RATE * 55; t++) {
+      xuanpanSim.step(1);
+      xuanpanSim.drainEvents();
+      const snap = xuanpanSim.getSnapshot();
+      const xuanpan = snap.slots[5];
+      const xingren = snap.slots[7];
+      const leadingDanger = snap.enemies.reduce((m, e) => Math.max(m, e.dangerRatio), 0);
+      if (
+        leadingDanger < 0.72 &&
+        xuanpan &&
+        xuanpan.energy >= xuanpan.maxEnergy &&
+        xuanpan.energy < xuanpan.maxOvercharge - 10 &&
+        xingren &&
+        xingren.energy >= xingren.maxEnergy * 0.9 &&
+        xingren.energy < xingren.maxOvercharge - 10
+      ) {
+        const xp = xuanpanSim.previewUlt(5);
+        const bp = xingren.energy >= xingren.maxEnergy ? xuanpanSim.previewUlt(7) : null;
+        if (xp && xp.grade === 'good' && xp.hitCount >= 3 && (!bp || bp.grade !== 'perfect')) {
+          // No hero is perfect, no emergency, not near overcharge cap -> smart_ult MUST wait, NOT fire xuanpan as fake setup!
+          expect(decideAndCastUlt(xuanpanSim, 'smart_ult')).toBe(false);
+          expect(xuanpanSim.getSnapshot().ultResonanceTimer).toBe(0);
+          checkedXuanpanNoFakeSetup = true;
+          break;
+        }
+      }
+    }
+    expect(checkedXuanpanNoFakeSetup).toBe(true);
+
+    // D2) Exact boss-interrupt priority collision: when bossTelegraphTimer <= 0.20s, chizhu CANNOT interrupt
+    //     (willInterruptBoss === undefined) yet has grade === 'perfect' with MORE hits than jinge!
+    //     smart_ult MUST pick jinge (willInterruptBoss === true) instead of chizhu stealing +200 via snap.anyBossTelegraph!
+    const collisionSim = new RunelineSim(5403, {
+      difficulty: 'abyss_seal',
+      waveSet: 'm1_full',
+      startWave: 5,
+      starterHeroes: ['chizhu', 'jinge'],
+      starterRunes: ['rune_wave_charge', 'rune_spring_surge', 'rune_wide_seal'],
+    });
+    collisionSim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 5 });
+    collisionSim.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 7 });
+    collisionSim.issueCommand({ type: 'start_wave' });
+
+    let checkedPriorityCollision = false;
+    for (let t = 0; t < TICK_RATE * 45; t++) {
+      collisionSim.step(1);
+      collisionSim.drainEvents();
+      const snap = collisionSim.getSnapshot();
+      const boss = snap.enemies.find((e) => e.isBoss);
+      const chizhu = snap.slots[5];
+      const jinge = snap.slots[7];
+      if (
+        boss &&
+        boss.bossTelegraphTimer > 0.05 &&
+        boss.bossTelegraphTimer <= 0.2 &&
+        chizhu &&
+        chizhu.energy >= chizhu.maxEnergy &&
+        jinge &&
+        jinge.energy >= jinge.maxEnergy
+      ) {
+        const cp = collisionSim.previewUlt(5);
+        const jp = collisionSim.previewUlt(7);
+        if (cp && jp && cp.grade === 'perfect' && cp.hitCount > jp.hitCount && !cp.willInterruptBoss && jp.willInterruptBoss) {
+          expect(decideAndCastUlt(collisionSim, 'smart_ult')).toBe(true);
+          const evs = collisionSim.drainEvents();
+          expect(evs.some((e) => e.type === 'ult_cast' && e.heroId === 'jinge')).toBe(true);
+          expect(evs.some((e) => e.type === 'boss_interrupted' && e.heroId === 'jinge')).toBe(true);
+          checkedPriorityCollision = true;
+          break;
+        }
+      }
+    }
+    expect(checkedPriorityCollision).toBe(true);
   });
 });

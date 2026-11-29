@@ -148,7 +148,6 @@ const SETUP_ULT_HEROES: ReadonlySet<HeroId> = new Set([
   'shuangzhu',
   'moyu',
   'yexing',
-  'xuanpan',
 ]);
 
 // Per-map lane slot priorities reflecting each mountain trail's killzone geometry
@@ -516,8 +515,8 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
     let priority = -Infinity;
     if (preview.grade === 'perfect') {
       priority = 110 + preview.hitCount * 6 + preview.comboCount * 9 + preview.maxDangerRatio * 20;
-      // Immediately interrupt red-telegraphed boss skills with highest priority
-      if (snap.anyBossTelegraph) {
+      // Immediately interrupt red-telegraphed boss skills with highest priority (only if this cast will actually land in time!)
+      if (preview.willInterruptBoss) {
         priority += 200;
       }
       // Fire control/vuln/armor-break setup ults first so burst allies immediately hit frozen/debuffed packs
@@ -527,7 +526,7 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
         hasOverchargeAmp &&
         !isSetup &&
         !waveEmergency &&
-        !snap.anyBossTelegraph &&
+        !preview.willInterruptBoss &&
         preview.maxDangerRatio < 0.62 &&
         h.energy < h.maxOvercharge - 10
       ) {

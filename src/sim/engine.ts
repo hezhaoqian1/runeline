@@ -102,6 +102,8 @@ const LINYAN_ULT_LINGER_SEC = 0.4;
 const BURN_EVENT_INTERVAL_TICKS = 15;
 const BURN_EXPLODE_RADIUS = 92;
 const BURN_EXPLODE_CAP = 75;
+const RUNE_BURN_EXPLODE_CAP = 55;
+const COMBINED_BURN_EXPLODE_CAP = 110;
 const MAX_BURN_EXPLOSIONS_PER_TICK = 16;
 const BLADE_FOURTH_CLEAVE_RADIUS = 82;
 const BLADE_FOURTH_CLEAVE_RATIO = 0.65;
@@ -112,7 +114,7 @@ const ALLY_ULT_ENERGY_WINDOW_SEC = 2.0;
 const ALLY_ULT_ENERGY_WINDOW_CAP = 10;
 const KILL_ENERGY_WINDOW_SEC = 1.5;
 const KILL_ENERGY_WINDOW_CAP = 10;
-const MAX_ULT_SELF_REFUND = 25;
+const MAX_ULT_SELF_REFUND = 45;
 const MAX_POST_CAST_ENERGY_WITH_REFUND = 65;
 const OVERCHARGE_BONUS = 40;
 const OVERCHARGE_RATE_MULT = 0.8;
@@ -2121,8 +2123,9 @@ export class RunelineSim {
       // Key off natural enemy armor so Ascension global armor bonuses don't relax timing thresholds on unarmored mobs
       if (ENEMY_DEFS[enemy.type].armor > 0) hasArmored = true;
       if (enemy.bossTelegraphTimer > minTelegraphSec) hasBossTelegraph = true;
-      // True combo setup requires a prior team ULT setup debuff (ult freeze / ult armor-break / ult vuln), not passive basic debuffs
-      if (enemy.ultSetupTimer > 0) {
+      // True combo setup requires a prior team ULT setup debuff (ult freeze / ult armor-break / ult vuln), not passive basic debuffs;
+      // for chizhu's 0.25s delayed fire ult, require setup to still be active at detonation!
+      if (enemy.ultSetupTimer > minTelegraphSec) {
         comboCount += 1;
         effectiveComboCount += weight;
       }
@@ -2417,7 +2420,7 @@ export class RunelineSim {
           if (detonateBurn > 0 && enemy.hp > 0) {
             this.applyDamage(
               enemy,
-              detonateBurn * this.cachedBonuses.burnDamageMult * rBonus.burnDamageMult,
+              detonateBurn * this.cachedBonuses.burnDamageMult * rBonus.burnDamageMult * evalRes.damageMult,
               hero.id,
               hero.instanceId,
               'ult',
@@ -2436,7 +2439,9 @@ export class RunelineSim {
             enemy.secondaryUltBurnTimer = 0;
             enemy.secondaryUltBurnDps = 0;
             this.syncEnemyDerivedBurn(enemy);
-            this.applyBurn(enemy, 'ult', 3.5, hero.id, hero.instanceId, starBurnMult);
+            if (canSetup) {
+              this.applyBurn(enemy, 'ult', 3.5, hero.id, hero.instanceId, starBurnMult);
+            }
           }
           break;
         }
@@ -4291,9 +4296,16 @@ export class RunelineSim {
     }
 
     // 焰(4) + 燎原纸符 synergy: burning enemies explode iteratively (capped damage, max 1 chain gen, max 16/tick)
+    const hasSynergyBurnExplode = this.cachedBonuses.burnDeathExplodeRatio > 0;
+    const hasRuneBurnExplode = this.cachedRuneBonuses.extraBurnExplodeRatio > 0;
     const burnExplodeRatio =
       this.cachedBonuses.burnDeathExplodeRatio + this.cachedRuneBonuses.extraBurnExplodeRatio;
-    const burnExplodeCap = this.cachedBonuses.burnDeathExplodeRatio > 0 ? BURN_EXPLODE_CAP : 55;
+    const burnExplodeCap =
+      hasSynergyBurnExplode && hasRuneBurnExplode
+        ? COMBINED_BURN_EXPLODE_CAP
+        : hasSynergyBurnExplode
+          ? BURN_EXPLODE_CAP
+          : RUNE_BURN_EXPLODE_CAP;
     const nextGen = this.currentBurnExplosionGen + 1;
     if (
       wasBurning &&
