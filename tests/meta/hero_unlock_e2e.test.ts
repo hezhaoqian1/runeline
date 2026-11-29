@@ -132,4 +132,131 @@ describe('M3 Hero Unlock Line: End-to-end 2-run lifecycle', () => {
     expect(sawXingrenInDraft).toBe(true);
     expect(sawLuodunInDraft).toBe(true);
   });
+
+  it('unlocks a hero with Ink Shards, guarantees immediate Draft appearance on restart across any seed, and verifies bit-exact replay', () => {
+    const storage = new MemoryStorage();
+    const store = new MetaProgressStore(storage);
+
+    // 1) Fresh save starts with 10/16 unlocked & enough starter Ink Shards (60) to unlock xingren
+    expect(store.getUnlockedHeroes()).toHaveLength(10);
+    expect(store.getUnlockedHeroes()).not.toContain('xingren');
+    expect(store.getData().inkShards).toBe(60);
+
+    // 2) Unlock xingren directly in meta progression
+    const unlockRes = store.unlockHeroWithShards('xingren');
+    expect(unlockRes.ok).toBe(true);
+    expect(unlockRes.cost).toBe(60);
+    expect(unlockRes.remainingShards).toBe(0);
+    expect(store.getUnlockedHeroes()).toHaveLength(11);
+    expect(store.getUnlockedHeroes()).toContain('xingren');
+    expect(store.getPendingSpotlightHeroes()).toEqual(['xingren']);
+
+    // 3) Reload from storage -> unlocked hero & pending spotlight persist!
+    const reloaded = new MetaProgressStore(storage);
+    expect(reloaded.getUnlockedHeroes()).toContain('xingren');
+    expect(reloaded.getPendingSpotlightHeroes()).toEqual(['xingren']);
+    const codex = getHeroCodexEntries(reloaded.getData());
+    expect(codex.find((e) => e.id === 'xingren')).toMatchObject({
+      unlocked: true,
+      source: 'shards',
+    });
+
+    // 4) Restart a new run on ANY seed (even seeds that normally wouldn't roll xingren!) -> xingren MUST appear in Draft!
+    for (const seed of [20261128, 777, 12345, 99991]) {
+      const restarted = new RunelineSim(seed, {
+        enableDraft: true,
+        enableRewards: true,
+        waveSet: 'm1_full',
+        unlockedHeroes: reloaded.getUnlockedHeroes(),
+        unlockedRunes: reloaded.getUnlockedRunes(),
+        featuredHeroes: reloaded.getPendingSpotlightHeroes(),
+      });
+      const cands = restarted.getSnapshot().draft!.candidates;
+      expect(cands).toHaveLength(5);
+      expect(new Set(cands).size).toBe(5);
+      expect(cands[0]).toBe('xingren');
+    }
+
+    // 5) Actually draft xingren, deploy onto the battlefield, fight Wave 1, and verify 60Hz replay + isStandardRules
+    const run = new RunelineSim(20261128, {
+      enableDraft: true,
+      enableRewards: true,
+      waveSet: 'm1_full',
+      unlockedHeroes: reloaded.getUnlockedHeroes(),
+      unlockedRunes: reloaded.getUnlockedRunes(),
+      featuredHeroes: reloaded.getPendingSpotlightHeroes(),
+    });
+    const draftCands = [...run.getSnapshot().draft!.candidates];
+    expect(draftCands[0]).toBe('xingren');
+    expect(run.issueCommand({ type: 'pick_draft_hero', heroId: 'xingren' })).toBe(true);
+    expect(run.issueCommand({ type: 'pick_draft_hero', heroId: draftCands[1]! })).toBe(true);
+    expect(run.issueCommand({ type: 'pick_draft_hero', heroId: draftCands[2]! })).toBe(true);
+    expect(run.getPhase()).toBe('prep');
+    expect(run.getSnapshot().heroes.some((h) => h.id === 'xingren')).toBe(true);
+
+    // Completing Draft clears xingren from pendingSpotlightHeroes so subsequent runs return to uniform shuffle
+    reloaded.markSpotlightHeroesSeen(draftCands);
+    expect(reloaded.getPendingSpotlightHeroes()).toEqual([]);
+
+    expect(run.issueCommand({ type: 'start_wave' })).toBe(true);
+    run.step(TICK_RATE * 5);
+    const verify = RunelineSim.verifyReplay(run.exportReplay(), run.getStateHash());
+    expect(verify.ok).toBe(true);
+    expect(verify.hashMatched).toBe(true);
+    expect(verify.isStandardRules).toBe(true);
+
+    // 6) Security check: locked hero passed in featuredHeroes must NEVER bypass unlockedHeroes,
+    //    and verifyReplay must strictly reject tampered/locked/duplicate/empty/overlong/prototype featuredHeroes!
+    const cheatSim = new RunelineSim(20261128, {
+      enableDraft: true,
+      waveSet: 'm1_full',
+      unlockedHeroes: STARTER_UNLOCKED_HEROES,
+      featuredHeroes: ['chiwei', 'xingren'],
+    });
+    const cheatCands = cheatSim.getSnapshot().draft!.candidates;
+    expect(cheatCands).not.toContain('chiwei');
+    expect(cheatCands).not.toContain('xingren');
+
+    const baseReplay = run.exportReplay();
+    const baseHash = run.getStateHash();
+    const lockedTamper = RunelineSim.verifyReplay(
+      { ...baseReplay, options: { ...baseReplay.options, featuredHeroes: ['chiwei'] } },
+      baseHash,
+    );
+    expect(lockedTamper.ok).toBe(false);
+    expect(lockedTamper.error).toContain('未解锁');
+
+    const dupTamper = RunelineSim.verifyReplay(
+      { ...baseReplay, options: { ...baseReplay.options, featuredHeroes: ['xingren', 'xingren'] } },
+      baseHash,
+    );
+    expect(dupTamper.ok).toBe(false);
+
+    const emptyTamper = RunelineSim.verifyReplay(
+      { ...baseReplay, options: { ...baseReplay.options, featuredHeroes: [] } },
+      baseHash,
+    );
+    expect(emptyTamper.ok).toBe(false);
+
+    const overlongTamper = RunelineSim.verifyReplay(
+      {
+        ...baseReplay,
+        options: {
+          ...baseReplay.options,
+          featuredHeroes: ['jinge', 'chizhu', 'linyan', 'yanzhui', 'hanfeng', 'xingren'],
+        },
+      },
+      baseHash,
+    );
+    expect(overlongTamper.ok).toBe(false);
+
+    const protoTamper = RunelineSim.verifyReplay(
+      {
+        ...baseReplay,
+        options: { ...baseReplay.options, featuredHeroes: ['toString' as HeroId] },
+      },
+      baseHash,
+    );
+    expect(protoTamper.ok).toBe(false);
+  });
 });

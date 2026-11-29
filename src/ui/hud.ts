@@ -57,6 +57,7 @@ export interface HudCallbacks {
   readonly onSwitchMetaTab: (tab: MetaTab) => void;
   readonly onSwitchCodexSubTab: (subTab: CodexSubTab) => void;
   readonly onSwitchRuneFilter: (filter: RuneCodexFilter) => void;
+  readonly onUnlockHero: (heroId: HeroId) => void;
   readonly onToggleUnlockAll: () => void;
   readonly onApplyPoolRestart: () => void;
   readonly onVerifyRecordedRun: (runId: string) => void;
@@ -631,6 +632,14 @@ export class HudController {
           this.callbacks.onApplyPoolRestart();
           return;
         }
+        const unlockHeroBtn = target.closest<HTMLButtonElement>('[data-unlock-hero]');
+        if (unlockHeroBtn && !unlockHeroBtn.disabled) {
+          const heroKey = unlockHeroBtn.dataset.unlockHero;
+          if (heroKey && Object.prototype.hasOwnProperty.call(HERO_DEFS, heroKey)) {
+            this.callbacks.onUnlockHero(heroKey as HeroId);
+          }
+          return;
+        }
         const subTabBtn = target.closest<HTMLButtonElement>('[data-codex-subtab]');
         if (subTabBtn) {
           const val = subTabBtn.dataset.codexSubtab;
@@ -1145,13 +1154,17 @@ export class HudController {
 
     const draft = snapshot.draft;
     const poolCount = options.activeHeroPoolCount;
-    const newUnlockKey = draft.candidates
-      .filter((id) => options.sessionNewUnlockIds.has(id))
-      .join(',');
     const metaData = options.metaModal.metaData;
+    const spotlightInDraft =
+      options.runMode === 'standard'
+        ? draft.candidates.filter((id) => metaData.pendingSpotlightHeroes.includes(id))
+        : [];
+    const newUnlockKey = draft.candidates
+      .filter((id) => options.sessionNewUnlockIds.has(id) || spotlightInDraft.includes(id))
+      .join(',');
     const clearedSet = new Set(metaData.clearedDifficulties);
     const clearedKey = metaData.clearedDifficulties.join(',');
-    const key = `${snapshot.mapId}|${snapshot.difficulty}|${clearedKey}|${metaData.unlockAllOverride ? 1 : 0}|${metaData.bestWave}|${metaData.victories}|${options.lockedDifficultyNotice}|${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${poolCount}|${newUnlockKey}`;
+    const key = `${snapshot.mapId}|${snapshot.difficulty}|${clearedKey}|${metaData.unlockAllOverride ? 1 : 0}|${metaData.bestWave}|${metaData.victories}|${metaData.pendingSpotlightHeroes.join(',')}|${options.lockedDifficultyNotice}|${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${poolCount}|${newUnlockKey}`;
     if (key === this.lastDraftKey) return;
     this.lastDraftKey = key;
 
@@ -1183,10 +1196,15 @@ export class HudController {
         : nextGoal
           ? `<div class="draft-next-tier-strip">下一层 <b>${escapeHtml(nextGoal.tierLabel)}</b> 解锁条件：${escapeHtml(nextGoal.conditionDesc)}（${escapeHtml(nextGoal.progressText)}）</div>`
           : '';
+      const spotlightStripHtml =
+        spotlightInDraft.length > 0
+          ? `<div class="draft-spotlight-strip" data-role="draft-spotlight-strip">✦ 新解锁英雄已入池亮相：<b>${escapeHtml(spotlightInDraft.map((id) => HERO_DEFS[id].name).join('、'))}</b>（已置顶至本次五选三，点击即可点将出战）</div>`
+          : '';
       this.draftMapBarEl.innerHTML = `
         <div class="draft-setup-row"><span class="draft-map-label">择道布阵：</span>${mapPills}</div>
         <div class="draft-setup-row"><span class="draft-map-label">飞升层级：</span>${diffPills}<span class="draft-diff-desc">${curDiffDesc}</span></div>
         ${nextTierStripHtml}
+        ${spotlightStripHtml}
       `;
     }
 
@@ -1207,9 +1225,10 @@ export class HudController {
       .map((heroId, idx) => {
         const def = HERO_DEFS[heroId];
         const picked = draft.picked.includes(heroId);
-        const isNew = options.sessionNewUnlockIds.has(heroId);
+        const isNew =
+          options.sessionNewUnlockIds.has(heroId) || spotlightInDraft.includes(heroId);
         const recTerrain = recommendedTerrainLabel(heroId);
-        return `<button class="draft-card color-${def.color}${picked ? ' picked' : ''}" type="button" data-draft-hero="${heroId}" ${picked ? 'disabled' : ''}>
+        return `<button class="draft-card color-${def.color}${picked ? ' picked' : ''}${isNew ? ' new-unlock-card' : ''}" type="button" data-draft-hero="${heroId}" data-new-unlock="${isNew ? '1' : '0'}" ${picked ? 'disabled' : ''}>
           <div class="choice-top-row">
             <span class="hotkey-chip">${idx + 1}</span>
             <span class="choice-top-badges">
@@ -1315,9 +1334,9 @@ export class HudController {
     const nextAscensionGoal =
       options.runMode === 'standard' ? getNextAscensionGoal(options.metaModal.metaData) : null;
     const unlockKey = outcome
-      ? `${outcome.isNewBestWave ? 1 : 0}:${outcome.isNewBestEndlessWave ? 1 : 0}:${outcome.isNewDailyBest ? 1 : 0}:${outcome.newlyUnlockedDifficulty ?? ''}:${outcome.newlyUnlockedMilestones.map((m) => m.id).join(',')}`
+      ? `${outcome.isNewBestWave ? 1 : 0}:${outcome.isNewBestEndlessWave ? 1 : 0}:${outcome.isNewDailyBest ? 1 : 0}:${outcome.newlyUnlockedDifficulty ?? ''}:${outcome.inkShardsEarned}:${outcome.newlyUnlockedMilestones.map((m) => m.id).join(',')}`
       : 'none';
-    const key = `${snapshot.phase}:${snapshot.endlessMode ? 1 : 0}:${snapshot.mapId}:${snapshot.difficulty}:${snapshot.seed}:${snapshot.wave}:${snapshot.baseHp}:${snapshot.stats.ultCasts}:${snapshot.stats.enemiesKilled}:${options.runMode}:${options.activeRunDailyDate}:${unlockKey}:${nextAscensionGoal?.nextTier ?? ''}:${nextAscensionGoal?.progressText ?? ''}:${options.endReplayStatus}`;
+    const key = `${snapshot.phase}:${snapshot.endlessMode ? 1 : 0}:${snapshot.mapId}:${snapshot.difficulty}:${snapshot.seed}:${snapshot.wave}:${snapshot.baseHp}:${snapshot.stats.ultCasts}:${snapshot.stats.enemiesKilled}:${options.runMode}:${options.activeRunDailyDate}:${options.metaModal.metaData.inkShards}:${unlockKey}:${nextAscensionGoal?.nextTier ?? ''}:${nextAscensionGoal?.progressText ?? ''}:${options.endReplayStatus}`;
     if (key === this.lastModalKey) return;
     this.lastModalKey = key;
 
@@ -1363,8 +1382,15 @@ export class HudController {
         .join('、');
       const runeMore =
         outcome.newlyUnlockedRunes.length > 6 ? ` 等 ${outcome.newlyUnlockedRunes.length} 块符文` : '';
+      const rewardParts = [
+        heroNames ? `英雄 ${heroNames}` : '',
+        runeNames ? `符文 ${runeNames}${runeMore}` : '',
+      ].filter(Boolean);
+      badges.push(`新解锁里程碑 ${mTitles}：${rewardParts.join(' · ')}`);
+    }
+    if (outcome && outcome.inkShardsEarned > 0) {
       badges.push(
-        `新解锁里程碑 ${mTitles}：${heroNames ? `英雄 ${heroNames}` : ''}${runeNames ? ` · 符文 ${runeNames}${runeMore}` : ''}`,
+        `获得局外墨晶 +${outcome.inkShardsEarned}（当前余额 ${options.metaModal.metaData.inkShards}，可在「查看图鉴」直接解锁英雄）`,
       );
     }
     if (nextAscensionGoal) {
@@ -1412,7 +1438,7 @@ export class HudController {
     const rKey = state.replayVerifyResult
       ? `${state.replayVerifyResult.ok ? 1 : 0}:${state.replayVerifyResult.isStandardRules ? 1 : 0}:${state.replayVerifyResult.stateHash}:${state.replayVerifyResult.error ?? ''}`
       : 'none';
-    const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.bestEndlessWave}:${state.metaData.totalPerfectUlts}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.activeHeroPoolCount}/${state.activeRunePoolCount}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.clearedDifficulties.join(',')}:${state.metaData.recentRuns.length}:${state.metaData.recentRuns[0]?.id ?? ''}`;
+    const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.bestEndlessWave}:${state.metaData.totalPerfectUlts}:${state.metaData.inkShards}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.activeHeroPoolCount}/${state.activeRunePoolCount}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.manualUnlockedHeroes.join(',')}:${state.metaData.pendingSpotlightHeroes.join(',')}:${state.metaData.clearedDifficulties.join(',')}:${state.metaData.recentRuns.length}:${state.metaData.recentRuns[0]?.id ?? ''}:${state.unlockFeedback ?? ''}`;
     const key = `${state.activeTab}|${state.codexSubTab}|${state.runeFilter}|${state.runMode}|${state.todayDailyDate}|${dKey}|${vKey}|${rKey}`;
     if (key === this.lastMetaKey) return;
     this.lastMetaKey = key;

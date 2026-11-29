@@ -1968,3 +1968,79 @@ body {
   font-size: 0.74em;
   color: var(--ink-muted);
 }
+
+.meta-unlock-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.meta-shards-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.8em;
+  font-weight: 700;
+  color: #164e50;
+  background: rgba(31, 138, 140, 0.16);
+  border: 1.5px solid var(--rune-cyan);
+}
+
+.meta-unlock-feedback {
+  padding: 8px 11px;
+  border-radius: 6px;
+  font-size: 0.83em;
+  font-weight: 700;
+  color: #165456;
+  background: rgba(31, 138, 140, 0.14);
+  border: 1.5px solid var(--rune-cyan);
+  line-height: 1.4;
+}
+
+.hero-codex-grid.unlockable-grid {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.hero-codex-card.locked.unlockable {
+  background: linear-gradient(180deg, #fffaf0, #f5ebd4);
+  border-color: var(--rune-gold);
+  border-top-color: var(--rune-gold);
+  opacity: 1;
+  box-shadow: 0 2px 8px rgba(181, 129, 34, 0.16);
+}
+
+.codex-head-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.codex-unlock-btn {
+  width: 100%;
+  margin-top: 3px;
+  padding: 5px 8px;
+  font-size: 0.78em;
+}
+
+.codex-unlock-btn:disabled {
+  opacity: 0.62;
+  cursor: not-allowed;
+}
+
+.draft-spotlight-strip {
+  font-size: 0.8em;
+  color: #165456;
+  background: rgba(31, 138, 140, 0.13);
+  border: 1.5px solid var(--rune-cyan);
+  border-radius: 5px;
+  padding: 5px 10px;
+  line-height: 1.35;
+}
+
+.draft-card.new-unlock-card {
+  border-color: var(--rune-gold);
+  background: linear-gradient(180deg, #fffbf0, #f7ecd2);
+  box-shadow: 0 0 0 2px rgba(200, 138, 28, 0.25), 0 6px 16px rgba(181, 129, 34, 0.18);
+}

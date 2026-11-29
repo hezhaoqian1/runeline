@@ -66,6 +66,7 @@ export interface MetaModalViewState {
   readonly unlockedRuneCount: number;
   readonly activeHeroPoolCount: number;
   readonly activeRunePoolCount: number;
+  readonly unlockFeedback?: string;
   readonly verifiedRunStatuses: Readonly<Record<string, VerifiedRunBadge>>;
   readonly replayVerifyResult: ReplayVerifyResult | null;
 }
@@ -197,7 +198,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
       <div class="meta-summary-grid">
         <div class="meta-stat-card"><span>最高波次</span><b>${bestWaveDisplay}</b></div>
         <div class="meta-stat-card"><span>通关 / 总局数</span><b>${metaData.victories} / ${metaData.totalRuns}</b></div>
-        <div class="meta-stat-card"><span>已解锁英雄</span><b>${state.unlockedHeroCount} / 16</b></div>
+        <div class="meta-stat-card"><span>已解锁英雄 / 墨晶</span><b>${state.unlockedHeroCount}/16 · ${metaData.inkShards}晶</b></div>
         <div class="meta-stat-card"><span>已解锁符文</span><b>${state.unlockedRuneCount} / 40</b></div>
       </div>
       ${ascensionLadderHtml}
@@ -220,6 +221,8 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
 
   if (activeTab === 'unlocks') {
     const unlockedSet = new Set(metaData.unlockedMilestones);
+    const spotlightSet = new Set(metaData.pendingSpotlightHeroes);
+    const hasPendingSpotlight = metaData.pendingSpotlightHeroes.length > 0;
     const poolDiffers =
       runMode === 'standard' &&
       (state.activeHeroPoolCount !== state.unlockedHeroCount ||
@@ -235,35 +238,66 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
     let sectionHtml = '';
     if (codexSubTab === 'heroes') {
       const codex = getHeroCodexEntries(metaData);
-      const heroGridHtml = codex
-        .map((entry) => {
-          const def = HERO_DEFS[entry.id];
-          const statusCls = entry.unlocked ? 'unlocked' : 'locked';
-          const badgeText = entry.unlocked
-            ? entry.source === 'starter'
-              ? '初始'
-              : entry.source === 'override'
-                ? '体验'
+      const progressionEntries = codex
+        .filter((e) => e.milestone !== undefined)
+        .sort((a, b) => {
+          const ia = a.milestone ? (MILESTONE_ORDER[a.milestone.id] ?? 99) : 99;
+          const ib = b.milestone ? (MILESTONE_ORDER[b.milestone.id] ?? 99) : 99;
+          return ia - ib;
+        });
+      const starterEntries = codex.filter((e) => e.milestone === undefined);
+      const progUnlockedCount = progressionEntries.filter((e) => e.unlocked).length;
+
+      const renderHeroCard = (entry: (typeof codex)[number]): string => {
+        const def = HERO_DEFS[entry.id];
+        const statusCls = entry.unlocked
+          ? 'unlocked'
+          : entry.canUnlockWithShards
+            ? 'locked unlockable'
+            : 'locked';
+        const isSpotlight = spotlightSet.has(entry.id);
+        const badgeText = entry.unlocked
+          ? entry.source === 'starter'
+            ? '初始'
+            : entry.source === 'override'
+              ? '体验'
+              : entry.source === 'shards'
+                ? '墨晶解锁 ✓'
                 : '已解锁 ✓'
-            : '未解锁';
-          const tooltip = `${def.name}（${def.title} · ${def.tags.join('/')}）\n被动·${def.passiveName}：${def.passiveDesc}\n大招·${def.ultName}：${def.ultDesc}`;
-          const condLine = entry.unlocked
-            ? `<div class="codex-ult">大招·${def.ultName}</div>`
-            : `<div class="codex-ult muted">大招·${def.ultName}</div>
-               <div class="codex-cond">${entry.milestone?.conditionDesc ?? ''}</div>
-               <div class="codex-prog-track"><div class="codex-prog-fill" style="width:${Math.round(entry.progressRatio * 100)}%"></div></div>`;
-          return `<div class="hero-codex-card color-${def.color} ${statusCls}" data-codex-hero="${entry.id}" data-unlocked="${entry.unlocked ? '1' : '0'}" title="${escapeHtml(tooltip)}">
-            <div class="codex-head">
-              <strong>${def.name}</strong>
-              <span class="codex-badge ${statusCls}">${badgeText}</span>
-            </div>
-            <div class="codex-sub">${def.title} · ${def.tags.join('/')}</div>
-            ${condLine}
-            <div class="codex-foot">${escapeHtml(entry.progressText)}</div>
-          </div>`;
-        })
-        .join('');
-      sectionHtml = `<div class="hero-codex-grid" data-role="hero-codex-grid">${heroGridHtml}</div>`;
+          : '未解锁';
+        const tooltip = `${def.name}（${def.title} · ${def.tags.join('/')}）\n被动·${def.passiveName}：${def.passiveDesc}\n大招·${def.ultName}：${def.ultDesc}`;
+        const condLine = entry.unlocked
+          ? `<div class="codex-ult">大招·${def.ultName}</div>`
+          : `<div class="codex-ult muted">大招·${def.ultName}</div>
+             <div class="codex-cond">免费条件：${entry.milestone?.conditionDesc ?? ''}</div>
+             <div class="codex-prog-track"><div class="codex-prog-fill" style="width:${Math.round(entry.progressRatio * 100)}%"></div></div>`;
+        const actionHtml =
+          !entry.unlocked && entry.unlockCost !== null
+            ? entry.canUnlockWithShards
+              ? `<button class="hud-btn primary mini-btn codex-unlock-btn" type="button" data-unlock-hero="${entry.id}">消耗 ${entry.unlockCost} 墨晶 · 立即解锁</button>`
+              : `<button class="hud-btn mini-btn codex-unlock-btn" type="button" data-unlock-hero="${entry.id}" disabled>需 ${entry.unlockCost} 墨晶（差 ${Math.max(0, entry.unlockCost - metaData.inkShards)}）</button>`
+            : '';
+        return `<div class="hero-codex-card color-${def.color} ${statusCls}" data-codex-hero="${entry.id}" data-unlocked="${entry.unlocked ? '1' : '0'}" title="${escapeHtml(tooltip)}">
+          <div class="codex-head">
+            <strong>${def.name}</strong>
+            <span class="codex-head-badges">
+              ${isSpotlight ? '<span class="new-unlock-badge">下局亮相</span>' : ''}
+              <span class="codex-badge ${entry.unlocked ? 'unlocked' : 'locked'}">${badgeText}</span>
+            </span>
+          </div>
+          <div class="codex-sub">${def.title} · ${def.tags.join('/')}</div>
+          ${condLine}
+          ${actionHtml}
+          <div class="codex-foot">${escapeHtml(entry.progressText)}</div>
+        </div>`;
+      };
+
+      sectionHtml = `
+        <div class="meta-section-title">局外进阶解锁英雄（已解锁 ${progUnlockedCount} / ${progressionEntries.length} · 消耗墨晶立即解锁或达成里程碑免费解锁）</div>
+        <div class="hero-codex-grid unlockable-grid" data-role="hero-unlock-grid">${progressionEntries.map(renderHeroCard).join('')}</div>
+        <div class="meta-section-title">初始常驻英雄（${starterEntries.length} / ${starterEntries.length}）</div>
+        <div class="hero-codex-grid" data-role="hero-codex-grid">${starterEntries.map(renderHeroCard).join('')}</div>
+      `;
     } else if (codexSubTab === 'runes') {
       const runeCodex = getRuneCodexEntries(metaData);
       const totalCount = runeCodex.length;
@@ -358,19 +392,28 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
       sectionHtml = `<div class="milestone-list">${itemsHtml}</div>`;
     }
 
+    const restartCtaLabel = hasPendingSpotlight ? '携新英雄重开一局' : '按新卡池重开';
+    const feedbackHtml = state.unlockFeedback
+      ? `<div class="meta-unlock-feedback" data-role="meta-unlock-feedback">${escapeHtml(state.unlockFeedback)}</div>`
+      : '';
+
     return `
       <div class="meta-unlock-bar">
         <div>
-          <b>英雄与符文渐进解锁（全局已解锁 ${state.unlockedHeroCount}/16 英雄 · ${state.unlockedRuneCount}/40 符文）</b>
-          <div class="meta-daily-sub">本局实际卡池：${state.activeHeroPoolCount}/16 英雄 · ${state.activeRunePoolCount}/40 符文；悬停卡片可看完整被动与大招说明</div>
+          <div class="meta-unlock-title-row">
+            <b>英雄与符文局外解锁（已解锁 ${state.unlockedHeroCount}/16 英雄 · ${state.unlockedRuneCount}/40 符文）</b>
+            <span class="meta-shards-pill" data-role="meta-shards-balance">墨晶余额：${metaData.inkShards}</span>
+          </div>
+          <div class="meta-daily-sub">本局卡池：${state.activeHeroPoolCount}/16 英雄 · ${state.activeRunePoolCount}/40 符文；解锁新英雄后重开一局必在开局五选三置顶亮相</div>
         </div>
         <div class="choice-actions-inline">
-          ${poolDiffers ? '<button class="hud-btn primary" type="button" data-action="apply-pool-restart">按新卡池重开</button>' : ''}
+          ${poolDiffers || hasPendingSpotlight ? `<button class="hud-btn primary" type="button" data-action="apply-pool-restart">${restartCtaLabel}</button>` : ''}
           <button class="hud-btn${metaData.unlockAllOverride ? ' primary' : ''}" type="button" data-action="toggle-unlock-all">
             全图鉴体验：${metaData.unlockAllOverride ? '已开启' : '未开启'}
           </button>
         </div>
       </div>
+      ${feedbackHtml}
       ${subTabsHtml}
       ${sectionHtml}
     `;

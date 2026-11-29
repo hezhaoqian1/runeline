@@ -437,6 +437,7 @@ export interface RunelineSimOptions {
   readonly starterRunes?: readonly RuneId[];
   readonly unlockedHeroes?: readonly HeroId[];
   readonly unlockedRunes?: readonly RuneId[];
+  readonly featuredHeroes?: readonly HeroId[];
   readonly bonusTagCounts?: Readonly<Partial<Record<Tag, number>>>;
   readonly enableDraft?: boolean;
   readonly enableRewards?: boolean;

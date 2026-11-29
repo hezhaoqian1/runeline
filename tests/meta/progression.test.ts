@@ -13,10 +13,12 @@ import {
   META_MILESTONES,
   META_STORAGE_KEY,
   MetaProgressStore,
+  STARTER_INK_SHARDS,
   STARTER_UNLOCKED_HEROES,
   STARTER_UNLOCKED_RUNES,
   getDailyChallengeDateKey,
   getDailyChallengeSeed,
+  getHeroUnlockCost,
   getNextAscensionGoal,
   hasClearedDifficultyTier,
   isDifficultyUnlocked,
@@ -532,5 +534,108 @@ describe('M3: Meta persistence, progressive unlocks, daily challenge, and replay
     expect(isDifficultyUnlocked(freshStore.getData(), 'ink_tribulation')).toBe(true);
     expect(isDifficultyUnlocked(freshStore.getData(), 'abyss_seal')).toBe(true);
     expect(getNextAscensionGoal(freshStore.getData())).toBeNull();
+  });
+
+  it('supports Ink Shard direct hero unlocks, shard earnings, legacy save migration, sanitization, and Codex unlock CTA rendering', () => {
+    const storage = new MemoryStorage();
+    const store = new MetaProgressStore(storage);
+
+    expect(store.getData().inkShards).toBe(STARTER_INK_SHARDS);
+    expect(getHeroUnlockCost('xingren')).toBe(60);
+    expect(getHeroUnlockCost('jinge')).toBeNull();
+
+    // Starter hero & insufficient shards are rejected cleanly without mutating balance
+    expect(store.unlockHeroWithShards('jinge').ok).toBe(false);
+    expect(store.unlockHeroWithShards('chiwei').ok).toBe(false);
+    expect(store.getData().inkShards).toBe(STARTER_INK_SHARDS);
+
+    // Codex UI renders actionable unlock button for affordable hero (xingren) and disabled button for unaffordable hero (chiwei)
+    const beforeHtml = renderMetaModalBody({
+      open: true,
+      activeTab: 'unlocks',
+      codexSubTab: 'heroes',
+      runeFilter: 'all',
+      runMode: 'standard',
+      todayDailyDate: '2026-11-29',
+      dailySeed: getDailyChallengeSeed('2026-11-29'),
+      metaData: store.getData(),
+      unlockedHeroCount: store.getUnlockedHeroes().length,
+      unlockedRuneCount: store.getUnlockedRunes().length,
+      activeHeroPoolCount: 10,
+      activeRunePoolCount: 24,
+      verifiedRunStatuses: {},
+      replayVerifyResult: null,
+    });
+    expect(beforeHtml).toContain('data-unlock-hero="xingren"');
+    expect(beforeHtml).toContain('消耗 60 墨晶 · 立即解锁');
+    expect(beforeHtml).toMatch(/data-unlock-hero="chiwei"\s+disabled/);
+
+    // Unlock xingren -> shards drop 60 -> 0, duplicate unlock rejected
+    const res = store.unlockHeroWithShards('xingren');
+    expect(res.ok).toBe(true);
+    expect(store.getData().inkShards).toBe(0);
+    expect(store.unlockHeroWithShards('xingren').ok).toBe(false);
+
+    // Codex UI now shows unlocked xingren + spotlight badge + restart CTA + feedback strip
+    const afterHtml = renderMetaModalBody({
+      open: true,
+      activeTab: 'unlocks',
+      codexSubTab: 'heroes',
+      runeFilter: 'all',
+      runMode: 'standard',
+      todayDailyDate: '2026-11-29',
+      dailySeed: getDailyChallengeSeed('2026-11-29'),
+      metaData: store.getData(),
+      unlockedHeroCount: store.getUnlockedHeroes().length,
+      unlockedRuneCount: store.getUnlockedRunes().length,
+      activeHeroPoolCount: 10,
+      activeRunePoolCount: 24,
+      unlockFeedback: '✓ 已消耗 60 墨晶永久解锁英雄「星刃」',
+      verifiedRunStatuses: {},
+      replayVerifyResult: null,
+    });
+    expect(afterHtml).toContain('墨晶解锁 ✓');
+    expect(afterHtml).toContain('下局亮相');
+    expect(afterHtml).toContain('携新英雄重开一局');
+    expect(afterHtml).toContain('meta-unlock-feedback');
+
+    // Completing a Wave 5 run earns Ink Shards and does NOT double-report already-unlocked xingren
+    const sim = new RunelineSim(9301, { waveSet: 'm1_full', startWave: 5 });
+    const out = store.recordCompletedRun({
+      mode: 'standard',
+      snapshot: {
+        ...sim.getSnapshot(),
+        phase: 'defeat',
+        wave: 5,
+        baseHp: 0,
+        stats: { ...sim.getSnapshot().stats, perfectUlts: 4 },
+      },
+      stateHash: sim.getStateHash(),
+      replay: sim.exportReplay(),
+      nowMs: 1795899000000,
+    });
+    expect(out.inkShardsEarned).toBe(5 * 15 + 4 * 5 + 30); // 125 shards
+    expect(store.getData().inkShards).toBe(125);
+    expect(out.newlyUnlockedHeroes).toEqual([]); // xingren already permanently unlocked!
+    expect(out.newlyUnlockedRunes).toHaveLength(3); // milestone runes still granted!
+
+    // Sanitization drops invalid/prototype/locked entries in manualUnlockedHeroes & pendingSpotlightHeroes
+    const dirtyStorage = new MemoryStorage();
+    dirtyStorage.setItem(
+      META_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        bestWave: 10,
+        victories: 0,
+        totalPerfectUlts: 2,
+        manualUnlockedHeroes: ['toString', 'jinge', 'luodun', 'luodun'],
+        pendingSpotlightHeroes: ['chiwei', 'luodun', 'constructor', 'jinge'],
+      }),
+    );
+    const clean = new MetaProgressStore(dirtyStorage);
+    expect(clean.getData().manualUnlockedHeroes).toEqual(['luodun']);
+    expect(clean.getData().pendingSpotlightHeroes).toEqual(['luodun']); // chiwei wasn't unlocked -> dropped!
+    // Legacy save without inkShards key backfills deterministically
+    expect(clean.getData().inkShards).toBe(STARTER_INK_SHARDS + 10 * 15 + 2 * 5);
   });
 });

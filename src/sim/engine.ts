@@ -440,6 +440,15 @@ export class RunelineSim {
         : ALL_HERO_IDS;
     const effectiveRunePool =
       normalizedRunes && normalizedRunes.length > 0 ? normalizedRunes : ALL_RUNE_IDS;
+    const heroPoolSet = new Set<HeroId>(effectiveHeroPool);
+    const normalizedFeatured =
+      options.featuredHeroes !== undefined
+        ? [
+            ...new Set(
+              options.featuredHeroes.filter((id) => hasOwnKey(HERO_DEFS, id) && heroPoolSet.has(id)),
+            ),
+          ].slice(0, DRAFT_POOL_SIZE)
+        : undefined;
 
     this.mapDef = getMapDef(options.mapId);
     this.difficultyDef = getDifficultyDef(options.difficulty);
@@ -457,6 +466,8 @@ export class RunelineSim {
           : undefined,
       unlockedRunes:
         normalizedRunes && normalizedRunes.length > 0 ? [...normalizedRunes] : undefined,
+      featuredHeroes:
+        normalizedFeatured && normalizedFeatured.length > 0 ? [...normalizedFeatured] : undefined,
       bonusTagCounts: options.bonusTagCounts ? { ...options.bonusTagCounts } : undefined,
       enableDraft: options.enableDraft,
       enableRewards: options.enableRewards,
@@ -488,7 +499,16 @@ export class RunelineSim {
 
     if (options.enableDraft) {
       this.phase = 'draft';
-      this.draftCandidates = this.rewardRng.shuffle(this.heroPool).slice(0, DRAFT_POOL_SIZE);
+      if (this.options.featuredHeroes && this.options.featuredHeroes.length > 0) {
+        const featuredSet = new Set<HeroId>(this.options.featuredHeroes);
+        const restPool = this.heroPool.filter((id) => !featuredSet.has(id));
+        this.draftCandidates = [
+          ...this.options.featuredHeroes,
+          ...this.rewardRng.shuffle(restPool),
+        ].slice(0, DRAFT_POOL_SIZE);
+      } else {
+        this.draftCandidates = this.rewardRng.shuffle(this.heroPool).slice(0, DRAFT_POOL_SIZE);
+      }
       this.draftPicked = [];
     } else {
       const starters = options.starterHeroes ?? STARTER_HERO_IDS;
@@ -748,6 +768,7 @@ export class RunelineSim {
       this.options.starterRunes !== undefined ||
       this.options.unlockedHeroes !== undefined ||
       this.options.unlockedRunes !== undefined ||
+      this.options.featuredHeroes !== undefined ||
       this.options.bonusTagCounts !== undefined ||
       this.options.enableDraft !== undefined ||
       this.options.enableRewards !== undefined ||
@@ -771,6 +792,9 @@ export class RunelineSim {
                 ? { unlockedHeroes: [...this.options.unlockedHeroes] }
                 : {}),
               ...(this.options.unlockedRunes ? { unlockedRunes: [...this.options.unlockedRunes] } : {}),
+              ...(this.options.featuredHeroes
+                ? { featuredHeroes: [...this.options.featuredHeroes] }
+                : {}),
               ...(this.options.bonusTagCounts ? { bonusTagCounts: { ...this.options.bonusTagCounts } } : {}),
               ...(this.options.enableDraft !== undefined ? { enableDraft: this.options.enableDraft } : {}),
               ...(this.options.enableRewards !== undefined ? { enableRewards: this.options.enableRewards } : {}),
@@ -833,6 +857,28 @@ export class RunelineSim {
           (opt.difficulty !== undefined && !isValidDifficultyId(opt.difficulty))
         ) {
           return fail('回放配置中含非法英雄、符文、山道或难度标识');
+        }
+        if (opt.featuredHeroes !== undefined) {
+          if (
+            !Array.isArray(opt.featuredHeroes) ||
+            opt.featuredHeroes.length === 0 ||
+            opt.featuredHeroes.length > DRAFT_POOL_SIZE ||
+            !opt.featuredHeroes.every((id) => hasOwnKey(HERO_DEFS, id)) ||
+            new Set(opt.featuredHeroes).size !== opt.featuredHeroes.length
+          ) {
+            return fail('回放配置中含非法或重复的置顶英雄列表');
+          }
+          if (Array.isArray(opt.unlockedHeroes)) {
+            const validPool = [
+              ...new Set(opt.unlockedHeroes.filter((id) => hasOwnKey(HERO_DEFS, id))),
+            ];
+            if (validPool.length >= DRAFT_POOL_SIZE) {
+              const poolSet = new Set<HeroId>(validPool);
+              if (!opt.featuredHeroes.every((id) => poolSet.has(id))) {
+                return fail('回放配置中含未解锁的置顶英雄');
+              }
+            }
+          }
         }
       }
       for (let i = 0; i < replay.commands.length; i++) {
@@ -983,6 +1029,12 @@ export class RunelineSim {
       h = mixFnvInt(h, this.options.unlockedRunes.length);
       for (let i = 0; i < this.options.unlockedRunes.length; i++) {
         h = mixFnvStr(h, this.options.unlockedRunes[i]!);
+      }
+    }
+    if (this.options.featuredHeroes !== undefined) {
+      h = mixFnvInt(h, this.options.featuredHeroes.length);
+      for (let i = 0; i < this.options.featuredHeroes.length; i++) {
+        h = mixFnvStr(h, this.options.featuredHeroes[i]!);
       }
     }
     h = mixFnvInt(h, this.draftPicked.length);

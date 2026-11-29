@@ -94,8 +94,11 @@ export interface MetaProgressData {
   readonly bestVictoryHp: number;
   readonly totalKills: number;
   readonly totalPerfectUlts: number;
+  readonly inkShards: number;
   readonly unlockAllOverride: boolean;
   readonly unlockedMilestones: readonly MilestoneId[];
+  readonly manualUnlockedHeroes: readonly HeroId[];
+  readonly pendingSpotlightHeroes: readonly HeroId[];
   readonly clearedDifficulties: readonly string[];
   readonly recentRuns: readonly RunRecord[];
   readonly dailyRecords: Readonly<Record<string, DailyBestRecord>>;
@@ -123,9 +126,18 @@ export interface RecordRunOutcome {
   readonly newlyUnlockedHeroes: readonly HeroId[];
   readonly newlyUnlockedRunes: readonly RuneId[];
   readonly newlyUnlockedDifficulty: DifficultyId | null;
+  readonly inkShardsEarned: number;
   readonly isNewBestWave: boolean;
   readonly isNewBestEndlessWave: boolean;
   readonly isNewDailyBest: boolean;
+}
+
+export interface UnlockHeroResult {
+  readonly ok: boolean;
+  readonly heroId: HeroId;
+  readonly cost: number;
+  readonly remainingShards: number;
+  readonly reason?: string;
 }
 
 export interface NextAscensionGoal {
@@ -144,8 +156,10 @@ export interface ReplayBundle {
 export interface HeroCodexEntry {
   readonly id: HeroId;
   readonly unlocked: boolean;
-  readonly source: 'starter' | 'milestone' | 'override';
+  readonly source: 'starter' | 'milestone' | 'shards' | 'override';
   readonly milestone?: MilestoneDef;
+  readonly unlockCost: number | null;
+  readonly canUnlockWithShards: boolean;
   readonly progressText: string;
   readonly progressRatio: number;
 }
@@ -256,6 +270,23 @@ const MILESTONE_BY_ID: Readonly<Record<MilestoneId, MilestoneDef>> = Object.from
 const LOCKED_HERO_SET = new Set<HeroId>(META_MILESTONES.flatMap((m) => m.rewardHeroes));
 const LOCKED_RUNE_SET = new Set<RuneId>(META_MILESTONES.flatMap((m) => m.rewardRunes));
 
+/** Starter Ink Shards ("初行墨晶") so a new player can unlock their first meta hero or save for higher tiers. */
+export const STARTER_INK_SHARDS = 60;
+
+/** Direct Ink Shard unlock cost for each non-starter hero (alternative to free milestone unlock). */
+export const HERO_UNLOCK_COSTS: Readonly<Partial<Record<HeroId, number>>> = {
+  xingren: 60,
+  luodun: 80,
+  moyu: 90,
+  shuangxing: 120,
+  yexing: 150,
+  chiwei: 180,
+};
+
+export function getHeroUnlockCost(id: HeroId): number | null {
+  return hasOwn(HERO_UNLOCK_COSTS, id) ? (HERO_UNLOCK_COSTS[id] ?? null) : null;
+}
+
 const HERO_MILESTONE_MAP: Readonly<Partial<Record<HeroId, MilestoneDef>>> = Object.fromEntries(
   META_MILESTONES.flatMap((m) => m.rewardHeroes.map((heroId) => [heroId, m] as const)),
 );
@@ -312,13 +343,17 @@ function computeMilestoneProgress(
 
 export function getHeroCodexEntries(data: MetaProgressData): HeroCodexEntry[] {
   const unlockedMilestoneSet = new Set<MilestoneId>(data.unlockedMilestones);
+  const manualHeroSet = new Set<HeroId>(data.manualUnlockedHeroes);
   return ALL_HERO_IDS.map((id) => {
     const milestone = HERO_MILESTONE_MAP[id];
+    const unlockCost = getHeroUnlockCost(id);
     if (!milestone) {
       return {
         id,
         unlocked: true,
         source: 'starter',
+        unlockCost: null,
+        canUnlockWithShards: false,
         progressText: '初始英雄',
         progressRatio: 1,
       };
@@ -329,7 +364,21 @@ export function getHeroCodexEntries(data: MetaProgressData): HeroCodexEntry[] {
         unlocked: true,
         source: 'milestone',
         milestone,
+        unlockCost,
+        canUnlockWithShards: false,
         progressText: `已解锁 · ${milestone.title}`,
+        progressRatio: 1,
+      };
+    }
+    if (manualHeroSet.has(id)) {
+      return {
+        id,
+        unlocked: true,
+        source: 'shards',
+        milestone,
+        unlockCost,
+        canUnlockWithShards: false,
+        progressText: '已解锁 · 墨晶直解',
         progressRatio: 1,
       };
     }
@@ -339,6 +388,8 @@ export function getHeroCodexEntries(data: MetaProgressData): HeroCodexEntry[] {
         unlocked: true,
         source: 'override',
         milestone,
+        unlockCost,
+        canUnlockWithShards: false,
         progressText: '全图鉴体验中',
         progressRatio: 1,
       };
@@ -349,6 +400,8 @@ export function getHeroCodexEntries(data: MetaProgressData): HeroCodexEntry[] {
       unlocked: false,
       source: 'milestone',
       milestone,
+      unlockCost,
+      canUnlockWithShards: unlockCost !== null && data.inkShards >= unlockCost,
       progressText: prog.text,
       progressRatio: prog.ratio,
     };
@@ -660,8 +713,11 @@ function defaultMetaData(): MetaProgressData {
     bestVictoryHp: 0,
     totalKills: 0,
     totalPerfectUlts: 0,
+    inkShards: STARTER_INK_SHARDS,
     unlockAllOverride: false,
     unlockedMilestones: [],
+    manualUnlockedHeroes: [],
+    pendingSpotlightHeroes: [],
     clearedDifficulties: [],
     recentRuns: [],
     dailyRecords: {},
@@ -700,15 +756,94 @@ export class MetaProgressStore {
     return this.data;
   }
 
-  getUnlockedHeroes(): readonly HeroId[] {
-    if (this.data.unlockAllOverride) return ALL_HERO_IDS;
+  private getPermanentlyUnlockedHeroSet(): Set<HeroId> {
     const set = new Set<HeroId>(STARTER_UNLOCKED_HEROES);
     for (const mid of this.data.unlockedMilestones) {
       const def = MILESTONE_BY_ID[mid];
       if (!def) continue;
       for (const h of def.rewardHeroes) set.add(h);
     }
+    for (const h of this.data.manualUnlockedHeroes) {
+      if (LOCKED_HERO_SET.has(h)) set.add(h);
+    }
+    return set;
+  }
+
+  getUnlockedHeroes(): readonly HeroId[] {
+    if (this.data.unlockAllOverride) return ALL_HERO_IDS;
+    const set = this.getPermanentlyUnlockedHeroSet();
     return ALL_HERO_IDS.filter((id) => set.has(id));
+  }
+
+  isHeroPermanentlyUnlocked(heroId: HeroId): boolean {
+    return this.getPermanentlyUnlockedHeroSet().has(heroId);
+  }
+
+  unlockHeroWithShards(heroId: HeroId): UnlockHeroResult {
+    const cost = getHeroUnlockCost(heroId);
+    if (!hasOwn(HERO_DEFS, heroId) || cost === null || !LOCKED_HERO_SET.has(heroId)) {
+      return {
+        ok: false,
+        heroId,
+        cost: 0,
+        remainingShards: this.data.inkShards,
+        reason: '该英雄无需墨晶解锁',
+      };
+    }
+    if (this.isHeroPermanentlyUnlocked(heroId)) {
+      return {
+        ok: false,
+        heroId,
+        cost,
+        remainingShards: this.data.inkShards,
+        reason: '该英雄已永久解锁',
+      };
+    }
+    if (this.data.inkShards < cost) {
+      return {
+        ok: false,
+        heroId,
+        cost,
+        remainingShards: this.data.inkShards,
+        reason: `墨晶不足（需要 ${cost}，当前 ${this.data.inkShards}）`,
+      };
+    }
+    const nextShards = this.data.inkShards - cost;
+    const nextManualSet = new Set<HeroId>(this.data.manualUnlockedHeroes);
+    nextManualSet.add(heroId);
+    const nextSpotlight = [
+      heroId,
+      ...this.data.pendingSpotlightHeroes.filter((id) => id !== heroId),
+    ];
+    this.data = {
+      ...this.data,
+      inkShards: nextShards,
+      manualUnlockedHeroes: ALL_HERO_IDS.filter((id) => nextManualSet.has(id)),
+      pendingSpotlightHeroes: nextSpotlight,
+    };
+    this.save();
+    return {
+      ok: true,
+      heroId,
+      cost,
+      remainingShards: nextShards,
+    };
+  }
+
+  getPendingSpotlightHeroes(): readonly HeroId[] {
+    const permUnlocked = this.getPermanentlyUnlockedHeroSet();
+    return this.data.pendingSpotlightHeroes.filter(
+      (id) => LOCKED_HERO_SET.has(id) && permUnlocked.has(id),
+    );
+  }
+
+  markSpotlightHeroesSeen(heroIds: readonly HeroId[]): void {
+    if (heroIds.length === 0 || this.data.pendingSpotlightHeroes.length === 0) return;
+    const seen = new Set<HeroId>(heroIds);
+    const remaining = this.data.pendingSpotlightHeroes.filter((id) => !seen.has(id));
+    if (remaining.length === this.data.pendingSpotlightHeroes.length) return;
+    this.data = { ...this.data, pendingSpotlightHeroes: remaining };
+    this.save();
   }
 
   getUnlockedRunes(): readonly RuneId[] {
@@ -800,6 +935,7 @@ export class MetaProgressStore {
         ? Math.max(this.data.bestVictoryHp, snap.baseHp)
         : this.data.bestVictoryHp;
 
+    const prevPermanentHeroes = this.getPermanentlyUnlockedHeroSet();
     const existingMilestones = new Set<MilestoneId>(this.data.unlockedMilestones);
     const newlyUnlockedMilestones: MilestoneDef[] = [];
     const newlyUnlockedHeroes: HeroId[] = [];
@@ -819,10 +955,26 @@ export class MetaProgressStore {
       if (!existingMilestones.has(def.id) && checks[def.id]) {
         existingMilestones.add(def.id);
         newlyUnlockedMilestones.push(def);
-        for (const h of def.rewardHeroes) newlyUnlockedHeroes.push(h);
+        for (const h of def.rewardHeroes) {
+          if (!prevPermanentHeroes.has(h)) newlyUnlockedHeroes.push(h);
+        }
         for (const r of def.rewardRunes) newlyUnlockedRunes.push(r);
       }
     }
+
+    const inkShardsEarned = base
+      ? Math.max(0, waveReached - snap.totalWaves) * 12 + deltaPerfectUlts * 5
+      : Math.max(
+          20,
+          campaignWave * 15 +
+            deltaPerfectUlts * 5 +
+            (campaignVictory ? 100 : 0) +
+            newlyUnlockedMilestones.length * 30,
+        );
+    const nextSpotlight = [
+      ...newlyUnlockedHeroes,
+      ...this.data.pendingSpotlightHeroes.filter((id) => !newlyUnlockedHeroes.includes(id)),
+    ];
 
     const nextDailyRecords: Record<string, DailyBestRecord> = { ...this.data.dailyRecords };
     let isNewDailyBest = false;
@@ -871,8 +1023,11 @@ export class MetaProgressStore {
       bestVictoryHp: nextBestVictoryHp,
       totalKills: this.data.totalKills + deltaKills,
       totalPerfectUlts: nextTotalPerfectUlts,
+      inkShards: this.data.inkShards + inkShardsEarned,
       unlockAllOverride: this.data.unlockAllOverride,
       unlockedMilestones: META_MILESTONES.map((m) => m.id).filter((id) => existingMilestones.has(id)),
+      manualUnlockedHeroes: this.data.manualUnlockedHeroes,
+      pendingSpotlightHeroes: nextSpotlight,
       clearedDifficulties: [...nextClearedSet].sort(),
       recentRuns: [record, ...baseRuns].slice(0, MAX_RECENT_RUNS),
       dailyRecords: pruneDailyRecords(nextDailyRecords),
@@ -892,6 +1047,7 @@ export class MetaProgressStore {
       newlyUnlockedHeroes,
       newlyUnlockedRunes,
       newlyUnlockedDifficulty,
+      inkShardsEarned,
       isNewBestWave: nextBestWave > prevBestWave,
       isNewBestEndlessWave: nextBestEndlessWave > prevBestEndlessWave,
       isNewDailyBest,
@@ -908,6 +1064,36 @@ export class MetaProgressStore {
 
       const validMilestones = Array.isArray(parsed.unlockedMilestones)
         ? (parsed.unlockedMilestones.filter((id) => hasOwn(MILESTONE_BY_ID, id)) as MilestoneId[])
+        : [];
+      const uniqueMilestones = [...new Set(validMilestones)];
+      const validManualHeroes = Array.isArray(parsed.manualUnlockedHeroes)
+        ? [
+            ...new Set(
+              parsed.manualUnlockedHeroes.filter(
+                (id): id is HeroId =>
+                  typeof id === 'string' && hasOwn(HERO_DEFS, id) && LOCKED_HERO_SET.has(id as HeroId),
+              ),
+            ),
+          ]
+        : [];
+      const permUnlockedSet = new Set<HeroId>(validManualHeroes);
+      for (const mid of uniqueMilestones) {
+        const def = MILESTONE_BY_ID[mid];
+        if (!def) continue;
+        for (const h of def.rewardHeroes) permUnlockedSet.add(h);
+      }
+      const validSpotlightHeroes = Array.isArray(parsed.pendingSpotlightHeroes)
+        ? [
+            ...new Set(
+              parsed.pendingSpotlightHeroes.filter(
+                (id): id is HeroId =>
+                  typeof id === 'string' &&
+                  hasOwn(HERO_DEFS, id) &&
+                  LOCKED_HERO_SET.has(id as HeroId) &&
+                  permUnlockedSet.has(id as HeroId),
+              ),
+            ),
+          ]
         : [];
       const hasExplicitClearedList = Array.isArray(parsed.clearedDifficulties);
       const validClearedDifficulties = hasExplicitClearedList
@@ -949,17 +1135,27 @@ export class MetaProgressStore {
       }
 
       const rawBestEndless = safeNonNegInt(parsed.bestEndlessWave);
+      const bestWave = safeNonNegInt(parsed.bestWave);
+      const totalPerfectUlts = safeNonNegInt(parsed.totalPerfectUlts);
+      const hasExplicitShards =
+        typeof parsed.inkShards === 'number' && Number.isFinite(parsed.inkShards);
+      const inkShards = hasExplicitShards
+        ? safeNonNegInt(parsed.inkShards)
+        : STARTER_INK_SHARDS + bestWave * 15 + totalPerfectUlts * 5 + victories * 100;
       return {
         version: 1,
         totalRuns: safeNonNegInt(parsed.totalRuns),
         victories,
-        bestWave: safeNonNegInt(parsed.bestWave),
+        bestWave,
         bestEndlessWave: rawBestEndless > 30 ? rawBestEndless : 0,
         bestVictoryHp: safeNonNegInt(parsed.bestVictoryHp),
         totalKills: safeNonNegInt(parsed.totalKills),
-        totalPerfectUlts: safeNonNegInt(parsed.totalPerfectUlts),
+        totalPerfectUlts,
+        inkShards,
         unlockAllOverride: Boolean(parsed.unlockAllOverride),
-        unlockedMilestones: [...new Set(validMilestones)],
+        unlockedMilestones: uniqueMilestones,
+        manualUnlockedHeroes: ALL_HERO_IDS.filter((id) => validManualHeroes.includes(id)),
+        pendingSpotlightHeroes: validSpotlightHeroes,
         clearedDifficulties: [...new Set(validClearedDifficulties)].sort(),
         recentRuns,
         dailyRecords: pruneDailyRecords(dailyRecords),

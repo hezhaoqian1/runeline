@@ -85,6 +85,7 @@ class RunelineApp {
   private liveUnlockToast = '';
   private liveUnlockToastTimer = 0;
   private lockedDiffNotice = '';
+  private metaUnlockNotice = '';
 
   private metaModalOpen = false;
   private metaTab: MetaTab = 'records';
@@ -162,12 +163,14 @@ class RunelineApp {
       },
       onCloseMeta: () => {
         this.metaModalOpen = false;
+        this.metaUnlockNotice = '';
         this.replayVerifyResult = null;
         this.lastFrameMs = performance.now();
         this.renderHudNow();
       },
       onSwitchMetaTab: (tab) => {
         this.metaTab = tab;
+        this.metaUnlockNotice = '';
         this.replayVerifyResult = null;
         this.renderHudNow();
       },
@@ -179,10 +182,24 @@ class RunelineApp {
         this.runeFilter = filter;
         this.renderHudNow();
       },
+      onUnlockHero: (heroId) => {
+        this.audio.unlock();
+        const res = this.meta.unlockHeroWithShards(heroId);
+        if (res.ok) {
+          this.audio.playSwap();
+          this.sessionNewUnlockIds.add(heroId);
+          this.metaUnlockNotice = `✓ 已消耗 ${res.cost} 墨晶永久解锁英雄「${HERO_DEFS[heroId].name}」（剩余 ${res.remainingShards} 墨晶）！点击上方「携新英雄重开一局」或重开即可在点将台看到它。`;
+        } else {
+          this.audio.playInvalid();
+          this.metaUnlockNotice = res.reason ?? '暂时无法解锁该英雄';
+        }
+        this.renderHudNow();
+      },
       onToggleUnlockAll: () => {
         const next = !this.meta.getData().unlockAllOverride;
         this.meta.setUnlockAllOverride(next);
         this.lockedDiffNotice = '';
+        this.metaUnlockNotice = '';
         if (!isDifficultyUnlocked(this.meta.getData(), this.selectedDifficulty)) {
           this.selectedDifficulty = DEFAULT_DIFFICULTY_ID;
         }
@@ -309,6 +326,7 @@ class RunelineApp {
     }
     const unlockedHeroes = this.meta.getUnlockedHeroes();
     const unlockedRunes = this.meta.getUnlockedRunes();
+    const featuredHeroes = this.meta.getPendingSpotlightHeroes();
     this.activeHeroPoolCount = unlockedHeroes.length;
     this.activeRunePoolCount = unlockedRunes.length;
     return new RunelineSim(seed, {
@@ -321,6 +339,7 @@ class RunelineApp {
         : {}),
       unlockedHeroes,
       unlockedRunes,
+      ...(featuredHeroes.length > 0 ? { featuredHeroes } : {}),
     });
   }
 
@@ -483,8 +502,13 @@ class RunelineApp {
     if (reached.length === 0) return;
     for (const m of reached) this.announcedLiveMilestones.add(m.id);
     const titles = reached.map((m) => `「${m.title}」`).join(' ');
-    const heroNames = reached
-      .flatMap((m) => m.rewardHeroes)
+    const heroNames = [
+      ...new Set(
+        reached
+          .flatMap((m) => m.rewardHeroes)
+          .filter((id) => !this.meta.isHeroPermanentlyUnlocked(id)),
+      ),
+    ]
       .map((id) => HERO_DEFS[id].name)
       .join('、');
     const runeCount = reached.reduce((acc, m) => acc + m.rewardRunes.length, 0);
@@ -498,6 +522,7 @@ class RunelineApp {
     if (this.metaModalOpen) {
       if (event.key === 'Escape') {
         this.metaModalOpen = false;
+        this.metaUnlockNotice = '';
         this.replayVerifyResult = null;
         this.lastFrameMs = performance.now();
         this.renderHudNow();
@@ -556,8 +581,13 @@ class RunelineApp {
 
   private pickDraftHero(heroId: HeroId): void {
     this.audio.unlock();
+    const prevDraft = this.sim.getSnapshot().draft;
+    const prevCandidates = prevDraft ? [...prevDraft.candidates] : [];
     if (this.sim.issueCommand({ type: 'pick_draft_hero', heroId })) {
       this.audio.playSwap();
+      if (this.runMode === 'standard' && this.sim.getPhase() === 'prep' && prevCandidates.length > 0) {
+        this.meta.markSpotlightHeroesSeen(prevCandidates);
+      }
       this.flushEventsAndRender(0);
     } else {
       this.audio.playInvalid();
@@ -748,6 +778,7 @@ class RunelineApp {
     this.liveUnlockToast = '';
     this.liveUnlockToastTimer = 0;
     this.lockedDiffNotice = '';
+    this.metaUnlockNotice = '';
     this.selectedSlot = null;
     this.selectedBench = null;
     this.accumulator = 0;
@@ -830,6 +861,7 @@ class RunelineApp {
         unlockedRuneCount: this.meta.getUnlockedRunes().length,
         activeHeroPoolCount: this.activeHeroPoolCount,
         activeRunePoolCount: this.activeRunePoolCount,
+        unlockFeedback: this.metaUnlockNotice,
         verifiedRunStatuses: this.verifiedRunStatuses,
         replayVerifyResult: this.replayVerifyResult,
       },
