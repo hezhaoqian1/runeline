@@ -137,7 +137,7 @@ describe('Round-3 Read-Only 4-Axis Audit — P0 Sim Regression Suite (M5-9d-1)',
     expect(moyuEarlyVulnTimer).toBeLessThan(3.0);
   });
 
-  it('[P0 #3] aligns selectClusterUltTarget with dangerRatio and ultSetupTimer so fresh spawn runners never hijack a setup combo', () => {
+  it('[P0 #3] prioritizes ultSetupTimer targets inside the resonance window so fresh spawn runners never hijack a setup combo', () => {
     // Wave 9 on abyss_seal: linyan freezes leading dangerous pack (danger ~0.47) while fresh runners gather near start (~0.27);
     // xingren (non-frost cluster ult) MUST lock onto the dangerous setup pack (comboCount >= 2, no conflict!) instead of fresh runners!
     const sim = new RunelineSim(9605, {
@@ -172,5 +172,250 @@ describe('Round-3 Read-Only 4-Axis Audit — P0 Sim Regression Suite (M5-9d-1)',
       }
     }
     expect(checkedTargeting).toBe(true);
+  });
+
+  it('[P1 #5] falls back to nearest living enemy in splash radius on 锋(4) 4th hit / 霜(4) brittle when primary target dies mid-flight', () => {
+    const sim = new RunelineSim(9606, {
+      difficulty: 'normal',
+      waveSet: 'm1_full',
+      startWave: 3,
+      starterHeroes: ['chiwei', 'yingfeng', 'jinge', 'hanfeng'], // activates 锋(4) fourth-hit!
+      bonusTagCounts: { 霜: 4 }, // activates 霜(4) primary-gated brittle!
+    });
+    sim.issueCommand({ type: 'start_wave' });
+
+    let observedDeadTargetSplash = false;
+    for (let t = 0; t < TICK_RATE * 35 && sim.getPhase() === 'wave'; t++) {
+      const pre = sim.getSnapshot();
+      const deadIds = new Set(
+        pre.projectiles
+          .filter(
+            (p) =>
+              p.heroId === 'chiwei' &&
+              p.splashRadius > 0 &&
+              !pre.enemies.some((e) => e.id === p.targetId && e.hp > 0),
+          )
+          .map((p) => p.id),
+      );
+      sim.step(1);
+      const post = sim.getSnapshot();
+      const landedDead = [...deadIds].some((id) => !post.projectiles.some((p) => p.id === id));
+      const evs = sim
+        .drainEvents()
+        .filter(
+          (e) =>
+            e.type === 'damage' &&
+            e.heroId === 'chiwei' &&
+            (e.source === 'basic' || e.source === 'splash'),
+        );
+      if (landedDead && evs.length > 0) {
+        // One surviving enemy in the splash radius MUST be promoted to primary ('basic')!
+        expect(evs.some((e) => e.type === 'damage' && e.source === 'basic')).toBe(true);
+        observedDeadTargetSplash = true;
+        break;
+      }
+    }
+    expect(observedDeadTargetSplash).toBe(true);
+  });
+
+  it('[P1 #6] scales 霜(6) current-HP cap sublinearly with hpScale, raises ctrl cap to 1.75, and grants frost direct linger on flying bosses', () => {
+    // 6a) 霜(6) on Wave 25 high-HP controlled enemy: damage bonus exceeds legacy flat 30 cap
+    const measureFrost6Hit = (withFrost6: boolean) => {
+      const sim = new RunelineSim(9607, {
+        difficulty: 'normal',
+        waveSet: 'm1_full',
+        startWave: 25,
+        starterHeroes: ['linyan', 'hanfeng', 'bingzhang', 'shuangxing', 'shuangzhu'],
+        starterRunes: withFrost6 ? ['rune_emblem_frost', 'rune_wave_charge'] : ['rune_wave_charge'],
+      });
+      sim.issueCommand({ type: 'start_wave' });
+      for (let t = 0; t < TICK_RATE * 25; t++) {
+        sim.step(1);
+        const sn = sim.getSnapshot();
+        const linyan = sn.slots[0];
+        if (linyan && linyan.energy >= linyan.maxEnergy && sn.enemies.length >= 2) {
+          sim.issueCommand({ type: 'cast_ult', slotIndex: 0 });
+        }
+        for (const ev of sim.drainEvents()) {
+          if (ev.type === 'damage' && ev.heroId === 'hanfeng' && ev.source === 'basic' && !ev.isCrit) {
+            const target = sn.enemies.find((e) => e.id === ev.enemyId);
+            if (target && (target.freezeTimer > 0 || target.slowTimer > 0) && target.hp > 5000) {
+              return { amount: ev.amount, armor: target.effectiveArmor, vuln: target.vulnRatio };
+            }
+          }
+        }
+      }
+      return null;
+    };
+    const without6 = measureFrost6Hit(false);
+    const with6 = measureFrost6Hit(true);
+    expect(without6).not.toBeNull();
+    expect(with6).not.toBeNull();
+    const rawDiff =
+      (with6!.amount / (1 + with6!.vuln)) * ((100 + with6!.armor) / 100) -
+      (without6!.amount / (1 + without6!.vuln)) * ((100 + without6!.armor) / 100);
+    expect(rawDiff).toBeGreaterThan(65);
+
+    // 6b) 霜(2) (1.25) + 寒渊凝霜符 (1.25) + 玄霜纹章符 (1.08) is no longer silently swallowed by 1.55 cap
+    const measureFreezeDur = (withEmblem: boolean) => {
+      const sim = new RunelineSim(9608, {
+        difficulty: 'normal',
+        waveSet: 'm1_full',
+        startWave: 3,
+        starterHeroes: ['linyan', 'hanfeng'],
+        starterRunes: withEmblem
+          ? ['rune_deep_frost', 'rune_emblem_frost', 'rune_wave_charge']
+          : ['rune_deep_frost', 'rune_wave_charge'],
+      });
+      sim.issueCommand({ type: 'start_wave' });
+      for (let t = 0; t < TICK_RATE * 20; t++) {
+        sim.step(1);
+        const sn = sim.getSnapshot();
+        const ly = sn.slots[0];
+        if (ly && ly.energy >= ly.maxEnergy && sn.enemies.length >= 2) {
+          sim.issueCommand({ type: 'cast_ult', slotIndex: 0 });
+          const frozen = sim.getSnapshot().enemies.find((e) => e.freezeTimer > 0 && !e.isBoss);
+          if (frozen) return frozen.freezeTimer;
+        }
+      }
+      return 0;
+    };
+    const durBase = measureFreezeDur(false);
+    const durWithEmblem = measureFreezeDur(true);
+    expect(durBase).toBeGreaterThan(0);
+    expect(durWithEmblem).toBeGreaterThan(durBase * 1.05);
+
+    // 6c) Wave 15 flying boss (boss_w15_galeroc): linyan ult grants meaningful direct frost vuln (>= 1.2s, NOT 0.4s!)
+    const flySim = new RunelineSim(9609, {
+      difficulty: 'normal',
+      waveSet: 'm1_full',
+      startWave: 15,
+      starterHeroes: ['linyan'],
+      starterRunes: ['rune_wave_charge'],
+    });
+    flySim.issueCommand({ type: 'start_wave' });
+    let flyerVulnTimer = 0;
+    for (let t = 0; t < TICK_RATE * 45 && flySim.getPhase() === 'wave'; t++) {
+      flySim.step(1);
+      const sn = flySim.getSnapshot();
+      const ly = sn.slots[0];
+      const boss = sn.enemies.find((e) => e.isBoss && e.isFlying);
+      if (boss && ly && ly.energy >= ly.maxEnergy) {
+        const p = flySim.previewUlt(0);
+        if (p && Math.hypot(boss.x - p.x, boss.y - p.y) <= p.radius) {
+          flySim.issueCommand({ type: 'cast_ult', slotIndex: 0 });
+          const bossAfter = flySim.getSnapshot().enemies.find((e) => e.isBoss && e.isFlying);
+          if (bossAfter && bossAfter.vulnTimer > 0) {
+            flyerVulnTimer = bossAfter.vulnTimer;
+            break;
+          }
+        }
+      }
+    }
+    expect(flyerVulnTimer).toBeGreaterThanOrEqual(1.2);
+  });
+
+  it('[P1 #7] computes applyPostCastRefund from pre-kill overcharge base so holding to 140-150 matches preview and never loses refund to kill energy', () => {
+    // 影(4) (+5 kill energy, up to +10) + rune_spring_surge (+10 overcharge -> 150 max) + rune_ult_tri_refund (28% refund)
+    // Solo xingren on spring slot 2 holding to >= 142 energy kills 3+ Wave 3 runners with a perfect ult!
+    const sim = new RunelineSim(9610, {
+      difficulty: 'normal',
+      waveSet: 'm1_full',
+      startWave: 3,
+      starterHeroes: ['xingren'],
+      bonusTagCounts: { 影: 4 },
+      starterRunes: ['rune_spring_surge', 'rune_ult_tri_refund', 'rune_wave_charge'],
+    });
+    sim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 2 }); // spring slot for fast 150 overcharge
+    sim.issueCommand({ type: 'start_wave' });
+
+    let checkedRefundIntegrity = false;
+    for (let t = 0; t < TICK_RATE * 55 && sim.getPhase() === 'wave'; t++) {
+      sim.step(1);
+      sim.drainEvents();
+      const sn = sim.getSnapshot();
+      const xr = sn.slots[2];
+      if (xr && xr.energy >= 142) {
+        const prev = sim.previewUlt(2);
+        if (prev && prev.hitCount >= 3 && prev.grade === 'perfect') {
+          const energyBefore = xr.energy;
+          expect(sim.issueCommand({ type: 'cast_ult', slotIndex: 2 })).toBe(true);
+          const evs = sim.drainEvents();
+          const kills = evs.filter((e) => e.type === 'enemy_killed' && e.killerHeroId === 'xingren').length;
+          const imp = evs.find((e) => e.type === 'ult_impact' && e.heroId === 'xingren');
+          if (kills >= 2 && imp && imp.type === 'ult_impact') {
+            const overcharge = energyBefore - 100; // >= 42
+            // Independent pre-kill budget against MAX_POST_CAST_ENERGY_WITH_REFUND (65) matches previewUlt()!
+            // Legacy bug: cap=65 minus +10 kill energy gave only 5 at 150 energy instead of 15!
+            const expectedRefund = Math.min(prev.refundEnergy, Math.max(0, 65 - overcharge));
+            expect(imp.energyRefund).toBeCloseTo(expectedRefund, 2);
+            expect(imp.energyRefund).toBeGreaterThanOrEqual(14.5);
+            expect(sim.getSnapshot().slots[2]!.energy).toBeLessThanOrEqual(75.01);
+            checkedRefundIntegrity = true;
+            break;
+          }
+        }
+      }
+    }
+    expect(checkedRefundIntegrity).toBe(true);
+    const vr = RunelineSim.verifyReplay(sim.exportReplay(), sim.getStateHash());
+    expect(vr.ok).toBe(true);
+  });
+
+  it('[P1 #7b] hashes chizhu delayed ult postCastEnergyBase mid-telegraph and enforces <=75 post-refund anti-loop hard cap', () => {
+    const sim = new RunelineSim(9611, {
+      difficulty: 'normal',
+      waveSet: 'm1_full',
+      startWave: 3,
+      starterHeroes: ['chizhu'],
+      bonusTagCounts: { 影: 4 },
+      starterRunes: ['rune_spring_surge', 'rune_ult_tri_refund', 'rune_wave_charge'],
+    });
+    sim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 2 }); // spring slot for 150 overcharge
+    sim.issueCommand({ type: 'start_wave' });
+
+    let verifiedMidTelegraph = false;
+    let verifiedPostDetonation = false;
+    for (let t = 0; t < TICK_RATE * 55 && sim.getPhase() === 'wave'; t++) {
+      sim.step(1);
+      sim.drainEvents();
+      const sn = sim.getSnapshot();
+      const cz = sn.slots[2];
+      if (cz && cz.energy >= 140) {
+        const prev = sim.previewUlt(2);
+        if (prev && prev.hitCount >= 3 && prev.grade === 'perfect') {
+          expect(sim.issueCommand({ type: 'cast_ult', slotIndex: 2 })).toBe(true);
+          sim.drainEvents();
+          // Step 5 ticks while ult_telegraph_fire (0.25s = 15 ticks) is still live with postCastEnergyBase > 0
+          sim.step(5);
+          sim.drainEvents();
+          expect(sim.getSnapshot().zones.some((z) => z.kind === 'ult_telegraph_fire')).toBe(true);
+          const midVr = RunelineSim.verifyReplay(sim.exportReplay(), sim.getStateHash());
+          expect(midVr.ok).toBe(true);
+          verifiedMidTelegraph = true;
+
+          // Step remaining 12 ticks through detonation and verify refund & <=75 anti-loop hard cap
+          let impRefund = -1;
+          for (let k = 0; k < 12 && sim.getPhase() === 'wave'; k++) {
+            sim.step(1);
+            for (const ev of sim.drainEvents()) {
+              if (ev.type === 'ult_impact' && ev.heroId === 'chizhu') {
+                impRefund = ev.energyRefund;
+              }
+            }
+            if (impRefund >= 0) break;
+          }
+          expect(impRefund).toBeGreaterThanOrEqual(14.5);
+          // detonateFireUlt hard-caps at 75.0 during updateTimedZones(), followed by 1 tick of spring passive regen (+0.0242)
+          expect(sim.getSnapshot().slots[2]!.energy).toBeLessThanOrEqual(75.1);
+          const postVr = RunelineSim.verifyReplay(sim.exportReplay(), sim.getStateHash());
+          expect(postVr.ok).toBe(true);
+          verifiedPostDetonation = true;
+          break;
+        }
+      }
+    }
+    expect(verifiedMidTelegraph).toBe(true);
+    expect(verifiedPostDetonation).toBe(true);
   });
 });

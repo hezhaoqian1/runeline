@@ -15,7 +15,7 @@ export const RUNE_DEFS: Readonly<Record<RuneId, RuneDef>> = {
     rarity: 'epic',
     color: 'cyan',
     shortEffect: '大招≥3敌返能保底28%',
-    desc: '手动大招命中至少 3 名敌人时，自返能保底提至 28%（与绝机返能取高值，上限 28）。',
+    desc: '手动大招命中至少 3 名敌人时，自返能保底提至 28%（与绝机返能取高值）。',
     effects: { ultTriHitRefundRatio: 0.28 },
   },
   rune_perfect_echo: {

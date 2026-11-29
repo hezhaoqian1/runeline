@@ -72,7 +72,7 @@ const NEAR_GATE_DANGER_RATIO = LEAK_DANGER_RATIO;
 const KNOCKBACK_DECAY_WINDOW_SEC = 5.0;
 const KNOCKBACK_DECAY_FACTORS = [1.0, 0.5, 0.25, 0.0] as const;
 const MAX_KNOCKBACK_MULT = 1.65;
-const MAX_CONTROL_DURATION_MULT = 1.55;
+const MAX_CONTROL_DURATION_MULT = 1.75;
 
 const JINGE_PASSIVE_MULT = 1.35;
 const JINGE_PASSIVE_HP_THRESHOLD = 0.7;
@@ -116,6 +116,7 @@ const KILL_ENERGY_WINDOW_SEC = 1.5;
 const KILL_ENERGY_WINDOW_CAP = 10;
 const MAX_ULT_SELF_REFUND = 45;
 const MAX_POST_CAST_ENERGY_WITH_REFUND = 65;
+const MAX_POST_REFUND_HARD_CAP = MAX_POST_CAST_ENERGY_WITH_REFUND + KILL_ENERGY_WINDOW_CAP;
 const OVERCHARGE_BONUS = 40;
 const OVERCHARGE_RATE_MULT = 0.8;
 const INITIAL_REROLLS = 2;
@@ -296,6 +297,7 @@ interface ActiveZoneInternal {
   aoeDamageMult: number;
   vulnRatio: number;
   starBurnMult: number;
+  postCastEnergyBase?: number;
   resonanceActive?: boolean;
   resonanceComboUsed?: boolean;
 }
@@ -1191,6 +1193,10 @@ export class RunelineSim {
       if (z.resonanceComboUsed) {
         h = mixFnvInt(h, 2);
       }
+      if (z.postCastEnergyBase !== undefined && z.postCastEnergyBase > 0) {
+        h = mixFnvInt(h, 3);
+        h = mixFnvFloat(h, z.postCastEnergyBase);
+      }
     }
 
     return (h >>> 0).toString(16).padStart(8, '0');
@@ -1866,11 +1872,21 @@ export class RunelineSim {
     return Math.min(maxAllowedRefund, selfRefund);
   }
 
-  private applyPostCastRefund(hero: HeroInternal, rawRefund: number): number {
+  private applyPostCastRefund(
+    hero: HeroInternal,
+    rawRefund: number,
+    postCastEnergyBase?: number,
+  ): number {
     if (rawRefund <= 0) return 0;
-    // Hard post-cast cap (65) guarantees 65 + 10 (ally) + 10 (kill) = 85 < 100 in 0 ticks even with 28% refund rune
-    const room = Math.max(0, MAX_POST_CAST_ENERGY_WITH_REFUND - hero.energy);
-    const actual = Math.min(rawRefund, room);
+    // Compute refund budget against cast-time overcharge base (independent of mid-cast kill / 0.25s fuse energy),
+    // while hard-capping total post-cast energy at MAX_POST_REFUND_HARD_CAP (75) so even +10 ally grant stays <= 85 < 100.
+    const baseEnergy =
+      postCastEnergyBase !== undefined
+        ? Math.min(MAX_POST_CAST_ENERGY_WITH_REFUND, postCastEnergyBase)
+        : hero.energy;
+    const room = Math.max(0, MAX_POST_CAST_ENERGY_WITH_REFUND - baseEnergy);
+    const hardRoom = Math.max(0, MAX_POST_REFUND_HARD_CAP - hero.energy);
+    const actual = Math.min(rawRefund, room, hardRoom);
     if (actual > 0) {
       this.addHeroEnergy(hero, actual, false);
     }
@@ -1962,7 +1978,11 @@ export class RunelineSim {
     const overchargeMult = 1 + (overchargeAmt / 10) * this.cachedRuneBonuses.overchargeAmpPer10;
 
     // Spend 100 energy while preserving any overcharge buffer earned by holding for a better window
-    hero.energy = Math.min(MAX_POST_CAST_ENERGY_WITH_REFUND, Math.max(0, hero.energy - hero.maxEnergy));
+    const postCastEnergyBase = Math.min(
+      MAX_POST_CAST_ENERGY_WITH_REFUND,
+      Math.max(0, hero.energy - hero.maxEnergy),
+    );
+    hero.energy = postCastEnergyBase;
     hero.ultCasts += 1;
     this.stats.ultCasts += 1;
 
@@ -1974,7 +1994,13 @@ export class RunelineSim {
 
     const resonanceActive = this.ultResonanceTimer > 0;
     const resonanceComboUsed = this.ultResonanceComboUsed;
-    const usedCombo = this.executeHeroUlt(hero, overchargeMult, resonanceActive, resonanceComboUsed);
+    const usedCombo = this.executeHeroUlt(
+      hero,
+      overchargeMult,
+      resonanceActive,
+      resonanceComboUsed,
+      postCastEnergyBase,
+    );
     if (this.difficultyDef.ultResonanceWindowSec > 0) {
       this.ultResonanceTimer = this.difficultyDef.ultResonanceWindowSec;
       if (!resonanceActive) {
@@ -2284,6 +2310,7 @@ export class RunelineSim {
     overchargeMult = 1.0,
     resonanceActive = false,
     resonanceComboUsed = false,
+    postCastEnergyBase?: number,
   ): boolean {
     const def = HERO_DEFS[hero.id];
     const bonus = getTerrainBonus(hero.terrain);
@@ -2344,6 +2371,7 @@ export class RunelineSim {
         aoeDamageMult: baseUltScale,
         vulnRatio: 0,
         starBurnMult,
+        postCastEnergyBase,
         ...(resonanceActive ? { resonanceActive: true } : {}),
         ...(resonanceComboUsed ? { resonanceComboUsed: true } : {}),
       });
@@ -2412,11 +2440,13 @@ export class RunelineSim {
           this.applyDamage(enemy, LINYAN_ULT_DAMAGE * ultScale, hero.id, hero.instanceId, 'ult', false);
           if (enemy.hp > 0) {
             this.applyFreeze(enemy, LINYAN_ULT_FREEZE_SEC * ctrlMult, false, canSetup);
-            const frostLinger = LINYAN_ULT_LINGER_SEC * baseCtrlMult * (1 - enemy.ccResist);
+            // Ground frost_seal skips flying enemies; grant flyers direct half-zone frost linger so frost ults work vs flying bosses
+            const baseLinger = enemy.isFlying ? LINYAN_ULT_ZONE_SEC * 0.5 * debuffCtrlMult : LINYAN_ULT_LINGER_SEC;
+            const frostLinger = baseLinger * baseCtrlMult * (1 - enemy.ccResist);
             if (frostLinger > 0) {
               enemy.frostSlowTimer = Math.max(enemy.frostSlowTimer, frostLinger);
             }
-            this.applyAuraVuln(enemy, LINYAN_ULT_VULN_RATIO, LINYAN_ULT_LINGER_SEC * baseCtrlMult, canSetup);
+            this.applyAuraVuln(enemy, LINYAN_ULT_VULN_RATIO, baseLinger * baseCtrlMult, canSetup);
             this.syncEnemyDerivedSlow(enemy);
           }
           break;
@@ -2520,11 +2550,12 @@ export class RunelineSim {
           this.applyDamage(enemy, 80 * ultScale, hero.id, hero.instanceId, 'ult', false);
           if (enemy.hp > 0) {
             this.applyFreeze(enemy, 1.2 * ctrlMult, false, canSetup);
-            const frostLinger = LINYAN_ULT_LINGER_SEC * baseCtrlMult * (1 - enemy.ccResist);
+            const baseLinger = enemy.isFlying ? 1.6 * debuffCtrlMult : LINYAN_ULT_LINGER_SEC;
+            const frostLinger = baseLinger * baseCtrlMult * (1 - enemy.ccResist);
             if (frostLinger > 0) {
               enemy.frostSlowTimer = Math.max(enemy.frostSlowTimer, frostLinger);
             }
-            this.applyAuraVuln(enemy, 0.25, LINYAN_ULT_LINGER_SEC * baseCtrlMult, canSetup);
+            this.applyAuraVuln(enemy, 0.25, baseLinger * baseCtrlMult, canSetup);
             this.syncEnemyDerivedSlow(enemy);
           }
           break;
@@ -2567,6 +2598,13 @@ export class RunelineSim {
           this.applyDamage(enemy, 110 * ultScale, hero.id, hero.instanceId, 'ult', false);
           if (enemy.hp > 0) {
             this.applyFreeze(enemy, 1.0 * ctrlMult, false, canSetup);
+            if (enemy.isFlying) {
+              const flyerSlow = 1.5 * debuffCtrlMult * baseCtrlMult * (1 - enemy.ccResist);
+              if (flyerSlow > 0) {
+                enemy.frostSlowTimer = Math.max(enemy.frostSlowTimer, flyerSlow);
+                this.syncEnemyDerivedSlow(enemy);
+              }
+            }
             this.applyBurn(
               enemy,
               'ult',
@@ -2630,7 +2668,7 @@ export class RunelineSim {
       hero.maxEnergy,
       evalRes.grade,
     );
-    const actualRefund = this.applyPostCastRefund(hero, rawRefund);
+    const actualRefund = this.applyPostCastRefund(hero, rawRefund, postCastEnergyBase);
 
     // Visual zone spawning (scales with timing grade: 绝机 extends seal, 散阵 shortens seal)
     if (hero.id === 'linyan' || hero.id === 'shuangxing' || hero.id === 'shuangzhu') {
@@ -3110,7 +3148,7 @@ export class RunelineSim {
     if (rawRefund > 0) {
       const caster = this.findHeroByInstance(zone.heroInstanceId, zone.heroId);
       if (caster) {
-        actualRefund = this.applyPostCastRefund(caster, rawRefund);
+        actualRefund = this.applyPostCastRefund(caster, rawRefund, zone.postCastEnergyBase);
       }
     }
 
@@ -3614,13 +3652,42 @@ export class RunelineSim {
       const baseAoeDamage = proj.damage * proj.aoeDamageMult;
       let hitCount = 0;
 
+      // If primary target died mid-flight while a primary-gated synergy (锋4 fourth-hit or 霜4 brittle) is active,
+      // promote nearest living enemy in splash radius so 锋(4) & 霜(4) synergy procs never whiff on splash heroes
       const initialEnemyCount = this.enemies.length;
+      let effectivePrimaryId = proj.targetId;
+      if (proj.isFourthHit || this.cachedBonuses.basicBrittleChance > 0) {
+        let primaryAliveInRange = false;
+        let fallbackId = -1;
+        let fallbackDistSq = Infinity;
+        for (let i = 0; i < initialEnemyCount; i++) {
+          const enemy = this.enemies[i]!;
+          if (enemy.hp <= 0 || enemy.leaked) continue;
+          const dSq = distSq(enemy.x, enemy.y, proj.x, proj.y);
+          if (dSq > rSq) continue;
+          if (enemy.id === proj.targetId) {
+            primaryAliveInRange = true;
+            break;
+          }
+          if (
+            dSq < fallbackDistSq - EPS ||
+            (Math.abs(dSq - fallbackDistSq) <= EPS && (fallbackId < 0 || enemy.id < fallbackId))
+          ) {
+            fallbackDistSq = dSq;
+            fallbackId = enemy.id;
+          }
+        }
+        if (!primaryAliveInRange && fallbackId >= 0) {
+          effectivePrimaryId = fallbackId;
+        }
+      }
+
       for (let i = 0; i < initialEnemyCount; i++) {
         const enemy = this.enemies[i]!;
         if (enemy.hp <= 0 || enemy.leaked) continue;
         if (distSq(enemy.x, enemy.y, proj.x, proj.y) <= rSq) {
           hitCount += 1;
-          const isPrimary = enemy.id === proj.targetId;
+          const isPrimary = enemy.id === effectivePrimaryId;
           const source: DamageSource = isPrimary ? 'basic' : 'splash';
           // Primary target receives full damage + 锋(4) fourth-hit boost; secondary splash scales by 60% (+rune)
           let rawDamage = isPrimary ? baseAoeDamage * fourthBonus : baseAoeDamage * secondaryMult;
@@ -4238,9 +4305,11 @@ export class RunelineSim {
         dmg *= Math.max(syn.critMult, minCritMult) + rBonus.critDamageBonus;
       }
 
-      // 霜(6) brittle current-HP bonus damage added AFTER crit/multipliers and capped vs high-HP bosses
+      // 霜(6) brittle current-HP bonus damage added AFTER crit/multipliers, scaling sublinearly with wave hpScale
       if (isControlled && syn.controlledHitCurrentHpRatio > 0 && isDirectHit) {
-        dmg += Math.min(FROST_CURRENT_HP_BONUS_CAP, enemy.hp * syn.controlledHitCurrentHpRatio);
+        const scaledFrostCap =
+          FROST_CURRENT_HP_BONUS_CAP * Math.max(1, Math.pow(enemy.hpScale, 0.72) * 0.45);
+        dmg += Math.min(scaledFrostCap, enemy.hp * syn.controlledHitCurrentHpRatio);
       }
     }
 
