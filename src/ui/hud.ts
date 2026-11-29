@@ -193,6 +193,8 @@ export class HudController {
   private lastSynergyKey = '';
   private lastRuneKey = '';
   private lastInspectorKey = '';
+  private inspectorStatsEl: HTMLElement | null = null;
+  private lastInspectorStatsText = '';
   private lastBenchKey = '';
   private lastDraftKey = '';
   private lastRewardKey = '';
@@ -949,12 +951,23 @@ export class HudController {
     const canMoveBench = snapshot.phase === 'prep' && snapshot.heroes.length > 1 && snapshot.bench.length < 6;
 
     const key = hero
-      ? `${snapshot.mapId}:${snapshot.difficulty}:${slotIndex}:${hero.id}:${hero.star}:${Math.round(hero.effectiveRange)}:${Math.round(hero.totalDamage)}:${hero.kills}:${hero.ultCasts}:${canMoveBench ? 1 : 0}`
+      ? `${snapshot.mapId}:${snapshot.difficulty}:${slotIndex}:${hero.id}:${hero.star}:${Math.round(hero.effectiveRange)}:${canMoveBench ? 1 : 0}`
       : `${snapshot.mapId}:${snapshot.difficulty}:${slotIndex}:empty:${snapshot.phase}`;
-    if (key === this.lastInspectorKey) return;
+    const statsText = hero
+      ? `伤 ${Math.round(hero.totalDamage)} · 杀 ${hero.kills} · 招 ${hero.ultCasts}`
+      : '';
+    if (key === this.lastInspectorKey) {
+      if (hero && this.inspectorStatsEl && statsText !== this.lastInspectorStatsText) {
+        this.lastInspectorStatsText = statsText;
+        this.inspectorStatsEl.textContent = statsText;
+      }
+      return;
+    }
     this.lastInspectorKey = key;
 
     if (!hero) {
+      this.inspectorStatsEl = null;
+      this.lastInspectorStatsText = '';
       this.inspectorEl.innerHTML = `
         <div class="panel-heading"><span>符位 #${slotDef.hotkey}</span><span>${terrain.label}</span></div>
         <div class="inspector-title">空置符位</div>
@@ -983,10 +996,12 @@ export class HudController {
       <div class="inspector-line"><b>被动·${def.passiveName}</b>：${def.passiveDesc}</div>
       <div class="inspector-line"><b>大招·${def.ultName}</b>：${def.ultDesc}</div>
       <div class="inspector-foot">
-        <span class="inspector-meta">伤 ${Math.round(hero.totalDamage)} · 杀 ${hero.kills} · 招 ${hero.ultCasts}</span>
+        <span class="inspector-meta" data-role="inspector-stats">${statsText}</span>
         ${benchBtn}
       </div>
     `;
+    this.inspectorStatsEl = this.inspectorEl.querySelector('[data-role="inspector-stats"]');
+    this.lastInspectorStatsText = statsText;
   }
 
   private renderBench(snapshot: SimSnapshot, selectedBench: number | null): void {
@@ -1054,7 +1069,7 @@ export class HudController {
       const ocPct = ocExtra > 0 ? Math.min(100, Math.floor((ocExtra / ocSpan) * 100)) : 0;
       const isReady = snapshot.phase === 'wave' && hero.energy >= hero.maxEnergy;
       const resonanceActive = snapshot.phase === 'wave' && snapshot.ultResonanceTimer > 0;
-      const bossTel = resonanceActive && isReady && snapshot.anyBossTelegraph ? 1 : 0;
+      const bossTel = resonanceActive && isReady && Boolean(preview?.willInterruptBoss) ? 1 : 0;
       const gradeKey =
         isReady && preview ? `${preview.grade}:${preview.ultConflict ? 1 : 0}:${preview.hitCount}` : 'none';
 
@@ -1306,7 +1321,7 @@ export class HudController {
       snapshot.phase === 'victory'
         ? `${modeLabel}成功抵御全部 ${snapshot.totalWaves} 波墨潮（种子 ${snapshot.seed}）`
         : snapshot.endlessMode
-          ? `已破 ${snapshot.totalWaves} 波正战 · 无尽余潮坚持至第 ${snapshot.wave} 波（种子 ${snapshot.seed}）`
+          ? `${diffLabel}已破 ${snapshot.totalWaves} 波正战 · 无尽余潮坚持至第 ${snapshot.wave} 波（种子 ${snapshot.seed}）`
           : `${modeLabel}止步第 ${snapshot.wave} 波（种子 ${snapshot.seed}）— 抓准破阵绝机与三地形摆位可逆转战局`;
 
     const badges: string[] = [];

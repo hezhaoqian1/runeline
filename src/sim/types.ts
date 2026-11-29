@@ -250,6 +250,7 @@ export interface UltPreview {
   readonly refundEnergy: number;
   readonly label: string;
   readonly ultConflict?: boolean;
+  readonly willInterruptBoss?: boolean;
 }
 
 export interface HeroTerrainFit {

@@ -832,16 +832,16 @@ body {
   transform: translateY(-3px);
 }
 
-.slot-card.timing-perfect {
-  border-color: #e8a71b;
-  box-shadow: 0 0 18px rgba(232, 167, 27, 0.85);
-  transform: translateY(-6px);
-}
-
 .slot-card.timing-exempt {
   border-color: #c88a1c;
   box-shadow: 0 0 16px rgba(200, 138, 28, 0.72);
   transform: translateY(-5px);
+}
+
+.slot-card.timing-perfect {
+  border-color: #e8a71b;
+  box-shadow: 0 0 18px rgba(232, 167, 27, 0.85);
+  transform: translateY(-6px);
 }
 
 .slot-card.timing-conflict {

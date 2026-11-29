@@ -145,14 +145,15 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
 
     if (runeId === 'rune_blood_pact') {
       const nextRerolls = snapshot.rerolls + (eff.grantRerolls ?? 0);
-      if (snapshot.baseHp <= 12) {
+      const hpThreshold = Math.round(snapshot.maxBaseHp * 0.6);
+      if (snapshot.baseHp <= hpThreshold) {
         return {
           text: `当前 ${snapshot.baseHp}/${snapshot.maxBaseHp} 血 · 立刻生效 +30%伤 · 重随→${nextRerolls}`,
           tone: 'good',
         };
       }
       return {
-        text: `当前 ${snapshot.baseHp}/${snapshot.maxBaseHp} 血（≤12才增伤）· 重随 ${snapshot.rerolls}→${nextRerolls}`,
+        text: `当前 ${snapshot.baseHp}/${snapshot.maxBaseHp} 血（≤${hpThreshold}才增伤）· 重随 ${snapshot.rerolls}→${nextRerolls}`,
         tone: 'warn',
       };
     }

@@ -409,8 +409,8 @@ export const RUNE_DEFS: Readonly<Record<RuneId, RuneDef>> = {
     category: 'economy',
     rarity: 'rare',
     color: 'vermilion',
-    shortEffect: '阵眼≤12血全队 +30%伤 · +2重随',
-    desc: '封山阵眼生命不高于 12 时，全队伤害大幅提升 30%；并立刻获得 2 次重随。',
+    shortEffect: '阵眼≤60%血全队 +30%伤 · +2重随',
+    desc: '封山阵眼生命不高于 60% 时，全队伤害大幅提升 30%；并立刻获得 2 次重随。',
     effects: { lowGateHpDamageMult: 0.3, grantRerolls: 2 },
   },
   rune_vanguard_oath: {

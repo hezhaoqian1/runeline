@@ -727,6 +727,7 @@ class RunelineApp {
     this.selectedSlot = null;
     this.selectedBench = null;
     this.accumulator = 0;
+    this.hudDirtyCounter = 0;
     this.lastFrameMs = performance.now();
     this.scene.resetEffects();
     this.scene.setSelection(null, this.hoveredSlot);
@@ -752,6 +753,8 @@ class RunelineApp {
     this.checkLiveMilestoneToast(snap);
     this.onboarding.syncFromSnapshot(snap, events);
     const ultPreviews = this.computeUltPreviews(snap);
+    this.lastUltPreviews = ultPreviews;
+    this.hudDirtyCounter = 0;
     if (events.some((e) => e.type === 'wave_cleared' || e.type === 'game_over')) {
       this.selectedSlot = null;
       this.selectedBench = null;
@@ -768,6 +771,7 @@ class RunelineApp {
     this.checkLiveMilestoneToast(snap);
     this.onboarding.syncFromSnapshot(snap);
     const ultPreviews = this.computeUltPreviews(snap);
+    this.lastUltPreviews = ultPreviews;
     this.hud.render(snap, this.hudOptions(snap, ultPreviews));
   }
 
@@ -853,10 +857,7 @@ class RunelineApp {
     this.maybeRecordFinishedRun(snap);
     this.checkLiveMilestoneToast(snap);
     this.onboarding.syncFromSnapshot(snap, events);
-    if (steps > 0 || this.lastUltPreviews.length !== snap.slots.length) {
-      this.lastUltPreviews = this.computeUltPreviews(snap);
-    }
-    const ultPreviews = this.lastUltPreviews;
+
     let hasStructural = false;
     for (let i = 0; i < events.length; i++) {
       const ev = events[i]!;
@@ -870,11 +871,22 @@ class RunelineApp {
       }
     }
 
+    this.hudDirtyCounter += 1;
+    const refreshHudNow = hasStructural || this.hudDirtyCounter >= 4;
+    // Throttle O(N^2) cluster ult previews to 15Hz HUD cadence (+ immediate on structural events) for 400-enemy 60fps
+    if (
+      refreshHudNow ||
+      this.lastUltPreviews.length !== snap.slots.length ||
+      snap.phase !== 'wave'
+    ) {
+      this.lastUltPreviews = this.computeUltPreviews(snap);
+    }
+    const ultPreviews = this.lastUltPreviews;
+
     this.audio.playEvents(events);
     this.scene.syncState(snap, events, scaledDt, ultPreviews);
 
-    this.hudDirtyCounter += 1;
-    if (hasStructural || this.hudDirtyCounter >= 4) {
+    if (refreshHudNow) {
       this.hudDirtyCounter = 0;
       this.hud.render(snap, this.hudOptions(snap, ultPreviews));
     }

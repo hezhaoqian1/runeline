@@ -249,7 +249,7 @@ export function scoreRuneForArchetype(
   // Low HP makes healing / shield / clutch runes high priority
   if (
     (runeId === 'rune_gate_bastion' || runeId === 'rune_jade_repair' || runeId === 'rune_blood_pact') &&
-    snapshot.baseHp <= 14
+    snapshot.baseHp <= Math.round(snapshot.maxBaseHp * 0.7)
   ) {
     score += 16;
   }

@@ -734,11 +734,14 @@ export class BattleScene extends Phaser.Scene {
           break;
         }
         case 'boss_skill': {
-          const shockSuffix = ev.gateHpShock
-            ? `（震伤阵眼 -${ev.gateHpShock}命）`
-            : ev.gateShieldShock
-              ? `（破盾 -${ev.gateShieldShock}）`
-              : '';
+          const shockSuffix =
+            ev.gateShieldShock && ev.gateHpShock
+              ? `（破盾 -${ev.gateShieldShock} · 震伤阵眼 -${ev.gateHpShock}命）`
+              : ev.gateHpShock
+                ? `（震伤阵眼 -${ev.gateHpShock}命）`
+                : ev.gateShieldShock
+                  ? `（破盾 -${ev.gateShieldShock}）`
+                  : '';
           this.showBanner(`首领施法 · ${ev.skillName}${shockSuffix}`);
           this.pushBurst({
             x: ev.x,
@@ -755,6 +758,12 @@ export class BattleScene extends Phaser.Scene {
             const wps = getMapDef(this.currentMapId).waypoints;
             const exitPt = wps[wps.length - 1]!;
             const isHpShock = Boolean(ev.gateHpShock);
+            const shockCallout =
+              ev.gateShieldShock && ev.gateHpShock
+                ? `破盾-${ev.gateShieldShock} · 伤${ev.gateHpShock}命`
+                : isHpShock
+                  ? `震伤阵眼 -${ev.gateHpShock}命`
+                  : `震盾 -${ev.gateShieldShock}`;
             this.pushBurst({
               x: exitPt.x + 12,
               y: exitPt.y,
@@ -769,7 +778,7 @@ export class BattleScene extends Phaser.Scene {
             this.spawnFloatingText(
               exitPt.x - 16,
               exitPt.y - 34,
-              isHpShock ? `震伤阵眼 -${ev.gateHpShock}命` : `震盾 -${ev.gateShieldShock}`,
+              shockCallout,
               isHpShock ? '#d92626' : '#c88a1c',
               isHpShock ? 17 : 15,
               true,
@@ -1351,7 +1360,7 @@ export class BattleScene extends Phaser.Scene {
     }
 
     const labelText =
-      snapshot.anyBossTelegraph && isPerfect
+      preview.willInterruptBoss && isPerfect
         ? `[${previewSlot + 1}] ${def.name} · 破招打断! ×${preview.hitCount}`
         : isPerfect
           ? `[${previewSlot + 1}] ${def.name} · 破阵绝机 ×${preview.hitCount}`

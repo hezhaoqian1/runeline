@@ -293,6 +293,7 @@ interface ActiveZoneInternal {
   vulnRatio: number;
   starBurnMult: number;
   resonanceActive?: boolean;
+  resonanceComboUsed?: boolean;
 }
 
 interface BurnExplosionItem {
@@ -371,7 +372,9 @@ export class RunelineSim {
   private readonly maxBaseHp: number;
   private gateShield = 0;
   private ultResonanceTimer = 0;
+  private ultResonanceComboUsed = false;
   private leakHalfCarry = 0;
+  private readonly clusterAliveScratch: EnemyInternal[] = [];
 
   private readonly slots: (HeroInternal | null)[];
   private readonly bench: BenchHeroInternal[] = [];
@@ -940,6 +943,9 @@ export class RunelineSim {
     if (this.ultResonanceTimer > 0) {
       h = mixFnvFloat(h, this.ultResonanceTimer);
     }
+    if (this.ultResonanceComboUsed) {
+      h = mixFnvInt(h, 1);
+    }
     h = mixFnvInt(h, this.leakHalfCarry);
     h = mixFnvInt(h, this.rng.getState());
     h = mixFnvInt(h, this.rewardRng.getState());
@@ -1121,6 +1127,9 @@ export class RunelineSim {
       h = mixFnvFloat(h, z.starBurnMult);
       if (z.resonanceActive) {
         h = mixFnvInt(h, 1);
+      }
+      if (z.resonanceComboUsed) {
+        h = mixFnvInt(h, 2);
       }
     }
 
@@ -1734,6 +1743,7 @@ export class RunelineSim {
 
     this.recomputeSynergies();
     this.ultResonanceTimer = 0;
+    this.ultResonanceComboUsed = false;
     this.gateShield = this.cachedBonuses.waveStartShield + this.cachedRuneBonuses.waveStartShield;
 
     const waveStartEnergy = this.cachedRuneBonuses.waveStartEnergy;
@@ -1834,6 +1844,8 @@ export class RunelineSim {
       target.y,
       radius,
       this.ultResonanceTimer > 0,
+      this.ultResonanceComboUsed,
+      true,
     );
     const overchargeAmt = Math.max(0, hero.energy - hero.maxEnergy);
     const overchargeMult = 1 + (overchargeAmt / 10) * this.cachedRuneBonuses.overchargeAmpPer10;
@@ -1863,7 +1875,18 @@ export class RunelineSim {
       refundEnergy,
       label: evalRes.label,
       ...(evalRes.ultConflict ? { ultConflict: true } : {}),
+      ...(evalRes.hasBossTelegraph ? { willInterruptBoss: true } : {}),
     };
+  }
+
+  private grantUltTeamUtility(heroInstanceId: number): void {
+    const shieldCap = this.cachedBonuses.maxGateShield + this.cachedRuneBonuses.maxGateShield;
+    if (this.cachedBonuses.ultGateShieldGain > 0 && shieldCap > 0 && this.gateShield < shieldCap) {
+      this.gateShield = Math.min(shieldCap, this.gateShield + this.cachedBonuses.ultGateShieldGain);
+    }
+    if (this.cachedBonuses.ultAllyEnergyGrant > 0) {
+      this.grantAlliesEnergy(heroInstanceId, this.cachedBonuses.ultAllyEnergyGrant);
+    }
   }
 
   private handleCastUlt(slotIndex: number): boolean {
@@ -1883,21 +1906,22 @@ export class RunelineSim {
     hero.ultCasts += 1;
     this.stats.ultCasts += 1;
 
-    // 盾(4) synergy: casting ult grants gate shield up to cap without shrinking existing shield
-    const shieldCap = this.cachedBonuses.maxGateShield + this.cachedRuneBonuses.maxGateShield;
-    if (this.cachedBonuses.ultGateShieldGain > 0 && shieldCap > 0 && this.gateShield < shieldCap) {
-      this.gateShield = Math.min(shieldCap, this.gateShield + this.cachedBonuses.ultGateShieldGain);
-    }
-
-    // 星(4) synergy: casting ult grants energy to all OTHER allies
-    if (this.cachedBonuses.ultAllyEnergyGrant > 0) {
-      this.grantAlliesEnergy(hero.instanceId, this.cachedBonuses.ultAllyEnergyGrant);
+    // On normal difficulty preserve immediate cast-time 盾(4)/星(4) utility for 100% replay hash compatibility;
+    // on Ascension tiers (earlyUltDamageMult < 1) gate team shield & ally-energy utility on non-early/non-conflict timing!
+    if (this.difficultyDef.earlyUltDamageMult >= 1) {
+      this.grantUltTeamUtility(hero.instanceId);
     }
 
     const resonanceActive = this.ultResonanceTimer > 0;
-    this.executeHeroUlt(hero, overchargeMult, resonanceActive);
+    const resonanceComboUsed = this.ultResonanceComboUsed;
+    const usedCombo = this.executeHeroUlt(hero, overchargeMult, resonanceActive, resonanceComboUsed);
     if (this.difficultyDef.ultResonanceWindowSec > 0) {
       this.ultResonanceTimer = this.difficultyDef.ultResonanceWindowSec;
+      if (!resonanceActive) {
+        this.ultResonanceComboUsed = false;
+      } else if (usedCombo) {
+        this.ultResonanceComboUsed = true;
+      }
     }
     this.pruneEnemies();
 
@@ -1974,11 +1998,12 @@ export class RunelineSim {
     radius: number,
     isFrostHero: boolean,
   ): EnemyInternal | null {
-    // Prioritize any boss currently in its 1.2s red telegraph so manual interrupt feels 100% responsive
+    // Prioritize any boss currently in its red telegraph (for chizhu's 0.25s fuse, only if telegraph can still be hit in time!)
+    const minTelegraphSec = heroId === 'chizhu' ? CHIZHU_ULT_TELEGRAPH_SEC + EPS : 0;
     let telegraphBoss: EnemyInternal | null = null;
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i]!;
-      if (e.hp > 0 && !e.leaked && e.bossTelegraphTimer > 0) {
+      if (e.hp > 0 && !e.leaked && e.bossTelegraphTimer > minTelegraphSec) {
         if (
           !telegraphBoss ||
           e.progress > telegraphBoss.progress ||
@@ -2006,12 +2031,16 @@ export class RunelineSim {
     cy: number,
     radius: number,
     resonanceActive = false,
+    resonanceComboUsed = false,
+    isPreDetonation = false,
   ): {
     hitCount: number;
     effectiveHitCount: number;
     comboCount: number;
     maxDangerRatio: number;
     hasArmored: boolean;
+    hasBossTelegraph: boolean;
+    usedResonanceCombo: boolean;
     grade: UltTimingGrade;
     damageMult: number;
     controlMult: number;
@@ -2020,6 +2049,7 @@ export class RunelineSim {
     ultConflict: boolean;
   } {
     const rSq = radius * radius;
+    const minTelegraphSec = heroId === 'chizhu' && isPreDetonation ? CHIZHU_ULT_TELEGRAPH_SEC + EPS : 0;
     let hitCount = 0;
     let effectiveHitCount = 0;
     let comboCount = 0;
@@ -2038,7 +2068,7 @@ export class RunelineSim {
       if (enemy.dangerRatio > maxDangerRatio) maxDangerRatio = enemy.dangerRatio;
       // Key off natural enemy armor so Ascension global armor bonuses don't relax timing thresholds on unarmored mobs
       if (ENEMY_DEFS[enemy.type].armor > 0) hasArmored = true;
-      if (enemy.bossTelegraphTimer > 0) hasBossTelegraph = true;
+      if (enemy.bossTelegraphTimer > minTelegraphSec) hasBossTelegraph = true;
       // True combo setup requires a prior team ULT setup debuff (ult freeze / ult armor-break / ult vuln), not passive basic debuffs
       if (enemy.ultSetupTimer > 0) {
         comboCount += 1;
@@ -2097,13 +2127,19 @@ export class RunelineSim {
         : ULT_EARLY_DAMAGE_MULT * this.difficultyDef.earlyUltDamageMult;
 
     // Ascension Resonance Shock (灵脉震荡): blindly overlapping non-combo, non-interrupt ults inside the
-    // shock window triggers 灵脉冲突 (steep damage cut & 0 refund); real combos (>=2) & boss interrupts are exempt!
-    // Never let conflict raise damage above an already-'early' cast (monotonic penalty guarantee).
+    // shock window triggers 灵脉冲突 (steep damage cut & 0 refund); at most 1 combo follow-up (>=2) per
+    // resonance window and any boss interrupt are exempt! Never let conflict raise damage above 'early'.
+    const comboExempt = effectiveComboCount >= 2 && !resonanceComboUsed;
     const ultConflict =
       resonanceActive &&
       this.difficultyDef.ultConflictDamageMult < 1 &&
       !hasBossTelegraph &&
-      effectiveComboCount < 2;
+      !comboExempt;
+    const usedResonanceCombo =
+      resonanceActive &&
+      this.difficultyDef.ultConflictDamageMult < 1 &&
+      !hasBossTelegraph &&
+      comboExempt;
     if (ultConflict) {
       const conflictDamageMult =
         grade === 'early'
@@ -2115,6 +2151,8 @@ export class RunelineSim {
         comboCount,
         maxDangerRatio,
         hasArmored,
+        hasBossTelegraph,
+        usedResonanceCombo: false,
         grade: 'early',
         damageMult: conflictDamageMult,
         controlMult: ULT_EARLY_CONTROL_MULT,
@@ -2136,6 +2174,8 @@ export class RunelineSim {
         comboCount,
         maxDangerRatio,
         hasArmored,
+        hasBossTelegraph,
+        usedResonanceCombo,
         grade,
         damageMult,
         controlMult: ULT_PERFECT_CONTROL_MULT,
@@ -2151,6 +2191,8 @@ export class RunelineSim {
         comboCount,
         maxDangerRatio,
         hasArmored,
+        hasBossTelegraph,
+        usedResonanceCombo,
         grade,
         damageMult: earlyDamageMult,
         controlMult: ULT_EARLY_CONTROL_MULT,
@@ -2165,6 +2207,8 @@ export class RunelineSim {
       comboCount,
       maxDangerRatio,
       hasArmored,
+      hasBossTelegraph,
+      usedResonanceCombo,
       grade,
       damageMult: 1.0,
       controlMult: 1.0,
@@ -2174,7 +2218,12 @@ export class RunelineSim {
     };
   }
 
-  private executeHeroUlt(hero: HeroInternal, overchargeMult = 1.0, resonanceActive = false): void {
+  private executeHeroUlt(
+    hero: HeroInternal,
+    overchargeMult = 1.0,
+    resonanceActive = false,
+    resonanceComboUsed = false,
+  ): boolean {
     const def = HERO_DEFS[hero.id];
     const bonus = getTerrainBonus(hero.terrain);
     const rBonus = this.cachedRuneBonuses;
@@ -2207,9 +2256,18 @@ export class RunelineSim {
     // Delayed telegraph fire ult for Chizhu (timing grade evaluated at detonation!)
     if (hero.id === 'chizhu') {
       const target = this.selectUltTargetForHero(hero.id, radius, false);
-      if (!target) return;
+      if (!target) return false;
       hero.facingAngle = Math.atan2(target.y - hero.y, target.x - hero.x);
       this.emitUltCast(hero, target.x, target.y, radius);
+      const previewEval = this.evaluateUltArea(
+        hero.id,
+        target.x,
+        target.y,
+        radius,
+        resonanceActive,
+        resonanceComboUsed,
+        true,
+      );
       this.zones.push({
         id: this.nextZoneId++,
         kind: 'ult_telegraph_fire',
@@ -2226,12 +2284,13 @@ export class RunelineSim {
         vulnRatio: 0,
         starBurnMult,
         ...(resonanceActive ? { resonanceActive: true } : {}),
+        ...(resonanceComboUsed ? { resonanceComboUsed: true } : {}),
       });
-      return;
+      return previewEval.usedResonanceCombo;
     }
 
     const target = this.selectUltTargetForHero(hero.id, radius, isFrostHero);
-    if (!target) return;
+    if (!target) return false;
 
     const cx = target.x;
     const cy = target.y;
@@ -2239,13 +2298,25 @@ export class RunelineSim {
     hero.facingAngle = Math.atan2(cy - hero.y, cx - hero.x);
     this.emitUltCast(hero, cx, cy, radius);
 
-    const evalRes = this.evaluateUltArea(hero.id, cx, cy, radius, resonanceActive);
+    const evalRes = this.evaluateUltArea(
+      hero.id,
+      cx,
+      cy,
+      radius,
+      resonanceActive,
+      resonanceComboUsed,
+      false,
+    );
     if (evalRes.grade === 'perfect') this.stats.perfectUlts += 1;
     else if (evalRes.grade === 'early') this.stats.earlyUlts += 1;
 
     const ultScale = baseUltScale * evalRes.damageMult;
     const kbMult = baseKbMult * evalRes.controlMult;
     const ctrlMult = baseCtrlMult * evalRes.controlMult;
+    // On Ascension tiers (灵脉震荡 active), early/conflicted ults must NOT paint ultSetupTimer onto enemies
+    // (blocks spam_ult self-exempt loops while keeping 100% normal-tier M0/M1 replay hash compatibility)
+    const isAscension = this.difficultyDef.ultConflictDamageMult < 1;
+    const canSetup = !isAscension || (evalRes.grade !== 'early' && !evalRes.ultConflict);
 
     const rSq = radius * radius;
     let hitCount = 0;
@@ -2270,19 +2341,19 @@ export class RunelineSim {
           this.applyDamage(enemy, JINGE_ULT_DAMAGE * ultScale, hero.id, hero.instanceId, 'ult', true);
           if (enemy.hp > 0) {
             this.knockbackEnemy(enemy, JINGE_ULT_KNOCKBACK * kbMult);
-            this.applyArmorBreak(enemy, JINGE_ULT_ARMOR_BREAK_SEC, true);
+            this.applyArmorBreak(enemy, JINGE_ULT_ARMOR_BREAK_SEC, canSetup);
           }
           break;
         }
         case 'linyan': {
           this.applyDamage(enemy, LINYAN_ULT_DAMAGE * ultScale, hero.id, hero.instanceId, 'ult', false);
           if (enemy.hp > 0) {
-            this.applyFreeze(enemy, LINYAN_ULT_FREEZE_SEC * ctrlMult, false, true);
+            this.applyFreeze(enemy, LINYAN_ULT_FREEZE_SEC * ctrlMult, false, canSetup);
             const frostLinger = LINYAN_ULT_LINGER_SEC * baseCtrlMult * (1 - enemy.ccResist);
             if (frostLinger > 0) {
               enemy.frostSlowTimer = Math.max(enemy.frostSlowTimer, frostLinger);
             }
-            this.applyAuraVuln(enemy, LINYAN_ULT_VULN_RATIO, LINYAN_ULT_LINGER_SEC * baseCtrlMult);
+            this.applyAuraVuln(enemy, LINYAN_ULT_VULN_RATIO, LINYAN_ULT_LINGER_SEC * baseCtrlMult, canSetup);
             this.syncEnemyDerivedSlow(enemy);
           }
           break;
@@ -2329,7 +2400,7 @@ export class RunelineSim {
           this.applyDamage(enemy, 135 * ultScale, hero.id, hero.instanceId, 'ult', false);
           if (enemy.hp > 0) {
             this.applyBurn(enemy, 'ult', 3.5, hero.id, hero.instanceId, starBurnMult);
-            this.applyBasicVuln(enemy, 0.25, 3.5, true);
+            this.applyBasicVuln(enemy, 0.25, 3.5, canSetup);
           }
           break;
         }
@@ -2344,7 +2415,7 @@ export class RunelineSim {
             false,
           );
           if (enemy.hp > 0) {
-            this.applyArmorBreak(enemy, 3.5, true);
+            this.applyArmorBreak(enemy, 3.5, canSetup);
           }
           break;
         }
@@ -2352,7 +2423,7 @@ export class RunelineSim {
           this.applyDamage(enemy, 85 * ultScale, hero.id, hero.instanceId, 'ult', false);
           if (enemy.hp > 0) {
             this.knockbackEnemy(enemy, 100 * kbMult);
-            this.applyFreeze(enemy, 1.0 * ctrlMult, false, true);
+            this.applyFreeze(enemy, 1.0 * ctrlMult, false, canSetup);
             enemy.ultSlowRatio = Math.max(enemy.ultSlowRatio, 0.45);
             enemy.ultSlowTimer = Math.max(enemy.ultSlowTimer, 2.5 * ctrlMult * (1 - enemy.ccResist));
             this.syncEnemyDerivedSlow(enemy);
@@ -2362,12 +2433,12 @@ export class RunelineSim {
         case 'shuangxing': {
           this.applyDamage(enemy, 80 * ultScale, hero.id, hero.instanceId, 'ult', false);
           if (enemy.hp > 0) {
-            this.applyFreeze(enemy, 1.2 * ctrlMult, false, true);
+            this.applyFreeze(enemy, 1.2 * ctrlMult, false, canSetup);
             const frostLinger = LINYAN_ULT_LINGER_SEC * baseCtrlMult * (1 - enemy.ccResist);
             if (frostLinger > 0) {
               enemy.frostSlowTimer = Math.max(enemy.frostSlowTimer, frostLinger);
             }
-            this.applyAuraVuln(enemy, 0.25, LINYAN_ULT_LINGER_SEC * baseCtrlMult);
+            this.applyAuraVuln(enemy, 0.25, LINYAN_ULT_LINGER_SEC * baseCtrlMult, canSetup);
             this.syncEnemyDerivedSlow(enemy);
           }
           break;
@@ -2379,7 +2450,7 @@ export class RunelineSim {
         case 'yingfeng': {
           this.applyDamage(enemy, 195 * ultScale, hero.id, hero.instanceId, 'ult', true);
           if (enemy.hp > 0) {
-            this.applyBasicVuln(enemy, 0.2, 3.5, true);
+            this.applyBasicVuln(enemy, 0.2, 3.5, canSetup);
           }
           break;
         }
@@ -2394,22 +2465,22 @@ export class RunelineSim {
           this.applyDamage(enemy, 95 * ultScale, hero.id, hero.instanceId, 'ult', false);
           if (enemy.hp > 0) {
             this.knockbackEnemy(enemy, 85 * kbMult);
-            this.applyArmorBreak(enemy, 4.0, true);
-            this.applyAuraVuln(enemy, 0.3, 4.0);
+            this.applyArmorBreak(enemy, 4.0, canSetup);
+            this.applyAuraVuln(enemy, 0.3, 4.0, canSetup);
           }
           break;
         }
         case 'yexing': {
           this.applyDamage(enemy, 135 * ultScale, hero.id, hero.instanceId, 'ult', false);
           if (enemy.hp > 0) {
-            this.applyAuraVuln(enemy, 0.3, 3.5);
+            this.applyAuraVuln(enemy, 0.3, 3.5, canSetup);
           }
           break;
         }
         case 'shuangzhu': {
           this.applyDamage(enemy, 110 * ultScale, hero.id, hero.instanceId, 'ult', false);
           if (enemy.hp > 0) {
-            this.applyFreeze(enemy, 1.0 * ctrlMult, false, true);
+            this.applyFreeze(enemy, 1.0 * ctrlMult, false, canSetup);
             this.applyBurn(enemy, 'ult', 3.5, hero.id, hero.instanceId, starBurnMult);
           }
           break;
@@ -2417,7 +2488,7 @@ export class RunelineSim {
         case 'chiwei': {
           this.applyDamage(enemy, 140 * ultScale, hero.id, hero.instanceId, 'ult', false);
           if (enemy.hp > 0) {
-            this.applyArmorBreak(enemy, 3.5, true);
+            this.applyArmorBreak(enemy, 3.5, canSetup);
             this.applyBurn(enemy, 'ult', 3.5, hero.id, hero.instanceId, starBurnMult);
           }
           break;
@@ -2425,14 +2496,20 @@ export class RunelineSim {
       }
     }
 
-    // Secondary hero-specific utility effects on ult cast
-    if (hero.id === 'luodun' || hero.id === 'bingzhang') {
-      this.addGateShield(1);
-    } else if (hero.id === 'xuanpan') {
-      this.addGateShield(1);
-      this.grantAlliesEnergy(hero.instanceId, 8);
-    } else if (hero.id === 'shuangxing') {
-      this.grantAlliesEnergy(hero.instanceId, 4);
+    // Ascension utility discipline: suppress shield & ally-energy grants on early/conflicted spam casts
+    const allowUtility = this.difficultyDef.earlyUltDamageMult >= 1 || canSetup;
+    if (allowUtility) {
+      if (this.difficultyDef.earlyUltDamageMult < 1) {
+        this.grantUltTeamUtility(hero.instanceId);
+      }
+      if (hero.id === 'luodun' || hero.id === 'bingzhang') {
+        this.addGateShield(1);
+      } else if (hero.id === 'xuanpan') {
+        this.addGateShield(1);
+        this.grantAlliesEnergy(hero.instanceId, 8);
+      } else if (hero.id === 'shuangxing') {
+        this.grantAlliesEnergy(hero.instanceId, 4);
+      }
     }
 
     // 连环阵印符 & 化劲筑垣符: perfect ult grants ally energy / gate shield
@@ -2528,6 +2605,7 @@ export class RunelineSim {
       energyRefund: actualRefund,
       ...(evalRes.ultConflict ? { ultConflict: true } : {}),
     });
+    return evalRes.usedResonanceCombo;
   }
 
   private emitUltCast(hero: HeroInternal, targetX: number, targetY: number, radius: number): void {
@@ -2611,7 +2689,10 @@ export class RunelineSim {
     this.waveTime += DT;
     if (this.ultResonanceTimer > 0) {
       this.ultResonanceTimer = Math.max(0, this.ultResonanceTimer - DT);
-      if (this.ultResonanceTimer <= EPS) this.ultResonanceTimer = 0;
+      if (this.ultResonanceTimer <= EPS) {
+        this.ultResonanceTimer = 0;
+        this.ultResonanceComboUsed = false;
+      }
     }
 
     this.updateTimedZones();
@@ -2801,21 +2882,22 @@ export class RunelineSim {
         const enemy = this.enemies[j]!;
         if (enemy.hp <= 0 || enemy.leaked || enemy.isFlying) continue;
         if (distSq(enemy.x, enemy.y, zone.x, zone.y) <= rSq) {
+          const auraSetsCombo = this.difficultyDef.ultConflictDamageMult >= 1;
           if (zone.kind === 'frost_seal') {
             const linger = LINYAN_ULT_LINGER_SEC * ctrlMult * (1 - enemy.ccResist);
             if (linger > 0) {
               enemy.frostSlowTimer = Math.max(enemy.frostSlowTimer, linger);
             }
             if (zone.vulnRatio > 0) {
-              this.applyAuraVuln(enemy, zone.vulnRatio, LINYAN_ULT_LINGER_SEC * ctrlMult);
+              this.applyAuraVuln(enemy, zone.vulnRatio, LINYAN_ULT_LINGER_SEC * ctrlMult, auraSetsCombo);
             }
             this.syncEnemyDerivedSlow(enemy);
           } else {
             if (zone.vulnRatio > 0) {
-              this.applyAuraVuln(enemy, zone.vulnRatio, LINYAN_ULT_LINGER_SEC);
+              this.applyAuraVuln(enemy, zone.vulnRatio, LINYAN_ULT_LINGER_SEC, auraSetsCombo);
             }
             if (zone.heroId === 'moyu') {
-              this.applyArmorBreak(enemy, LINYAN_ULT_LINGER_SEC, true);
+              this.applyArmorBreak(enemy, LINYAN_ULT_LINGER_SEC, auraSetsCombo);
             }
           }
         }
@@ -2838,9 +2920,19 @@ export class RunelineSim {
       zone.y,
       zone.radius,
       Boolean(zone.resonanceActive),
+      Boolean(zone.resonanceComboUsed),
+      false,
     );
     if (evalRes.grade === 'perfect') this.stats.perfectUlts += 1;
     else if (evalRes.grade === 'early') this.stats.earlyUlts += 1;
+    if (evalRes.usedResonanceCombo && this.ultResonanceTimer > 0) {
+      this.ultResonanceComboUsed = true;
+    }
+
+    // Ascension utility discipline: grant 盾(4)/星(4) team utility for chizhu only on non-early/non-conflict detonations
+    if (this.difficultyDef.earlyUltDamageMult < 1 && evalRes.grade !== 'early' && !evalRes.ultConflict) {
+      this.grantUltTeamUtility(zone.heroInstanceId);
+    }
 
     const rawDamage = CHIZHU_ULT_DAMAGE * zone.aoeDamageMult * evalRes.damageMult;
     let hitCount = 0;
@@ -3297,19 +3389,22 @@ export class RunelineSim {
         break;
     }
 
-    // Ascension Boss Gate Shock (首领威压): uninterrupted boss skills shatter gate shields (or crack 1 baseHp if unshielded)
+    // Ascension Boss Gate Shock (首领威压): uninterrupted boss skills shatter gate shields;
+    // if gateShield < shock, remaining shield shatters AND spills 1 direct baseHp crack (prevents 1-shield face-tanking).
     let gateShieldShock = 0;
     let gateHpShock = 0;
     if (this.difficultyDef.bossSkillGateShock > 0) {
       const shock = this.difficultyDef.bossSkillGateShock;
-      if (this.gateShield > 0) {
-        const beforeShield = this.gateShield;
-        this.gateShield = Math.max(0, this.gateShield - shock);
-        gateShieldShock = beforeShield - this.gateShield;
-      } else if (this.baseHp > 0) {
-        const beforeHp = this.baseHp;
-        this.baseHp = Math.max(0, this.baseHp - 1);
-        gateHpShock = beforeHp - this.baseHp;
+      if (this.gateShield >= shock) {
+        this.gateShield -= shock;
+        gateShieldShock = shock;
+      } else {
+        gateShieldShock = this.gateShield;
+        this.gateShield = 0;
+        if (this.baseHp > 0) {
+          this.baseHp = Math.max(0, this.baseHp - 1);
+          gateHpShock = 1;
+        }
       }
     }
 
@@ -3399,7 +3494,7 @@ export class RunelineSim {
             (enemy.slowTimer > 0 || enemy.freezeTimer > 0)
           ) {
             rawDamage *= 1.4;
-          } else if (proj.heroId === 'chiwei' && enemy.armor > 0) {
+          } else if (proj.heroId === 'chiwei' && ENEMY_DEFS[enemy.type].armor > 0) {
             rawDamage *= 1.2;
           }
 
@@ -3445,7 +3540,7 @@ export class RunelineSim {
     let minCritMult = 0;
 
     if (proj.heroId === 'jinge') {
-      if (target.armor > 0 || target.hp > target.maxHp * JINGE_PASSIVE_HP_THRESHOLD) {
+      if (ENEMY_DEFS[target.type].armor > 0 || target.hp > target.maxHp * JINGE_PASSIVE_HP_THRESHOLD) {
         rawDamage *= JINGE_PASSIVE_MULT;
       }
     } else if (proj.heroId === 'linyan') {
@@ -3659,14 +3754,21 @@ export class RunelineSim {
     this.syncEnemyDerivedVuln(enemy);
   }
 
-  private applyAuraVuln(enemy: EnemyInternal, ratio: number, duration: number): void {
+  private applyAuraVuln(
+    enemy: EnemyInternal,
+    ratio: number,
+    duration: number,
+    isUltSetup = false,
+  ): void {
     if (enemy.auraVulnTimer <= 0 || ratio > enemy.auraVulnRatio + EPS) {
       enemy.auraVulnRatio = ratio;
       enemy.auraVulnTimer = duration;
     } else if (Math.abs(ratio - enemy.auraVulnRatio) <= EPS) {
       enemy.auraVulnTimer = Math.max(enemy.auraVulnTimer, duration);
     }
-    enemy.ultSetupTimer = Math.max(enemy.ultSetupTimer, duration);
+    if (isUltSetup) {
+      enemy.ultSetupTimer = Math.max(enemy.ultSetupTimer, duration);
+    }
     this.syncEnemyDerivedVuln(enemy);
   }
 
@@ -3778,6 +3880,7 @@ export class RunelineSim {
     this.projectiles = [];
     this.zones = [];
     this.ultResonanceTimer = 0;
+    this.ultResonanceComboUsed = false;
 
     this.events.push({
       type: 'wave_cleared',
@@ -3953,8 +4056,8 @@ export class RunelineSim {
         dmg *= rBonus.highStarDamageMult;
       }
 
-      // 裂石穿岩符 bonus damage vs armored enemies
-      if (enemy.armor > 0 && rBonus.vsArmoredDamageMult > 1) {
+      // 裂石穿岩符 bonus damage vs naturally armored enemies
+      if (ENEMY_DEFS[enemy.type].armor > 0 && rBonus.vsArmoredDamageMult > 1) {
         dmg *= rBonus.vsArmoredDamageMult;
       }
 
@@ -3967,8 +4070,8 @@ export class RunelineSim {
         dmg *= rBonus.vsLowHpDamageMult;
       }
 
-      // 背水玄符 low gate HP (<=12) team damage bonus
-      if (this.baseHp <= 12 && rBonus.lowGateHpDamageMult > 1) {
+      // 背水玄符 low gate HP (<=60% maxBaseHp: 12 on 寻常 / 10 on 墨劫 / 8 on 绝境) team damage bonus
+      if (this.baseHp <= Math.round(this.maxBaseHp * 0.6) && rBonus.lowGateHpDamageMult > 1) {
         dmg *= rBonus.lowGateHpDamageMult;
       }
 
@@ -4421,7 +4524,8 @@ export class RunelineSim {
   }
 
   private selectClusterUltTarget(radius: number, weightByDanger: boolean): EnemyInternal | null {
-    const alive: EnemyInternal[] = [];
+    const alive = this.clusterAliveScratch;
+    alive.length = 0;
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i]!;
       if (e.hp > 0 && !e.leaked) alive.push(e);
@@ -4468,6 +4572,7 @@ export class RunelineSim {
       }
     }
 
+    alive.length = 0;
     return best;
   }
 
