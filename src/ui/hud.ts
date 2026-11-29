@@ -18,6 +18,7 @@ import {
   type DifficultyId,
   type HeroId,
   type MapId,
+  type RuneId,
   type SimSnapshot,
   type TerrainType,
   type UltPreview,
@@ -26,6 +27,7 @@ import type { GuideTip } from './onboarding';
 import {
   estimateRunInkShards,
   getCheapestLockedHeroCost,
+  getCheapestLockedRuneCost,
   getNextAscensionGoal,
   isDifficultyUnlocked,
   type RecordRunOutcome,
@@ -60,6 +62,7 @@ export interface HudCallbacks {
   readonly onSwitchCodexSubTab: (subTab: CodexSubTab) => void;
   readonly onSwitchRuneFilter: (filter: RuneCodexFilter) => void;
   readonly onUnlockHero: (heroId: HeroId) => void;
+  readonly onUnlockRune: (runeId: RuneId) => void;
   readonly onToggleUnlockAll: () => void;
   readonly onApplyPoolRestart: () => void;
   readonly onVerifyRecordedRun: (runId: string) => void;
@@ -93,6 +96,7 @@ export interface HudViewOptions {
   readonly activeRunDailyDate: string;
   readonly activeHeroPoolCount: number;
   readonly activeRunePoolCount: number;
+  readonly activeFeaturedRunes: readonly RuneId[];
   readonly sessionNewUnlockIds: ReadonlySet<string>;
   readonly liveUnlockToast: string;
   readonly lockedDifficultyNotice: string;
@@ -645,6 +649,14 @@ export class HudController {
           }
           return;
         }
+        const unlockRuneBtn = target.closest<HTMLButtonElement>('[data-unlock-rune]');
+        if (unlockRuneBtn && !unlockRuneBtn.disabled) {
+          const runeKey = unlockRuneBtn.dataset.unlockRune;
+          if (runeKey && Object.prototype.hasOwnProperty.call(RUNE_DEFS, runeKey)) {
+            this.callbacks.onUnlockRune(runeKey as RuneId);
+          }
+          return;
+        }
         const subTabBtn = target.closest<HTMLButtonElement>('[data-codex-subtab]');
         if (subTabBtn) {
           const val = subTabBtn.dataset.codexSubtab;
@@ -737,7 +749,23 @@ export class HudController {
       }
     }
     const estShards = estimateRunInkShards(snapshot);
-    const topKey = `${snapshot.phase}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${options.selectedSlot}|${options.selectedBench}|${prepMismatchCount}|${estShards}|${readySummary}`;
+    const activePrepSpotlightRunes =
+      options.runMode === 'standard' &&
+      snapshot.phase === 'prep' &&
+      snapshot.wave === 1 &&
+      !snapshot.endlessMode
+        ? options.activeFeaturedRunes.filter(
+            (id) =>
+              Object.prototype.hasOwnProperty.call(RUNE_DEFS, id) &&
+              options.metaModal.metaData.pendingSpotlightRunes.includes(id),
+          )
+        : [];
+    const prepSpotlightRunes = activePrepSpotlightRunes
+      .slice(0, 2)
+      .map((id) => RUNE_DEFS[id].name)
+      .join('、');
+    const prepSpotlightCount = activePrepSpotlightRunes.length;
+    const topKey = `${snapshot.phase}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${options.selectedSlot}|${options.selectedBench}|${prepMismatchCount}|${estShards}|${prepSpotlightRunes}:${prepSpotlightCount}|${readySummary}`;
     if (topKey === this.lastTopKey) return;
     this.lastTopKey = topKey;
 
@@ -803,7 +831,9 @@ export class HudController {
             ? `已选 ${options.selectedSlot + 1} 号符位：点击另一符位换位（高台+25%射程 / 隘口+25%范围伤 / 泉眼+30%回能）`
             : prepMismatchCount > 0
               ? `备战中：${prepMismatchCount} 名英雄失位(-${misPct}%伤)，点下方标橙符位换位 · ${shardHint}`
-              : `备战中：点击符位调位吃三地形加成 · ${shardHint}`;
+              : prepSpotlightRunes
+                ? `✦ 新符文「${prepSpotlightRunes}」已入池，${prepSpotlightCount > 1 ? '清完第 1 波起三选一陆续亮相' : '清完第 1 波三选一必亮相'} · ${shardHint}`
+                : `备战中：点击符位调位吃三地形加成 · ${shardHint}`;
       this.prepStripEl.style.display = skyGuideActive ? 'none' : 'block';
     } else if (snapshot.phase === 'wave') {
       this.startWaveBtn.disabled = true;
@@ -1202,13 +1232,22 @@ export class HudController {
       options.runMode === 'standard'
         ? draft.candidates.filter((id) => metaData.pendingSpotlightHeroes.includes(id))
         : [];
+    const spotlightRunesInPool =
+      options.runMode === 'standard'
+        ? options.activeFeaturedRunes.filter(
+            (id) =>
+              Object.prototype.hasOwnProperty.call(RUNE_DEFS, id) &&
+              metaData.pendingSpotlightRunes.includes(id),
+          )
+        : [];
     const newUnlockKey = draft.candidates
       .filter((id) => options.sessionNewUnlockIds.has(id) || spotlightInDraft.includes(id))
       .join(',');
     const clearedSet = new Set(metaData.clearedDifficulties);
     const clearedKey = metaData.clearedDifficulties.join(',');
     const cheapestLockedCost = getCheapestLockedHeroCost(metaData);
-    const key = `${snapshot.mapId}|${snapshot.difficulty}|${clearedKey}|${metaData.unlockAllOverride ? 1 : 0}|${metaData.bestWave}|${metaData.victories}|${metaData.inkShards}|${cheapestLockedCost ?? 'none'}|${metaData.pendingSpotlightHeroes.join(',')}|${options.lockedDifficultyNotice}|${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${poolCount}|${newUnlockKey}`;
+    const cheapestLockedRuneCost = getCheapestLockedRuneCost(metaData);
+    const key = `${snapshot.mapId}|${snapshot.difficulty}|${clearedKey}|${metaData.unlockAllOverride ? 1 : 0}|${metaData.bestWave}|${metaData.victories}|${metaData.inkShards}|${cheapestLockedCost ?? 'none'}|${cheapestLockedRuneCost ?? 'none'}|${metaData.pendingSpotlightHeroes.join(',')}|${spotlightRunesInPool.join(',')}|${options.lockedDifficultyNotice}|${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${poolCount}|${options.activeRunePoolCount}|${newUnlockKey}`;
     if (key === this.lastDraftKey) return;
     this.lastDraftKey = key;
 
@@ -1240,9 +1279,22 @@ export class HudController {
         : nextGoal
           ? `<div class="draft-next-tier-strip">下一层 <b>${escapeHtml(nextGoal.tierLabel)}</b> 解锁条件：${escapeHtml(nextGoal.conditionDesc)}（${escapeHtml(nextGoal.progressText)}）</div>`
           : '';
+      const spotlightParts: string[] = [];
+      if (spotlightInDraft.length > 0) {
+        spotlightParts.push(
+          `新解锁英雄已入池亮相：<b>${escapeHtml(spotlightInDraft.map((id) => HERO_DEFS[id].name).join('、'))}</b>（已置顶至本次五选三，点击即可点将出战）`,
+        );
+      }
+      if (spotlightRunesInPool.length > 0) {
+        const timingHint =
+          spotlightRunesInPool.length > 1 ? '首波起三选一必陆续亮相！' : '首波破敌三选一必亮相！';
+        spotlightParts.push(
+          `新解锁符文已入池（${options.activeRunePoolCount}/40）：<b>${escapeHtml(spotlightRunesInPool.slice(0, 3).map((id) => RUNE_DEFS[id].name).join('、'))}</b>（${timingHint}）`,
+        );
+      }
       const spotlightStripHtml =
-        spotlightInDraft.length > 0
-          ? `<div class="draft-spotlight-strip" data-role="draft-spotlight-strip">✦ 新解锁英雄已入池亮相：<b>${escapeHtml(spotlightInDraft.map((id) => HERO_DEFS[id].name).join('、'))}</b>（已置顶至本次五选三，点击即可点将出战）</div>`
+        spotlightParts.length > 0
+          ? `<div class="draft-spotlight-strip" data-role="draft-spotlight-strip">✦ ${spotlightParts.join(' ｜ ')}</div>`
           : '';
       this.draftMapBarEl.innerHTML = `
         <div class="draft-setup-row"><span class="draft-map-label">择道布阵：</span>${mapPills}</div>
@@ -1257,18 +1309,29 @@ export class HudController {
     this.draftPoolPillEl.textContent =
       options.runMode === 'daily'
         ? '每日公平池：16/16 英雄'
-        : `本局英雄池：${poolCount}/16`;
-    const canUnlockNow =
+        : `本局英雄池：${poolCount}/16 · 符文 ${options.activeRunePoolCount}/40`;
+    const canUnlockHero =
       !metaData.unlockAllOverride &&
       cheapestLockedCost !== null &&
       metaData.inkShards >= cheapestLockedCost;
-    this.draftShardsPillEl.textContent = canUnlockNow
+    const canUnlockRune =
+      !metaData.unlockAllOverride &&
+      cheapestLockedRuneCost !== null &&
+      metaData.inkShards >= cheapestLockedRuneCost;
+    const canUnlockNow = canUnlockHero || canUnlockRune;
+    this.draftShardsPillEl.textContent = canUnlockHero
       ? `墨晶 ${metaData.inkShards} · 可解锁新将`
-      : `墨晶 ${metaData.inkShards}`;
+      : canUnlockRune
+        ? `墨晶 ${metaData.inkShards} · 可解锁新符`
+        : `墨晶 ${metaData.inkShards}`;
     this.draftShardsPillEl.classList.toggle('can-unlock', canUnlockNow);
+    const minUnlockAny =
+      cheapestLockedCost !== null && cheapestLockedRuneCost !== null
+        ? Math.min(cheapestLockedCost, cheapestLockedRuneCost)
+        : (cheapestLockedCost ?? cheapestLockedRuneCost);
     this.draftShardsPillEl.title = canUnlockNow
-      ? `当前墨晶 ${metaData.inkShards}（最低需 ${cheapestLockedCost}），点右侧「英雄图鉴」即可永久解锁新英雄`
-      : '过波(+15)与破阵绝机(+5)在结算时转化为局外墨晶，用于在英雄图鉴直接解锁进阶英雄';
+      ? `当前墨晶 ${metaData.inkShards}（最低需 ${minUnlockAny}），点右侧「英雄图鉴」即可永久解锁新英雄或新符文`
+      : '过波(+15)与破阵绝机(+5)在结算时转化为局外墨晶，用于在图鉴直接解锁进阶英雄与符文';
 
     const activeSynChips = snapshot.synergies
       .filter((s) => s.count > 0)
@@ -1310,16 +1373,23 @@ export class HudController {
     }
 
     const runePoolCount = options.activeRunePoolCount;
+    const spotlightRunes =
+      options.runMode === 'standard'
+        ? options.activeFeaturedRunes.filter((id) =>
+            options.metaModal.metaData.pendingSpotlightRunes.includes(id),
+          )
+        : [];
     const newUnlockKey = snapshot.rewardChoices
       .map((c) => {
         const id = c.runeId ?? c.heroId;
-        return id && options.sessionNewUnlockIds.has(id) ? id : '';
+        const isSpotlightRune = c.runeId !== undefined && spotlightRunes.includes(c.runeId);
+        return id && (options.sessionNewUnlockIds.has(id) || isSpotlightRune) ? id : '';
       })
       .join(',');
     const heroStateKey = snapshot.heroes.map((h) => `${h.id}${h.star}@${h.terrain[0]}`).join(',');
     const estRewardShards = estimateRunInkShards(snapshot);
     const ownedShards = options.metaModal.metaData.inkShards;
-    const key = `${snapshot.mapId}|${snapshot.difficulty}|${snapshot.wave}|${snapshot.endlessMode ? 1 : 0}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.rerolls}|${snapshot.bench.length}|${heroStateKey}|${options.runMode}|${runePoolCount}|${estRewardShards}|${ownedShards}|${newUnlockKey}|${snapshot.rewardChoices.map((c) => `${c.kind}:${c.heroId ?? c.runeId}:${c.badge}`).join('|')}`;
+    const key = `${snapshot.mapId}|${snapshot.difficulty}|${snapshot.wave}|${snapshot.endlessMode ? 1 : 0}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.rerolls}|${snapshot.bench.length}|${heroStateKey}|${options.runMode}|${runePoolCount}|${estRewardShards}|${ownedShards}|${spotlightRunes.join(',')}|${newUnlockKey}|${snapshot.rewardChoices.map((c) => `${c.kind}:${c.heroId ?? c.runeId}:${c.badge}`).join('|')}`;
     if (key === this.lastRewardKey) return;
     this.lastRewardKey = key;
 
@@ -1346,7 +1416,9 @@ export class HudController {
         const rarityCls = rarity ? ` rarity-${rarity}` : '';
         const highlightCls = isStarUp ? ' star-up-glow' : activatesSyn ? ' syn-activate-glow' : '';
         const rewardId = c.runeId ?? c.heroId;
-        const isNew = rewardId !== undefined && options.sessionNewUnlockIds.has(rewardId);
+        const isNew =
+          (rewardId !== undefined && options.sessionNewUnlockIds.has(rewardId)) ||
+          (c.runeId !== undefined && spotlightRunes.includes(c.runeId));
 
         const impact = computeRewardImpact(c, snapshot);
         const impactHtml = impact.text
@@ -1365,7 +1437,7 @@ export class HudController {
           })
           .join('');
 
-        return `<button class="reward-card color-${c.color}${rarityCls}${highlightCls}" type="button" data-reward-idx="${idx}">
+        return `<button class="reward-card color-${c.color}${rarityCls}${highlightCls}${isNew ? ' new-unlock-card' : ''}" type="button" data-reward-idx="${idx}" data-new-unlock="${isNew ? '1' : '0'}">
           <div class="choice-top-row">
             <span class="hotkey-chip">${keyHint}</span>
             <span class="choice-top-badges">
@@ -1452,7 +1524,7 @@ export class HudController {
     }
     if (outcome && outcome.inkShardsEarned > 0) {
       badges.push(
-        `获得局外墨晶 +${outcome.inkShardsEarned}（当前余额 ${options.metaModal.metaData.inkShards}，可在「查看图鉴」直接解锁英雄）`,
+        `获得局外墨晶 +${outcome.inkShardsEarned}（当前余额 ${options.metaModal.metaData.inkShards}，可在「查看图鉴」直接解锁英雄与符文）`,
       );
     }
     if (nextAscensionGoal) {
@@ -1500,7 +1572,7 @@ export class HudController {
     const rKey = state.replayVerifyResult
       ? `${state.replayVerifyResult.ok ? 1 : 0}:${state.replayVerifyResult.isStandardRules ? 1 : 0}:${state.replayVerifyResult.stateHash}:${state.replayVerifyResult.error ?? ''}`
       : 'none';
-    const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.bestEndlessWave}:${state.metaData.totalPerfectUlts}:${state.metaData.inkShards}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.activeHeroPoolCount}/${state.activeRunePoolCount}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.manualUnlockedHeroes.join(',')}:${state.metaData.pendingSpotlightHeroes.join(',')}:${state.metaData.clearedDifficulties.join(',')}:${state.metaData.recentRuns.length}:${state.metaData.recentRuns[0]?.id ?? ''}:${state.unlockFeedback ?? ''}`;
+    const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.bestEndlessWave}:${state.metaData.totalPerfectUlts}:${state.metaData.inkShards}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.activeHeroPoolCount}/${state.activeRunePoolCount}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.manualUnlockedHeroes.join(',')}:${state.metaData.pendingSpotlightHeroes.join(',')}:${state.metaData.manualUnlockedRunes.join(',')}:${state.metaData.pendingSpotlightRunes.join(',')}:${state.metaData.clearedDifficulties.join(',')}:${state.metaData.recentRuns.length}:${state.metaData.recentRuns[0]?.id ?? ''}:${state.unlockFeedback ?? ''}`;
     const key = `${state.activeTab}|${state.codexSubTab}|${state.runeFilter}|${state.runMode}|${state.todayDailyDate}|${dKey}|${vKey}|${rKey}`;
     if (key === this.lastMetaKey) return;
     this.lastMetaKey = key;

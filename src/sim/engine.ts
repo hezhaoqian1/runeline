@@ -122,6 +122,7 @@ const OVERCHARGE_RATE_MULT = 0.8;
 const INITIAL_REROLLS = 2;
 const DRAFT_POOL_SIZE = 5;
 const DRAFT_PICKS_NEEDED = 3;
+const MAX_FEATURED_RUNES = 3;
 const ULT_PERFECT_DAMAGE_MULT = 1.5;
 const ULT_PERFECT_CONTROL_MULT = 1.25;
 const ULT_PERFECT_REFUND = 22;
@@ -365,6 +366,7 @@ export class RunelineSim {
   private readonly difficultyDef: DifficultyDef;
   private readonly heroPool: readonly HeroId[];
   private readonly runePool: readonly RuneId[];
+  private readonly offeredFeaturedRunes = new Set<RuneId>();
   private readonly rng: SeededRng;
   private readonly rewardRng: SeededRng;
   private tick = 0;
@@ -455,6 +457,15 @@ export class RunelineSim {
             ),
           ].slice(0, DRAFT_POOL_SIZE)
         : undefined;
+    const runePoolSet = new Set<RuneId>(effectiveRunePool);
+    const normalizedFeaturedRunes =
+      options.featuredRunes !== undefined
+        ? [
+            ...new Set(
+              options.featuredRunes.filter((id) => hasOwnKey(RUNE_DEFS, id) && runePoolSet.has(id)),
+            ),
+          ].slice(0, MAX_FEATURED_RUNES)
+        : undefined;
 
     this.mapDef = getMapDef(options.mapId);
     this.difficultyDef = getDifficultyDef(options.difficulty);
@@ -474,6 +485,10 @@ export class RunelineSim {
         normalizedRunes && normalizedRunes.length > 0 ? [...normalizedRunes] : undefined,
       featuredHeroes:
         normalizedFeatured && normalizedFeatured.length > 0 ? [...normalizedFeatured] : undefined,
+      featuredRunes:
+        normalizedFeaturedRunes && normalizedFeaturedRunes.length > 0
+          ? [...normalizedFeaturedRunes]
+          : undefined,
       bonusTagCounts: options.bonusTagCounts ? { ...options.bonusTagCounts } : undefined,
       enableDraft: options.enableDraft,
       enableRewards: options.enableRewards,
@@ -775,6 +790,7 @@ export class RunelineSim {
       this.options.unlockedHeroes !== undefined ||
       this.options.unlockedRunes !== undefined ||
       this.options.featuredHeroes !== undefined ||
+      this.options.featuredRunes !== undefined ||
       this.options.bonusTagCounts !== undefined ||
       this.options.enableDraft !== undefined ||
       this.options.enableRewards !== undefined ||
@@ -800,6 +816,9 @@ export class RunelineSim {
               ...(this.options.unlockedRunes ? { unlockedRunes: [...this.options.unlockedRunes] } : {}),
               ...(this.options.featuredHeroes
                 ? { featuredHeroes: [...this.options.featuredHeroes] }
+                : {}),
+              ...(this.options.featuredRunes
+                ? { featuredRunes: [...this.options.featuredRunes] }
                 : {}),
               ...(this.options.bonusTagCounts ? { bonusTagCounts: { ...this.options.bonusTagCounts } } : {}),
               ...(this.options.enableDraft !== undefined ? { enableDraft: this.options.enableDraft } : {}),
@@ -882,6 +901,28 @@ export class RunelineSim {
               const poolSet = new Set<HeroId>(validPool);
               if (!opt.featuredHeroes.every((id) => poolSet.has(id))) {
                 return fail('回放配置中含未解锁的置顶英雄');
+              }
+            }
+          }
+        }
+        if (opt.featuredRunes !== undefined) {
+          if (
+            !Array.isArray(opt.featuredRunes) ||
+            opt.featuredRunes.length === 0 ||
+            opt.featuredRunes.length > MAX_FEATURED_RUNES ||
+            !opt.featuredRunes.every((id) => hasOwnKey(RUNE_DEFS, id)) ||
+            new Set(opt.featuredRunes).size !== opt.featuredRunes.length
+          ) {
+            return fail('回放配置中含非法或重复的置顶符文列表');
+          }
+          if (Array.isArray(opt.unlockedRunes)) {
+            const validRunePool = [
+              ...new Set(opt.unlockedRunes.filter((id) => hasOwnKey(RUNE_DEFS, id))),
+            ];
+            if (validRunePool.length > 0) {
+              const runeSet = new Set<RuneId>(validRunePool);
+              if (!opt.featuredRunes.every((id) => runeSet.has(id))) {
+                return fail('回放配置中含未解锁的置顶符文');
               }
             }
           }
@@ -1041,6 +1082,15 @@ export class RunelineSim {
       h = mixFnvInt(h, this.options.featuredHeroes.length);
       for (let i = 0; i < this.options.featuredHeroes.length; i++) {
         h = mixFnvStr(h, this.options.featuredHeroes[i]!);
+      }
+    }
+    if (this.options.featuredRunes !== undefined) {
+      h = mixFnvInt(h, 0x52554e45);
+      h = mixFnvInt(h, this.options.featuredRunes.length);
+      for (let i = 0; i < this.options.featuredRunes.length; i++) {
+        const id = this.options.featuredRunes[i]!;
+        h = mixFnvStr(h, id);
+        h = mixFnvInt(h, this.offeredFeaturedRunes.has(id) ? 1 : 0);
       }
     }
     h = mixFnvInt(h, this.draftPicked.length);
@@ -1571,11 +1621,28 @@ export class RunelineSim {
   ): void {
     const choices: RewardChoice[] = [];
     const availableRunes = this.runePool.filter((id) => !this.ownedRunes.includes(id));
-    const shuffledRunes = this.rewardRng.shuffle(availableRunes);
+    let shuffledRunes = this.rewardRng.shuffle(availableRunes);
     if (deprioritizeRunes && deprioritizeRunes.size > 0) {
       shuffledRunes.sort(
         (a, b) => (deprioritizeRunes.has(a) ? 1 : 0) - (deprioritizeRunes.has(b) ? 1 : 0),
       );
+    }
+    const featuredRunes = this.options.featuredRunes;
+    if (featuredRunes && featuredRunes.length > 0) {
+      const availableSet = new Set<RuneId>(availableRunes);
+      const pendingFeatured = featuredRunes.filter(
+        (id) =>
+          availableSet.has(id) &&
+          !this.offeredFeaturedRunes.has(id) &&
+          !deprioritizeRunes?.has(id),
+      );
+      if (pendingFeatured.length > 0) {
+        const pendingSet = new Set<RuneId>(pendingFeatured);
+        shuffledRunes = [
+          ...pendingFeatured,
+          ...shuffledRunes.filter((id) => !pendingSet.has(id)),
+        ];
+      }
     }
     const shuffledHeroes = this.rewardRng.shuffle(this.heroPool);
 
@@ -1612,6 +1679,9 @@ export class RunelineSim {
       const runeId = shuffledRunes[i]!;
       if (pickedRuneIds.has(runeId)) continue;
       pickedRuneIds.add(runeId);
+      if (featuredRunes?.includes(runeId)) {
+        this.offeredFeaturedRunes.add(runeId);
+      }
       choices.push(this.buildRuneRewardChoice(choices.length, runeId));
     }
 

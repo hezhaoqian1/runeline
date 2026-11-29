@@ -6,6 +6,7 @@ import {
   DIFFICULTY_DEFS,
   DT,
   HERO_DEFS,
+  RUNE_DEFS,
   RUNE_SLOTS,
   RunelineSim,
   WORLD_HEIGHT,
@@ -14,6 +15,7 @@ import {
   type HeroId,
   type MapId,
   type ReplayVerifyResult,
+  type RuneId,
   type SimEvent,
   type SimSnapshot,
   type UltPreview,
@@ -76,6 +78,7 @@ class RunelineApp {
   private todayDailyDate = getDailyChallengeDateKey();
   private activeHeroPoolCount = 16;
   private activeRunePoolCount = 40;
+  private activeFeaturedRunes: readonly RuneId[] = [];
   private runRecorded = false;
   private endlessContinuationBase: EndlessContinuationBase | null = null;
   private lastRunOutcome: RecordRunOutcome | null = null;
@@ -189,10 +192,27 @@ class RunelineApp {
         if (res.ok) {
           this.audio.playSwap();
           this.sessionNewUnlockIds.add(heroId);
-          this.metaUnlockNotice = `✓ 已消耗 ${res.cost} 墨晶永久解锁英雄「${HERO_DEFS[heroId].name}」（剩余 ${res.remainingShards} 墨晶）！点击上方「携新英雄重开一局」或重开即可在点将台看到它。`;
+          const cta =
+            this.meta.getPendingSpotlightRunes().length > 0 ? '携新解锁重开一局' : '携新英雄重开一局';
+          this.metaUnlockNotice = `✓ 已消耗 ${res.cost} 墨晶永久解锁英雄「${HERO_DEFS[heroId].name}」（剩余 ${res.remainingShards} 墨晶）！点击上方「${cta}」或重开即可在点将台看到它。`;
         } else {
           this.audio.playInvalid();
           this.metaUnlockNotice = res.reason ?? '暂时无法解锁该英雄';
+        }
+        this.renderHudNow();
+      },
+      onUnlockRune: (runeId) => {
+        this.audio.unlock();
+        const res = this.meta.unlockRuneWithShards(runeId);
+        if (res.ok) {
+          this.audio.playSwap();
+          this.sessionNewUnlockIds.add(runeId);
+          const cta =
+            this.meta.getPendingSpotlightHeroes().length > 0 ? '携新解锁重开一局' : '携新符文重开一局';
+          this.metaUnlockNotice = `✓ 已消耗 ${res.cost} 墨晶永久解锁符文「${RUNE_DEFS[runeId].name}」（剩余 ${res.remainingShards} 墨晶）！点击上方「${cta}」或重开即可在开局看到它并于首波三选一亮相。`;
+        } else {
+          this.audio.playInvalid();
+          this.metaUnlockNotice = res.reason ?? '暂时无法解锁该符文';
         }
         this.renderHudNow();
       },
@@ -300,6 +320,7 @@ class RunelineApp {
     if (this.isBench400) {
       this.activeHeroPoolCount = 16;
       this.activeRunePoolCount = 40;
+      this.activeFeaturedRunes = [];
       return new RunelineSim(seed, {
         waveSet: 'stress_400',
         enableDraft: false,
@@ -319,6 +340,7 @@ class RunelineApp {
     if (mode === 'daily') {
       this.activeHeroPoolCount = 16;
       this.activeRunePoolCount = 40;
+      this.activeFeaturedRunes = [];
       return new RunelineSim(seed, {
         enableDraft: true,
         enableRewards: true,
@@ -328,8 +350,10 @@ class RunelineApp {
     const unlockedHeroes = this.meta.getUnlockedHeroes();
     const unlockedRunes = this.meta.getUnlockedRunes();
     const featuredHeroes = this.meta.getPendingSpotlightHeroes();
+    const featuredRunes = this.meta.getPendingSpotlightRunes().slice(0, 3);
     this.activeHeroPoolCount = unlockedHeroes.length;
     this.activeRunePoolCount = unlockedRunes.length;
+    this.activeFeaturedRunes = featuredRunes;
     return new RunelineSim(seed, {
       enableDraft: true,
       enableRewards: true,
@@ -341,6 +365,7 @@ class RunelineApp {
       unlockedHeroes,
       unlockedRunes,
       ...(featuredHeroes.length > 0 ? { featuredHeroes } : {}),
+      ...(featuredRunes.length > 0 ? { featuredRunes } : {}),
     });
   }
 
@@ -512,8 +537,19 @@ class RunelineApp {
     ]
       .map((id) => HERO_DEFS[id].name)
       .join('、');
-    const runeCount = reached.reduce((acc, m) => acc + m.rewardRunes.length, 0);
-    this.liveUnlockToast = `✦ 达成里程碑 ${titles}：解锁 ${heroNames ? `英雄 ${heroNames} + ` : ''}${runeCount} 块符文（本局结束后永久入池）`;
+    const runeCount = new Set(
+      reached
+        .flatMap((m) => m.rewardRunes)
+        .filter((id) => !this.meta.isRunePermanentlyUnlocked(id)),
+    ).size;
+    const rewardParts = [
+      heroNames ? `英雄 ${heroNames}` : '',
+      runeCount > 0 ? `${runeCount} 块符文` : '',
+    ].filter(Boolean);
+    this.liveUnlockToast =
+      rewardParts.length > 0
+        ? `✦ 达成里程碑 ${titles}：解锁 ${rewardParts.join(' + ')}（本局结束后永久入池）`
+        : `✦ 达成里程碑 ${titles}：本局结算额外获赠 +${reached.length * 30} 墨晶`;
     this.liveUnlockToastTimer = 5.0;
   }
 
@@ -596,10 +632,21 @@ class RunelineApp {
     }
   }
 
+  private getOfferedRewardRunes(): RuneId[] {
+    return this.sim
+      .getSnapshot()
+      .rewardChoices.map((c) => c.runeId)
+      .filter((id): id is RuneId => id !== undefined);
+  }
+
   private pickReward(choiceIndex: number): void {
     this.audio.unlock();
+    const offeredRunes = this.getOfferedRewardRunes();
     if (this.sim.issueCommand({ type: 'pick_reward', choiceIndex })) {
       this.audio.playSwap();
+      if (this.runMode === 'standard' && offeredRunes.length > 0) {
+        this.meta.markSpotlightRunesSeen(offeredRunes);
+      }
       this.flushEventsAndRender(0);
     } else {
       this.audio.playInvalid();
@@ -608,8 +655,12 @@ class RunelineApp {
 
   private rerollReward(): void {
     this.audio.unlock();
+    const offeredRunes = this.getOfferedRewardRunes();
     if (this.sim.issueCommand({ type: 'reroll_reward' })) {
       this.audio.playSwap();
+      if (this.runMode === 'standard' && offeredRunes.length > 0) {
+        this.meta.markSpotlightRunesSeen(offeredRunes);
+      }
       this.flushEventsAndRender(0);
     } else {
       this.audio.playInvalid();
@@ -618,7 +669,11 @@ class RunelineApp {
 
   private skipReward(): void {
     this.audio.unlock();
+    const offeredRunes = this.getOfferedRewardRunes();
     if (this.sim.issueCommand({ type: 'skip_reward' })) {
+      if (this.runMode === 'standard' && offeredRunes.length > 0) {
+        this.meta.markSpotlightRunesSeen(offeredRunes);
+      }
       this.flushEventsAndRender(0);
     }
   }
@@ -850,6 +905,7 @@ class RunelineApp {
       activeRunDailyDate: this.activeRunDailyDate,
       activeHeroPoolCount: this.activeHeroPoolCount,
       activeRunePoolCount: this.activeRunePoolCount,
+      activeFeaturedRunes: this.activeFeaturedRunes,
       sessionNewUnlockIds: this.sessionNewUnlockIds,
       liveUnlockToast: this.metaModalOpen ? '' : this.liveUnlockToast,
       lockedDifficultyNotice: this.lockedDiffNotice,

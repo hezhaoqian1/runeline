@@ -99,6 +99,8 @@ export interface MetaProgressData {
   readonly unlockedMilestones: readonly MilestoneId[];
   readonly manualUnlockedHeroes: readonly HeroId[];
   readonly pendingSpotlightHeroes: readonly HeroId[];
+  readonly manualUnlockedRunes: readonly RuneId[];
+  readonly pendingSpotlightRunes: readonly RuneId[];
   readonly clearedDifficulties: readonly string[];
   readonly recentRuns: readonly RunRecord[];
   readonly dailyRecords: Readonly<Record<string, DailyBestRecord>>;
@@ -140,6 +142,14 @@ export interface UnlockHeroResult {
   readonly reason?: string;
 }
 
+export interface UnlockRuneResult {
+  readonly ok: boolean;
+  readonly runeId: RuneId;
+  readonly cost: number;
+  readonly remainingShards: number;
+  readonly reason?: string;
+}
+
 export interface NextAscensionGoal {
   readonly nextTier: DifficultyId;
   readonly tierLabel: string;
@@ -167,8 +177,10 @@ export interface HeroCodexEntry {
 export interface RuneCodexEntry {
   readonly id: RuneId;
   readonly unlocked: boolean;
-  readonly source: 'starter' | 'milestone' | 'override';
+  readonly source: 'starter' | 'milestone' | 'shards' | 'override';
   readonly milestone?: MilestoneDef;
+  readonly unlockCost: number | null;
+  readonly canUnlockWithShards: boolean;
   readonly progressText: string;
   readonly progressRatio: number;
 }
@@ -283,8 +295,32 @@ export const HERO_UNLOCK_COSTS: Readonly<Partial<Record<HeroId, number>>> = {
   chiwei: 180,
 };
 
+/** Direct Ink Shard unlock cost for each non-starter rune (alternative to free milestone unlock). */
+export const RUNE_UNLOCK_COSTS: Readonly<Partial<Record<RuneId, number>>> = {
+  rune_highland_crown: 40,
+  rune_first_strike: 40,
+  rune_wave_charge: 40,
+  rune_choke_knock: 50,
+  rune_ult_shield: 50,
+  rune_jade_repair: 50,
+  rune_combo_chain: 60,
+  rune_overcharge_amp: 60,
+  rune_kill_siphon: 60,
+  rune_ult_tri_refund: 75,
+  rune_deep_frost: 75,
+  rune_tri_terrain: 75,
+  rune_execute_seal: 90,
+  rune_blood_pact: 90,
+  rune_star_resonance: 110,
+  rune_vanguard_oath: 110,
+};
+
 export function getHeroUnlockCost(id: HeroId): number | null {
   return hasOwn(HERO_UNLOCK_COSTS, id) ? (HERO_UNLOCK_COSTS[id] ?? null) : null;
+}
+
+export function getRuneUnlockCost(id: RuneId): number | null {
+  return hasOwn(RUNE_UNLOCK_COSTS, id) ? (RUNE_UNLOCK_COSTS[id] ?? null) : null;
 }
 
 /**
@@ -323,6 +359,30 @@ export function getCheapestLockedHeroCost(data: MetaProgressData): number | null
   for (const id of LOCKED_HERO_SET) {
     if (unlockedLockedHeroes.has(id)) continue;
     const cost = getHeroUnlockCost(id);
+    if (cost !== null && (minCost === null || cost < minCost)) {
+      minCost = cost;
+    }
+  }
+  return minCost;
+}
+
+/**
+ * Returns the lowest Ink Shard cost among runes not yet permanently unlocked, or null if all 40 are unlocked.
+ */
+export function getCheapestLockedRuneCost(data: MetaProgressData): number | null {
+  const unlockedLockedRunes = new Set<RuneId>();
+  for (const mid of data.unlockedMilestones) {
+    const def = MILESTONE_BY_ID[mid];
+    if (!def) continue;
+    for (const r of def.rewardRunes) unlockedLockedRunes.add(r);
+  }
+  for (const r of data.manualUnlockedRunes) {
+    if (LOCKED_RUNE_SET.has(r)) unlockedLockedRunes.add(r);
+  }
+  let minCost: number | null = null;
+  for (const id of LOCKED_RUNE_SET) {
+    if (unlockedLockedRunes.has(id)) continue;
+    const cost = getRuneUnlockCost(id);
     if (cost !== null && (minCost === null || cost < minCost)) {
       minCost = cost;
     }
@@ -453,13 +513,17 @@ export function getHeroCodexEntries(data: MetaProgressData): HeroCodexEntry[] {
 
 export function getRuneCodexEntries(data: MetaProgressData): RuneCodexEntry[] {
   const unlockedMilestoneSet = new Set<MilestoneId>(data.unlockedMilestones);
+  const manualRuneSet = new Set<RuneId>(data.manualUnlockedRunes);
   return ALL_RUNE_IDS.map((id) => {
     const milestone = RUNE_MILESTONE_MAP[id];
+    const unlockCost = getRuneUnlockCost(id);
     if (!milestone) {
       return {
         id,
         unlocked: true,
         source: 'starter',
+        unlockCost: null,
+        canUnlockWithShards: false,
         progressText: '初始符文',
         progressRatio: 1,
       };
@@ -470,7 +534,21 @@ export function getRuneCodexEntries(data: MetaProgressData): RuneCodexEntry[] {
         unlocked: true,
         source: 'milestone',
         milestone,
+        unlockCost,
+        canUnlockWithShards: false,
         progressText: `已解锁 · ${milestone.title}`,
+        progressRatio: 1,
+      };
+    }
+    if (manualRuneSet.has(id)) {
+      return {
+        id,
+        unlocked: true,
+        source: 'shards',
+        milestone,
+        unlockCost,
+        canUnlockWithShards: false,
+        progressText: '已解锁 · 墨晶直解',
         progressRatio: 1,
       };
     }
@@ -480,6 +558,8 @@ export function getRuneCodexEntries(data: MetaProgressData): RuneCodexEntry[] {
         unlocked: true,
         source: 'override',
         milestone,
+        unlockCost,
+        canUnlockWithShards: false,
         progressText: '全图鉴体验中',
         progressRatio: 1,
       };
@@ -490,6 +570,8 @@ export function getRuneCodexEntries(data: MetaProgressData): RuneCodexEntry[] {
       unlocked: false,
       source: 'milestone',
       milestone,
+      unlockCost,
+      canUnlockWithShards: unlockCost !== null && data.inkShards >= unlockCost,
       progressText: prog.text,
       progressRatio: prog.ratio,
     };
@@ -761,6 +843,8 @@ function defaultMetaData(): MetaProgressData {
     unlockedMilestones: [],
     manualUnlockedHeroes: [],
     pendingSpotlightHeroes: [],
+    manualUnlockedRunes: [],
+    pendingSpotlightRunes: [],
     clearedDifficulties: [],
     recentRuns: [],
     dailyRecords: {},
@@ -889,15 +973,94 @@ export class MetaProgressStore {
     this.save();
   }
 
-  getUnlockedRunes(): readonly RuneId[] {
-    if (this.data.unlockAllOverride) return ALL_RUNE_IDS;
+  private getPermanentlyUnlockedRuneSet(): Set<RuneId> {
     const set = new Set<RuneId>(STARTER_UNLOCKED_RUNES);
     for (const mid of this.data.unlockedMilestones) {
       const def = MILESTONE_BY_ID[mid];
       if (!def) continue;
       for (const r of def.rewardRunes) set.add(r);
     }
+    for (const r of this.data.manualUnlockedRunes) {
+      if (LOCKED_RUNE_SET.has(r)) set.add(r);
+    }
+    return set;
+  }
+
+  getUnlockedRunes(): readonly RuneId[] {
+    if (this.data.unlockAllOverride) return ALL_RUNE_IDS;
+    const set = this.getPermanentlyUnlockedRuneSet();
     return ALL_RUNE_IDS.filter((id) => set.has(id));
+  }
+
+  isRunePermanentlyUnlocked(runeId: RuneId): boolean {
+    return this.getPermanentlyUnlockedRuneSet().has(runeId);
+  }
+
+  unlockRuneWithShards(runeId: RuneId): UnlockRuneResult {
+    const cost = getRuneUnlockCost(runeId);
+    if (!hasOwn(RUNE_DEFS, runeId) || cost === null || !LOCKED_RUNE_SET.has(runeId)) {
+      return {
+        ok: false,
+        runeId,
+        cost: 0,
+        remainingShards: this.data.inkShards,
+        reason: '该符文无需墨晶解锁',
+      };
+    }
+    if (this.isRunePermanentlyUnlocked(runeId)) {
+      return {
+        ok: false,
+        runeId,
+        cost,
+        remainingShards: this.data.inkShards,
+        reason: '该符文已永久解锁',
+      };
+    }
+    if (this.data.inkShards < cost) {
+      return {
+        ok: false,
+        runeId,
+        cost,
+        remainingShards: this.data.inkShards,
+        reason: `墨晶不足（需要 ${cost}，当前 ${this.data.inkShards}）`,
+      };
+    }
+    const nextShards = this.data.inkShards - cost;
+    const nextManualSet = new Set<RuneId>(this.data.manualUnlockedRunes);
+    nextManualSet.add(runeId);
+    const nextSpotlight = [
+      runeId,
+      ...this.data.pendingSpotlightRunes.filter((id) => id !== runeId),
+    ];
+    this.data = {
+      ...this.data,
+      inkShards: nextShards,
+      manualUnlockedRunes: ALL_RUNE_IDS.filter((id) => nextManualSet.has(id)),
+      pendingSpotlightRunes: nextSpotlight,
+    };
+    this.save();
+    return {
+      ok: true,
+      runeId,
+      cost,
+      remainingShards: nextShards,
+    };
+  }
+
+  getPendingSpotlightRunes(): readonly RuneId[] {
+    const permUnlocked = this.getPermanentlyUnlockedRuneSet();
+    return this.data.pendingSpotlightRunes.filter(
+      (id) => LOCKED_RUNE_SET.has(id) && permUnlocked.has(id),
+    );
+  }
+
+  markSpotlightRunesSeen(runeIds: readonly RuneId[]): void {
+    if (runeIds.length === 0 || this.data.pendingSpotlightRunes.length === 0) return;
+    const seen = new Set<RuneId>(runeIds);
+    const remaining = this.data.pendingSpotlightRunes.filter((id) => !seen.has(id));
+    if (remaining.length === this.data.pendingSpotlightRunes.length) return;
+    this.data = { ...this.data, pendingSpotlightRunes: remaining };
+    this.save();
   }
 
   isMilestoneUnlocked(id: MilestoneId): boolean {
@@ -979,6 +1142,7 @@ export class MetaProgressStore {
         : this.data.bestVictoryHp;
 
     const prevPermanentHeroes = this.getPermanentlyUnlockedHeroSet();
+    const prevPermanentRunes = this.getPermanentlyUnlockedRuneSet();
     const existingMilestones = new Set<MilestoneId>(this.data.unlockedMilestones);
     const newlyUnlockedMilestones: MilestoneDef[] = [];
     const newlyUnlockedHeroes: HeroId[] = [];
@@ -1001,7 +1165,9 @@ export class MetaProgressStore {
         for (const h of def.rewardHeroes) {
           if (!prevPermanentHeroes.has(h)) newlyUnlockedHeroes.push(h);
         }
-        for (const r of def.rewardRunes) newlyUnlockedRunes.push(r);
+        for (const r of def.rewardRunes) {
+          if (!prevPermanentRunes.has(r)) newlyUnlockedRunes.push(r);
+        }
       }
     }
 
@@ -1017,6 +1183,10 @@ export class MetaProgressStore {
     const nextSpotlight = [
       ...newlyUnlockedHeroes,
       ...this.data.pendingSpotlightHeroes.filter((id) => !newlyUnlockedHeroes.includes(id)),
+    ];
+    const nextSpotlightRunes = [
+      ...newlyUnlockedRunes,
+      ...this.data.pendingSpotlightRunes.filter((id) => !newlyUnlockedRunes.includes(id)),
     ];
 
     const nextDailyRecords: Record<string, DailyBestRecord> = { ...this.data.dailyRecords };
@@ -1071,6 +1241,8 @@ export class MetaProgressStore {
       unlockedMilestones: META_MILESTONES.map((m) => m.id).filter((id) => existingMilestones.has(id)),
       manualUnlockedHeroes: this.data.manualUnlockedHeroes,
       pendingSpotlightHeroes: nextSpotlight,
+      manualUnlockedRunes: this.data.manualUnlockedRunes,
+      pendingSpotlightRunes: nextSpotlightRunes,
       clearedDifficulties: [...nextClearedSet].sort(),
       recentRuns: [record, ...baseRuns].slice(0, MAX_RECENT_RUNS),
       dailyRecords: pruneDailyRecords(nextDailyRecords),
@@ -1138,6 +1310,35 @@ export class MetaProgressStore {
             ),
           ]
         : [];
+      const validManualRunes = Array.isArray(parsed.manualUnlockedRunes)
+        ? [
+            ...new Set(
+              parsed.manualUnlockedRunes.filter(
+                (id): id is RuneId =>
+                  typeof id === 'string' && hasOwn(RUNE_DEFS, id) && LOCKED_RUNE_SET.has(id as RuneId),
+              ),
+            ),
+          ]
+        : [];
+      const permUnlockedRuneSet = new Set<RuneId>(validManualRunes);
+      for (const mid of uniqueMilestones) {
+        const def = MILESTONE_BY_ID[mid];
+        if (!def) continue;
+        for (const r of def.rewardRunes) permUnlockedRuneSet.add(r);
+      }
+      const validSpotlightRunes = Array.isArray(parsed.pendingSpotlightRunes)
+        ? [
+            ...new Set(
+              parsed.pendingSpotlightRunes.filter(
+                (id): id is RuneId =>
+                  typeof id === 'string' &&
+                  hasOwn(RUNE_DEFS, id) &&
+                  LOCKED_RUNE_SET.has(id as RuneId) &&
+                  permUnlockedRuneSet.has(id as RuneId),
+              ),
+            ),
+          ]
+        : [];
       const hasExplicitClearedList = Array.isArray(parsed.clearedDifficulties);
       const validClearedDifficulties = hasExplicitClearedList
         ? parsed.clearedDifficulties.filter((entry): entry is string => {
@@ -1199,6 +1400,8 @@ export class MetaProgressStore {
         unlockedMilestones: uniqueMilestones,
         manualUnlockedHeroes: ALL_HERO_IDS.filter((id) => validManualHeroes.includes(id)),
         pendingSpotlightHeroes: validSpotlightHeroes,
+        manualUnlockedRunes: ALL_RUNE_IDS.filter((id) => validManualRunes.includes(id)),
+        pendingSpotlightRunes: validSpotlightRunes,
         clearedDifficulties: [...new Set(validClearedDifficulties)].sort(),
         recentRuns,
         dailyRecords: pruneDailyRecords(dailyRecords),

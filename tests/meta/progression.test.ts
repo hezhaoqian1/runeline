@@ -18,9 +18,11 @@ import {
   STARTER_UNLOCKED_RUNES,
   estimateRunInkShards,
   getCheapestLockedHeroCost,
+  getCheapestLockedRuneCost,
   getDailyChallengeDateKey,
   getDailyChallengeSeed,
   getHeroUnlockCost,
+  getRuneUnlockCost,
   getNextAscensionGoal,
   hasClearedDifficultyTier,
   isDifficultyUnlocked,
@@ -686,5 +688,191 @@ describe('M3: Meta persistence, progressive unlocks, daily challenge, and replay
       nowMs: 1795900000000,
     });
     expect(getCheapestLockedHeroCost(store.getData())).toBeNull();
+    expect(getCheapestLockedRuneCost(store.getData())).toBeNull();
+  });
+
+  it('unlocks locked runes via Ink Shards, spotlights them on Wave 1 reward, and validates featuredRunes in verifyReplay', () => {
+    const storage = new MemoryStorage();
+    const store = new MetaProgressStore(storage);
+
+    expect(store.getUnlockedRunes()).toHaveLength(24);
+    expect(getRuneUnlockCost('rune_highland_crown')).toBe(40);
+    expect(getCheapestLockedRuneCost(store.getData())).toBe(40);
+
+    // Reject starter rune & prototype key & unaffordable rune
+    expect(store.unlockRuneWithShards('rune_cinder_oil').ok).toBe(false);
+    expect(store.unlockRuneWithShards('toString' as unknown as RuneId).ok).toBe(false);
+    expect(store.unlockRuneWithShards('rune_star_resonance').ok).toBe(false); // needs 110 > 60
+
+    // Before unlock: Rune Codex shows 40-shard buy button
+    const beforeHtml = renderMetaModalBody({
+      open: true,
+      activeTab: 'unlocks',
+      codexSubTab: 'runes',
+      runeFilter: 'all',
+      runMode: 'standard',
+      todayDailyDate: '2026-11-30',
+      dailySeed: getDailyChallengeSeed('2026-11-30'),
+      metaData: store.getData(),
+      unlockedHeroCount: store.getUnlockedHeroes().length,
+      unlockedRuneCount: store.getUnlockedRunes().length,
+      activeHeroPoolCount: 10,
+      activeRunePoolCount: 24,
+      verifiedRunStatuses: {},
+      replayVerifyResult: null,
+    });
+    expect(beforeHtml).toContain('消耗 40 墨晶 · 立即解锁');
+    expect(beforeHtml).toContain('data-unlock-rune="rune_highland_crown"');
+
+    // Unlock rune_highland_crown (40 shards -> 20 remaining)
+    const buy = store.unlockRuneWithShards('rune_highland_crown');
+    expect(buy).toEqual({
+      ok: true,
+      runeId: 'rune_highland_crown',
+      cost: 40,
+      remainingShards: 20,
+    });
+    expect(store.getUnlockedRunes()).toHaveLength(25);
+    expect(store.getUnlockedRunes()).toContain('rune_highland_crown');
+    expect(store.getPendingSpotlightRunes()).toEqual(['rune_highland_crown']);
+    // Double purchase blocked cleanly
+    expect(store.unlockRuneWithShards('rune_highland_crown').ok).toBe(false);
+
+    // Persists across reload & updates Codex UI
+    const reloaded = new MetaProgressStore(storage);
+    expect(reloaded.getData().inkShards).toBe(20);
+    expect(reloaded.getUnlockedRunes()).toContain('rune_highland_crown');
+    expect(reloaded.getPendingSpotlightRunes()).toEqual(['rune_highland_crown']);
+    const afterHtml = renderMetaModalBody({
+      open: true,
+      activeTab: 'unlocks',
+      codexSubTab: 'runes',
+      runeFilter: 'all',
+      runMode: 'standard',
+      todayDailyDate: '2026-11-30',
+      dailySeed: getDailyChallengeSeed('2026-11-30'),
+      metaData: reloaded.getData(),
+      unlockedHeroCount: reloaded.getUnlockedHeroes().length,
+      unlockedRuneCount: reloaded.getUnlockedRunes().length,
+      activeHeroPoolCount: 10,
+      activeRunePoolCount: 24,
+      unlockFeedback: '✓ 已消耗 40 墨晶永久解锁符文「高台镇印符」',
+      verifiedRunStatuses: {},
+      replayVerifyResult: null,
+    });
+    expect(afterHtml).toContain('墨晶解锁 ✓');
+    expect(afterHtml).toContain('下局亮相');
+    expect(afterHtml).toContain('携新符文重开一局');
+
+    // Restarting with featuredRunes GUARANTEES rune_highland_crown appears in Wave 1 3-choose-1 & replays bit-exact
+    const sim = new RunelineSim(9401, {
+      waveSet: 'm1_full',
+      enableDraft: false,
+      enableRewards: true,
+      starterHeroes: ['jinge', 'chizhu', 'linyan'],
+      unlockedRunes: reloaded.getUnlockedRunes(),
+      featuredRunes: reloaded.getPendingSpotlightRunes(),
+    });
+    const preHash = sim.getStateHash();
+    expect(RunelineSim.verifyReplay(sim.exportReplay(), preHash).ok).toBe(true);
+    sim.issueCommand({ type: 'start_wave' });
+    for (let t = 0; t < TICK_RATE * 100 && sim.getPhase() === 'wave'; t++) {
+      sim.step(1);
+    }
+    const rewardSnap = sim.getSnapshot();
+    expect(rewardSnap.phase).toBe('reward');
+    expect(rewardSnap.rewardChoices.some((c) => c.runeId === 'rune_highland_crown')).toBe(true);
+    const postHash = sim.getStateHash();
+    const postVerify = RunelineSim.verifyReplay(sim.exportReplay(), postHash);
+    expect(postVerify.ok).toBe(true);
+
+    // Reroll after spotlight is NOT locked by featuredRunes and remains bit-exact replayable
+    expect(sim.issueCommand({ type: 'reroll_reward' })).toBe(true);
+    const rerollHash = sim.getStateHash();
+    expect(RunelineSim.verifyReplay(sim.exportReplay(), rerollHash).ok).toBe(true);
+
+    // Standard-rule featuredRunes run keeps isStandardRules === true
+    const stdFeatured = new RunelineSim(9402, {
+      waveSet: 'm1_full',
+      enableDraft: true,
+      enableRewards: true,
+      unlockedHeroes: reloaded.getUnlockedHeroes(),
+      unlockedRunes: reloaded.getUnlockedRunes(),
+      featuredRunes: reloaded.getPendingSpotlightRunes(),
+    });
+    const stdVr = RunelineSim.verifyReplay(stdFeatured.exportReplay(), stdFeatured.getStateHash());
+    expect(stdVr.ok).toBe(true);
+    expect(stdVr.isStandardRules).toBe(true);
+
+    // Omitting featuredRunes, passing empty [], or passing only locked runes all produce identical baseline hash
+    const baseUndefined = new RunelineSim(9401, {
+      waveSet: 'm1_full',
+      enableRewards: true,
+      unlockedRunes: reloaded.getUnlockedRunes(),
+    });
+    const baseEmpty = new RunelineSim(9401, {
+      waveSet: 'm1_full',
+      enableRewards: true,
+      unlockedRunes: reloaded.getUnlockedRunes(),
+      featuredRunes: [],
+    });
+    const baseLockedOnly = new RunelineSim(9401, {
+      waveSet: 'm1_full',
+      enableRewards: true,
+      unlockedRunes: reloaded.getUnlockedRunes(),
+      featuredRunes: ['rune_star_resonance'], // locked -> stripped cleanly
+    });
+    expect(baseEmpty.getStateHash()).toBe(baseUndefined.getStateHash());
+    expect(baseLockedOnly.getStateHash()).toBe(baseUndefined.getStateHash());
+    expect(baseLockedOnly.exportReplay().options?.featuredRunes).toBeUndefined();
+
+    // verifyReplay rejects tampered featuredRunes (empty, dup, >3, prototype, locked)
+    const validReplay = sim.exportReplay();
+    for (const badFeatured of [
+      [],
+      ['rune_highland_crown', 'rune_highland_crown'],
+      ['rune_highland_crown', 'rune_cinder_oil', 'rune_choke_blast', 'rune_spring_surge'],
+      ['toString'],
+      ['rune_star_resonance'], // locked (not in unlockedRunes)
+    ]) {
+      const badReplay = {
+        ...validReplay,
+        options: {
+          ...validReplay.options,
+          featuredRunes: badFeatured as unknown as RuneId[],
+        },
+      };
+      expect(RunelineSim.verifyReplay(badReplay).ok).toBe(false);
+    }
+
+    // Marking spotlight rune seen clears pendingSpotlightRunes
+    reloaded.markSpotlightRunesSeen(['rune_highland_crown']);
+    expect(reloaded.getPendingSpotlightRunes()).toEqual([]);
+
+    // Completing Wave 5 milestone does NOT double-report already shard-unlocked rune_highland_crown
+    const out = reloaded.recordCompletedRun({
+      mode: 'standard',
+      snapshot: { ...rewardSnap, phase: 'defeat', wave: 5, baseHp: 0 },
+      stateHash: sim.getStateHash(),
+      replay: sim.exportReplay(),
+      nowMs: 1795905000000,
+    });
+    expect(out.newlyUnlockedRunes).not.toContain('rune_highland_crown');
+    expect(out.newlyUnlockedRunes).toEqual(['rune_first_strike', 'rune_wave_charge']);
+    expect(reloaded.getPendingSpotlightRunes()).toEqual(['rune_first_strike', 'rune_wave_charge']);
+
+    // Sanitization drops invalid/prototype/starter/unowned rune entries on load
+    const dirty = new MemoryStorage();
+    dirty.setItem(
+      META_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        manualUnlockedRunes: ['toString', 'rune_cinder_oil', 'rune_jade_repair', 'rune_jade_repair'],
+        pendingSpotlightRunes: ['rune_star_resonance', 'rune_jade_repair', 'constructor', 'rune_cinder_oil'],
+      }),
+    );
+    const cleaned = new MetaProgressStore(dirty);
+    expect(cleaned.getData().manualUnlockedRunes).toEqual(['rune_jade_repair']);
+    expect(cleaned.getData().pendingSpotlightRunes).toEqual(['rune_jade_repair']);
   });
 });

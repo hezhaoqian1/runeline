@@ -222,7 +222,10 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
   if (activeTab === 'unlocks') {
     const unlockedSet = new Set(metaData.unlockedMilestones);
     const spotlightSet = new Set(metaData.pendingSpotlightHeroes);
-    const hasPendingSpotlight = metaData.pendingSpotlightHeroes.length > 0;
+    const runeSpotlightSet = new Set(metaData.pendingSpotlightRunes);
+    const hasPendingHeroSpotlight = metaData.pendingSpotlightHeroes.length > 0;
+    const hasPendingRuneSpotlight = metaData.pendingSpotlightRunes.length > 0;
+    const hasPendingSpotlight = hasPendingHeroSpotlight || hasPendingRuneSpotlight;
     const poolDiffers =
       runMode === 'standard' &&
       (state.activeHeroPoolCount !== state.unlockedHeroCount ||
@@ -334,38 +337,72 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
             })
           : filteredRunes;
 
-      if (orderedRunes.length === 0) {
+      const renderRuneCard = (entry: (typeof runeCodex)[number]): string => {
+        const def = RUNE_DEFS[entry.id];
+        const statusCls = entry.unlocked
+          ? 'unlocked'
+          : entry.canUnlockWithShards
+            ? 'locked unlockable'
+            : 'locked';
+        const isSpotlight = runeSpotlightSet.has(entry.id);
+        const badgeText = entry.unlocked
+          ? entry.source === 'starter'
+            ? '初始'
+            : entry.source === 'override'
+              ? '体验'
+              : entry.source === 'shards'
+                ? '墨晶解锁 ✓'
+                : '已解锁 ✓'
+          : '未解锁';
+        const condLine = entry.unlocked
+          ? `<div class="codex-ult">${def.shortEffect}</div>`
+          : `<div class="codex-ult muted">${def.shortEffect}</div>
+             <div class="codex-cond">免费条件：${entry.milestone?.conditionDesc ?? ''}</div>
+             <div class="codex-prog-track"><div class="codex-prog-fill" style="width:${Math.round(entry.progressRatio * 100)}%"></div></div>`;
+        const actionHtml =
+          !entry.unlocked && entry.unlockCost !== null
+            ? entry.canUnlockWithShards
+              ? `<button class="hud-btn primary mini-btn codex-unlock-btn" type="button" data-unlock-rune="${entry.id}">消耗 ${entry.unlockCost} 墨晶 · 立即解锁</button>`
+              : `<button class="hud-btn mini-btn codex-unlock-btn" type="button" data-unlock-rune="${entry.id}" disabled>需 ${entry.unlockCost} 墨晶（差 ${Math.max(0, entry.unlockCost - metaData.inkShards)}）</button>`
+            : '';
+        return `<div class="hero-codex-card color-${def.color} ${statusCls}" data-codex-rune="${entry.id}" data-unlocked="${entry.unlocked ? '1' : '0'}" title="${escapeHtml(def.desc)}">
+          <div class="codex-head">
+            <strong>${def.name}</strong>
+            <span class="codex-head-badges">
+              ${isSpotlight ? '<span class="new-unlock-badge">下局亮相</span>' : ''}
+              <span class="codex-badge ${entry.unlocked ? 'unlocked' : 'locked'}">${badgeText}</span>
+            </span>
+          </div>
+          <div class="codex-sub">${RUNE_RARITY_LABELS[def.rarity]} · ${RUNE_CATEGORY_LABELS[def.category]}</div>
+          ${condLine}
+          ${actionHtml}
+          <div class="codex-foot">${escapeHtml(entry.progressText)}</div>
+        </div>`;
+      };
+
+      if (state.runeFilter === 'all') {
+        const progressionRunes = runeCodex
+          .filter((e) => e.milestone !== undefined)
+          .sort((a, b) => {
+            const ia = a.milestone ? (MILESTONE_ORDER[a.milestone.id] ?? 99) : 99;
+            const ib = b.milestone ? (MILESTONE_ORDER[b.milestone.id] ?? 99) : 99;
+            return ia - ib;
+          });
+        const starterRunes = runeCodex.filter((e) => e.milestone === undefined);
+        const progRuneUnlockedCount = progressionRunes.filter((e) => e.unlocked).length;
+        sectionHtml = `
+          ${filterBarHtml}
+          <div class="meta-section-title">局外进阶解锁符文（已解锁 ${progRuneUnlockedCount} / ${progressionRunes.length} · 消耗墨晶立即解锁或达成里程碑免费解锁）</div>
+          <div class="hero-codex-grid" data-role="rune-unlock-grid">${progressionRunes.map(renderRuneCard).join('')}</div>
+          <div class="meta-section-title">初始常驻符文（${starterRunes.length} / ${starterRunes.length}）</div>
+          <div class="hero-codex-grid" data-role="rune-codex-grid">${starterRunes.map(renderRuneCard).join('')}</div>
+        `;
+      } else if (orderedRunes.length === 0) {
         const emptyText =
           state.runeFilter === 'locked' ? '全部 40 块符文均已解锁！' : '该分类下暂无符文。';
         sectionHtml = `${filterBarHtml}<div class="meta-empty" data-role="rune-codex-empty">${emptyText}</div>`;
       } else {
-        const runeGridHtml = orderedRunes
-          .map((entry) => {
-            const def = RUNE_DEFS[entry.id];
-            const statusCls = entry.unlocked ? 'unlocked' : 'locked';
-            const badgeText = entry.unlocked
-              ? entry.source === 'starter'
-                ? '初始'
-                : entry.source === 'override'
-                  ? '体验'
-                  : '已解锁 ✓'
-              : '未解锁';
-            const condLine = entry.unlocked
-              ? `<div class="codex-ult">${def.shortEffect}</div>`
-              : `<div class="codex-ult muted">${def.shortEffect}</div>
-                 <div class="codex-cond">${entry.milestone?.conditionDesc ?? ''}</div>
-                 <div class="codex-prog-track"><div class="codex-prog-fill" style="width:${Math.round(entry.progressRatio * 100)}%"></div></div>`;
-            return `<div class="hero-codex-card color-${def.color} ${statusCls}" data-codex-rune="${entry.id}" data-unlocked="${entry.unlocked ? '1' : '0'}" title="${escapeHtml(def.desc)}">
-              <div class="codex-head">
-                <strong>${def.name}</strong>
-                <span class="codex-badge ${statusCls}">${badgeText}</span>
-              </div>
-              <div class="codex-sub">${RUNE_RARITY_LABELS[def.rarity]} · ${RUNE_CATEGORY_LABELS[def.category]}</div>
-              ${condLine}
-              <div class="codex-foot">${escapeHtml(entry.progressText)}</div>
-            </div>`;
-          })
-          .join('');
+        const runeGridHtml = orderedRunes.map(renderRuneCard).join('');
         sectionHtml = `${filterBarHtml}<div class="hero-codex-grid" data-role="rune-codex-grid">${runeGridHtml}</div>`;
       }
     } else {
@@ -392,7 +429,14 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
       sectionHtml = `<div class="milestone-list">${itemsHtml}</div>`;
     }
 
-    const restartCtaLabel = hasPendingSpotlight ? '携新英雄重开一局' : '按新卡池重开';
+    const restartCtaLabel =
+      hasPendingHeroSpotlight && hasPendingRuneSpotlight
+        ? '携新解锁重开一局'
+        : hasPendingHeroSpotlight
+          ? '携新英雄重开一局'
+          : hasPendingRuneSpotlight
+            ? '携新符文重开一局'
+            : '按新卡池重开';
     const feedbackHtml = state.unlockFeedback
       ? `<div class="meta-unlock-feedback" data-role="meta-unlock-feedback">${escapeHtml(state.unlockFeedback)}</div>`
       : '';
@@ -404,7 +448,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
             <b>英雄与符文局外解锁（已解锁 ${state.unlockedHeroCount}/16 英雄 · ${state.unlockedRuneCount}/40 符文）</b>
             <span class="meta-shards-pill" data-role="meta-shards-balance">墨晶余额：${metaData.inkShards}</span>
           </div>
-          <div class="meta-daily-sub">本局卡池：${state.activeHeroPoolCount}/16 英雄 · ${state.activeRunePoolCount}/40 符文；解锁新英雄后重开一局必在开局五选三置顶亮相</div>
+          <div class="meta-daily-sub">本局卡池：${state.activeHeroPoolCount}/16 英雄 · ${state.activeRunePoolCount}/40 符文；解锁新英雄或符文后重开一局即可亮相</div>
         </div>
         <div class="choice-actions-inline">
           ${poolDiffers || hasPendingSpotlight ? `<button class="hud-btn primary" type="button" data-action="apply-pool-restart">${restartCtaLabel}</button>` : ''}

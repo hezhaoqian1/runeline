@@ -2083,7 +2083,8 @@ body {
   line-height: 1.35;
 }
 
-.draft-card.new-unlock-card {
+.draft-card.new-unlock-card,
+.reward-card.new-unlock-card {
   border-color: var(--rune-gold);
   background: linear-gradient(180deg, #fffbf0, #f7ecd2);
   box-shadow: 0 0 0 2px rgba(200, 138, 28, 0.25), 0 6px 16px rgba(181, 129, 34, 0.18);
