@@ -853,6 +853,12 @@ body {
   transform: translateY(0);
 }
 
+.slot-card.prep-mismatch {
+  border-color: #b5531a;
+  border-style: dashed;
+  background: rgba(252, 243, 232, 0.96);
+}
+
 .slot-head {
   display: flex;
   align-items: center;
@@ -975,6 +981,27 @@ body {
   color: #776d60;
 }
 
+.prep-fit-badge {
+  font-weight: 700;
+}
+
+.prep-fit-badge.ideal {
+  color: #135c5e;
+}
+
+.prep-fit-badge.good {
+  color: #8c5400;
+}
+
+.prep-fit-badge.mismatch {
+  color: #9c3623;
+}
+
+.prep-fit-badge.neutral {
+  color: var(--ink-muted);
+  font-weight: 600;
+}
+
 /* Modals (5-Choose-3 Draft, 3-Choose-1 Reward, End-of-Run) */
 .modal-backdrop {
   position: absolute;
@@ -1076,6 +1103,23 @@ body {
   background: rgba(31, 138, 140, 0.14);
   border: 1px solid rgba(31, 138, 140, 0.45);
   color: #135c5e;
+}
+
+.draft-shards-pill {
+  font-size: 0.8em;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(141, 128, 106, 0.16);
+  border: 1px solid rgba(141, 128, 106, 0.48);
+  color: #4f463a;
+  cursor: help;
+}
+
+.draft-shards-pill.can-unlock {
+  background: rgba(212, 146, 32, 0.22);
+  border-color: var(--rune-gold);
+  color: #7c4706;
 }
 
 .draft-syn-preview {

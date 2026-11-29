@@ -24,6 +24,8 @@ import {
 } from '../sim';
 import type { GuideTip } from './onboarding';
 import {
+  estimateRunInkShards,
+  getCheapestLockedHeroCost,
   getNextAscensionGoal,
   isDifficultyUnlocked,
   type RecordRunOutcome,
@@ -168,6 +170,7 @@ export class HudController {
   private readonly draftBackdropEl: HTMLElement;
   private readonly draftProgressEl: HTMLElement;
   private readonly draftPoolPillEl: HTMLElement;
+  private readonly draftShardsPillEl: HTMLElement;
   private readonly draftMapBarEl: HTMLElement;
   private readonly draftCardsEl: HTMLElement;
   private readonly draftPreviewEl: HTMLElement;
@@ -294,6 +297,7 @@ export class HudController {
             </div>
             <div class="draft-header-right">
               <div class="draft-pool-row">
+                <span class="draft-shards-pill" data-role="draft-shards-pill"></span>
                 <span class="draft-pool-pill" data-role="draft-pool-pill"></span>
                 <button class="hud-btn mini-btn" type="button" data-action="draft-open-unlocks">英雄图鉴</button>
               </div>
@@ -399,6 +403,7 @@ export class HudController {
     this.draftBackdropEl = root.querySelector('[data-role="draft-modal"]') as HTMLElement;
     this.draftProgressEl = root.querySelector('[data-role="draft-progress"]') as HTMLElement;
     this.draftPoolPillEl = root.querySelector('[data-role="draft-pool-pill"]') as HTMLElement;
+    this.draftShardsPillEl = root.querySelector('[data-role="draft-shards-pill"]') as HTMLElement;
     this.draftMapBarEl = root.querySelector('[data-role="draft-map-bar"]') as HTMLElement;
     this.draftCardsEl = root.querySelector('[data-role="draft-cards"]') as HTMLElement;
     this.draftPreviewEl = root.querySelector('[data-role="draft-preview"]') as HTMLElement;
@@ -719,7 +724,20 @@ export class HudController {
     const hasActiveBoss =
       snapshot.phase === 'wave' && snapshot.enemies.some((e) => e.isBoss);
     const skyGuideActive = options.guideTip !== null && options.guideTip.placement === 'sky';
-    const topKey = `${snapshot.phase}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${options.selectedSlot}|${options.selectedBench}|${readySummary}`;
+    const diffDef = getDifficultyDef(snapshot.difficulty);
+    let prepMismatchCount = 0;
+    if (snapshot.phase === 'prep' && diffDef.mismatchedTerrainDamageMult < 1) {
+      const mapSlots = getMapDef(snapshot.mapId).slots;
+      for (let i = 0; i < snapshot.heroes.length; i++) {
+        const h = snapshot.heroes[i]!;
+        const slotDef = mapSlots[h.slotIndex];
+        if (slotDef && getHeroTerrainFit(h.id, slotDef.terrain).fit === 'neutral') {
+          prepMismatchCount += 1;
+        }
+      }
+    }
+    const estShards = estimateRunInkShards(snapshot);
+    const topKey = `${snapshot.phase}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${options.selectedSlot}|${options.selectedBench}|${prepMismatchCount}|${estShards}|${readySummary}`;
     if (topKey === this.lastTopKey) return;
     this.lastTopKey = topKey;
 
@@ -755,7 +773,6 @@ export class HudController {
             ? '破敌赏符'
             : '山道静谧';
 
-    const diffDef = getDifficultyDef(snapshot.difficulty);
     this.tierPillEl.textContent = diffDef.tierLabel;
     this.tierPillEl.className = `stat-pill tier-pill tier-${diffDef.id}`;
     this.tierPillEl.title = `飞升 ${diffDef.tier}/3 · ${diffDef.shortDesc}`;
@@ -775,12 +792,18 @@ export class HudController {
       this.startWaveBtn.textContent = snapshot.endlessMode
         ? `开始无尽第 ${snapshot.wave} 波 [空格]`
         : `开始第 ${snapshot.wave} 波 [空格]`;
+      const shardHint = snapshot.endlessMode
+        ? `无尽额外墨晶 +${estShards}`
+        : `本局预计墨晶 +${estShards}（过波+15 / 绝机+5）`;
+      const misPct = Math.round((1 - diffDef.mismatchedTerrainDamageMult) * 100);
       this.prepStripEl.textContent =
         options.selectedBench !== null
           ? '已选备战英雄：点击下方或场上任意符位即可上阵/替换'
           : options.selectedSlot !== null
             ? `已选 ${options.selectedSlot + 1} 号符位：点击另一符位换位（高台+25%射程 / 隘口+25%范围伤 / 泉眼+30%回能）`
-            : '备战中：点击符位调位吃三地形加成 · 按 [空格] 开启波次';
+            : prepMismatchCount > 0
+              ? `备战中：${prepMismatchCount} 名英雄失位(-${misPct}%伤)，点下方标橙符位换位 · ${shardHint}`
+              : `备战中：点击符位调位吃三地形加成 · ${shardHint}`;
       this.prepStripEl.style.display = skyGuideActive ? 'none' : 'block';
     } else if (snapshot.phase === 'wave') {
       this.startWaveBtn.disabled = true;
@@ -1082,18 +1105,23 @@ export class HudController {
       const ocExtra = Math.max(0, Math.floor(hero.energy - hero.maxEnergy));
       const ocSpan = Math.max(1, hero.maxOvercharge - hero.maxEnergy);
       const ocPct = ocExtra > 0 ? Math.min(100, Math.floor((ocExtra / ocSpan) * 100)) : 0;
+      const isPrep = snapshot.phase === 'prep';
       const isReady = snapshot.phase === 'wave' && hero.energy >= hero.maxEnergy;
       const resonanceActive = snapshot.phase === 'wave' && snapshot.ultResonanceTimer > 0;
       const bossTel = resonanceActive && isReady && Boolean(preview?.willInterruptBoss) ? 1 : 0;
       const gradeKey =
         isReady && preview ? `${preview.grade}:${preview.ultConflict ? 1 : 0}:${preview.hitCount}` : 'none';
 
-      const slotKey = `${snapshot.mapId}|${hero.id}|${hero.star}|${isSelected ? 1 : 0}|${pct}|${ocExtra}|${isReady ? 1 : 0}|${resonanceActive ? 1 : 0}|${bossTel}|${gradeKey}`;
+      const slotKey = `${snapshot.mapId}|${snapshot.phase}|${snapshot.difficulty}|${hero.id}|${hero.star}|${isSelected ? 1 : 0}|${pct}|${ocExtra}|${isReady ? 1 : 0}|${resonanceActive ? 1 : 0}|${bossTel}|${gradeKey}`;
       if (slotKey === refs.lastRenderKey) continue;
       refs.lastRenderKey = slotKey;
 
       refs.terrainEl.className = `terrain-chip terrain-${slotDef.terrain}`;
       refs.terrainEl.textContent = slotDef.label;
+
+      const fit = isPrep ? getHeroTerrainFit(hero.id, slotDef.terrain) : null;
+      const misMult = isPrep ? getDifficultyDef(snapshot.difficulty).mismatchedTerrainDamageMult : 1;
+      const isPrepMismatch = isPrep && fit?.fit === 'neutral' && misMult < 1;
 
       const isConflict = isReady && Boolean(preview?.ultConflict);
       const isResonanceExempt = isReady && resonanceActive && Boolean(preview) && !isConflict;
@@ -1104,8 +1132,9 @@ export class HudController {
           ? ' timing-exempt'
           : '';
       const readyClass = isReady ? ` ready-${def.color}${perfectCls}${resonanceCls}` : '';
+      const prepMismatchCls = isPrepMismatch ? ' prep-mismatch' : '';
 
-      refs.button.className = `slot-card${isSelected ? ' selected' : ''}${readyClass}`;
+      refs.button.className = `slot-card${isSelected ? ' selected' : ''}${readyClass}${prepMismatchCls}`;
       const starMark = hero.star > 1 ? ` ${'★'.repeat(hero.star)}` : '';
       refs.nameEl.textContent = `${def.name}${starMark}`;
       refs.tagsEl.textContent = def.tags.join('·');
@@ -1116,7 +1145,21 @@ export class HudController {
       refs.energyFillEl.style.width = `${pct}%`;
       refs.overchargeFillEl.style.width = `${ocPct}%`;
 
-      if (isReady && preview) {
+      if (isPrep && fit) {
+        if (fit.fit === 'ideal') {
+          refs.statusEl.className = 'prep-fit-badge ideal';
+          refs.statusEl.textContent = '✦ 地形绝配';
+        } else if (fit.fit === 'good') {
+          refs.statusEl.className = 'prep-fit-badge good';
+          refs.statusEl.textContent = '地形良好';
+        } else if (misMult < 1) {
+          refs.statusEl.className = 'prep-fit-badge mismatch';
+          refs.statusEl.textContent = `⚠ 失位-${Math.round((1 - misMult) * 100)}%`;
+        } else {
+          refs.statusEl.className = 'prep-fit-badge neutral';
+          refs.statusEl.textContent = `宜${recommendedTerrainLabel(hero.id)}`;
+        }
+      } else if (isReady && preview) {
         if (preview.ultConflict) {
           refs.statusEl.className = 'ready-badge conflict';
           refs.statusEl.textContent = `灵脉冲突 ×${preview.hitCount}`;
@@ -1164,7 +1207,8 @@ export class HudController {
       .join(',');
     const clearedSet = new Set(metaData.clearedDifficulties);
     const clearedKey = metaData.clearedDifficulties.join(',');
-    const key = `${snapshot.mapId}|${snapshot.difficulty}|${clearedKey}|${metaData.unlockAllOverride ? 1 : 0}|${metaData.bestWave}|${metaData.victories}|${metaData.pendingSpotlightHeroes.join(',')}|${options.lockedDifficultyNotice}|${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${poolCount}|${newUnlockKey}`;
+    const cheapestLockedCost = getCheapestLockedHeroCost(metaData);
+    const key = `${snapshot.mapId}|${snapshot.difficulty}|${clearedKey}|${metaData.unlockAllOverride ? 1 : 0}|${metaData.bestWave}|${metaData.victories}|${metaData.inkShards}|${cheapestLockedCost ?? 'none'}|${metaData.pendingSpotlightHeroes.join(',')}|${options.lockedDifficultyNotice}|${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${poolCount}|${newUnlockKey}`;
     if (key === this.lastDraftKey) return;
     this.lastDraftKey = key;
 
@@ -1214,6 +1258,17 @@ export class HudController {
       options.runMode === 'daily'
         ? '每日公平池：16/16 英雄'
         : `本局英雄池：${poolCount}/16`;
+    const canUnlockNow =
+      !metaData.unlockAllOverride &&
+      cheapestLockedCost !== null &&
+      metaData.inkShards >= cheapestLockedCost;
+    this.draftShardsPillEl.textContent = canUnlockNow
+      ? `墨晶 ${metaData.inkShards} · 可解锁新将`
+      : `墨晶 ${metaData.inkShards}`;
+    this.draftShardsPillEl.classList.toggle('can-unlock', canUnlockNow);
+    this.draftShardsPillEl.title = canUnlockNow
+      ? `当前墨晶 ${metaData.inkShards}（最低需 ${cheapestLockedCost}），点右侧「英雄图鉴」即可永久解锁新英雄`
+      : '过波(+15)与破阵绝机(+5)在结算时转化为局外墨晶，用于在英雄图鉴直接解锁进阶英雄';
 
     const activeSynChips = snapshot.synergies
       .filter((s) => s.count > 0)
@@ -1262,7 +1317,9 @@ export class HudController {
       })
       .join(',');
     const heroStateKey = snapshot.heroes.map((h) => `${h.id}${h.star}@${h.terrain[0]}`).join(',');
-    const key = `${snapshot.mapId}|${snapshot.difficulty}|${snapshot.wave}|${snapshot.endlessMode ? 1 : 0}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.rerolls}|${snapshot.bench.length}|${heroStateKey}|${options.runMode}|${runePoolCount}|${newUnlockKey}|${snapshot.rewardChoices.map((c) => `${c.kind}:${c.heroId ?? c.runeId}:${c.badge}`).join('|')}`;
+    const estRewardShards = estimateRunInkShards(snapshot);
+    const ownedShards = options.metaModal.metaData.inkShards;
+    const key = `${snapshot.mapId}|${snapshot.difficulty}|${snapshot.wave}|${snapshot.endlessMode ? 1 : 0}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.rerolls}|${snapshot.bench.length}|${heroStateKey}|${options.runMode}|${runePoolCount}|${estRewardShards}|${ownedShards}|${newUnlockKey}|${snapshot.rewardChoices.map((c) => `${c.kind}:${c.heroId ?? c.runeId}:${c.badge}`).join('|')}`;
     if (key === this.lastRewardKey) return;
     this.lastRewardKey = key;
 
@@ -1270,7 +1327,10 @@ export class HudController {
     this.rewardSubEl.textContent = snapshot.endlessMode
       ? `${rewardTier} · 第 ${snapshot.wave - 1} 波已克（无尽余潮）· 两秒看懂构筑增益 · 点击或按 [Q / W / E] 三选一`
       : `${rewardTier} · 第 ${snapshot.wave - 1} 波已克 · 两秒看懂构筑增益 · 点击或按 [Q / W / E] 三选一`;
-    this.rewardContextEl.textContent = formatRewardContextStrip(snapshot);
+    const shardSuffix = snapshot.endlessMode
+      ? ` · 无尽加赏墨晶 +${estRewardShards}`
+      : ` · 预计墨晶 +${estRewardShards}（余额 ${ownedShards}）`;
+    this.rewardContextEl.textContent = `${formatRewardContextStrip(snapshot)}${shardSuffix}`;
     this.rewardRunesCodexBtn.textContent = `本局符文池 (${runePoolCount}/40)`;
     this.rewardRerollBtn.disabled = snapshot.rerolls <= 0;
     this.rewardRerollBtn.textContent = `重随（剩 ${snapshot.rerolls} 次）[R]`;

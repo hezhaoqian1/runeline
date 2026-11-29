@@ -287,6 +287,48 @@ export function getHeroUnlockCost(id: HeroId): number | null {
   return hasOwn(HERO_UNLOCK_COSTS, id) ? (HERO_UNLOCK_COSTS[id] ?? null) : null;
 }
 
+/**
+ * Estimates baseline Ink Shards earned so far in the current run (excluding unseen milestone bonuses)
+ * so the player understands during prep/reward how clearing waves and landing 破阵绝机 feeds hero unlocks.
+ */
+export function estimateRunInkShards(snapshot: SimSnapshot): number {
+  const waveReached = snapshot.phase === 'victory' ? snapshot.totalWaves : snapshot.wave;
+  if (snapshot.endlessMode) {
+    return Math.max(0, waveReached - snapshot.totalWaves) * 12;
+  }
+  const campaignWave = Math.min(snapshot.totalWaves, waveReached);
+  return Math.max(
+    20,
+    campaignWave * 15 +
+      snapshot.stats.perfectUlts * 5 +
+      (snapshot.phase === 'victory' ? 100 : 0),
+  );
+}
+
+/**
+ * Returns the lowest Ink Shard cost among heroes not yet permanently unlocked, or null if all 16 are unlocked.
+ */
+export function getCheapestLockedHeroCost(data: MetaProgressData): number | null {
+  const perm = new Set<HeroId>(STARTER_UNLOCKED_HEROES);
+  for (const mid of data.unlockedMilestones) {
+    const def = MILESTONE_BY_ID[mid];
+    if (!def) continue;
+    for (const h of def.rewardHeroes) perm.add(h);
+  }
+  for (const h of data.manualUnlockedHeroes) {
+    if (LOCKED_HERO_SET.has(h)) perm.add(h);
+  }
+  let minCost: number | null = null;
+  for (const id of LOCKED_HERO_SET) {
+    if (perm.has(id)) continue;
+    const cost = getHeroUnlockCost(id);
+    if (cost !== null && (minCost === null || cost < minCost)) {
+      minCost = cost;
+    }
+  }
+  return minCost;
+}
+
 const HERO_MILESTONE_MAP: Readonly<Partial<Record<HeroId, MilestoneDef>>> = Object.fromEntries(
   META_MILESTONES.flatMap((m) => m.rewardHeroes.map((heroId) => [heroId, m] as const)),
 );

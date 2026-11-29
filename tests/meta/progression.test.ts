@@ -16,6 +16,8 @@ import {
   STARTER_INK_SHARDS,
   STARTER_UNLOCKED_HEROES,
   STARTER_UNLOCKED_RUNES,
+  estimateRunInkShards,
+  getCheapestLockedHeroCost,
   getDailyChallengeDateKey,
   getDailyChallengeSeed,
   getHeroUnlockCost,
@@ -637,5 +639,52 @@ describe('M3: Meta persistence, progressive unlocks, daily challenge, and replay
     expect(clean.getData().pendingSpotlightHeroes).toEqual(['luodun']); // chiwei wasn't unlocked -> dropped!
     // Legacy save without inkShards key backfills deterministically
     expect(clean.getData().inkShards).toBe(STARTER_INK_SHARDS + 10 * 15 + 2 * 5);
+  });
+
+  it('estimates in-run Ink Shards consistently with settlement and computes cheapest locked hero cost', () => {
+    const store = new MetaProgressStore(new MemoryStorage());
+    // Fresh save: cheapest locked hero is xingren (60 shards)
+    expect(getCheapestLockedHeroCost(store.getData())).toBe(60);
+    expect(store.unlockHeroWithShards('xingren').ok).toBe(true);
+    // Next cheapest is luodun (80 shards)
+    expect(getCheapestLockedHeroCost(store.getData())).toBe(80);
+
+    // Unlock all 6 locked heroes via victory settlement -> cheapest becomes null
+    const winSim = new RunelineSim(9310, { waveSet: 'm1_full', startWave: 30 });
+    const winSnap = {
+      ...winSim.getSnapshot(),
+      phase: 'victory' as const,
+      wave: 30,
+      stats: { ...winSim.getSnapshot().stats, perfectUlts: 12 },
+    };
+    expect(estimateRunInkShards(winSnap)).toBe(30 * 15 + 12 * 5 + 100); // 610
+
+    const wave1PrepSim = new RunelineSim(9311, { waveSet: 'm1_full' });
+    expect(estimateRunInkShards(wave1PrepSim.getSnapshot())).toBe(20); // floor 20 on Wave 1
+
+    const wave6Snap = {
+      ...wave1PrepSim.getSnapshot(),
+      phase: 'reward' as const,
+      wave: 6,
+      stats: { ...wave1PrepSim.getSnapshot().stats, perfectUlts: 5 },
+    };
+    expect(estimateRunInkShards(wave6Snap)).toBe(6 * 15 + 5 * 5); // 115
+
+    const endlessSnap = {
+      ...winSnap,
+      phase: 'prep' as const,
+      endlessMode: true,
+      wave: 34,
+    };
+    expect(estimateRunInkShards(endlessSnap)).toBe(4 * 12); // 48 endless wave bonus
+
+    store.recordCompletedRun({
+      mode: 'standard',
+      snapshot: winSnap,
+      stateHash: winSim.getStateHash(),
+      replay: winSim.exportReplay(),
+      nowMs: 1795900000000,
+    });
+    expect(getCheapestLockedHeroCost(store.getData())).toBeNull();
   });
 });
