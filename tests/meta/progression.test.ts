@@ -10,13 +10,18 @@ import {
   type RuneId,
 } from '../../src/sim';
 import {
+  MAX_CAMPAIGN_PERFECT_ULT_SHARDS,
+  MAX_ENDLESS_PERFECT_ULT_SHARDS,
+  MAX_LEGACY_BACKFILL_PERFECT_ULT_SHARDS,
   META_MILESTONES,
   META_STORAGE_KEY,
   MetaProgressStore,
   STARTER_INK_SHARDS,
   STARTER_UNLOCKED_HEROES,
   STARTER_UNLOCKED_RUNES,
+  computePerfectUltShardBonus,
   estimateRunInkShards,
+  getAscensionShardMult,
   getCheapestLockedHeroCost,
   getCheapestLockedRuneCost,
   getDailyChallengeDateKey,
@@ -874,5 +879,109 @@ describe('M3: Meta persistence, progressive unlocks, daily challenge, and replay
     const cleaned = new MetaProgressStore(dirty);
     expect(cleaned.getData().manualUnlockedRunes).toEqual(['rune_jade_repair']);
     expect(cleaned.getData().pendingSpotlightRunes).toEqual(['rune_jade_repair']);
+  });
+
+  it('caps per-run perfect-ult Ink Shards and applies Ascension shard multipliers consistently', () => {
+    expect(computePerfectUltShardBonus(10, false)).toBe(50);
+    expect(computePerfectUltShardBonus(400, false)).toBe(MAX_CAMPAIGN_PERFECT_ULT_SHARDS);
+    expect(computePerfectUltShardBonus(120, true)).toBe(MAX_ENDLESS_PERFECT_ULT_SHARDS);
+    expect(getAscensionShardMult('normal')).toBe(1.0);
+    expect(getAscensionShardMult('ink_tribulation')).toBe(1.2);
+    expect(getAscensionShardMult('abyss_seal')).toBe(1.4);
+
+    // 1. Campaign high-ult victory caps perfect-ult shards at 150 (30*15 + 150 + 100 = 700, NOT 2550!)
+    const store = new MetaProgressStore(new MemoryStorage());
+    const simNormal = new RunelineSim(9501, { waveSet: 'm1_full', startWave: 30 });
+    const highUltWinSnap = {
+      ...simNormal.getSnapshot(),
+      phase: 'victory' as const,
+      wave: 30,
+      stats: { ...simNormal.getSnapshot().stats, perfectUlts: 400 },
+    };
+    expect(estimateRunInkShards(highUltWinSnap)).toBe(700);
+    const outNormal = store.recordCompletedRun({
+      mode: 'standard',
+      snapshot: highUltWinSnap,
+      stateHash: simNormal.getStateHash(),
+      replay: simNormal.exportReplay(),
+      nowMs: 1795910000000,
+    });
+    // 700 base + 6 milestones * 30 = 880
+    expect(outNormal.inkShardsEarned).toBe(700 + 6 * 30);
+
+    // 2. Ascension 2 (墨劫 ×1.2) and Ascension 3 (绝境 ×1.4) apply consistently without double-scaling milestones
+    const simAsc2 = new RunelineSim(9502, {
+      waveSet: 'm1_full',
+      startWave: 30,
+      difficulty: 'ink_tribulation',
+    });
+    const asc2WinSnap = {
+      ...simAsc2.getSnapshot(),
+      phase: 'victory' as const,
+      wave: 30,
+      stats: { ...simAsc2.getSnapshot().stats, perfectUlts: 400 },
+    };
+    expect(estimateRunInkShards(asc2WinSnap)).toBe(Math.round(700 * 1.2)); // 840
+    const outAsc2 = store.recordCompletedRun({
+      mode: 'standard',
+      snapshot: asc2WinSnap,
+      stateHash: simAsc2.getStateHash(),
+      replay: simAsc2.exportReplay(),
+      nowMs: 1795911000000,
+    });
+    expect(outAsc2.inkShardsEarned).toBe(840); // all milestones already unlocked
+
+    const simAsc3 = new RunelineSim(9503, {
+      waveSet: 'm1_full',
+      startWave: 30,
+      difficulty: 'abyss_seal',
+    });
+    const asc3WinSnap = {
+      ...simAsc3.getSnapshot(),
+      phase: 'victory' as const,
+      wave: 30,
+      stats: { ...simAsc3.getSnapshot().stats, perfectUlts: 400 },
+    };
+    expect(estimateRunInkShards(asc3WinSnap)).toBe(Math.round(700 * 1.4)); // 980
+
+    // 3. Endless continuation segment caps deltaPerfectUlts shards at 100 and scales by Ascension mult
+    const endlessContSnap = {
+      ...asc2WinSnap,
+      phase: 'defeat' as const,
+      endlessMode: true,
+      wave: 35,
+      baseHp: 0,
+      stats: { ...asc2WinSnap.stats, perfectUlts: 550 }, // delta = 150 -> capped at 100 shards
+    };
+    expect(estimateRunInkShards(endlessContSnap)).toBe(Math.round(5 * 12 * 1.2)); // 72
+    const outEndless = store.recordCompletedRun({
+      mode: 'standard',
+      snapshot: endlessContSnap,
+      stateHash: simAsc2.getStateHash(),
+      replay: simAsc2.exportReplay(),
+      continuationBase: {
+        recordId: outAsc2.record.id,
+        enemiesKilled: outAsc2.record.enemiesKilled,
+        perfectUlts: outAsc2.record.perfectUlts,
+      },
+      nowMs: 1795912000000,
+    });
+    expect(outEndless.inkShardsEarned).toBe(Math.round((5 * 12 + MAX_ENDLESS_PERFECT_ULT_SHARDS) * 1.2)); // 192
+
+    // 4. Legacy save backfill caps huge totalPerfectUlts cleanly
+    const legacy = new MemoryStorage();
+    legacy.setItem(
+      META_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        bestWave: 30,
+        victories: 1,
+        totalPerfectUlts: 500,
+      }),
+    );
+    const loadedLegacy = new MetaProgressStore(legacy);
+    expect(loadedLegacy.getData().inkShards).toBe(
+      STARTER_INK_SHARDS + 30 * 15 + MAX_LEGACY_BACKFILL_PERFECT_ULT_SHARDS + 100,
+    );
   });
 });

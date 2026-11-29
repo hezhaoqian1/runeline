@@ -25,7 +25,10 @@ import {
 } from '../sim';
 import type { GuideTip } from './onboarding';
 import {
+  MAX_CAMPAIGN_PERFECT_ULT_SHARDS,
+  computePerfectUltShardBonus,
   estimateRunInkShards,
+  getAscensionShardMult,
   getCheapestLockedHeroCost,
   getCheapestLockedRuneCost,
   getNextAscensionGoal,
@@ -781,7 +784,10 @@ export class HudController {
         : (cheapestHeroCost ?? cheapestRuneCost);
     const canAffordMetaUnlock =
       !metaData.unlockAllOverride && minUnlockCost !== null && metaData.inkShards >= minUnlockCost;
-    const topKey = `${snapshot.phase}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${options.selectedSlot}|${options.selectedBench}|${prepMismatchCount}|${estShards}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${readySummary}`;
+    const perfShardCapped =
+      computePerfectUltShardBonus(snapshot.stats.perfectUlts, false) >= MAX_CAMPAIGN_PERFECT_ULT_SHARDS;
+    const ascShardMult = getAscensionShardMult(snapshot.difficulty);
+    const topKey = `${snapshot.phase}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${options.selectedSlot}|${options.selectedBench}|${prepMismatchCount}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${readySummary}`;
     if (topKey === this.lastTopKey) return;
     this.lastTopKey = topKey;
 
@@ -840,9 +846,10 @@ export class HudController {
       this.startWaveBtn.textContent = snapshot.endlessMode
         ? `开始无尽第 ${snapshot.wave} 波 [空格]`
         : `开始第 ${snapshot.wave} 波 [空格]`;
+      const ascTag = ascShardMult > 1 ? ` · ${diffDef.name}×${ascShardMult}` : '';
       const shardHint = snapshot.endlessMode
-        ? `无尽额外墨晶 +${estShards}`
-        : `本局预计墨晶 +${estShards}（过波+15 / 绝机+5）`;
+        ? `无尽额外墨晶 +${estShards}${ascTag}`
+        : `本局预计墨晶 +${estShards}（${perfShardCapped ? `过波+15 / 绝机满+${MAX_CAMPAIGN_PERFECT_ULT_SHARDS}` : `过波+15 / 绝机+5，上限${MAX_CAMPAIGN_PERFECT_ULT_SHARDS}`}${ascTag}）`;
       const misPct = Math.round((1 - diffDef.mismatchedTerrainDamageMult) * 100);
       this.prepStripEl.textContent =
         options.selectedBench !== null
@@ -1356,7 +1363,7 @@ export class HudController {
         : (cheapestLockedCost ?? cheapestLockedRuneCost);
     this.draftShardsPillEl.title = canUnlockNow
       ? `当前墨晶 ${metaData.inkShards}（最低需 ${minUnlockAny}），点击直达图鉴永久解锁新英雄或新符文`
-      : '点击打开图鉴 · 过波(+15)与破阵绝机(+5)在结算时转化为局外墨晶，用于解锁进阶英雄与符文';
+      : `点击打开图鉴 · 过波(+15)与破阵绝机(+5，单局上限${MAX_CAMPAIGN_PERFECT_ULT_SHARDS})在结算时转化为局外墨晶，用于解锁进阶英雄与符文`;
 
     const activeSynChips = snapshot.synergies
       .filter((s) => s.count > 0)
@@ -1414,7 +1421,9 @@ export class HudController {
     const heroStateKey = snapshot.heroes.map((h) => `${h.id}${h.star}@${h.terrain[0]}`).join(',');
     const estRewardShards = estimateRunInkShards(snapshot);
     const ownedShards = options.metaModal.metaData.inkShards;
-    const key = `${snapshot.mapId}|${snapshot.difficulty}|${snapshot.wave}|${snapshot.endlessMode ? 1 : 0}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.rerolls}|${snapshot.bench.length}|${heroStateKey}|${options.runMode}|${runePoolCount}|${estRewardShards}|${ownedShards}|${spotlightRunes.join(',')}|${newUnlockKey}|${snapshot.rewardChoices.map((c) => `${c.kind}:${c.heroId ?? c.runeId}:${c.badge}`).join('|')}`;
+    const perfRewardBonus = computePerfectUltShardBonus(snapshot.stats.perfectUlts, false);
+    const ascRewardMult = getAscensionShardMult(snapshot.difficulty);
+    const key = `${snapshot.mapId}|${snapshot.difficulty}|${snapshot.wave}|${snapshot.endlessMode ? 1 : 0}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.rerolls}|${snapshot.bench.length}|${heroStateKey}|${options.runMode}|${runePoolCount}|${estRewardShards}:${perfRewardBonus}|${ownedShards}|${spotlightRunes.join(',')}|${newUnlockKey}|${snapshot.rewardChoices.map((c) => `${c.kind}:${c.heroId ?? c.runeId}:${c.badge}`).join('|')}`;
     if (key === this.lastRewardKey) return;
     this.lastRewardKey = key;
 
@@ -1426,8 +1435,11 @@ export class HudController {
       ? ` · 无尽加赏墨晶 +${estRewardShards}`
       : ` · 预计墨晶 +${estRewardShards}（余额 ${ownedShards}）`;
     const contextText = `${formatRewardContextStrip(snapshot)}${shardSuffix}`;
+    const shardDetailTitle = snapshot.endlessMode
+      ? `${contextText}${ascRewardMult > 1 ? ` · 飞升倍率 ×${ascRewardMult}` : ''}`
+      : `${contextText}（绝机墨晶 ${perfRewardBonus}/${MAX_CAMPAIGN_PERFECT_ULT_SHARDS}${ascRewardMult > 1 ? ` · 飞升倍率 ×${ascRewardMult}` : ''}）`;
     this.rewardContextEl.textContent = contextText;
-    this.rewardContextEl.title = contextText;
+    this.rewardContextEl.title = shardDetailTitle;
     this.rewardRunesCodexBtn.textContent = `本局符文池 (${runePoolCount}/40)`;
     this.rewardRerollBtn.disabled = snapshot.rerolls <= 0;
     this.rewardRerollBtn.textContent = `重随（剩 ${snapshot.rerolls} 次）[R]`;

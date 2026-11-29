@@ -323,23 +323,42 @@ export function getRuneUnlockCost(id: RuneId): number | null {
   return hasOwn(RUNE_UNLOCK_COSTS, id) ? (RUNE_UNLOCK_COSTS[id] ?? null) : null;
 }
 
+/** Per-run cap on 破阵绝机 Ink Shard bonus so late-wave ult density never blows out meta currency in a single run. */
+export const MAX_CAMPAIGN_PERFECT_ULT_SHARDS = 150;
+export const MAX_ENDLESS_PERFECT_ULT_SHARDS = 100;
+export const MAX_LEGACY_BACKFILL_PERFECT_ULT_SHARDS = 600;
+
+export function computePerfectUltShardBonus(perfectUlts: number, endless = false): number {
+  const cap = endless ? MAX_ENDLESS_PERFECT_ULT_SHARDS : MAX_CAMPAIGN_PERFECT_ULT_SHARDS;
+  const safeCount = Number.isFinite(perfectUlts) ? Math.max(0, Math.floor(perfectUlts)) : 0;
+  return Math.min(cap, safeCount * 5);
+}
+
+export function getAscensionShardMult(difficulty?: DifficultyId): number {
+  if (difficulty === 'abyss_seal') return 1.4;
+  if (difficulty === 'ink_tribulation') return 1.2;
+  return 1.0;
+}
+
 /**
  * Estimates baseline Ink Shards earned so far in the current run (a conservative lower bound:
  * excludes unseen milestone bonuses, and in endless mode excludes per-segment perfect-ult deltas)
- * so the player understands during prep/reward how clearing waves and landing 破阵绝机 feeds hero unlocks.
+ * so the player understands during prep/reward how clearing waves and landing 破阵绝机 feeds unlocks.
  */
 export function estimateRunInkShards(snapshot: SimSnapshot): number {
   const waveReached = snapshot.phase === 'victory' ? snapshot.totalWaves : snapshot.wave;
+  const ascMult = getAscensionShardMult(snapshot.difficulty);
   if (snapshot.endlessMode) {
-    return Math.max(0, waveReached - snapshot.totalWaves) * 12;
+    return Math.round(Math.max(0, waveReached - snapshot.totalWaves) * 12 * ascMult);
   }
   const campaignWave = Math.min(snapshot.totalWaves, waveReached);
-  return Math.max(
+  const baseShards = Math.max(
     20,
     campaignWave * 15 +
-      snapshot.stats.perfectUlts * 5 +
+      computePerfectUltShardBonus(snapshot.stats.perfectUlts, false) +
       (snapshot.phase === 'victory' ? 100 : 0),
   );
+  return Math.round(baseShards * ascMult);
 }
 
 /**
@@ -1171,15 +1190,22 @@ export class MetaProgressStore {
       }
     }
 
+    const ascShardMult = getAscensionShardMult(snap.difficulty);
     const inkShardsEarned = base
-      ? Math.max(0, waveReached - snap.totalWaves) * 12 + deltaPerfectUlts * 5
-      : Math.max(
-          20,
-          campaignWave * 15 +
-            deltaPerfectUlts * 5 +
-            (campaignVictory ? 100 : 0) +
-            newlyUnlockedMilestones.length * 30,
-        );
+      ? Math.round(
+          (Math.max(0, waveReached - snap.totalWaves) * 12 +
+            computePerfectUltShardBonus(deltaPerfectUlts, true)) *
+            ascShardMult,
+        )
+      : Math.round(
+          Math.max(
+            20,
+            campaignWave * 15 +
+              computePerfectUltShardBonus(deltaPerfectUlts, false) +
+              (campaignVictory ? 100 : 0),
+          ) * ascShardMult,
+        ) +
+        newlyUnlockedMilestones.length * 30;
     const nextSpotlight = [
       ...newlyUnlockedHeroes,
       ...this.data.pendingSpotlightHeroes.filter((id) => !newlyUnlockedHeroes.includes(id)),
@@ -1385,7 +1411,10 @@ export class MetaProgressStore {
         typeof parsed.inkShards === 'number' && Number.isFinite(parsed.inkShards);
       const inkShards = hasExplicitShards
         ? safeNonNegInt(parsed.inkShards)
-        : STARTER_INK_SHARDS + bestWave * 15 + totalPerfectUlts * 5 + victories * 100;
+        : STARTER_INK_SHARDS +
+          bestWave * 15 +
+          Math.min(MAX_LEGACY_BACKFILL_PERFECT_ULT_SHARDS, totalPerfectUlts * 5) +
+          victories * 100;
       return {
         version: 1,
         totalRuns: safeNonNegInt(parsed.totalRuns),
