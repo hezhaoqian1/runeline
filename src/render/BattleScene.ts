@@ -734,7 +734,12 @@ export class BattleScene extends Phaser.Scene {
           break;
         }
         case 'boss_skill': {
-          this.showBanner(`首领施法 · ${ev.skillName}`);
+          const shockSuffix = ev.gateHpShock
+            ? `（震伤阵眼 -${ev.gateHpShock}命）`
+            : ev.gateShieldShock
+              ? `（破盾 -${ev.gateShieldShock}）`
+              : '';
+          this.showBanner(`首领施法 · ${ev.skillName}${shockSuffix}`);
           this.pushBurst({
             x: ev.x,
             y: ev.y,
@@ -746,6 +751,30 @@ export class BattleScene extends Phaser.Scene {
             isPriority: true,
             filled: true,
           });
+          if (ev.gateHpShock || ev.gateShieldShock) {
+            const wps = getMapDef(this.currentMapId).waypoints;
+            const exitPt = wps[wps.length - 1]!;
+            const isHpShock = Boolean(ev.gateHpShock);
+            this.pushBurst({
+              x: exitPt.x + 12,
+              y: exitPt.y,
+              maxRadius: isHpShock ? 64 : 50,
+              color: isHpShock ? DANGER_RED : GOLD_PERFECT,
+              age: 0,
+              duration: 0.58,
+              isDanger: isHpShock,
+              isPriority: true,
+              filled: true,
+            });
+            this.spawnFloatingText(
+              exitPt.x - 16,
+              exitPt.y - 34,
+              isHpShock ? `震伤阵眼 -${ev.gateHpShock}命` : `震盾 -${ev.gateShieldShock}`,
+              isHpShock ? '#d92626' : '#c88a1c',
+              isHpShock ? 17 : 15,
+              true,
+            );
+          }
           break;
         }
         case 'boss_interrupted': {

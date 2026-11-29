@@ -564,6 +564,8 @@ export type SimEvent =
       readonly x: number;
       readonly y: number;
       readonly skillName: string;
+      readonly gateShieldShock?: number;
+      readonly gateHpShock?: number;
     }
   | {
       readonly type: 'boss_interrupted';

@@ -147,6 +147,9 @@ export class HudController {
   private readonly bossHpFillEl: HTMLElement;
   private readonly bossShieldFillEl: HTMLElement;
   private readonly bossTelegraphEl: HTMLElement;
+  private readonly resonancePillEl: HTMLElement;
+  private readonly resonanceTimeEl: HTMLElement;
+  private readonly resonanceFillEl: HTMLElement;
   private readonly synergyListEl: HTMLElement;
   private readonly runeCountEl: HTMLElement;
   private readonly runeTrayEl: HTMLElement;
@@ -185,6 +188,7 @@ export class HudController {
   private lastGuideKey = '';
   private lastUnlockToastKey = '';
   private lastBossKey = '';
+  private lastResonanceKey = '';
   private lastSynergyKey = '';
   private lastRuneKey = '';
   private lastInspectorKey = '';
@@ -242,6 +246,17 @@ export class HudController {
           <div class="boss-shield-fill" data-role="boss-shield"></div>
         </div>
         <div class="boss-telegraph hidden" data-role="boss-telegraph"></div>
+      </div>
+
+      <div class="resonance-pill hud-panel hidden" data-role="resonance-pill">
+        <div class="resonance-head">
+          <span class="resonance-title">灵脉震荡</span>
+          <span class="resonance-time" data-role="resonance-time">0.0s</span>
+        </div>
+        <div class="resonance-track">
+          <div class="resonance-fill" data-role="resonance-fill"></div>
+        </div>
+        <div class="resonance-sub">仅连招 / 首领断技免冲突</div>
       </div>
 
       <aside class="hud-right">
@@ -360,6 +375,9 @@ export class HudController {
     this.bossHpFillEl = root.querySelector('[data-role="boss-hp"]') as HTMLElement;
     this.bossShieldFillEl = root.querySelector('[data-role="boss-shield"]') as HTMLElement;
     this.bossTelegraphEl = root.querySelector('[data-role="boss-telegraph"]') as HTMLElement;
+    this.resonancePillEl = root.querySelector('[data-role="resonance-pill"]') as HTMLElement;
+    this.resonanceTimeEl = root.querySelector('[data-role="resonance-time"]') as HTMLElement;
+    this.resonanceFillEl = root.querySelector('[data-role="resonance-fill"]') as HTMLElement;
     this.synergyListEl = root.querySelector('[data-role="synergies"]') as HTMLElement;
     this.runeCountEl = root.querySelector('[data-role="rune-count"]') as HTMLElement;
     this.runeTrayEl = root.querySelector('[data-role="runes"]') as HTMLElement;
@@ -652,6 +670,7 @@ export class HudController {
     this.renderGuideBanner(options.guideTip);
     this.renderLiveUnlockToast(options.liveUnlockToast);
     this.renderBossBar(snapshot);
+    this.renderResonancePill(snapshot);
     this.renderSynergies(snapshot);
     this.renderRunes(snapshot);
     this.renderInspector(snapshot, options.selectedSlot ?? options.hoveredSlot);
@@ -834,6 +853,22 @@ export class HudController {
     }
   }
 
+  private renderResonancePill(snapshot: SimSnapshot): void {
+    const maxWindow = getDifficultyDef(snapshot.difficulty).ultResonanceWindowSec;
+    const active = snapshot.phase === 'wave' && maxWindow > 0 && snapshot.ultResonanceTimer > 0;
+    const tenths = active ? Math.max(1, Math.ceil(snapshot.ultResonanceTimer * 10)) : 0;
+    const key = active ? `${snapshot.difficulty}:${tenths}` : 'off';
+    if (key === this.lastResonanceKey) return;
+    this.lastResonanceKey = key;
+
+    this.resonancePillEl.classList.toggle('hidden', !active);
+    if (!active) return;
+
+    this.resonanceTimeEl.textContent = `${(tenths / 10).toFixed(1)}s`;
+    const pct = Math.max(0, Math.min(100, Math.round((snapshot.ultResonanceTimer / maxWindow) * 100)));
+    this.resonanceFillEl.style.width = `${pct}%`;
+  }
+
   private renderSynergies(snapshot: SimSnapshot): void {
     const key = snapshot.synergies.map((s) => `${s.tag}:${s.count}:${s.activeTier}`).join('|');
     if (key === this.lastSynergyKey) return;
@@ -909,8 +944,8 @@ export class HudController {
     const canMoveBench = snapshot.phase === 'prep' && snapshot.heroes.length > 1 && snapshot.bench.length < 6;
 
     const key = hero
-      ? `${snapshot.mapId}:${slotIndex}:${hero.id}:${hero.star}:${Math.round(hero.effectiveRange)}:${Math.round(hero.totalDamage)}:${hero.kills}:${hero.ultCasts}:${canMoveBench ? 1 : 0}`
-      : `${snapshot.mapId}:${slotIndex}:empty:${snapshot.phase}`;
+      ? `${snapshot.mapId}:${snapshot.difficulty}:${slotIndex}:${hero.id}:${hero.star}:${Math.round(hero.effectiveRange)}:${Math.round(hero.totalDamage)}:${hero.kills}:${hero.ultCasts}:${canMoveBench ? 1 : 0}`
+      : `${snapshot.mapId}:${snapshot.difficulty}:${slotIndex}:empty:${snapshot.phase}`;
     if (key === this.lastInspectorKey) return;
     this.lastInspectorKey = key;
 

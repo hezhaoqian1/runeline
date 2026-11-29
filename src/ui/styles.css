@@ -220,6 +220,64 @@ body {
   border: 1px dashed #8d806a;
 }
 
+/* Ascension Ult Resonance Shock Countdown Pill (amber-ochre, docked cleanly above 1~8 ult bar) */
+.resonance-pill {
+  position: absolute;
+  bottom: 106px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 214px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border-color: #a55618;
+  background: rgba(254, 247, 232, 0.96);
+  box-shadow: 0 3px 12px rgba(130, 74, 18, 0.22);
+  pointer-events: none;
+  z-index: 9;
+}
+
+.resonance-pill.hidden {
+  display: none;
+}
+
+.resonance-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 0.82em;
+  font-weight: 700;
+  margin-bottom: 3px;
+}
+
+.resonance-title {
+  color: #8c450d;
+}
+
+.resonance-time {
+  color: #a55618;
+  font-variant-numeric: tabular-nums;
+}
+
+.resonance-track {
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(140, 69, 13, 0.16);
+  overflow: hidden;
+  margin-bottom: 3px;
+}
+
+.resonance-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #c88a1c, #c45724);
+  border-radius: 99px;
+}
+
+.resonance-sub {
+  font-size: 0.72em;
+  color: #6b5741;
+  line-height: 1.2;
+}
+
 /* Lightweight Contextual Onboarding Banner */
 .guide-banner {
   position: absolute;

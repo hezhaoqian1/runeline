@@ -327,6 +327,8 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
       let shieldAfterSkill = 0;
       let hpBeforeSkill = 0;
       let hpAfterSkill = 0;
+      let eventShieldShock: number | undefined;
+      let eventHpShock: number | undefined;
       let runnerProgAfter60 = 0;
       for (let t = 0; t < TICK_RATE * 30; t++) {
         const preSnap = sim.getSnapshot();
@@ -336,11 +338,14 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
           runnerProgAfter60 = snap.enemies.find((e) => e.type === 'ink_runner')?.progress ?? 0;
         }
         const evs = sim.drainEvents();
-        if (evs.some((e) => e.type === 'boss_skill')) {
+        const bossEv = evs.find((e) => e.type === 'boss_skill');
+        if (bossEv && bossEv.type === 'boss_skill') {
           shieldBeforeSkill = preSnap.gateShield;
           shieldAfterSkill = snap.gateShield;
           hpBeforeSkill = preSnap.baseHp;
           hpAfterSkill = snap.baseHp;
+          eventShieldShock = bossEv.gateShieldShock;
+          eventHpShock = bossEv.gateHpShock;
           break;
         }
         const boss = snap.enemies.find((e) => e.isBoss);
@@ -358,6 +363,8 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
         shieldAfterSkill,
         hpBeforeSkill,
         hpAfterSkill,
+        eventShieldShock,
+        eventHpShock,
         runnerProgAfter60,
       };
     };
@@ -381,22 +388,31 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
     expect(telNormShield.shieldBeforeSkill).toBe(5);
     expect(telNormShield.shieldAfterSkill).toBe(5);
     expect(telNormShield.hpBeforeSkill - telNormShield.hpAfterSkill).toBe(0);
+    expect(telNormShield.eventShieldShock).toBeUndefined();
+    expect(telNormShield.eventHpShock).toBeUndefined();
 
     expect(telInkShield.shieldBeforeSkill).toBe(5);
     expect(telInkShield.shieldAfterSkill).toBe(4);
     expect(telInkShield.hpBeforeSkill - telInkShield.hpAfterSkill).toBe(0);
+    expect(telInkShield.eventShieldShock).toBe(1);
+    expect(telInkShield.eventHpShock).toBeUndefined();
 
     expect(telAbyssShield.shieldBeforeSkill).toBe(5);
     expect(telAbyssShield.shieldAfterSkill).toBe(3);
     expect(telAbyssShield.hpBeforeSkill - telAbyssShield.hpAfterSkill).toBe(0);
+    expect(telAbyssShield.eventShieldShock).toBe(2);
+    expect(telAbyssShield.eventHpShock).toBeUndefined();
 
     // Unshielded (gateShield === 0): uninterrupted boss skill cracks 0 / 1 / 1 baseHp
     const telNormBare = measureBossTelegraphAndShock('normal', false);
     const telInkBare = measureBossTelegraphAndShock('ink_tribulation', false);
     const telAbyssBare = measureBossTelegraphAndShock('abyss_seal', false);
     expect(telNormBare.hpBeforeSkill - telNormBare.hpAfterSkill).toBe(0);
+    expect(telNormBare.eventHpShock).toBeUndefined();
     expect(telInkBare.hpBeforeSkill - telInkBare.hpAfterSkill).toBe(1);
+    expect(telInkBare.eventHpShock).toBe(1);
     expect(telAbyssBare.hpBeforeSkill - telAbyssBare.hpAfterSkill).toBe(1);
+    expect(telAbyssBare.eventHpShock).toBe(1);
 
     // 4) Armor break temporarily sets effectiveArmor=0, then restores def.armor + enemyArmorBonus on expiry
     const breakSim = new RunelineSim(5103, {

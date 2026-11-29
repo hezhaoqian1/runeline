@@ -3298,12 +3298,18 @@ export class RunelineSim {
     }
 
     // Ascension Boss Gate Shock (首领威压): uninterrupted boss skills shatter gate shields (or crack 1 baseHp if unshielded)
+    let gateShieldShock = 0;
+    let gateHpShock = 0;
     if (this.difficultyDef.bossSkillGateShock > 0) {
       const shock = this.difficultyDef.bossSkillGateShock;
       if (this.gateShield > 0) {
+        const beforeShield = this.gateShield;
         this.gateShield = Math.max(0, this.gateShield - shock);
-      } else {
+        gateShieldShock = beforeShield - this.gateShield;
+      } else if (this.baseHp > 0) {
+        const beforeHp = this.baseHp;
         this.baseHp = Math.max(0, this.baseHp - 1);
+        gateHpShock = beforeHp - this.baseHp;
       }
     }
 
@@ -3315,6 +3321,8 @@ export class RunelineSim {
       x: boss.x,
       y: boss.y,
       skillName,
+      ...(gateShieldShock > 0 ? { gateShieldShock } : {}),
+      ...(gateHpShock > 0 ? { gateHpShock } : {}),
     });
   }
 
