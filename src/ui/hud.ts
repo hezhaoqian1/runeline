@@ -33,6 +33,11 @@ import {
   type MetaTab,
   type RuneCodexFilter,
 } from './metaModal';
+import {
+  computeRewardDeltaChips,
+  computeRewardImpact,
+  formatRewardContextStrip,
+} from './rewardPreview';
 
 export interface HudCallbacks {
   readonly onStartWave: () => void;
@@ -158,6 +163,7 @@ export class HudController {
 
   private readonly rewardBackdropEl: HTMLElement;
   private readonly rewardSubEl: HTMLElement;
+  private readonly rewardContextEl: HTMLElement;
   private readonly rewardCardsEl: HTMLElement;
   private readonly rewardRerollBtn: HTMLButtonElement;
   private readonly rewardRunesCodexBtn: HTMLButtonElement;
@@ -286,6 +292,7 @@ export class HudController {
               <button class="hud-btn" type="button" data-action="skip-reward">跳过</button>
             </div>
           </div>
+          <div class="reward-context-strip" data-role="reward-context"></div>
           <div class="reward-grid" data-role="reward-cards"></div>
         </div>
       </div>
@@ -368,6 +375,7 @@ export class HudController {
 
     this.rewardBackdropEl = root.querySelector('[data-role="reward-modal"]') as HTMLElement;
     this.rewardSubEl = root.querySelector('[data-role="reward-sub"]') as HTMLElement;
+    this.rewardContextEl = root.querySelector('[data-role="reward-context"]') as HTMLElement;
     this.rewardCardsEl = root.querySelector('[data-role="reward-cards"]') as HTMLElement;
     this.rewardRerollBtn = root.querySelector('[data-action="reroll-reward"]') as HTMLButtonElement;
     this.rewardRunesCodexBtn = root.querySelector(
@@ -1136,13 +1144,15 @@ export class HudController {
         return id && options.sessionNewUnlockIds.has(id) ? id : '';
       })
       .join(',');
-    const key = `${snapshot.wave}|${snapshot.endlessMode ? 1 : 0}|${snapshot.rerolls}|${options.runMode}|${runePoolCount}|${newUnlockKey}|${snapshot.rewardChoices.map((c) => `${c.kind}:${c.heroId ?? c.runeId}:${c.badge}`).join('|')}`;
+    const heroStateKey = snapshot.heroes.map((h) => `${h.id}${h.star}@${h.terrain[0]}`).join(',');
+    const key = `${snapshot.mapId}|${snapshot.wave}|${snapshot.endlessMode ? 1 : 0}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.rerolls}|${snapshot.bench.length}|${heroStateKey}|${options.runMode}|${runePoolCount}|${newUnlockKey}|${snapshot.rewardChoices.map((c) => `${c.kind}:${c.heroId ?? c.runeId}:${c.badge}`).join('|')}`;
     if (key === this.lastRewardKey) return;
     this.lastRewardKey = key;
 
     this.rewardSubEl.textContent = snapshot.endlessMode
       ? `第 ${snapshot.wave - 1} 波已克（无尽余潮）· 两秒看懂构筑增益 · 点击或按 [Q / W / E] 三选一`
       : `第 ${snapshot.wave - 1} 波已克 · 两秒看懂构筑增益 · 点击或按 [Q / W / E] 三选一`;
+    this.rewardContextEl.textContent = formatRewardContextStrip(snapshot);
     this.rewardRunesCodexBtn.textContent = `本局符文池 (${runePoolCount}/40)`;
     this.rewardRerollBtn.disabled = snapshot.rerolls <= 0;
     this.rewardRerollBtn.textContent = `重随（剩 ${snapshot.rerolls} 次）[R]`;
@@ -1158,15 +1168,20 @@ export class HudController {
         const rewardId = c.runeId ?? c.heroId;
         const isNew = rewardId !== undefined && options.sessionNewUnlockIds.has(rewardId);
 
-        const deltaChips = c.synergyDeltas
-          .map((d) => {
-            if (d.activatesTier > 0) {
-              return `<span class="delta-chip activated">${d.tag} ${d.fromCount}→${d.toCount} · 启${d.activatesTier}阶!</span>`;
-            }
-            if (d.toCount > d.fromCount && d.missingForNext > 0) {
-              return `<span class="delta-chip">${d.tag} ${d.fromCount}→${d.toCount}（差${d.missingForNext}）</span>`;
-            }
-            return `<span class="delta-chip muted">${d.tag} ${d.toCount}</span>`;
+        const impact = computeRewardImpact(c, snapshot);
+        const impactHtml = impact.text
+          ? `<div class="reward-impact tone-${impact.tone}">${escapeHtml(impact.text)}</div>`
+          : '';
+
+        const deltaChips = computeRewardDeltaChips(c, snapshot)
+          .map((chip) => {
+            const cls =
+              chip.kind === 'activated'
+                ? 'delta-chip activated'
+                : chip.kind === 'note'
+                  ? 'delta-chip note'
+                  : 'delta-chip';
+            return `<span class="${cls}">${escapeHtml(chip.label)}</span>`;
           })
           .join('');
 
@@ -1175,13 +1190,14 @@ export class HudController {
             <span class="hotkey-chip">${keyHint}</span>
             <span class="choice-top-badges">
               ${isNew ? '<span class="new-unlock-badge">新解锁</span>' : ''}
-              <span class="reward-badge${isStarUp ? ' star' : activatesSyn ? ' syn' : ''}">${c.badge}</span>
+              <span class="reward-badge${isStarUp ? ' star' : activatesSyn ? ' syn' : ''}">${escapeHtml(c.badge)}</span>
             </span>
           </div>
-          <div class="reward-title">${c.title}</div>
-          <div class="reward-headline">${c.headline}</div>
+          <div class="reward-title">${escapeHtml(c.title)}</div>
+          <div class="reward-headline">${escapeHtml(c.headline)}</div>
+          ${impactHtml}
           ${deltaChips ? `<div class="reward-deltas">${deltaChips}</div>` : ''}
-          <div class="choice-desc">${c.subline}</div>
+          <div class="choice-desc">${escapeHtml(c.subline)}</div>
           <div class="reward-foot">按 [${keyHint}] 或点击选择</div>
         </button>`;
       })

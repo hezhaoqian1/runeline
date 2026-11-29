@@ -14,8 +14,8 @@ export const RUNE_DEFS: Readonly<Record<RuneId, RuneDef>> = {
     category: 'mechanic',
     rarity: 'epic',
     color: 'cyan',
-    shortEffect: '大招命中≥3敌返28%能',
-    desc: '手动大招命中至少 3 名敌人时，立刻返还 28% 能量（与绝机/连环联动）。',
+    shortEffect: '大招≥3敌返能保底28%',
+    desc: '手动大招命中至少 3 名敌人时，自返能保底提至 28%（与绝机返能取高值，上限 28）。',
     effects: { ultTriHitRefundRatio: 0.28 },
   },
   rune_perfect_echo: {
@@ -64,8 +64,8 @@ export const RUNE_DEFS: Readonly<Record<RuneId, RuneDef>> = {
     category: 'mechanic',
     rarity: 'rare',
     color: 'vermilion',
-    shortEffect: '隘口英雄范围与大招 +16%',
-    desc: '站在「隘口」符位的英雄溅射与大招伤害额外 +16%（与余波/燎原联动）。',
+    shortEffect: '隘口英雄溅射与大招+16%',
+    desc: '站在「隘口」符位的英雄普攻溅射与大招伤害额外 +16%（与余波/燎原联动）。',
     effects: { chokeExtraAoe: 0.16 },
   },
   rune_spring_surge: {
@@ -124,8 +124,8 @@ export const RUNE_DEFS: Readonly<Record<RuneId, RuneDef>> = {
     category: 'economy',
     rarity: 'common',
     color: 'gold',
-    shortEffect: '每波+2盾 · 击退+20% · +2重随',
-    desc: '每波 +2 护盾，击退 +20%，敌近阵眼全队 +25% 伤；立刻 +2 重随并修复 3 点生命。',
+    shortEffect: '修3血/+2重随 · 每波+2盾',
+    desc: '立刻修复 3 点生命并 +2 重随；每波 +2 护盾，击退 +20%，敌近阵眼全队 +25% 伤。',
     effects: {
       waveStartShield: 2,
       maxGateShield: 2,
@@ -358,7 +358,7 @@ export const RUNE_DEFS: Readonly<Record<RuneId, RuneDef>> = {
     rarity: 'rare',
     color: 'cyan',
     shortEffect: '击杀山魅回 +1.5 能量',
-    desc: '英雄击杀敌人时额外回复 1.5 点能量（纳入防永动限流窗口）。',
+    desc: '英雄击杀非召唤山魅时额外回复 1.5 点能量（1.5 秒内最多触发 10 点）。',
     effects: { killEnergyBonus: 1.5 },
   },
   rune_choke_knock: {
@@ -367,8 +367,8 @@ export const RUNE_DEFS: Readonly<Record<RuneId, RuneDef>> = {
     category: 'mechanic',
     rarity: 'rare',
     color: 'vermilion',
-    shortEffect: '击退 +25% · 隘口范围 +14%',
-    desc: '所有大招击退距离提升 25%，且「隘口」符位英雄溅射与大招伤害额外 +14%。',
+    shortEffect: '全队击退+25% · 隘口+14%伤',
+    desc: '全队击退距离 +25%，且「隘口」符位英雄普攻溅射与大招伤害额外 +14%。',
     effects: { knockbackMult: 0.25, chokeExtraAoe: 0.14 },
   },
   rune_tri_terrain: {
@@ -377,8 +377,8 @@ export const RUNE_DEFS: Readonly<Record<RuneId, RuneDef>> = {
     category: 'mechanic',
     rarity: 'epic',
     color: 'gold',
-    shortEffect: '高台+12%伤 隘口+15% 泉眼+18%能',
-    desc: '同时强化三类符位地形：高台伤害 +12%、隘口范围伤 +15%、泉眼回能 +18%。',
+    shortEffect: '高台+12% 隘口+15% 泉眼+18%能',
+    desc: '同时强化三类符位：高台伤害 +12%、隘口溅射与大招 +15%、泉眼回能 +18%。',
     effects: { highlandDamageBonus: 0.12, chokeExtraAoe: 0.15, springExtraEnergy: 0.18 },
   },
 

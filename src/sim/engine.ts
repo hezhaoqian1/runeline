@@ -1573,23 +1573,30 @@ export class RunelineSim {
     const activated = synergyDeltas.find((d) => d.activatesTier > 0);
 
     let badge = '招募英雄';
-    let headline = `${def.tags.join(' / ')} · ${def.ultName}`;
+    let headline = `${def.tags.join(' / ')} · 大招「${def.ultName}」`;
     if (willStarUp !== null) {
+      const m = STAR_MULTIPLIERS[willStarUp];
       badge = `★ 升至${willStarUp}星`;
-      headline = `${def.name} 立即合成 ${willStarUp}★!`;
+      headline = `${willStarUp}★：普攻+${Math.round((m.damage - 1) * 100)}% · 大招+${Math.round((m.ult - 1) * 100)}% · 攻速+${Math.round((m.attackSpeed - 1) * 100)}%`;
     } else if (activated) {
       const tierInfo = SYNERGY_DEFS[activated.tag].tiers.find((t) => t.tier === activated.activatesTier);
       badge = `激活 ${activated.tag}(${activated.activatesTier})`;
-      headline = `${activated.tag} ${activated.fromCount}→${activated.toCount} 启「${tierInfo?.label ?? ''}」`;
+      headline = `启「${tierInfo?.label ?? ''}」：${tierInfo?.desc ?? ''}`;
     } else if (copies1 === 1) {
-      badge = '差1升2星';
-      headline = `凑对 ${def.name}（2/3）`;
+      badge = copies2 >= 2 ? '差1升3星' : '差1升2星';
+      headline =
+        copies2 >= 2
+          ? `选后 2/3 · 再来 1 张连合 3★（+130%普攻）`
+          : `选后 2/3 · 再来 1 张合 2★（+55%普攻）`;
+    } else if (copies2 >= 1) {
+      badge = '已有2★';
+      headline = `已有 2★ · 续攒 3★（+130%普攻）`;
     } else {
       const advancing = synergyDeltas
         .filter((d) => d.toCount > d.fromCount && d.missingForNext > 0)
         .sort((a, b) => a.missingForNext - b.missingForNext)[0];
       if (advancing) {
-        headline = `${advancing.tag} ${advancing.fromCount}→${advancing.toCount}（差${advancing.missingForNext}）`;
+        headline = `${advancing.tag} ${advancing.fromCount}→${advancing.toCount}（差${advancing.missingForNext}）· ${def.ultName}`;
       }
     }
 
@@ -1632,7 +1639,7 @@ export class RunelineSim {
       if (activatesTier > 0) {
         const tierInfo = SYNERGY_DEFS[tag].tiers.find((t) => t.tier === activatesTier);
         badge = `激活 ${tag}(${activatesTier})`;
-        headline = `${tag} ${fromCount}→${toCount} 启「${tierInfo?.label ?? ''}」`;
+        headline = `${def.shortEffect} · 启「${tierInfo?.label ?? ''}」：${tierInfo?.desc ?? ''}`;
       }
     }
 
