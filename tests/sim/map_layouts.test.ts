@@ -72,6 +72,33 @@ describe('M4-3: Multi-map mountain trail registry (青崖山径 + 幽涧回廊)'
       MAP_DEFS[mapId].slots.filter((s) => s.terrain === t).length;
     expect(countTerrain('qingya_trail', 'spring')).toBe(2);
     expect(countTerrain('youjian_ravine', 'spring')).toBe(3);
+
+    // M5-3: Verify Youjian Ravine pacing length (~2700px matching Map 1), U-bend choke coverage >= spring coverage,
+    // and rear #7 highland reaching the exit gate cleanly with margin (no rear dead zone!)
+    const yj = MAP_DEFS.youjian_ravine;
+    expect(yj.totalLength).toBeGreaterThanOrEqual(2550);
+    expect(yj.totalLength).toBeLessThanOrEqual(2850);
+
+    const measureRoadCoverage = (sx: number, sy: number, radius: number): number => {
+      let covered = 0;
+      const step = 5;
+      for (let d = 0; d <= yj.totalLength; d += step) {
+        const p = sampleMapPath('youjian_ravine', d);
+        if (Math.hypot(p.x - sx, p.y - sy) <= radius) covered += step;
+      }
+      return covered;
+    };
+    const chokeCovs = yj.slots.filter((s) => s.terrain === 'choke').map((s) => measureRoadCoverage(s.x, s.y, 210));
+    const springCovs = yj.slots.filter((s) => s.terrain === 'spring').map((s) => measureRoadCoverage(s.x, s.y, 210));
+    const avgChokeCov = chokeCovs.reduce((a, b) => a + b, 0) / chokeCovs.length;
+    const avgSpringCov = springCovs.reduce((a, b) => a + b, 0) / springCovs.length;
+    expect(avgChokeCov).toBeGreaterThanOrEqual(700);
+    expect(avgChokeCov).toBeGreaterThan(avgSpringCov);
+
+    const exit = yj.waypoints[yj.waypoints.length - 1]!;
+    const rearHighland = yj.slots[7]!;
+    expect(rearHighland.terrain).toBe('highland');
+    expect(Math.hypot(exit.x - rearHighland.x, exit.y - rearHighland.y)).toBeLessThanOrEqual(230);
   });
 
   it('plays full multi-wave combat on youjian_ravine with bit-exact 60Hz replay and preserves default Map 1 hash compatibility', () => {

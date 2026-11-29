@@ -4,6 +4,7 @@ import {
   getMapDef,
   getHeroTerrainFit,
   type HeroId,
+  type MapId,
   type RewardChoice,
   type RuneId,
   type RunelineSim,
@@ -150,8 +151,13 @@ const SETUP_ULT_HEROES: ReadonlySet<HeroId> = new Set([
   'xuanpan',
 ]);
 
-// Front-to-mid lane slots (0, 1, 2) anchor the opening bend; mid slots (4, 5) cover double bends; rear slots (3, 6, 7) finish leaks
-const SLOT_LANE_PRIORITY: readonly number[] = [1.24, 1.24, 1.24, 1.0, 1.12, 1.12, 0.98, 0.94];
+// Per-map lane slot priorities reflecting each mountain trail's killzone geometry
+const SLOT_LANE_PRIORITY_BY_MAP: Readonly<Record<MapId, readonly number[]>> = {
+  // 青崖山径: front bend (0,1,2) anchor opening; mid (4,5) double bends; rear (3,6,7) finish leaks
+  qingya_trail: [1.24, 1.24, 1.24, 1.0, 1.12, 1.12, 0.98, 0.94],
+  // 幽涧回廊: U-bend chokes (1,2,5) & commanding center highland (3) anchor twin-corridor killboxes
+  youjian_ravine: [1.12, 1.24, 1.24, 1.22, 1.14, 1.22, 1.16, 1.08],
+};
 
 export function scoreHeroForArchetype(
   heroId: HeroId,
@@ -355,7 +361,8 @@ function scoreHeroSlotPlacement(
 
   // Mild archetype terrain tiebreaker (1.00 - 1.12) so ideal hero-terrain fit always wins
   const archTie = 1 + (archetype.preferredTerrainWeight[terrain] - 1) * 0.3;
-  const lanePriority = SLOT_LANE_PRIORITY[slotIndex] ?? 1;
+  const mapPriorities = SLOT_LANE_PRIORITY_BY_MAP[snapshot.mapId] ?? SLOT_LANE_PRIORITY_BY_MAP.qingya_trail;
+  const lanePriority = mapPriorities[slotIndex] ?? 1;
 
   if (policy === 'mismatched') {
     // Deliberately invert hero-terrain fit across the same upper/mid slots without stacking everyone on the exit
