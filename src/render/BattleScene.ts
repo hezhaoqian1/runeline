@@ -4,10 +4,7 @@ import {
   ENEMY_DEFS,
   HERO_DEFS,
   LEAK_DANGER_RATIO,
-  WORLD_HEIGHT,
-  WORLD_WIDTH,
   getMapDef,
-  sampleMapPath,
   type MapId,
   type SimEvent,
   type SimSnapshot,
@@ -16,10 +13,12 @@ import {
 import {
   RUNE_PALETTE,
   enemyTextureKey,
+  ensureStaticMapTexture,
   generateProceduralTextures,
   heroTextureKey,
   projectileTextureKey,
   slotTextureKey,
+  uiDotTextureKey,
 } from './textures';
 
 export { LEAK_DANGER_RATIO };
@@ -52,6 +51,7 @@ interface FloatingLabel {
   age: number;
   duration: number;
   active: boolean;
+  isPriority: boolean;
   lastLabel: string;
   lastColor: string;
   lastSize: number;
@@ -60,6 +60,7 @@ interface FloatingLabel {
 interface PooledSpriteEntry {
   sprite: Phaser.GameObjects.Image;
   lastSeen: number;
+  lastAngle: number;
 }
 
 export interface BattleSceneCallbacks {
@@ -93,40 +94,53 @@ export class BattleScene extends Phaser.Scene {
 
   // Pooled sprite collections for 400-enemy @ 60fps (zero per-frame destroy/create or Graphics.strokeCircle churn)
   private enemyMap = new Map<number, PooledSpriteEntry>();
-  private enemyFreePool: Phaser.GameObjects.Image[] = [];
+  private enemyFreePools: Record<30 | 31 | 32, Phaser.GameObjects.Image[]> = {
+    30: [],
+    31: [],
+    32: [],
+  };
   private projectileMap = new Map<number, PooledSpriteEntry>();
   private projectileFreePool: Phaser.GameObjects.Image[] = [];
 
-  private hpBgPool: Phaser.GameObjects.Image[] = [];
-  private hpFillPool: Phaser.GameObjects.Image[] = [];
-  private shieldFillPool: Phaser.GameObjects.Image[] = [];
-  private armorFillPool: Phaser.GameObjects.Image[] = [];
+  private heroRingTrackPool: Phaser.GameObjects.Image[] = [];
+  private heroDotPool: Phaser.GameObjects.Image[] = [];
   private dangerRingPool: Phaser.GameObjects.Image[] = [];
   private armorBreakRingPool: Phaser.GameObjects.Image[] = [];
   private vulnTriPool: Phaser.GameObjects.Image[] = [];
   private burstSpritePool: Phaser.GameObjects.Image[] = [];
 
-  private prevHpCount = 0;
-  private prevShieldCount = 0;
-  private prevArmorCount = 0;
+  private prevHeroRingCount = 0;
+  private prevHeroDotCount = 0;
   private prevDangerCount = 0;
   private prevArmorBreakCount = 0;
   private prevVulnCount = 0;
   private prevBurstCount = 0;
 
+  private barBgBuf: number[] = [];
+  private barNormBuf: number[] = [];
+  private barBossBuf: number[] = [];
+  private barDangerBuf: number[] = [];
+  private barArmorBuf: number[] = [];
+  private barShieldBuf: number[] = [];
+
   private rangeGraphics!: Phaser.GameObjects.Graphics;
   private zoneGraphics!: Phaser.GameObjects.Graphics;
   private gateGraphics!: Phaser.GameObjects.Graphics;
   private projectileTrailGraphics!: Phaser.GameObjects.Graphics;
+  private enemyBarGraphics!: Phaser.GameObjects.Graphics;
   private reticleGraphics!: Phaser.GameObjects.Graphics;
 
   private bursts: BurstVfx[] = [];
   private attackFlashes: AttackFlashVfx[] = [];
   private floatingLabels: FloatingLabel[] = [];
   private floatingMetricsCache = new Map<number, Phaser.Types.GameObjects.Text.TextMetrics>();
+  private lastBasicDmgLabelTime = -1;
+  private lastCritDmgLabelTime = -1;
   private reticleLabel!: Phaser.GameObjects.Text;
   private lastReticleText = '';
   private lastReticleColor = '';
+  private lastReticleMetaKey = '';
+  private lastReticleUploadTime = -1;
   private bannerText!: Phaser.GameObjects.Text;
   private bannerRemaining = 0;
 
@@ -137,26 +151,24 @@ export class BattleScene extends Phaser.Scene {
 
   create(): void {
     generateProceduralTextures(this);
-
-    this.add
-      .tileSprite(0, 0, WORLD_WIDTH, WORLD_HEIGHT, 'paper_grain')
-      .setOrigin(0, 0)
-      .setDepth(0);
-
-    this.drawMountainBackdrop();
     this.buildMapStaticLayer(this.currentMapId);
 
     this.rangeGraphics = this.add.graphics().setDepth(18);
     this.zoneGraphics = this.add.graphics().setDepth(22);
     this.gateGraphics = this.add.graphics().setDepth(24);
     this.projectileTrailGraphics = this.add.graphics().setDepth(35);
+    this.enemyBarGraphics = this.add.graphics().setDepth(43);
     this.reticleGraphics = this.add.graphics().setDepth(46);
 
     // Pre-allocate reusable floating text pool (zero Text create/destroy churn during combat)
     this.floatingLabels = [];
     this.floatingMetricsCache.clear();
+    this.lastBasicDmgLabelTime = -1;
+    this.lastCritDmgLabelTime = -1;
     this.lastReticleText = '';
     this.lastReticleColor = '';
+    this.lastReticleMetaKey = '';
+    this.lastReticleUploadTime = -1;
     for (let i = 0; i < MAX_FLOATING_LABELS; i++) {
       const text = this.add
         .text(0, 0, '', {
@@ -176,10 +188,28 @@ export class BattleScene extends Phaser.Scene {
         age: 0,
         duration: 0.65,
         active: false,
+        isPriority: false,
         lastLabel: '',
         lastColor: '#25211e',
         lastSize: 14,
       });
+    }
+
+    // Pre-warm TextMetrics cache for all combat font sizes so first crit/ult never triggers double gl.texImage2D
+    const warmText = this.floatingLabels[0]?.text;
+    if (warmText) {
+      const warmSizes = [12, 14, 15, 16, 17, 18];
+      for (let i = 0; i < warmSizes.length; i++) {
+        const sz = warmSizes[i]!;
+        warmText.style.setStyle({ fontSize: `${sz}px` }, true, false);
+        this.floatingMetricsCache.set(sz, warmText.style.getTextMetrics());
+      }
+      const defaultMetrics = this.floatingMetricsCache.get(14);
+      warmText.style.setStyle(
+        defaultMetrics ? { fontSize: '14px', metrics: defaultMetrics } : { fontSize: '14px' },
+        false,
+        false,
+      );
     }
 
     this.reticleLabel = this.add
@@ -225,30 +255,37 @@ export class BattleScene extends Phaser.Scene {
       this.attackFlashes = [];
       this.floatingLabels = [];
       this.floatingMetricsCache.clear();
+      this.lastBasicDmgLabelTime = -1;
+      this.lastCritDmgLabelTime = -1;
       this.lastReticleText = '';
       this.lastReticleColor = '';
+      this.lastReticleMetaKey = '';
+      this.lastReticleUploadTime = -1;
       this.bannerRemaining = 0;
       this.heroSprites.clear();
       this.heroAttackKick.clear();
       this.enemyMap.clear();
-      this.enemyFreePool = [];
+      this.enemyFreePools = { 30: [], 31: [], 32: [] };
       this.projectileMap.clear();
       this.projectileFreePool = [];
-      this.hpBgPool = [];
-      this.hpFillPool = [];
-      this.shieldFillPool = [];
-      this.armorFillPool = [];
+      this.heroRingTrackPool = [];
+      this.heroDotPool = [];
       this.dangerRingPool = [];
       this.armorBreakRingPool = [];
       this.vulnTriPool = [];
       this.burstSpritePool = [];
-      this.prevHpCount = 0;
-      this.prevShieldCount = 0;
-      this.prevArmorCount = 0;
+      this.prevHeroRingCount = 0;
+      this.prevHeroDotCount = 0;
       this.prevDangerCount = 0;
       this.prevArmorBreakCount = 0;
       this.prevVulnCount = 0;
       this.prevBurstCount = 0;
+      this.barBgBuf = [];
+      this.barNormBuf = [];
+      this.barBossBuf = [];
+      this.barDangerBuf = [];
+      this.barArmorBuf = [];
+      this.barShieldBuf = [];
       this.slotImages = [];
       this.mapStaticObjects = [];
     });
@@ -265,19 +302,31 @@ export class BattleScene extends Phaser.Scene {
     this.bursts = [];
     this.attackFlashes = [];
     this.heroAttackKick.clear();
+    this.lastBasicDmgLabelTime = -1;
+    this.lastCritDmgLabelTime = -1;
+    this.lastReticleMetaKey = '';
+    this.lastReticleUploadTime = -1;
     for (let i = 0; i < this.floatingLabels.length; i++) {
       const item = this.floatingLabels[i]!;
       item.active = false;
+      item.isPriority = false;
       if (item.text.scene) item.text.setVisible(false);
     }
     this.hideUnused(this.burstSpritePool, 0, this.prevBurstCount);
     this.prevBurstCount = 0;
+    this.hideUnused(this.heroRingTrackPool, 0, this.prevHeroRingCount);
+    this.prevHeroRingCount = 0;
+    this.hideUnused(this.heroDotPool, 0, this.prevHeroDotCount);
+    this.prevHeroDotCount = 0;
+    if (this.enemyBarGraphics && this.enemyBarGraphics.scene) {
+      this.enemyBarGraphics.clear();
+    }
     if (this.reticleLabel && this.reticleLabel.scene) {
       this.reticleLabel.setVisible(false);
     }
     this.bannerRemaining = 0;
     if (this.bannerText && this.bannerText.scene) {
-      this.bannerText.setText('');
+      // Keep alpha(0) without setText('') or setVisible(false) (avoids empty texImage2D and keeps showBanner visible)
       this.bannerText.setAlpha(0);
     }
   }
@@ -307,7 +356,7 @@ export class BattleScene extends Phaser.Scene {
     }
 
     this.frameStamp += 1;
-    this.consumeEvents(events);
+    this.consumeEvents(events, snapshot.enemies.length);
     this.syncHeroes(snapshot, dtSec);
     this.syncEnemies(snapshot);
     this.syncProjectiles(snapshot, dtSec);
@@ -321,31 +370,6 @@ export class BattleScene extends Phaser.Scene {
       this.bannerRemaining = Math.max(0, this.bannerRemaining - dtSec);
       const alpha = this.bannerRemaining < 0.35 ? this.bannerRemaining / 0.35 : 1;
       this.bannerText.setAlpha(alpha);
-    }
-  }
-
-  private drawMountainBackdrop(): void {
-    const g = this.add.graphics().setDepth(2);
-
-    g.fillStyle(0xe2d7c1, 0.72);
-    g.beginPath();
-    g.moveTo(0, 240);
-    g.lineTo(140, 120);
-    g.lineTo(310, 185);
-    g.lineTo(520, 96);
-    g.lineTo(740, 170);
-    g.lineTo(960, 102);
-    g.lineTo(1160, 168);
-    g.lineTo(1280, 130);
-    g.lineTo(1280, 720);
-    g.lineTo(0, 720);
-    g.closePath();
-    g.fillPath();
-
-    g.lineStyle(1.2, 0x8f836e, 0.25);
-    for (let i = 0; i < 4; i++) {
-      g.strokeEllipse(100, 560, 180 + i * 38, 90 + i * 24);
-      g.strokeEllipse(1030, 150, 170 + i * 34, 85 + i * 20);
     }
   }
 
@@ -365,139 +389,10 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private buildMapStaticLayer(mapId: MapId): void {
-    const mapDef = getMapDef(mapId);
-
-    const terraceG = this.add.graphics().setDepth(3);
-    terraceG.fillStyle(0xe7ddc9, 0.9);
-    for (let i = 0; i < mapDef.terraceRects.length; i++) {
-      const r = mapDef.terraceRects[i]!;
-      terraceG.fillRoundedRect(r.x, r.y, r.w, r.h, 22);
-    }
-    terraceG.lineStyle(1.4, 0x9b8f7a, 0.45);
-    for (let i = 0; i < mapDef.terraceRects.length; i++) {
-      const r = mapDef.terraceRects[i]!;
-      terraceG.strokeRoundedRect(r.x, r.y, r.w, r.h, 22);
-    }
-    this.mapStaticObjects.push(terraceG);
-
-    const sealText = this.add
-      .text(mapDef.sealPos.x, mapDef.sealPos.y, mapDef.name.split('').join('\n'), {
-        fontFamily: '"Noto Serif SC", "Songti SC", serif',
-        fontSize: '15px',
-        color: '#8f836e',
-        align: 'center',
-        lineSpacing: 2,
-      })
-      .setOrigin(0.5, 0)
-      .setAlpha(0.55)
-      .setDepth(4);
-    this.mapStaticObjects.push(sealText);
-
-    this.drawMountainPath(mapDef.id);
-    this.createRuneSlots(mapDef.id);
-  }
-
-  private drawMountainPath(mapId: MapId): void {
-    const mapDef = getMapDef(mapId);
-    const waypoints = mapDef.waypoints;
-    const g = this.add.graphics().setDepth(6);
-    this.mapStaticObjects.push(g);
-
-    const strokePolyline = (width: number, color: number, alpha: number) => {
-      g.lineStyle(width, color, alpha);
-      g.beginPath();
-      const first = waypoints[0]!;
-      g.moveTo(first.x, first.y);
-      for (let i = 1; i < waypoints.length; i++) {
-        const pt = waypoints[i]!;
-        g.lineTo(pt.x, pt.y);
-      }
-      g.strokePath();
-    };
-
-    strokePolyline(62, 0x8c7f69, 0.26);
-    strokePolyline(54, 0x7b705e, 0.85);
-    strokePolyline(48, 0xcfc3ab, 1.0);
-    strokePolyline(34, 0xdad0bc, 0.72);
-
-    const step = 76;
-    for (let dist = 54; dist < mapDef.totalLength - 50; dist += step) {
-      const sample = sampleMapPath(mapId, dist);
-      const cos = Math.cos(sample.angle);
-      const sin = Math.sin(sample.angle);
-      const nx = -sin;
-      const ny = cos;
-
-      g.lineStyle(1, 0x9b8e78, 0.35);
-      g.beginPath();
-      g.moveTo(sample.x - nx * 20, sample.y - ny * 20);
-      g.lineTo(sample.x + nx * 20, sample.y + ny * 20);
-      g.strokePath();
-
-      if (Math.floor(dist / step) % 2 === 0) {
-        const tipX = sample.x + cos * 6;
-        const tipY = sample.y + sin * 6;
-        const backX = sample.x - cos * 4;
-        const backY = sample.y - sin * 4;
-        g.lineStyle(1.6, 0x786c58, 0.48);
-        g.beginPath();
-        g.moveTo(backX + nx * 5, backY + ny * 5);
-        g.lineTo(tipX, tipY);
-        g.lineTo(backX - nx * 5, backY - ny * 5);
-        g.strokePath();
-      }
-    }
-
-    const entry = waypoints[0]!;
-    const second = waypoints[1] ?? entry;
-    const verticalEntry = Math.abs(second.y - entry.y) > Math.abs(second.x - entry.x);
-    g.fillStyle(0x272422, 0.92);
-    if (verticalEntry) {
-      g.fillRoundedRect(entry.x - 30, entry.y - 24, 60, 28, 6);
-      g.lineStyle(2, 0x6e6454, 1);
-      g.strokeRoundedRect(entry.x - 30, entry.y - 24, 60, 28, 6);
-    } else {
-      g.fillRoundedRect(entry.x - 24, entry.y - 30, 28, 60, 6);
-      g.lineStyle(2, 0x6e6454, 1);
-      g.strokeRoundedRect(entry.x - 24, entry.y - 30, 28, 60, 6);
-    }
-    const entryLabel = this.add
-      .text(verticalEntry ? entry.x : entry.x - 10, verticalEntry ? entry.y - 38 : entry.y - 42, '入山关', {
-        fontFamily: '"Noto Serif SC", "Microsoft YaHei", serif',
-        fontSize: '12px',
-        fontStyle: 'bold',
-        color: '#463f35',
-      })
-      .setOrigin(0.5, 0.5)
-      .setDepth(10);
-    this.mapStaticObjects.push(entryLabel);
-
-    const exit = waypoints[waypoints.length - 1]!;
-    g.fillStyle(0xf6efe0, 1);
-    g.fillCircle(exit.x + 12, exit.y, 28);
-    g.lineStyle(2.5, 0x1f8a8c, 0.9);
-    g.strokeCircle(exit.x + 12, exit.y, 28);
-    g.lineStyle(1.4, 0xc88a1c, 0.85);
-    g.strokeCircle(exit.x + 12, exit.y, 20);
-    const exitChar = this.add
-      .text(exit.x + 12, exit.y, '阵', {
-        fontFamily: '"Noto Serif SC", "Songti SC", serif',
-        fontSize: '19px',
-        fontStyle: 'bold',
-        color: '#1f8a8c',
-      })
-      .setOrigin(0.5, 0.5)
-      .setDepth(10);
-    const exitLabel = this.add
-      .text(exit.x + 12, exit.y - 40, '封山阵眼', {
-        fontFamily: '"Noto Serif SC", "Microsoft YaHei", serif',
-        fontSize: '12px',
-        fontStyle: 'bold',
-        color: '#1f6a6c',
-      })
-      .setOrigin(0.5, 0.5)
-      .setDepth(10);
-    this.mapStaticObjects.push(exitChar, exitLabel);
+    const bgKey = ensureStaticMapTexture(this, mapId);
+    const bgImage = this.add.image(0, 0, bgKey).setOrigin(0, 0).setDepth(0);
+    this.mapStaticObjects.push(bgImage);
+    this.createRuneSlots(mapId);
   }
 
   private createRuneSlots(mapId: MapId): void {
@@ -559,8 +454,15 @@ export class BattleScene extends Phaser.Scene {
     this.bursts.push(burst);
   }
 
-  private consumeEvents(events: readonly SimEvent[]): void {
+  private consumeEvents(events: readonly SimEvent[], enemyCount: number): void {
     let damageLabelsThisCall = 0;
+    let ultDamageLabelsThisCall = 0;
+    let critLabelsThisCall = 0;
+    let basicLabelsThisCall = 0;
+    const highDensity = enemyCount > 120;
+    const ultraDensity = enemyCount > 200;
+    const maxDamageLabels = highDensity ? 2 : 3;
+    const maxUltDamageLabels = highDensity ? 1 : 2;
     for (let i = 0; i < events.length; i++) {
       const ev = events[i]!;
       switch (ev.type) {
@@ -651,16 +553,43 @@ export class BattleScene extends Phaser.Scene {
               filled: splash > 0,
             });
           }
-          if (damageLabelsThisCall < 6 && (ev.source === 'ult' || ev.isCrit || ev.amount >= 42)) {
-            damageLabelsThisCall += 1;
-            this.spawnFloatingText(
-              ev.x,
-              ev.y - 20,
-              ev.isCrit ? `${Math.round(ev.amount)}!` : `${Math.round(ev.amount)}`,
-              RUNE_PALETTE[ev.color].css,
-              ev.source === 'ult' ? 16 : 12,
-              false,
-            );
+          if (damageLabelsThisCall < maxDamageLabels) {
+            let allowLabel = false;
+            if (ev.source === 'ult') {
+              if (ultDamageLabelsThisCall < maxUltDamageLabels) {
+                ultDamageLabelsThisCall += 1;
+                allowLabel = true;
+              }
+            } else if (ev.isCrit) {
+              if (
+                !highDensity ||
+                (critLabelsThisCall < 1 && this.pulseTime - this.lastCritDmgLabelTime >= 0.09)
+              ) {
+                critLabelsThisCall += 1;
+                this.lastCritDmgLabelTime = this.pulseTime;
+                allowLabel = true;
+              }
+            } else if (!ultraDensity && ev.amount >= 42) {
+              if (
+                !highDensity ||
+                (basicLabelsThisCall < 1 && this.pulseTime - this.lastBasicDmgLabelTime >= 0.18)
+              ) {
+                basicLabelsThisCall += 1;
+                this.lastBasicDmgLabelTime = this.pulseTime;
+                allowLabel = true;
+              }
+            }
+            if (allowLabel) {
+              damageLabelsThisCall += 1;
+              this.spawnFloatingText(
+                ev.x,
+                ev.y - 20,
+                ev.isCrit ? `${Math.round(ev.amount)}!` : `${Math.round(ev.amount)}`,
+                RUNE_PALETTE[ev.color].css,
+                ev.source === 'ult' ? 16 : 12,
+                false,
+              );
+            }
           }
           break;
         }
@@ -858,53 +787,72 @@ export class BattleScene extends Phaser.Scene {
     const stamp = this.frameStamp;
     for (let i = 0; i < snapshot.enemies.length; i++) {
       const enemy = snapshot.enemies[i]!;
-      let entry = this.enemyMap.get(enemy.id);
-      const texKey = enemyTextureKey(enemy.type);
       const drawY = enemy.isFlying ? enemy.y - 6 : enemy.y;
+      const targetDepth: 30 | 31 | 32 = enemy.isBoss ? 32 : enemy.isFlying ? 31 : 30;
+      let entry = this.enemyMap.get(enemy.id);
       if (!entry) {
+        const texKey = enemyTextureKey(enemy.type);
         const sprite =
-          this.enemyFreePool.pop() ?? this.add.image(enemy.x, drawY, texKey).setDepth(30);
+          this.enemyFreePools[targetDepth].pop() ??
+          this.add.image(enemy.x, drawY, texKey).setDepth(targetDepth);
         if (sprite.texture.key !== texKey) {
           sprite.setTexture(texKey);
         }
         sprite.setVisible(true);
-        sprite.setPosition(enemy.x, drawY);
-        entry = { sprite, lastSeen: stamp };
+        sprite.x = enemy.x;
+        sprite.y = drawY;
+        entry = { sprite, lastSeen: stamp, lastAngle: Number.NaN };
         this.enemyMap.set(enemy.id, entry);
       } else {
         entry.lastSeen = stamp;
-        entry.sprite.setPosition(enemy.x, drawY);
+        entry.sprite.x = enemy.x;
+        entry.sprite.y = drawY;
       }
       const sprite = entry.sprite;
-      const targetDepth = enemy.isBoss ? 32 : enemy.isFlying ? 31 : 30;
       if (sprite.depth !== targetDepth) {
         sprite.setDepth(targetDepth);
       }
-      sprite.setRotation(enemy.angle);
-      sprite.setAlpha(enemy.isStealth ? 0.36 : 1.0);
+      if (entry.lastAngle !== enemy.angle) {
+        entry.lastAngle = enemy.angle;
+        sprite.setRotation(enemy.angle);
+      }
+      const targetAlpha = enemy.isStealth ? 0.36 : 1.0;
+      if (sprite.alpha !== targetAlpha) {
+        sprite.setAlpha(targetAlpha);
+      }
       const telegraphScale =
         enemy.bossTelegraphTimer > 0 ? 1 + 0.06 * Math.sin(this.pulseTime * 18) : 1.0;
-      sprite.setScale(telegraphScale);
-      if (enemy.freezeTimer > 0) {
-        sprite.setTint(0x7be8e3);
-      } else if (enemy.burnTimer > 0) {
-        sprite.setTint(0xff9f85);
-      } else if (enemy.hasteTimer > 0) {
-        sprite.setTint(0xffd27d);
-      } else if (enemy.slowRatio > 0) {
-        sprite.setTint(0xa7dfdd);
-      } else {
-        sprite.clearTint();
+      if (sprite.scaleX !== telegraphScale) {
+        sprite.setScale(telegraphScale);
+      }
+      const targetTint =
+        enemy.freezeTimer > 0
+          ? 0x7be8e3
+          : enemy.burnTimer > 0
+            ? 0xff9f85
+            : enemy.hasteTimer > 0
+              ? 0xffd27d
+              : enemy.slowRatio > 0
+                ? 0xa7dfdd
+                : 0xffffff;
+      if (sprite.tintTopLeft !== targetTint) {
+        if (targetTint === 0xffffff) {
+          sprite.clearTint();
+        } else {
+          sprite.setTint(targetTint);
+        }
       }
     }
 
     if (this.enemyMap.size > snapshot.enemies.length) {
       for (const [id, entry] of this.enemyMap) {
         if (entry.lastSeen !== stamp) {
-          entry.sprite.setVisible(false);
-          entry.sprite.setAlpha(1);
-          entry.sprite.setScale(1);
-          this.enemyFreePool.push(entry.sprite);
+          const spr = entry.sprite;
+          spr.setVisible(false);
+          if (spr.alpha !== 1) spr.setAlpha(1);
+          if (spr.scaleX !== 1) spr.setScale(1);
+          const bucket: 30 | 31 | 32 = spr.depth === 32 ? 32 : spr.depth === 31 ? 31 : 30;
+          this.enemyFreePools[bucket].push(spr);
           this.enemyMap.delete(id);
         }
       }
@@ -950,8 +898,6 @@ export class BattleScene extends Phaser.Scene {
       const angle = Math.atan2(proj.targetY - proj.y, proj.targetX - proj.x);
       const cos = Math.cos(angle);
       const sin = Math.sin(angle);
-      const texKey = projectileTextureKey(proj.color);
-
       let entry = this.projectileMap.get(proj.id);
       const tailLen = entry ? 38 : 22;
       const tailX = proj.x - cos * tailLen;
@@ -971,20 +917,26 @@ export class BattleScene extends Phaser.Scene {
       trails.strokePath();
 
       if (!entry) {
+        const texKey = projectileTextureKey(proj.color);
         const sprite =
           this.projectileFreePool.pop() ?? this.add.image(proj.x, proj.y, texKey).setDepth(36);
         if (sprite.texture.key !== texKey) {
           sprite.setTexture(texKey);
         }
         sprite.setVisible(true);
-        sprite.setPosition(proj.x, proj.y);
-        entry = { sprite, lastSeen: stamp };
+        sprite.x = proj.x;
+        sprite.y = proj.y;
+        entry = { sprite, lastSeen: stamp, lastAngle: Number.NaN };
         this.projectileMap.set(proj.id, entry);
       } else {
         entry.lastSeen = stamp;
-        entry.sprite.setPosition(proj.x, proj.y);
+        entry.sprite.x = proj.x;
+        entry.sprite.y = proj.y;
       }
-      entry.sprite.setRotation(angle);
+      if (entry.lastAngle !== angle) {
+        entry.lastAngle = angle;
+        entry.sprite.setRotation(angle);
+      }
     }
 
     if (this.projectileMap.size > snapshot.projectiles.length) {
@@ -1011,48 +963,49 @@ export class BattleScene extends Phaser.Scene {
         const def = HERO_DEFS[hero.id];
         const pal = RUNE_PALETTE[def.color];
         g.fillStyle(pal.hex, 0.075);
-        g.fillCircle(hero.x, hero.y, hero.effectiveRange);
+        this.fillDiscPoly(g, hero.x, hero.y, hero.effectiveRange, 36);
         g.lineStyle(2.0, pal.hex, 0.62);
-        g.strokeCircle(hero.x, hero.y, hero.effectiveRange);
+        this.strokeArcPoly(g, hero.x, hero.y, hero.effectiveRange, 0, Math.PI * 2, 36, true);
         // On highland, also show base unboosted range so player sees exact +25%/+37% terrain expansion
         if (hero.terrain === 'highland' && hero.effectiveRange > def.range + 4) {
           g.lineStyle(1.3, 0x5c5347, 0.38);
-          g.strokeCircle(hero.x, hero.y, def.range);
+          this.strokeArcPoly(g, hero.x, hero.y, def.range, 0, Math.PI * 2, 32, true);
         }
       }
       g.lineStyle(2.8, this.selectedSlot === focusSlot ? 0x25211e : 0x8b7e68, 0.85);
-      g.strokeCircle(slotDef.x, slotDef.y, 40);
+      this.strokeArcPoly(g, slotDef.x, slotDef.y, 40, 0, Math.PI * 2, 28, true);
     }
 
     if (snapshot.phase === 'prep' && (this.selectedSlot !== null || this.benchSelected)) {
+      const prepAlpha = 0.42 + 0.2 * Math.sin(this.pulseTime * 5);
+      g.lineStyle(1.6, 0x1f8a8c, prepAlpha);
       for (let i = 0; i < mapSlots.length; i++) {
         if (i === this.selectedSlot) continue;
         const s = mapSlots[i]!;
-        g.lineStyle(1.6, 0x1f8a8c, 0.42 + 0.2 * Math.sin(this.pulseTime * 5));
-        g.strokeCircle(s.x, s.y, 39);
+        this.strokeArcPoly(g, s.x, s.y, 39, 0, Math.PI * 2, 28, true);
       }
     }
 
+    let ringIdx = 0;
+    let dotIdx = 0;
     for (let i = 0; i < snapshot.heroes.length; i++) {
       const hero = snapshot.heroes[i]!;
       const def = HERO_DEFS[hero.id];
       const pal = RUNE_PALETTE[def.color];
       const energyRatio = Math.min(1, hero.energy / hero.maxEnergy);
 
-      g.lineStyle(3.4, 0x3b352e, 0.22);
-      g.strokeCircle(hero.x, hero.y, 35);
+      // Pooled pre-colored hero ring track strictly below rangeGraphics (depth 17 < 18)
+      const track = this.acquirePooledImage(this.heroRingTrackPool, ringIdx++, 'hero_ring_track', 17);
+      track.x = hero.x;
+      track.y = hero.y;
+      if (!track.visible) track.setVisible(true);
+
       if (energyRatio > 0.01) {
+        const isFull = energyRatio >= 0.999;
+        const span = isFull ? Math.PI * 2 : Math.PI * 2 * energyRatio;
+        const segs = isFull ? 28 : Math.max(4, Math.ceil((span / (Math.PI * 2)) * 28));
         g.lineStyle(3.4, pal.hex, 0.92);
-        g.beginPath();
-        g.arc(
-          hero.x,
-          hero.y,
-          35,
-          -Math.PI / 2,
-          -Math.PI / 2 + Math.PI * 2 * energyRatio,
-          false,
-        );
-        g.strokePath();
+        this.strokeArcPoly(g, hero.x, hero.y, 35, -Math.PI / 2, -Math.PI / 2 + span, segs, isFull);
       }
 
       // Outer golden overcharge arc when holding >100 energy
@@ -1061,37 +1014,60 @@ export class BattleScene extends Phaser.Scene {
           1,
           (hero.energy - hero.maxEnergy) / (hero.maxOvercharge - hero.maxEnergy),
         );
+        const isFullOc = ocRatio >= 0.999;
+        const ocSpan = isFullOc ? Math.PI * 2 : Math.PI * 2 * ocRatio;
+        const ocSegs = isFullOc ? 28 : Math.max(4, Math.ceil((ocSpan / (Math.PI * 2)) * 28));
         g.lineStyle(2.6, GOLD_PERFECT, 0.92);
-        g.beginPath();
-        g.arc(hero.x, hero.y, 39.5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ocRatio, false);
-        g.strokePath();
+        this.strokeArcPoly(
+          g,
+          hero.x,
+          hero.y,
+          39.5,
+          -Math.PI / 2,
+          -Math.PI / 2 + ocSpan,
+          ocSegs,
+          isFullOc,
+        );
       }
 
-      // Star pips under 2★ / 3★ heroes
+      // Star pips under 2★ / 3★ heroes (pooled pre-colored dots at depth 19, zero Earcut)
       if (hero.star > 1) {
         const count = hero.star;
         const startX = hero.x - (count - 1) * 5;
-        g.fillStyle(GOLD_PERFECT, 0.98);
         for (let s = 0; s < count; s++) {
-          g.fillCircle(startX + s * 10, hero.y + 27, 3.3);
+          const dot = this.acquirePooledImage(this.heroDotPool, dotIdx++, 'ui_dot_star', 19);
+          if (dot.texture.key !== 'ui_dot_star') dot.setTexture('ui_dot_star');
+          dot.x = startX + s * 10;
+          dot.y = hero.y + 27;
+          if (!dot.visible) dot.setVisible(true);
         }
       }
 
       const fx = hero.x + Math.cos(hero.facingAngle) * 30;
       const fy = hero.y + Math.sin(hero.facingAngle) * 30;
-      g.fillStyle(pal.hex, 0.9);
-      g.fillCircle(fx, fy, 3.6);
+      const faceDotKey = uiDotTextureKey(def.color);
+      const faceDot = this.acquirePooledImage(this.heroDotPool, dotIdx++, faceDotKey, 19);
+      if (faceDot.texture.key !== faceDotKey) faceDot.setTexture(faceDotKey);
+      faceDot.x = fx;
+      faceDot.y = fy;
+      if (!faceDot.visible) faceDot.setVisible(true);
 
       if (snapshot.phase === 'wave' && hero.energy >= hero.maxEnergy) {
         const pulse = 40 + 5.5 * (0.5 + 0.5 * Math.sin(this.pulseTime * 7));
         g.lineStyle(2.4, pal.hex, 0.78);
-        g.strokeCircle(hero.x, hero.y, pulse);
+        this.strokeArcPoly(g, hero.x, hero.y, pulse, 0, Math.PI * 2, 28, true);
       }
     }
 
+    this.hideUnused(this.heroRingTrackPool, ringIdx, this.prevHeroRingCount);
+    this.hideUnused(this.heroDotPool, dotIdx, this.prevHeroDotCount);
+    this.prevHeroRingCount = ringIdx;
+    this.prevHeroDotCount = dotIdx;
+
     for (let i = 0; i < this.slotImages.length; i++) {
       const img = this.slotImages[i]!;
-      img.setScale(this.hoveredSlot === i || this.selectedSlot === i ? 1.04 : 1.0);
+      const targetScale = this.hoveredSlot === i || this.selectedSlot === i ? 1.04 : 1.0;
+      if (img.scaleX !== targetScale) img.setScale(targetScale);
     }
   }
 
@@ -1107,17 +1083,26 @@ export class BattleScene extends Phaser.Scene {
       if (zone.kind === 'ult_telegraph_fire') {
         const progress = 1 - ratio;
         g.fillStyle(pal.hex, 0.14 + 0.18 * progress);
-        g.fillCircle(zone.x, zone.y, zone.radius);
+        this.fillDiscPoly(g, zone.x, zone.y, zone.radius, 32);
         g.lineStyle(2.8, pal.hex, 0.95);
-        g.strokeCircle(zone.x, zone.y, zone.radius);
+        this.strokeArcPoly(g, zone.x, zone.y, zone.radius, 0, Math.PI * 2, 32, true);
         g.lineStyle(2.4, 0xfff0cc, 0.92);
-        g.strokeCircle(zone.x, zone.y, Math.max(10, zone.radius * (1 - progress * 0.88)));
+        this.strokeArcPoly(
+          g,
+          zone.x,
+          zone.y,
+          Math.max(10, zone.radius * (1 - progress * 0.88)),
+          0,
+          Math.PI * 2,
+          28,
+          true,
+        );
       } else if (zone.kind === 'frost_seal' || zone.kind === 'shadow_seal') {
         const fade = Math.min(1, zone.remaining * 1.4);
         g.fillStyle(pal.hex, 0.17 * fade);
-        g.fillCircle(zone.x, zone.y, zone.radius);
+        this.fillDiscPoly(g, zone.x, zone.y, zone.radius, 32);
         g.lineStyle(2.4, pal.hex, 0.8 * fade);
-        g.strokeCircle(zone.x, zone.y, zone.radius);
+        this.strokeArcPoly(g, zone.x, zone.y, zone.radius, 0, Math.PI * 2, 32, true);
         g.lineStyle(1.5, zone.kind === 'shadow_seal' ? 0x2b2622 : 0x7be8e3, 0.7 * fade);
         for (let k = 0; k < 8; k++) {
           const a = this.pulseTime * 0.4 + (k * Math.PI) / 4;
@@ -1129,11 +1114,18 @@ export class BattleScene extends Phaser.Scene {
       } else if (zone.kind === 'gold_slash_flash') {
         const fade = ratio;
         g.fillStyle(pal.hex, 0.22 * fade);
-        g.fillCircle(zone.x, zone.y, zone.radius * (0.9 + 0.15 * (1 - fade)));
+        this.fillDiscPoly(g, zone.x, zone.y, zone.radius * (0.9 + 0.15 * (1 - fade)), 32);
         g.lineStyle(5, 0xf6d475, 0.94 * fade);
-        g.beginPath();
-        g.arc(zone.x, zone.y, zone.radius * 0.82, zone.angle - 1.1, zone.angle + 1.1, false);
-        g.strokePath();
+        this.strokeArcPoly(
+          g,
+          zone.x,
+          zone.y,
+          zone.radius * 0.82,
+          zone.angle - 1.1,
+          zone.angle + 1.1,
+          14,
+          false,
+        );
         const backX = zone.x - Math.cos(zone.angle) * zone.radius * 0.9;
         const backY = zone.y - Math.sin(zone.angle) * zone.radius * 0.9;
         g.lineStyle(3.4, pal.hex, 0.88 * fade);
@@ -1158,11 +1150,13 @@ export class BattleScene extends Phaser.Scene {
       const texKey = b.filled ? 'vfx_ring_fill' : 'vfx_ring';
       const spr = this.acquirePooledImage(this.burstSpritePool, writeBurst, texKey, 37);
       if (spr.texture.key !== texKey) spr.setTexture(texKey);
-      spr.setPosition(b.x, b.y);
-      spr.setScale(Math.max(0.05, r / 58));
-      spr.setTint(b.color);
+      spr.x = b.x;
+      spr.y = b.y;
+      const burstScale = Math.max(0.05, r / 58);
+      if (spr.scaleX !== burstScale) spr.setScale(burstScale);
+      if (spr.tintTopLeft !== b.color) spr.setTint(b.color);
       spr.setAlpha(alpha);
-      spr.setVisible(true);
+      if (!spr.visible) spr.setVisible(true);
       writeBurst += 1;
     }
     this.bursts.length = writeBurst;
@@ -1174,9 +1168,13 @@ export class BattleScene extends Phaser.Scene {
     const gate = this.gateGraphics;
     gate.clear();
 
-    let hpIdx = 0;
-    let shieldIdx = 0;
-    let armorIdx = 0;
+    this.barBgBuf.length = 0;
+    this.barNormBuf.length = 0;
+    this.barBossBuf.length = 0;
+    this.barDangerBuf.length = 0;
+    this.barArmorBuf.length = 0;
+    this.barShieldBuf.length = 0;
+
     let dangerIdx = 0;
     let armorBreakIdx = 0;
     let vulnIdx = 0;
@@ -1195,10 +1193,12 @@ export class BattleScene extends Phaser.Scene {
       // Red outline STRICTLY reserved for imminent leak danger or boss skill telegraph (pooled sprite, 2 tris)
       if (e.dangerRatio >= LEAK_DANGER_RATIO || e.bossTelegraphTimer > 0) {
         const ring = this.acquirePooledImage(this.dangerRingPool, dangerIdx++, 'vfx_danger_ring', 40);
-        ring.setPosition(e.x, drawY);
-        ring.setScale((visualRadius + (e.bossTelegraphTimer > 0 ? 11 : 5)) / 42);
+        ring.x = e.x;
+        ring.y = drawY;
+        const ringScale = (visualRadius + (e.bossTelegraphTimer > 0 ? 11 : 5)) / 42;
+        if (ring.scaleX !== ringScale) ring.setScale(ringScale);
         ring.setAlpha(dangerPulseAlpha);
-        ring.setVisible(true);
+        if (!ring.visible) ring.setVisible(true);
       }
 
       if (e.armorBreakTimer > 0) {
@@ -1208,76 +1208,58 @@ export class BattleScene extends Phaser.Scene {
           'vfx_armor_break_ring',
           41,
         );
-        ring.setPosition(e.x, drawY);
-        ring.setScale((visualRadius + 2) / 40);
-        ring.setVisible(true);
+        ring.x = e.x;
+        ring.y = drawY;
+        const ringScale = (visualRadius + 2) / 40;
+        if (ring.scaleX !== ringScale) ring.setScale(ringScale);
+        if (!ring.visible) ring.setVisible(true);
       }
 
       if (e.vulnTimer > 0) {
         const tri = this.acquirePooledImage(this.vulnTriPool, vulnIdx++, 'vfx_vuln_tri', 44);
-        tri.setPosition(e.x, barY - (e.shield > 0 ? 10 : 6));
-        tri.setVisible(true);
+        tri.x = e.x;
+        tri.y = barY - (e.shield > 0 ? 10 : 6);
+        if (!tri.visible) tri.setVisible(true);
       }
 
       if (e.hp < e.maxHp || e.shield > 0 || e.isBoss || e.isElite || isBrute) {
         const hpRatio = Math.max(0, Math.min(1, e.hp / e.maxHp));
-        const bg = this.acquirePooledImage(this.hpBgPool, hpIdx, 'ui_pixel', 42);
-        bg.setOrigin(0, 0);
-        bg.setPosition(barX - 1, barY - 1);
-        bg.setDisplaySize(barW + 2, barH + 2);
-        bg.setTint(0x23201d);
-        bg.setAlpha(0.78);
-        bg.setVisible(true);
+        this.barBgBuf.push(barX - 1, barY - 1, barW + 2, barH + 2);
 
-        const fill = this.acquirePooledImage(this.hpFillPool, hpIdx, 'ui_pixel', 43);
-        fill.setOrigin(0, 0);
-        fill.setPosition(barX, barY);
-        fill.setDisplaySize(Math.max(0.5, barW * hpRatio), barH);
-        fill.setTint(
-          e.dangerRatio >= LEAK_DANGER_RATIO || e.bossTelegraphTimer > 0
-            ? DANGER_RED
-            : e.isBoss
-              ? 0xc5422c
-              : 0x5c5346,
-        );
-        fill.setAlpha(1);
-        fill.setVisible(true);
-        hpIdx += 1;
+        const hpFillW = Math.max(0.5, barW * hpRatio);
+        if (e.dangerRatio >= LEAK_DANGER_RATIO || e.bossTelegraphTimer > 0) {
+          this.barDangerBuf.push(barX, barY, hpFillW, barH);
+        } else if (e.isBoss) {
+          this.barBossBuf.push(barX, barY, hpFillW, barH);
+        } else {
+          this.barNormBuf.push(barX, barY, hpFillW, barH);
+        }
 
         if (e.shield > 0 && e.maxShield > 0) {
           const shRatio = Math.max(0, Math.min(1, e.shield / e.maxShield));
-          const sh = this.acquirePooledImage(this.shieldFillPool, shieldIdx++, 'ui_pixel', 44);
-          sh.setOrigin(0, 0);
-          sh.setPosition(barX, barY - 4);
-          sh.setDisplaySize(Math.max(1, barW * shRatio), 3);
-          sh.setTint(0x6fe6df);
-          sh.setAlpha(0.95);
-          sh.setVisible(true);
+          this.barShieldBuf.push(barX, barY - 4, Math.max(1, barW * shRatio), 3);
         }
 
         if (e.effectiveArmor > 0) {
-          const armor = this.acquirePooledImage(this.armorFillPool, armorIdx++, 'ui_pixel', 43);
-          armor.setOrigin(0, 0);
-          armor.setPosition(barX, barY + barH + 1);
-          armor.setDisplaySize(barW * 0.45, 2.2);
-          armor.setTint(0xe8b84b);
-          armor.setAlpha(0.95);
-          armor.setVisible(true);
+          this.barArmorBuf.push(barX, barY + barH + 1, barW * 0.45, 2.2);
         }
       }
     }
 
-    this.hideUnused(this.hpBgPool, hpIdx, this.prevHpCount);
-    this.hideUnused(this.hpFillPool, hpIdx, this.prevHpCount);
-    this.hideUnused(this.shieldFillPool, shieldIdx, this.prevShieldCount);
-    this.hideUnused(this.armorFillPool, armorIdx, this.prevArmorCount);
+    // Single Graphics 6-pass batched fillRect (removes ~1,000+ DisplayList Image nodes & fixes Canvas2D tint)
+    const bars = this.enemyBarGraphics;
+    bars.clear();
+    this.flushRectBatch(bars, this.barBgBuf, 0x23201d, 0.78);
+    this.flushRectBatch(bars, this.barNormBuf, 0x5c5346, 1);
+    this.flushRectBatch(bars, this.barBossBuf, 0xc5422c, 1);
+    this.flushRectBatch(bars, this.barDangerBuf, DANGER_RED, 1);
+    this.flushRectBatch(bars, this.barArmorBuf, 0xe8b84b, 0.95);
+    this.flushRectBatch(bars, this.barShieldBuf, 0x6fe6df, 0.95);
+
     this.hideUnused(this.dangerRingPool, dangerIdx, this.prevDangerCount);
     this.hideUnused(this.armorBreakRingPool, armorBreakIdx, this.prevArmorBreakCount);
     this.hideUnused(this.vulnTriPool, vulnIdx, this.prevVulnCount);
 
-    this.prevHpCount = hpIdx;
-    this.prevShieldCount = shieldIdx;
-    this.prevArmorCount = armorIdx;
     this.prevDangerCount = dangerIdx;
     this.prevArmorBreakCount = armorBreakIdx;
     this.prevVulnCount = vulnIdx;
@@ -1287,7 +1269,7 @@ export class BattleScene extends Phaser.Scene {
       const exit = wp[wp.length - 1]!;
       const pulse = 0.5 + 0.5 * Math.sin(this.pulseTime * 12);
       gate.lineStyle(3.4, DANGER_RED, 0.45 + 0.5 * pulse);
-      gate.strokeCircle(exit.x + 12, exit.y, 32 + pulse * 9);
+      this.strokeArcPoly(gate, exit.x + 12, exit.y, 32 + pulse * 9, 0, Math.PI * 2, 28, true);
     }
   }
 
@@ -1299,7 +1281,7 @@ export class BattleScene extends Phaser.Scene {
     g.clear();
 
     if (snapshot.phase !== 'wave' || snapshot.enemies.length === 0) {
-      this.reticleLabel.setVisible(false);
+      if (this.reticleLabel.visible) this.reticleLabel.setVisible(false);
       return;
     }
 
@@ -1320,14 +1302,14 @@ export class BattleScene extends Phaser.Scene {
     }
 
     if (previewSlot < 0) {
-      this.reticleLabel.setVisible(false);
+      if (this.reticleLabel.visible) this.reticleLabel.setVisible(false);
       return;
     }
 
     const preview = ultPreviews[previewSlot]!;
     const hero = snapshot.slots[previewSlot];
     if (!hero) {
-      this.reticleLabel.setVisible(false);
+      if (this.reticleLabel.visible) this.reticleLabel.setVisible(false);
       return;
     }
 
@@ -1342,13 +1324,13 @@ export class BattleScene extends Phaser.Scene {
     const lineAlpha = isPerfect ? 0.92 : isEarly ? 0.55 : 0.78;
 
     g.fillStyle(ringColor, fillAlpha);
-    g.fillCircle(preview.x, preview.y, preview.radius);
+    this.fillDiscPoly(g, preview.x, preview.y, preview.radius, 32);
     g.lineStyle(isPerfect ? 2.8 : 1.8, ringColor, lineAlpha);
-    g.strokeCircle(preview.x, preview.y, preview.radius);
+    this.strokeArcPoly(g, preview.x, preview.y, preview.radius, 0, Math.PI * 2, 36, true);
 
     if (isPerfect) {
       g.lineStyle(1.8, pal.hex, 0.72);
-      g.strokeCircle(preview.x, preview.y, preview.radius + 4 + pulse * 4);
+      this.strokeArcPoly(g, preview.x, preview.y, preview.radius + 4 + pulse * 4, 0, Math.PI * 2, 36, true);
       // Subtle targeting crosshair at impact center
       g.lineStyle(2, GOLD_PERFECT, 0.95);
       g.beginPath();
@@ -1371,7 +1353,18 @@ export class BattleScene extends Phaser.Scene {
             : `[${previewSlot + 1}] ${def.name} · 常规 ×${preview.hitCount}`;
 
     const labelColor = isPerfect ? '#8c5400' : isEarly ? '#6e6559' : pal.css;
-    if (labelText !== this.lastReticleText || labelColor !== this.lastReticleColor) {
+    const metaKey = `${previewSlot}|${preview.grade}|${preview.willInterruptBoss ? 1 : 0}|${preview.ultConflict ? 1 : 0}`;
+    const metaChanged = metaKey !== this.lastReticleMetaKey;
+    const minReticleUploadGap = snapshot.enemies.length > 60 ? 0.25 : 0.12;
+    const canUploadHitDelta =
+      this.lastReticleUploadTime < 0 ||
+      this.pulseTime - this.lastReticleUploadTime >= minReticleUploadGap;
+    if (
+      (labelText !== this.lastReticleText || labelColor !== this.lastReticleColor) &&
+      (metaChanged || canUploadHitDelta)
+    ) {
+      this.lastReticleMetaKey = metaKey;
+      this.lastReticleUploadTime = this.pulseTime;
       if (labelColor !== this.lastReticleColor) {
         this.reticleLabel.style.color = labelColor;
         this.lastReticleColor = labelColor;
@@ -1383,12 +1376,68 @@ export class BattleScene extends Phaser.Scene {
         this.reticleLabel.updateText();
       }
     }
-    this.reticleLabel
-      .setPosition(
-        Math.max(110, Math.min(970, preview.x)),
-        Math.max(92, preview.y - preview.radius - 14),
-      )
-      .setVisible(true);
+    this.reticleLabel.x = Math.max(110, Math.min(970, preview.x));
+    this.reticleLabel.y = Math.max(92, preview.y - preview.radius - 14);
+    if (!this.reticleLabel.visible) this.reticleLabel.setVisible(true);
+  }
+
+  private strokeArcPoly(
+    g: Phaser.GameObjects.Graphics,
+    cx: number,
+    cy: number,
+    r: number,
+    startAngle: number,
+    endAngle: number,
+    segs: number,
+    close: boolean,
+  ): void {
+    const n = Math.max(3, segs);
+    const step = (endAngle - startAngle) / n;
+    g.beginPath();
+    g.moveTo(cx + Math.cos(startAngle) * r, cy + Math.sin(startAngle) * r);
+    const endIdx = close ? n - 1 : n;
+    for (let i = 1; i <= endIdx; i++) {
+      const a = startAngle + step * i;
+      g.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+    }
+    if (close) {
+      g.closePath();
+    }
+    g.strokePath();
+  }
+
+  private fillDiscPoly(
+    g: Phaser.GameObjects.Graphics,
+    cx: number,
+    cy: number,
+    r: number,
+    segs = 28,
+  ): void {
+    const n = Math.max(8, segs);
+    const step = (Math.PI * 2) / n;
+    let prevX = cx + r;
+    let prevY = cy;
+    for (let i = 1; i <= n; i++) {
+      const a = i === n ? 0 : step * i;
+      const nextX = cx + Math.cos(a) * r;
+      const nextY = cy + Math.sin(a) * r;
+      g.fillTriangle(cx, cy, prevX, prevY, nextX, nextY);
+      prevX = nextX;
+      prevY = nextY;
+    }
+  }
+
+  private flushRectBatch(
+    g: Phaser.GameObjects.Graphics,
+    buf: number[],
+    color: number,
+    alpha: number,
+  ): void {
+    if (buf.length === 0) return;
+    g.fillStyle(color, alpha);
+    for (let i = 0; i < buf.length; i += 4) {
+      g.fillRect(buf[i]!, buf[i + 1]!, buf[i + 2]!, buf[i + 3]!);
+    }
   }
 
   private acquirePooledImage(
@@ -1420,7 +1469,9 @@ export class BattleScene extends Phaser.Scene {
     size: number,
     priority = false,
   ): void {
-    let slot: FloatingLabel | null = null;
+    let exactMatch: FloatingLabel | null = null;
+    let firstFree: FloatingLabel | null = null;
+    let oldestNonPriority: FloatingLabel | null = null;
     let oldest: FloatingLabel | null = null;
     let activeCount = 0;
     for (let i = 0; i < this.floatingLabels.length; i++) {
@@ -1430,18 +1481,32 @@ export class BattleScene extends Phaser.Scene {
         if (!oldest || item.age > oldest.age) {
           oldest = item;
         }
-      } else if (!slot) {
-        slot = item;
+        if (!item.isPriority && (!oldestNonPriority || item.age > oldestNonPriority.age)) {
+          oldestNonPriority = item;
+        }
+      } else {
+        if (!firstFree) firstFree = item;
+        if (
+          !exactMatch &&
+          item.lastLabel === label &&
+          item.lastColor === color &&
+          item.lastSize === size
+        ) {
+          exactMatch = item;
+        }
       }
     }
+    let slot: FloatingLabel | null = exactMatch ?? firstFree;
     if (!slot) {
-      if (!priority || !oldest) return;
-      slot = oldest;
+      if (!priority) return;
+      slot = oldestNonPriority ?? oldest;
+      if (!slot) return;
     }
 
     const offsetX = ((activeCount % 3) - 1) * 18;
     const offsetY = -(activeCount % 2) * 14;
     slot.active = true;
+    slot.isPriority = priority;
     slot.age = 0;
     slot.duration = priority ? 0.85 : 0.65;
     slot.vy = -26;
@@ -1487,6 +1552,7 @@ export class BattleScene extends Phaser.Scene {
       item.age += dtSec;
       if (item.age >= item.duration) {
         item.active = false;
+        item.isPriority = false;
         item.text.setVisible(false);
         continue;
       }

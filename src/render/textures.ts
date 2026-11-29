@@ -1,5 +1,16 @@
 import Phaser from 'phaser';
-import { HERO_DEFS, type EnemyId, type HeroSilhouette, type RuneColor, type TerrainType } from '../sim';
+import {
+  HERO_DEFS,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+  getMapDef,
+  sampleMapPath,
+  type EnemyId,
+  type HeroSilhouette,
+  type MapId,
+  type RuneColor,
+  type TerrainType,
+} from '../sim';
 
 export const RUNE_PALETTE: Readonly<Record<RuneColor, { hex: number; css: string; soft: string }>> = {
   cyan: { hex: 0x1f8a8c, css: '#1f8a8c', soft: '#5cd1ca' },
@@ -21,6 +32,215 @@ export function slotTextureKey(terrain: TerrainType): string {
 
 export function projectileTextureKey(color: RuneColor): string {
   return `proj_${color}`;
+}
+
+export function uiDotTextureKey(color: RuneColor): string {
+  return `ui_dot_${color}`;
+}
+
+export function staticMapTextureKey(mapId: MapId): string {
+  return `static_map_${mapId}`;
+}
+
+function traceRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number,
+): void {
+  const r = Math.min(radius, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+/**
+ * Bakes all static map layers (depth 0..10: paper grain + mountain silhouettes +
+ * contour ellipses + rounded terraces + seal calligraphy + 4-pass mountain road +
+ * sleepers/chevrons + entry/exit gates + labels) into one opaque 1280x720 CanvasTexture
+ * so BattleScene renders the entire static backdrop in 1 quad instead of ~15K-23K Graphics vertices/frame.
+ */
+export function ensureStaticMapTexture(scene: Phaser.Scene, mapId: MapId): string {
+  const key = staticMapTextureKey(mapId);
+  if (scene.textures.exists(key)) return key;
+
+  const mapDef = getMapDef(mapId);
+  createCanvasTexture(scene, key, WORLD_WIDTH, WORLD_HEIGHT, (ctx, w, h) => {
+    // 1. Paper grain pattern (replaces full-screen TileSprite)
+    const grainTex = scene.textures.exists('paper_grain') ? scene.textures.get('paper_grain') : null;
+    const grainSrc = grainTex?.getSourceImage() as CanvasImageSource | undefined;
+    const pattern = grainSrc ? ctx.createPattern(grainSrc, 'repeat') : null;
+    if (pattern) {
+      ctx.fillStyle = pattern;
+    } else {
+      ctx.fillStyle = '#efe7d6';
+    }
+    ctx.fillRect(0, 0, w, h);
+
+    // 2. Mountain silhouette backdrop & contour rings
+    ctx.fillStyle = 'rgba(226, 215, 193, 0.72)';
+    ctx.beginPath();
+    ctx.moveTo(0, 240);
+    ctx.lineTo(140, 120);
+    ctx.lineTo(310, 185);
+    ctx.lineTo(520, 96);
+    ctx.lineTo(740, 170);
+    ctx.lineTo(960, 102);
+    ctx.lineTo(1160, 168);
+    ctx.lineTo(1280, 130);
+    ctx.lineTo(1280, 720);
+    ctx.lineTo(0, 720);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(143, 131, 110, 0.25)';
+    ctx.lineWidth = 1.2;
+    for (let i = 0; i < 4; i++) {
+      ctx.beginPath();
+      ctx.ellipse(100, 560, (180 + i * 38) / 2, (90 + i * 24) / 2, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(1030, 150, (170 + i * 34) / 2, (85 + i * 20) / 2, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 3. Elevated stone terraces (rounded rectangles)
+    ctx.fillStyle = 'rgba(231, 221, 201, 0.9)';
+    ctx.strokeStyle = 'rgba(155, 143, 122, 0.45)';
+    ctx.lineWidth = 1.4;
+    for (let i = 0; i < mapDef.terraceRects.length; i++) {
+      const r = mapDef.terraceRects[i]!;
+      traceRoundedRect(ctx, r.x, r.y, r.w, r.h, 22);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // 4. Vertical map seal calligraphy
+    ctx.save();
+    ctx.fillStyle = 'rgba(143, 131, 110, 0.55)';
+    ctx.font = '15px "Noto Serif SC", "Songti SC", serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    const sealChars = mapDef.name.split('');
+    for (let i = 0; i < sealChars.length; i++) {
+      ctx.fillText(sealChars[i]!, mapDef.sealPos.x, mapDef.sealPos.y + i * 18);
+    }
+    ctx.restore();
+
+    // 5. Mountain path 4-pass layered stroke
+    const waypoints = mapDef.waypoints;
+    const strokePolyline = (lineWidth: number, strokeStyle: string) => {
+      ctx.lineWidth = lineWidth;
+      ctx.strokeStyle = strokeStyle;
+      ctx.lineJoin = 'miter';
+      ctx.lineCap = 'butt';
+      ctx.miterLimit = 10;
+      ctx.beginPath();
+      const first = waypoints[0]!;
+      ctx.moveTo(first.x, first.y);
+      for (let i = 1; i < waypoints.length; i++) {
+        const pt = waypoints[i]!;
+        ctx.lineTo(pt.x, pt.y);
+      }
+      ctx.stroke();
+    };
+
+    strokePolyline(62, 'rgba(140, 127, 105, 0.26)');
+    strokePolyline(54, 'rgba(123, 112, 94, 0.85)');
+    strokePolyline(48, '#cfc3ab');
+    strokePolyline(34, 'rgba(218, 208, 188, 0.72)');
+
+    // 6. Road sleepers & directional chevrons
+    const step = 76;
+    for (let dist = 54; dist < mapDef.totalLength - 50; dist += step) {
+      const sample = sampleMapPath(mapId, dist);
+      const cos = Math.cos(sample.angle);
+      const sin = Math.sin(sample.angle);
+      const nx = -sin;
+      const ny = cos;
+
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(155, 142, 120, 0.35)';
+      ctx.beginPath();
+      ctx.moveTo(sample.x - nx * 20, sample.y - ny * 20);
+      ctx.lineTo(sample.x + nx * 20, sample.y + ny * 20);
+      ctx.stroke();
+
+      if (Math.floor(dist / step) % 2 === 0) {
+        const tipX = sample.x + cos * 6;
+        const tipY = sample.y + sin * 6;
+        const backX = sample.x - cos * 4;
+        const backY = sample.y - sin * 4;
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = 'rgba(120, 108, 88, 0.48)';
+        ctx.beginPath();
+        ctx.moveTo(backX + nx * 5, backY + ny * 5);
+        ctx.lineTo(tipX, tipY);
+        ctx.lineTo(backX - nx * 5, backY - ny * 5);
+        ctx.stroke();
+      }
+    }
+
+    // 7. Entry gate & label
+    const entry = waypoints[0]!;
+    const second = waypoints[1] ?? entry;
+    const verticalEntry = Math.abs(second.y - entry.y) > Math.abs(second.x - entry.x);
+    ctx.fillStyle = 'rgba(39, 36, 34, 0.92)';
+    ctx.strokeStyle = '#6e6454';
+    ctx.lineWidth = 2;
+    if (verticalEntry) {
+      traceRoundedRect(ctx, entry.x - 30, entry.y - 24, 60, 28, 6);
+    } else {
+      traceRoundedRect(ctx, entry.x - 24, entry.y - 30, 28, 60, 6);
+    }
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.save();
+    ctx.fillStyle = '#463f35';
+    ctx.font = 'bold 12px "Noto Serif SC", "Microsoft YaHei", serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(
+      '入山关',
+      verticalEntry ? entry.x : entry.x - 10,
+      verticalEntry ? entry.y - 38 : entry.y - 42,
+    );
+
+    // 8. Exit gate seal & labels
+    const exit = waypoints[waypoints.length - 1]!;
+    ctx.fillStyle = '#f6efe0';
+    ctx.beginPath();
+    ctx.arc(exit.x + 12, exit.y, 28, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = 'rgba(31, 138, 140, 0.9)';
+    ctx.beginPath();
+    ctx.arc(exit.x + 12, exit.y, 28, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = 'rgba(200, 138, 28, 0.85)';
+    ctx.beginPath();
+    ctx.arc(exit.x + 12, exit.y, 20, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = '#1f8a8c';
+    ctx.font = 'bold 19px "Noto Serif SC", "Songti SC", serif';
+    ctx.fillText('阵', exit.x + 12, exit.y + 1);
+
+    ctx.fillStyle = '#1f6a6c';
+    ctx.font = 'bold 12px "Noto Serif SC", "Microsoft YaHei", serif';
+    ctx.fillText('封山阵眼', exit.x + 12, exit.y - 40);
+    ctx.restore();
+  });
+
+  return key;
 }
 
 function createCanvasTexture(
@@ -1207,4 +1427,28 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
     ctx.fill();
     ctx.stroke();
   });
+
+  // Pre-colored hero energy ring track & directional/star pips (zero Earcut / WebGL+Canvas2D identical)
+  createCanvasTexture(scene, 'hero_ring_track', 80, 80, (ctx, w, h) => {
+    ctx.strokeStyle = 'rgba(59, 53, 46, 0.22)';
+    ctx.lineWidth = 3.4;
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, 35, 0, Math.PI * 2);
+    ctx.stroke();
+  });
+
+  const dotColors: readonly [string, string, number][] = [
+    ['ui_dot_cyan', 'rgba(31, 138, 140, 0.9)', 3.6],
+    ['ui_dot_gold', 'rgba(200, 138, 28, 0.9)', 3.6],
+    ['ui_dot_vermilion', 'rgba(197, 66, 44, 0.9)', 3.6],
+    ['ui_dot_star', 'rgba(240, 199, 98, 0.98)', 3.3],
+  ];
+  for (const [key, fillStyle, radius] of dotColors) {
+    createCanvasTexture(scene, key, 12, 12, (ctx, w, h) => {
+      ctx.fillStyle = fillStyle;
+      ctx.beginPath();
+      ctx.arc(w / 2, h / 2, radius, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
 }

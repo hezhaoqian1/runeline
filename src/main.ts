@@ -38,7 +38,8 @@ import type { CodexSubTab, MetaTab, RuneCodexFilter, VerifiedRunBadge } from './
 import { OnboardingTracker } from './ui/onboarding';
 
 const DEFAULT_SEED = 20261128;
-const MAX_CATCHUP_STEPS = 4;
+const MAX_CATCHUP_STEPS_1X = 2;
+const MAX_CATCHUP_STEPS_2X = 3;
 
 function isStructuralHudEvent(ev: SimEvent): boolean {
   return (
@@ -530,17 +531,18 @@ class RunelineApp {
       return;
     }
 
-    const snap = this.sim.getSnapshot();
+    const phase = this.sim.getPhase();
 
-    if (snap.phase === 'draft' && snap.draft) {
-      if (event.key >= '1' && event.key <= '5') {
-        const heroId = snap.draft.candidates[Number(event.key) - 1];
+    if (phase === 'draft') {
+      const draft = this.sim.getSnapshot().draft;
+      if (draft && event.key >= '1' && event.key <= '5') {
+        const heroId = draft.candidates[Number(event.key) - 1];
         if (heroId) this.pickDraftHero(heroId);
       }
       return;
     }
 
-    if (snap.phase === 'reward') {
+    if (phase === 'reward') {
       const k = event.key.toLowerCase();
       if (k === 'q' || k === '1') {
         this.pickReward(0);
@@ -557,9 +559,9 @@ class RunelineApp {
     if (event.key >= '1' && event.key <= '8') {
       const slotIndex = Number(event.key) - 1;
       this.audio.unlock();
-      if (snap.phase === 'wave') {
+      if (phase === 'wave') {
         this.tryCastUlt(slotIndex);
-      } else if (snap.phase === 'prep') {
+      } else if (phase === 'prep') {
         this.handlePrepSlotSelect(slotIndex);
       }
       return;
@@ -748,7 +750,12 @@ class RunelineApp {
   private tryCastUlt(slotIndex: number): void {
     const ok = this.sim.issueCommand({ type: 'cast_ult', slotIndex });
     if (ok) {
-      this.flushEventsAndRender(0);
+      if (this.sim.getPhase() !== 'wave') {
+        this.flushEventsAndRender(0);
+      } else {
+        // Coalesce active-wave render into the next rAF to prevent synchronous double snapshot/text-upload spikes
+        this.hudDirtyCounter = 4;
+      }
     } else {
       this.audio.playInvalid();
     }
@@ -870,7 +877,7 @@ class RunelineApp {
   }
 
   private readonly loop = (nowMs: number): void => {
-    const rawDt = Math.min(0.1, Math.max(0, (nowMs - this.lastFrameMs) / 1000));
+    const rawDt = Math.min(0.05, Math.max(0, (nowMs - this.lastFrameMs) / 1000));
     this.lastFrameMs = nowMs;
 
     if (this.metaModalOpen) {
@@ -898,15 +905,16 @@ class RunelineApp {
     const scaledDt = rawDt * this.speedMultiplier;
     this.accumulator += scaledDt;
 
+    const maxCatchup = this.speedMultiplier === 2 ? MAX_CATCHUP_STEPS_2X : MAX_CATCHUP_STEPS_1X;
     let steps = 0;
-    while (this.accumulator >= DT && steps < MAX_CATCHUP_STEPS) {
+    while (this.accumulator >= DT && steps < maxCatchup) {
       this.sim.step(1);
       this.accumulator -= DT;
       steps += 1;
       if (this.sim.getPhase() !== 'wave') break;
     }
-    if (steps >= MAX_CATCHUP_STEPS) {
-      this.accumulator = Math.min(this.accumulator, DT);
+    if (steps >= maxCatchup && this.accumulator >= DT) {
+      this.accumulator = 0;
     }
 
     const events: SimEvent[] = this.sim.drainEvents();
@@ -941,7 +949,8 @@ class RunelineApp {
     const ultPreviews = this.lastUltPreviews;
 
     this.audio.playEvents(events);
-    this.scene.syncState(snap, events, scaledDt, ultPreviews);
+    const visualDt = steps > 0 ? steps * DT : rawDt;
+    this.scene.syncState(snap, events, visualDt, ultPreviews);
 
     if (refreshHudNow) {
       this.hudDirtyCounter = 0;
