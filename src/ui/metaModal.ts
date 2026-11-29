@@ -9,6 +9,30 @@ import {
 
 export type MetaTab = 'records' | 'unlocks' | 'replay';
 export type CodexSubTab = 'heroes' | 'runes' | 'milestones';
+export type RuneCodexFilter =
+  | 'all'
+  | 'locked'
+  | 'unlocked'
+  | 'mechanic'
+  | 'stat'
+  | 'synergy'
+  | 'economy';
+
+export function isRuneCodexFilter(val: string | undefined): val is RuneCodexFilter {
+  return (
+    val === 'all' ||
+    val === 'locked' ||
+    val === 'unlocked' ||
+    val === 'mechanic' ||
+    val === 'stat' ||
+    val === 'synergy' ||
+    val === 'economy'
+  );
+}
+
+const MILESTONE_ORDER: Readonly<Record<string, number>> = Object.fromEntries(
+  META_MILESTONES.map((m, idx) => [m.id, idx]),
+);
 
 export interface VerifiedRunBadge {
   readonly ok: boolean;
@@ -19,6 +43,7 @@ export interface MetaModalViewState {
   readonly open: boolean;
   readonly activeTab: MetaTab;
   readonly codexSubTab: CodexSubTab;
+  readonly runeFilter: RuneCodexFilter;
   readonly runMode: RunMode;
   readonly todayDailyDate: string;
   readonly dailySeed: number;
@@ -169,34 +194,74 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
       sectionHtml = `<div class="hero-codex-grid" data-role="hero-codex-grid">${heroGridHtml}</div>`;
     } else if (codexSubTab === 'runes') {
       const runeCodex = getRuneCodexEntries(metaData);
-      const runeGridHtml = runeCodex
-        .map((entry) => {
-          const def = RUNE_DEFS[entry.id];
-          const statusCls = entry.unlocked ? 'unlocked' : 'locked';
-          const badgeText = entry.unlocked
-            ? entry.source === 'starter'
-              ? '初始'
-              : entry.source === 'override'
-                ? '体验'
-                : '已解锁 ✓'
-            : '未解锁';
-          const condLine = entry.unlocked
-            ? `<div class="codex-ult">${def.shortEffect}</div>`
-            : `<div class="codex-ult muted">${def.shortEffect}</div>
-               <div class="codex-cond">${entry.milestone?.conditionDesc ?? ''}</div>
-               <div class="codex-prog-track"><div class="codex-prog-fill" style="width:${Math.round(entry.progressRatio * 100)}%"></div></div>`;
-          return `<div class="hero-codex-card color-${def.color} ${statusCls}" data-codex-rune="${entry.id}" data-unlocked="${entry.unlocked ? '1' : '0'}" title="${escapeHtml(def.desc)}">
-            <div class="codex-head">
-              <strong>${def.name}</strong>
-              <span class="codex-badge ${statusCls}">${badgeText}</span>
-            </div>
-            <div class="codex-sub">${RUNE_RARITY_LABELS[def.rarity]} · ${RUNE_CATEGORY_LABELS[def.category]}</div>
-            ${condLine}
-            <div class="codex-foot">${escapeHtml(entry.progressText)}</div>
-          </div>`;
-        })
-        .join('');
-      sectionHtml = `<div class="hero-codex-grid" data-role="rune-codex-grid">${runeGridHtml}</div>`;
+      const totalCount = runeCodex.length;
+      const unlockedCount = runeCodex.filter((e) => e.unlocked).length;
+      const lockedCount = totalCount - unlockedCount;
+      const filterPills: ReadonlyArray<{ id: RuneCodexFilter; label: string }> = [
+        { id: 'all', label: `全部 (${totalCount})` },
+        { id: 'locked', label: `未解锁 (${lockedCount})` },
+        { id: 'unlocked', label: `已解锁 (${unlockedCount})` },
+        { id: 'mechanic', label: '机制' },
+        { id: 'stat', label: '数值' },
+        { id: 'synergy', label: '羁绊' },
+        { id: 'economy', label: '经济' },
+      ];
+      const filterBarHtml = `<div class="rune-filter-bar" data-role="rune-filter-bar">${filterPills
+        .map(
+          (p) =>
+            `<button class="rune-filter-pill${state.runeFilter === p.id ? ' active' : ''}" type="button" data-rune-filter="${p.id}">${p.label}</button>`,
+        )
+        .join('')}</div>`;
+
+      const filteredRunes = runeCodex.filter((entry) => {
+        if (state.runeFilter === 'all') return true;
+        if (state.runeFilter === 'locked') return !entry.unlocked;
+        if (state.runeFilter === 'unlocked') return entry.unlocked;
+        return RUNE_DEFS[entry.id].category === state.runeFilter;
+      });
+      const orderedRunes =
+        state.runeFilter === 'locked'
+          ? [...filteredRunes].sort((a, b) => {
+              const ia = a.milestone ? (MILESTONE_ORDER[a.milestone.id] ?? 99) : 99;
+              const ib = b.milestone ? (MILESTONE_ORDER[b.milestone.id] ?? 99) : 99;
+              return ia - ib;
+            })
+          : filteredRunes;
+
+      if (orderedRunes.length === 0) {
+        const emptyText =
+          state.runeFilter === 'locked' ? '全部 40 块符文均已解锁！' : '该分类下暂无符文。';
+        sectionHtml = `${filterBarHtml}<div class="meta-empty" data-role="rune-codex-empty">${emptyText}</div>`;
+      } else {
+        const runeGridHtml = orderedRunes
+          .map((entry) => {
+            const def = RUNE_DEFS[entry.id];
+            const statusCls = entry.unlocked ? 'unlocked' : 'locked';
+            const badgeText = entry.unlocked
+              ? entry.source === 'starter'
+                ? '初始'
+                : entry.source === 'override'
+                  ? '体验'
+                  : '已解锁 ✓'
+              : '未解锁';
+            const condLine = entry.unlocked
+              ? `<div class="codex-ult">${def.shortEffect}</div>`
+              : `<div class="codex-ult muted">${def.shortEffect}</div>
+                 <div class="codex-cond">${entry.milestone?.conditionDesc ?? ''}</div>
+                 <div class="codex-prog-track"><div class="codex-prog-fill" style="width:${Math.round(entry.progressRatio * 100)}%"></div></div>`;
+            return `<div class="hero-codex-card color-${def.color} ${statusCls}" data-codex-rune="${entry.id}" data-unlocked="${entry.unlocked ? '1' : '0'}" title="${escapeHtml(def.desc)}">
+              <div class="codex-head">
+                <strong>${def.name}</strong>
+                <span class="codex-badge ${statusCls}">${badgeText}</span>
+              </div>
+              <div class="codex-sub">${RUNE_RARITY_LABELS[def.rarity]} · ${RUNE_CATEGORY_LABELS[def.category]}</div>
+              ${condLine}
+              <div class="codex-foot">${escapeHtml(entry.progressText)}</div>
+            </div>`;
+          })
+          .join('');
+        sectionHtml = `${filterBarHtml}<div class="hero-codex-grid" data-role="rune-codex-grid">${runeGridHtml}</div>`;
+      }
     } else {
       const itemsHtml = META_MILESTONES.map((m) => {
         const done = unlockedSet.has(m.id);

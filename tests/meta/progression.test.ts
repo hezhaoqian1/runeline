@@ -20,6 +20,11 @@ import {
   serializeReplayBundle,
 } from '../../src/meta/storage';
 import type { StorageLike } from '../../src/ui/onboarding';
+import {
+  isRuneCodexFilter,
+  renderMetaModalBody,
+  type MetaModalViewState,
+} from '../../src/ui/metaModal';
 
 class MemoryStorage implements StorageLike {
   private readonly map = new Map<string, string>();
@@ -332,5 +337,49 @@ describe('M3: Meta persistence, progressive unlocks, daily challenge, and replay
     expect(qReloaded.getData().victories).toBe(1);
     expect(qReloaded.getUnlockedHeroes()).toHaveLength(16);
     expect(qReloaded.getData().recentRuns).toHaveLength(0); // Trimmed replay blob to fit quota!
+  });
+
+  it('filters Rune Codex by unlock status and category, sorting locked runes by milestone order', () => {
+    const store = new MetaProgressStore(new MemoryStorage());
+    const buildState = (runeFilter: MetaModalViewState['runeFilter']): MetaModalViewState => ({
+      open: true,
+      activeTab: 'unlocks',
+      codexSubTab: 'runes',
+      runeFilter,
+      runMode: 'standard',
+      todayDailyDate: '2026-11-29',
+      dailySeed: getDailyChallengeSeed('2026-11-29'),
+      metaData: store.getData(),
+      unlockedHeroCount: store.getUnlockedHeroes().length,
+      unlockedRuneCount: store.getUnlockedRunes().length,
+      activeHeroPoolCount: store.getUnlockedHeroes().length,
+      activeRunePoolCount: store.getUnlockedRunes().length,
+      verifiedRunStatuses: {},
+      replayVerifyResult: null,
+    });
+
+    const extractRuneIds = (html: string): string[] =>
+      Array.from(html.matchAll(/data-codex-rune="([^"]+)"/g), (m) => m[1]!);
+
+    expect(isRuneCodexFilter('locked')).toBe(true);
+    expect(isRuneCodexFilter('bogus')).toBe(false);
+
+    // Fresh save: 40 total, 24 unlocked, 16 locked
+    expect(extractRuneIds(renderMetaModalBody(buildState('all')))).toHaveLength(40);
+    expect(extractRuneIds(renderMetaModalBody(buildState('unlocked')))).toHaveLength(24);
+    const lockedIds = extractRuneIds(renderMetaModalBody(buildState('locked')));
+    expect(lockedIds).toHaveLength(16);
+    // Milestone 1 (reach_wave_5) runes appear before Milestone 6 (first_victory) runes!
+    expect(lockedIds.slice(0, 3)).toEqual(META_MILESTONES[0]!.rewardRunes);
+    expect(lockedIds.slice(-2)).toEqual(META_MILESTONES[META_MILESTONES.length - 1]!.rewardRunes);
+
+    // Synergy category shows exactly the 6 synergy emblems
+    expect(extractRuneIds(renderMetaModalBody(buildState('synergy')))).toHaveLength(6);
+
+    // When all 40 runes are unlocked (override or completion), 'locked' renders clean empty state
+    store.setUnlockAllOverride(true);
+    const emptyLockedHtml = renderMetaModalBody(buildState('locked'));
+    expect(extractRuneIds(emptyLockedHtml)).toHaveLength(0);
+    expect(emptyLockedHtml).toContain('全部 40 块符文均已解锁');
   });
 });

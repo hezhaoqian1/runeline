@@ -16,10 +16,12 @@ import type { GuideTip } from './onboarding';
 import type { RecordRunOutcome, RunMode } from '../meta/storage';
 import {
   escapeHtml,
+  isRuneCodexFilter,
   renderMetaModalBody,
   type CodexSubTab,
   type MetaModalViewState,
   type MetaTab,
+  type RuneCodexFilter,
 } from './metaModal';
 
 export interface HudCallbacks {
@@ -34,6 +36,7 @@ export interface HudCallbacks {
   readonly onCloseMeta: () => void;
   readonly onSwitchMetaTab: (tab: MetaTab) => void;
   readonly onSwitchCodexSubTab: (subTab: CodexSubTab) => void;
+  readonly onSwitchRuneFilter: (filter: RuneCodexFilter) => void;
   readonly onToggleUnlockAll: () => void;
   readonly onApplyPoolRestart: () => void;
   readonly onVerifyRecordedRun: (runId: string) => void;
@@ -64,6 +67,7 @@ export interface HudViewOptions {
   readonly activeRunDailyDate: string;
   readonly activeHeroPoolCount: number;
   readonly activeRunePoolCount: number;
+  readonly sessionNewUnlockIds: ReadonlySet<string>;
   readonly liveUnlockToast: string;
   readonly lastRunOutcome: RecordRunOutcome | null;
   readonly endReplayStatus: string;
@@ -562,6 +566,14 @@ export class HudController {
           }
           return;
         }
+        const runeFilterBtn = target.closest<HTMLButtonElement>('[data-rune-filter]');
+        if (runeFilterBtn) {
+          const val = runeFilterBtn.dataset.runeFilter;
+          if (isRuneCodexFilter(val)) {
+            this.callbacks.onSwitchRuneFilter(val);
+          }
+          return;
+        }
         const verifyRunBtn = target.closest<HTMLButtonElement>('[data-verify-run]');
         if (verifyRunBtn && verifyRunBtn.dataset.verifyRun) {
           this.callbacks.onVerifyRecordedRun(verifyRunBtn.dataset.verifyRun);
@@ -985,7 +997,10 @@ export class HudController {
 
     const draft = snapshot.draft;
     const poolCount = options.activeHeroPoolCount;
-    const key = `${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${poolCount}`;
+    const newUnlockKey = draft.candidates
+      .filter((id) => options.sessionNewUnlockIds.has(id))
+      .join(',');
+    const key = `${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${poolCount}|${newUnlockKey}`;
     if (key === this.lastDraftKey) return;
     this.lastDraftKey = key;
 
@@ -1006,11 +1021,15 @@ export class HudController {
       .map((heroId, idx) => {
         const def = HERO_DEFS[heroId];
         const picked = draft.picked.includes(heroId);
+        const isNew = options.sessionNewUnlockIds.has(heroId);
         const recTerrain = recommendedTerrainLabel(heroId);
         return `<button class="draft-card color-${def.color}${picked ? ' picked' : ''}" type="button" data-draft-hero="${heroId}" ${picked ? 'disabled' : ''}>
           <div class="choice-top-row">
             <span class="hotkey-chip">${idx + 1}</span>
-            <span class="terrain-chip">推荐：${recTerrain}</span>
+            <span class="choice-top-badges">
+              ${isNew ? '<span class="new-unlock-badge">新解锁</span>' : ''}
+              <span class="terrain-chip">推荐：${recTerrain}</span>
+            </span>
           </div>
           <div class="draft-hero-title">${def.name}</div>
           <div class="draft-hero-sub">${def.title}</div>
@@ -1031,7 +1050,13 @@ export class HudController {
     }
 
     const runePoolCount = options.activeRunePoolCount;
-    const key = `${snapshot.wave}|${snapshot.rerolls}|${options.runMode}|${runePoolCount}|${snapshot.rewardChoices.map((c) => `${c.kind}:${c.heroId ?? c.runeId}:${c.badge}`).join('|')}`;
+    const newUnlockKey = snapshot.rewardChoices
+      .map((c) => {
+        const id = c.runeId ?? c.heroId;
+        return id && options.sessionNewUnlockIds.has(id) ? id : '';
+      })
+      .join(',');
+    const key = `${snapshot.wave}|${snapshot.rerolls}|${options.runMode}|${runePoolCount}|${newUnlockKey}|${snapshot.rewardChoices.map((c) => `${c.kind}:${c.heroId ?? c.runeId}:${c.badge}`).join('|')}`;
     if (key === this.lastRewardKey) return;
     this.lastRewardKey = key;
 
@@ -1048,6 +1073,8 @@ export class HudController {
         const rarity = c.runeId ? RUNE_DEFS[c.runeId].rarity : null;
         const rarityCls = rarity ? ` rarity-${rarity}` : '';
         const highlightCls = isStarUp ? ' star-up-glow' : activatesSyn ? ' syn-activate-glow' : '';
+        const rewardId = c.runeId ?? c.heroId;
+        const isNew = rewardId !== undefined && options.sessionNewUnlockIds.has(rewardId);
 
         const deltaChips = c.synergyDeltas
           .map((d) => {
@@ -1064,7 +1091,10 @@ export class HudController {
         return `<button class="reward-card color-${c.color}${rarityCls}${highlightCls}" type="button" data-reward-idx="${idx}">
           <div class="choice-top-row">
             <span class="hotkey-chip">${keyHint}</span>
-            <span class="reward-badge${isStarUp ? ' star' : activatesSyn ? ' syn' : ''}">${c.badge}</span>
+            <span class="choice-top-badges">
+              ${isNew ? '<span class="new-unlock-badge">新解锁</span>' : ''}
+              <span class="reward-badge${isStarUp ? ' star' : activatesSyn ? ' syn' : ''}">${c.badge}</span>
+            </span>
           </div>
           <div class="reward-title">${c.title}</div>
           <div class="reward-headline">${c.headline}</div>
@@ -1155,7 +1185,7 @@ export class HudController {
       ? `${state.replayVerifyResult.ok ? 1 : 0}:${state.replayVerifyResult.isStandardRules ? 1 : 0}:${state.replayVerifyResult.stateHash}:${state.replayVerifyResult.error ?? ''}`
       : 'none';
     const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.totalPerfectUlts}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.activeHeroPoolCount}/${state.activeRunePoolCount}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.recentRuns.length}`;
-    const key = `${state.activeTab}|${state.codexSubTab}|${state.runMode}|${state.todayDailyDate}|${dKey}|${vKey}|${rKey}`;
+    const key = `${state.activeTab}|${state.codexSubTab}|${state.runeFilter}|${state.runMode}|${state.todayDailyDate}|${dKey}|${vKey}|${rKey}`;
     if (key === this.lastMetaKey) return;
     this.lastMetaKey = key;
 

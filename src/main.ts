@@ -27,7 +27,7 @@ import {
 } from './meta/storage';
 import { BattleScene } from './render/BattleScene';
 import { HudController } from './ui/hud';
-import type { CodexSubTab, MetaTab, VerifiedRunBadge } from './ui/metaModal';
+import type { CodexSubTab, MetaTab, RuneCodexFilter, VerifiedRunBadge } from './ui/metaModal';
 import { OnboardingTracker } from './ui/onboarding';
 
 const DEFAULT_SEED = 20261128;
@@ -67,12 +67,14 @@ class RunelineApp {
   private endReplayStatus = '';
 
   private announcedLiveMilestones = new Set<MilestoneId>();
+  private readonly sessionNewUnlockIds = new Set<string>();
   private liveUnlockToast = '';
   private liveUnlockToastTimer = 0;
 
   private metaModalOpen = false;
   private metaTab: MetaTab = 'records';
   private codexSubTab: CodexSubTab = 'heroes';
+  private runeFilter: RuneCodexFilter = 'all';
   private verifiedRunStatuses: Record<string, VerifiedRunBadge> = {};
   private replayVerifyResult: ReplayVerifyResult | null = null;
 
@@ -155,6 +157,10 @@ class RunelineApp {
       },
       onSwitchCodexSubTab: (subTab) => {
         this.codexSubTab = subTab;
+        this.renderHudNow();
+      },
+      onSwitchRuneFilter: (filter) => {
+        this.runeFilter = filter;
         this.renderHudNow();
       },
       onToggleUnlockAll: () => {
@@ -277,14 +283,20 @@ class RunelineApp {
     // Preserve earned milestones (e.g. clearing Wave 5 boss or 10 perfect ults) if player restarts mid-run!
     if (snap.wave >= 2 || snap.stats.ultCasts > 0) {
       this.runRecorded = true;
-      this.meta.recordCompletedRun({
+      const outcome = this.meta.recordCompletedRun({
         mode: this.runMode,
         ...(this.runMode === 'daily' ? { dailyDate: this.activeRunDailyDate } : {}),
         snapshot: { ...snap, phase: 'defeat', baseHp: 0 },
         stateHash: this.sim.getStateHash(),
         replay: this.sim.exportReplay(),
       });
+      this.recordSessionNewUnlocks(outcome);
     }
+  }
+
+  private recordSessionNewUnlocks(outcome: RecordRunOutcome): void {
+    for (const id of outcome.newlyUnlockedHeroes) this.sessionNewUnlockIds.add(id);
+    for (const id of outcome.newlyUnlockedRunes) this.sessionNewUnlockIds.add(id);
   }
 
   private toggleDailyMode(): void {
@@ -343,6 +355,7 @@ class RunelineApp {
       stateHash: this.sim.getStateHash(),
       replay: this.sim.exportReplay(),
     });
+    this.recordSessionNewUnlocks(this.lastRunOutcome);
   }
 
   private checkLiveMilestoneToast(snap: SimSnapshot): void {
@@ -680,6 +693,7 @@ class RunelineApp {
       activeRunDailyDate: this.activeRunDailyDate,
       activeHeroPoolCount: this.activeHeroPoolCount,
       activeRunePoolCount: this.activeRunePoolCount,
+      sessionNewUnlockIds: this.sessionNewUnlockIds,
       liveUnlockToast: this.metaModalOpen ? '' : this.liveUnlockToast,
       lastRunOutcome: this.lastRunOutcome,
       endReplayStatus: this.endReplayStatus,
@@ -687,6 +701,7 @@ class RunelineApp {
         open: this.metaModalOpen,
         activeTab: this.metaTab,
         codexSubTab: this.codexSubTab,
+        runeFilter: this.runeFilter,
         runMode: this.runMode,
         todayDailyDate: this.todayDailyDate,
         dailySeed: getDailyChallengeSeed(this.todayDailyDate),

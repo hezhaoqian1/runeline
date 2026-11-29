@@ -1041,6 +1041,24 @@ body {
   gap: 6px;
 }
 
+.choice-top-badges {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.new-unlock-badge {
+  font-size: 0.72em;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--rune-gold);
+  color: #fffdf5;
+  letter-spacing: 0.5px;
+}
+
 .draft-hero-title {
   font-size: 1.24em;
   font-weight: 700;
@@ -1482,6 +1500,37 @@ body {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.rune-filter-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rune-filter-pill {
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 0.8em;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid #9b8d75;
+  background: #fbf6eb;
+  color: var(--ink-muted);
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.rune-filter-pill:hover {
+  border-color: var(--rune-cyan);
+  color: var(--ink);
+}
+
+.rune-filter-pill.active {
+  background: var(--rune-cyan);
+  border-color: var(--rune-cyan);
+  color: #fffdf5;
 }
 
 .hero-codex-grid {
