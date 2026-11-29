@@ -495,4 +495,47 @@ describe('M1-6b-1: 10 enemy archetypes, 6 interruptible bosses, and 30-wave camp
     }
     expect(checkedSummonCluster).toBe(true);
   });
+
+  it('applies progressive speedScale on Waves 21-30 with bit-exact replay while leaving Waves 1-20 untouched', () => {
+    // Waves 1..20 have no speedScale override (bit-exact historic compatibility)
+    for (let w = 1; w <= 20; w++) {
+      const def = M1_FULL_WAVES[w - 1]!;
+      expect(def.groups.every((g) => g.speedScale === undefined)).toBe(true);
+    }
+
+    // Waves 21..30 scale march speed monotonically from 1.05x up to 1.50x and keep Boss 30 strictly tankier than escorts
+    let prevSpeed = 1.0;
+    for (let w = 21; w <= 30; w++) {
+      const def = M1_FULL_WAVES[w - 1]!;
+      const spd = def.groups[0]!.speedScale!;
+      expect(spd).toBeGreaterThan(prevSpeed);
+      expect(def.groups.every((g) => g.speedScale === spd)).toBe(true);
+      prevSpeed = spd;
+    }
+    expect(prevSpeed).toBe(1.5);
+
+    const w30 = M1_FULL_WAVES[29]!;
+    const bossG = w30.groups.find((g) => g.enemyId === 'boss_w30_ink_sovereign')!;
+    const wardenG = w30.groups.find((g) => g.enemyId === 'elite_warden')!;
+    const bossHp = ENEMY_DEFS.boss_w30_ink_sovereign.maxHp * bossG.hpScale;
+    const wardenHp = ENEMY_DEFS.elite_warden.maxHp * wardenG.hpScale;
+    expect(bossHp).toBeGreaterThan(wardenHp * 1.5);
+
+    // Live simulation on Wave 30 actually marches enemies faster (1.5x) and replays bit-exactly
+    const w30Sim = new RunelineSim(6299, {
+      waveSet: 'm1_full',
+      startWave: 30,
+      starterHeroes: ['jinge'],
+    });
+    w30Sim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 7 }); // keep warden unslowed near entrance
+    w30Sim.issueCommand({ type: 'start_wave' });
+    w30Sim.step(TICK_RATE * 4);
+    const snap = w30Sim.getSnapshot();
+    const warden = snap.enemies.find((e) => e.type === 'elite_warden');
+    expect(warden).toBeDefined();
+    // Unslowed elite_warden base speed is 50; at 1.5x over 4s progress (~300px) decisively exceeds 1.0x ceiling (200px)
+    expect(warden!.progress).toBeGreaterThan(260);
+    const replayed = RunelineSim.replay(w30Sim.exportReplay());
+    expect(replayed.getStateHash()).toBe(w30Sim.getStateHash());
+  });
 });

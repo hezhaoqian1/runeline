@@ -393,6 +393,8 @@ export interface WaveSpawnGroup {
   readonly startTime: number;
   readonly interval: number;
   readonly hpScale: number;
+  /** Optional march-speed multiplier for late-campaign/endless pacing (omitted / 1.0 preserves baseline speed). */
+  readonly speedScale?: number;
 }
 
 export interface WaveDef {

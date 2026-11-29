@@ -219,17 +219,23 @@ describe('Round-3 Read-Only 4-Axis Audit — P0 Sim Regression Suite (M5-9d-1)',
   });
 
   it('[P1 #6] scales 霜(6) current-HP cap sublinearly with hpScale, raises ctrl cap to 1.75, and grants frost direct linger on flying bosses', () => {
-    // 6a) 霜(6) on Wave 25 high-HP controlled enemy: damage bonus exceeds legacy flat 30 cap
+    // 6a) 霜(6) on late-campaign (Wave 30) high-HP controlled enemy: damage bonus exceeds legacy flat 30 cap
     const measureFrost6Hit = (withFrost6: boolean) => {
       const sim = new RunelineSim(9607, {
         difficulty: 'normal',
         waveSet: 'm1_full',
-        startWave: 25,
+        startWave: 30,
         starterHeroes: ['linyan', 'hanfeng', 'bingzhang', 'shuangxing', 'shuangzhu'],
         starterRunes: withFrost6 ? ['rune_emblem_frost', 'rune_wave_charge'] : ['rune_wave_charge'],
       });
       sim.issueCommand({ type: 'start_wave' });
-      for (let t = 0; t < TICK_RATE * 25; t++) {
+      for (let t = 0; t < TICK_RATE * 45; t++) {
+        const controlledBefore = new Set(
+          sim
+            .getSnapshot()
+            .enemies.filter((e) => e.freezeTimer > 0 || e.slowTimer > 0)
+            .map((e) => e.id),
+        );
         sim.step(1);
         const sn = sim.getSnapshot();
         const linyan = sn.slots[0];
@@ -239,7 +245,8 @@ describe('Round-3 Read-Only 4-Axis Audit — P0 Sim Regression Suite (M5-9d-1)',
         for (const ev of sim.drainEvents()) {
           if (ev.type === 'damage' && ev.heroId === 'hanfeng' && ev.source === 'basic' && !ev.isCrit) {
             const target = sn.enemies.find((e) => e.id === ev.enemyId);
-            if (target && (target.freezeTimer > 0 || target.slowTimer > 0) && target.hp > 5000) {
+            // Require enemy to be controlled BEFORE step(1) so hanfeng's post-damage slow never self-matches
+            if (target && !target.isBoss && controlledBefore.has(target.id) && target.hp > 6000) {
               return { amount: ev.amount, armor: target.effectiveArmor, vuln: target.vulnRatio };
             }
           }

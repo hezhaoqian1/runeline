@@ -317,6 +317,7 @@ interface SpawnEntry {
   readonly spawnTime: number;
   readonly enemyId: EnemyId;
   readonly hpScale: number;
+  readonly speedScale: number;
   readonly order: number;
 }
 
@@ -1150,6 +1151,10 @@ export class RunelineSim {
       h = mixFnvFloat(h, e.maxHp);
       h = mixFnvFloat(h, e.shield);
       h = mixFnvFloat(h, e.maxShield);
+      if (e.speed !== ENEMY_DEFS[e.type].speed) {
+        h = mixFnvInt(h, 0x535044);
+        h = mixFnvFloat(h, e.speed);
+      }
       h = mixFnvInt(h, e.stealthActive ? 1 : 0);
       h = mixFnvFloat(h, e.revealedTimer);
       h = mixFnvFloat(h, e.hasteTimer);
@@ -1866,6 +1871,7 @@ export class RunelineSim {
           spawnTime: group.startTime + i * group.interval,
           enemyId: group.enemyId,
           hpScale: group.hpScale,
+          speedScale: group.speedScale ?? 1,
           order: order++,
         });
       }
@@ -2959,7 +2965,7 @@ export class RunelineSim {
     ) {
       const entry = this.spawnQueue[this.spawnCursor]!;
       this.spawnCursor += 1;
-      this.spawnEnemy(entry.enemyId, entry.hpScale);
+      this.spawnEnemy(entry.enemyId, entry.hpScale, 0, false, entry.speedScale);
     }
   }
 
@@ -2968,6 +2974,7 @@ export class RunelineSim {
     hpScale: number,
     initialProgress = 0,
     isSummon = false,
+    speedScale = 1,
   ): void {
     if (isSummon && this.enemies.length >= MAX_ACTIVE_ENEMIES) return;
     const def = ENEMY_DEFS[enemyId];
@@ -2997,7 +3004,7 @@ export class RunelineSim {
       hpScale,
       shield: maxShield,
       maxShield,
-      speed: def.speed,
+      speed: speedScale === 1 ? def.speed : def.speed * speedScale,
       armor: baseArmor,
       effectiveArmor: baseArmor,
       leakDamage: def.leakDamage,
