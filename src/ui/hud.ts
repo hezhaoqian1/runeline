@@ -1330,7 +1330,9 @@ export class HudController {
     const shardSuffix = snapshot.endlessMode
       ? ` · 无尽加赏墨晶 +${estRewardShards}`
       : ` · 预计墨晶 +${estRewardShards}（余额 ${ownedShards}）`;
-    this.rewardContextEl.textContent = `${formatRewardContextStrip(snapshot)}${shardSuffix}`;
+    const contextText = `${formatRewardContextStrip(snapshot)}${shardSuffix}`;
+    this.rewardContextEl.textContent = contextText;
+    this.rewardContextEl.title = contextText;
     this.rewardRunesCodexBtn.textContent = `本局符文池 (${runePoolCount}/40)`;
     this.rewardRerollBtn.disabled = snapshot.rerolls <= 0;
     this.rewardRerollBtn.textContent = `重随（剩 ${snapshot.rerolls} 次）[R]`;
