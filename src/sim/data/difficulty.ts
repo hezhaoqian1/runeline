@@ -6,6 +6,9 @@ export interface DifficultyDef {
   readonly tierLabel: string;
   readonly name: string;
   readonly shortDesc: string;
+  readonly unlockRequiresTier: DifficultyId | null;
+  readonly unlockShortHint: string;
+  readonly unlockConditionDesc: string;
   readonly enemyHpMult: number;
   readonly enemyArmorBonus: number;
   readonly bossTelegraphMult: number;
@@ -33,6 +36,9 @@ export const DIFFICULTY_DEFS: Readonly<Record<DifficultyId, DifficultyDef>> = {
     tierLabel: '1层·寻常',
     name: '寻常',
     shortDesc: '标准守关 · 关隘20命',
+    unlockRequiresTier: null,
+    unlockShortHint: '初始开放',
+    unlockConditionDesc: '初始开放，通关任意山道第 30 波即可解锁下一层',
     enemyHpMult: 1.0,
     enemyArmorBonus: 0,
     bossTelegraphMult: 1.0,
@@ -50,6 +56,9 @@ export const DIFFICULTY_DEFS: Readonly<Record<DifficultyId, DifficultyDef>> = {
     tierLabel: '2层·墨劫',
     name: '墨劫',
     shortDesc: '敌血+15%/甲+4 · 17命 · 2秒灵脉震荡 · 未断震盾1/伤1命 · 失位-12%伤',
+    unlockRequiresTier: 'normal',
+    unlockShortHint: '通1层解锁',
+    unlockConditionDesc: '通关任意山道「1层·寻常」第 30 波解锁',
     enemyHpMult: 1.15,
     enemyArmorBonus: 4,
     bossTelegraphMult: 0.8,
@@ -67,6 +76,9 @@ export const DIFFICULTY_DEFS: Readonly<Record<DifficultyId, DifficultyDef>> = {
     tierLabel: '3层·绝境',
     name: '绝境',
     shortDesc: '敌血+24%/甲+7 · 14命 · 3秒灵脉震荡 · 未断震盾2/伤1命 · 失位-20%伤',
+    unlockRequiresTier: 'ink_tribulation',
+    unlockShortHint: '通2层解锁',
+    unlockConditionDesc: '通关任意山道「2层·墨劫」第 30 波解锁',
     enemyHpMult: 1.24,
     enemyArmorBonus: 7,
     bossTelegraphMult: 0.65,

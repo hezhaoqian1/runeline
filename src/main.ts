@@ -3,6 +3,7 @@ import './ui/styles.css';
 import {
   DEFAULT_DIFFICULTY_ID,
   DEFAULT_MAP_ID,
+  DIFFICULTY_DEFS,
   DT,
   HERO_DEFS,
   RUNE_SLOTS,
@@ -23,6 +24,7 @@ import {
   evaluateLiveMilestones,
   getDailyChallengeDateKey,
   getDailyChallengeSeed,
+  isDifficultyUnlocked,
   parseAndVerifyReplayJson,
   serializeReplayBundle,
   type EndlessContinuationBase,
@@ -82,6 +84,7 @@ class RunelineApp {
   private readonly sessionNewUnlockIds = new Set<string>();
   private liveUnlockToast = '';
   private liveUnlockToastTimer = 0;
+  private lockedDiffNotice = '';
 
   private metaModalOpen = false;
   private metaTab: MetaTab = 'records';
@@ -179,9 +182,18 @@ class RunelineApp {
       onToggleUnlockAll: () => {
         const next = !this.meta.getData().unlockAllOverride;
         this.meta.setUnlockAllOverride(next);
+        this.lockedDiffNotice = '';
+        if (!isDifficultyUnlocked(this.meta.getData(), this.selectedDifficulty)) {
+          this.selectedDifficulty = DEFAULT_DIFFICULTY_ID;
+        }
         const snap = this.sim.getSnapshot();
-        // If player hasn't picked a draft hero yet in a standard run, immediately apply the new pool
-        if (this.runMode === 'standard' && snap.phase === 'draft' && snap.draft && snap.draft.picked.length === 0) {
+        // If player hasn't picked a draft hero yet OR disabling override locked the active draft tier, immediately restart Draft
+        if (
+          this.runMode === 'standard' &&
+          snap.phase === 'draft' &&
+          snap.draft &&
+          (snap.draft.picked.length === 0 || !isDifficultyUnlocked(this.meta.getData(), snap.difficulty))
+        ) {
           this.startFreshRun(this.sim.seed, 'standard');
         } else {
           this.renderHudNow();
@@ -413,9 +425,20 @@ class RunelineApp {
   private selectDifficulty(difficulty: DifficultyId): void {
     this.audio.unlock();
     if (this.runMode !== 'standard' || this.isBench400) return;
-    if (this.selectedDifficulty === difficulty) return;
     const snap = this.sim.getSnapshot();
     if (snap.phase !== 'draft') return;
+    if (!isDifficultyUnlocked(this.meta.getData(), difficulty)) {
+      const def = DIFFICULTY_DEFS[difficulty];
+      this.lockedDiffNotice = `🔒 ${def.tierLabel} 尚未解锁：${def.unlockConditionDesc} · 词缀：${def.shortDesc}`;
+      this.audio.playInvalid();
+      this.renderHudNow();
+      return;
+    }
+    this.lockedDiffNotice = '';
+    if (this.selectedDifficulty === difficulty && snap.difficulty === difficulty) {
+      this.renderHudNow();
+      return;
+    }
     this.selectedDifficulty = difficulty;
     this.audio.playSwap();
     this.startFreshRun(this.sim.seed, 'standard');
@@ -724,6 +747,7 @@ class RunelineApp {
     this.announcedLiveMilestones.clear();
     this.liveUnlockToast = '';
     this.liveUnlockToastTimer = 0;
+    this.lockedDiffNotice = '';
     this.selectedSlot = null;
     this.selectedBench = null;
     this.accumulator = 0;
@@ -790,6 +814,7 @@ class RunelineApp {
       activeRunePoolCount: this.activeRunePoolCount,
       sessionNewUnlockIds: this.sessionNewUnlockIds,
       liveUnlockToast: this.metaModalOpen ? '' : this.liveUnlockToast,
+      lockedDifficultyNotice: this.lockedDiffNotice,
       lastRunOutcome: this.lastRunOutcome,
       endReplayStatus: this.endReplayStatus,
       metaModal: {

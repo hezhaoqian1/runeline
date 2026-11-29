@@ -1,4 +1,5 @@
 import {
+  ALL_DIFFICULTY_IDS,
   DIFFICULTY_DEFS,
   HERO_DEFS,
   MAP_DEFS,
@@ -12,7 +13,10 @@ import {
 import {
   META_MILESTONES,
   getHeroCodexEntries,
+  getNextAscensionGoal,
   getRuneCodexEntries,
+  hasClearedDifficultyTier,
+  isDifficultyUnlocked,
   type MetaProgressData,
   type RunMode,
 } from '../meta/storage';
@@ -150,6 +154,34 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
         ? `${metaData.bestWave} / 30 · 无尽 ${metaData.bestEndlessWave}`
         : `${metaData.bestWave} / 30`;
 
+    const ladderStepsHtml = ALL_DIFFICULTY_IDS.map((dId) => {
+      const d = DIFFICULTY_DEFS[dId];
+      const unlocked = isDifficultyUnlocked(metaData, dId);
+      const cleared = hasClearedDifficultyTier(metaData, dId);
+      const unlockedOnlyViaOverride =
+        unlocked &&
+        metaData.unlockAllOverride &&
+        d.unlockRequiresTier !== null &&
+        !hasClearedDifficultyTier(metaData, d.unlockRequiresTier);
+      const cls = cleared ? 'cleared' : unlocked ? 'unlocked' : 'locked';
+      const stateLabel = cleared
+        ? '已通关 ✓'
+        : unlockedOnlyViaOverride
+          ? '体验'
+          : unlocked
+            ? '已解锁'
+            : `🔒 ${d.unlockShortHint}`;
+      return `<span class="ladder-step ${cls}" title="${escapeHtml(d.unlockConditionDesc)} · ${escapeHtml(d.shortDesc)}"><b>${d.tierLabel}</b> · ${stateLabel}</span>`;
+    }).join('<span class="ladder-arrow">→</span>');
+    const nextGoal = getNextAscensionGoal(metaData);
+    const hasNaturalAllUnlocked = hasClearedDifficultyTier(metaData, 'ink_tribulation');
+    const ladderGoalHtml = nextGoal
+      ? `<span class="ladder-goal">下一层：${escapeHtml(nextGoal.conditionDesc)}</span>`
+      : metaData.unlockAllOverride && !hasNaturalAllUnlocked
+        ? '<span class="ladder-goal done">全图鉴体验中（全 3 层开放）</span>'
+        : '<span class="ladder-goal done">全部 3 层飞升已解锁</span>';
+    const ascensionLadderHtml = `<div class="ascension-ladder-bar"><span class="draft-map-label">飞升阶梯：</span>${ladderStepsHtml}${ladderGoalHtml}</div>`;
+
     const medalsHtml =
       metaData.clearedDifficulties.length > 0
         ? `<div class="meta-medals-bar"><span class="draft-map-label">通关勋章：</span>${metaData.clearedDifficulties
@@ -168,6 +200,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
         <div class="meta-stat-card"><span>已解锁英雄</span><b>${state.unlockedHeroCount} / 16</b></div>
         <div class="meta-stat-card"><span>已解锁符文</span><b>${state.unlockedRuneCount} / 40</b></div>
       </div>
+      ${ascensionLadderHtml}
       ${medalsHtml}
 
       <div class="meta-daily-card">

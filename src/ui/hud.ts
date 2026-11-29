@@ -23,7 +23,12 @@ import {
   type UltPreview,
 } from '../sim';
 import type { GuideTip } from './onboarding';
-import type { RecordRunOutcome, RunMode } from '../meta/storage';
+import {
+  getNextAscensionGoal,
+  isDifficultyUnlocked,
+  type RecordRunOutcome,
+  type RunMode,
+} from '../meta/storage';
 import {
   escapeHtml,
   isRuneCodexFilter,
@@ -87,6 +92,7 @@ export interface HudViewOptions {
   readonly activeRunePoolCount: number;
   readonly sessionNewUnlockIds: ReadonlySet<string>;
   readonly liveUnlockToast: string;
+  readonly lockedDifficultyNotice: string;
   readonly lastRunOutcome: RecordRunOutcome | null;
   readonly endReplayStatus: string;
   readonly metaModal: MetaModalViewState;
@@ -1142,9 +1148,10 @@ export class HudController {
     const newUnlockKey = draft.candidates
       .filter((id) => options.sessionNewUnlockIds.has(id))
       .join(',');
-    const clearedSet = new Set(options.metaModal.metaData.clearedDifficulties);
-    const clearedKey = options.metaModal.metaData.clearedDifficulties.join(',');
-    const key = `${snapshot.mapId}|${snapshot.difficulty}|${clearedKey}|${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${poolCount}|${newUnlockKey}`;
+    const metaData = options.metaModal.metaData;
+    const clearedSet = new Set(metaData.clearedDifficulties);
+    const clearedKey = metaData.clearedDifficulties.join(',');
+    const key = `${snapshot.mapId}|${snapshot.difficulty}|${clearedKey}|${metaData.unlockAllOverride ? 1 : 0}|${metaData.bestWave}|${metaData.victories}|${options.lockedDifficultyNotice}|${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${poolCount}|${newUnlockKey}`;
     if (key === this.lastDraftKey) return;
     this.lastDraftKey = key;
 
@@ -1159,14 +1166,27 @@ export class HudController {
       }).join('');
       const diffPills = ALL_DIFFICULTY_IDS.map((id) => {
         const d = DIFFICULTY_DEFS[id];
-        const active = snapshot.difficulty === id ? ' active' : '';
+        const unlocked = isDifficultyUnlocked(metaData, id);
+        const active = unlocked && snapshot.difficulty === id ? ' active' : '';
+        const lockedCls = unlocked ? '' : ' locked';
         const cleared = clearedSet.has(`${snapshot.mapId}:${id}`) ? ' ✓' : '';
-        return `<button class="rune-filter-pill diff-pill-${id}${active}" type="button" data-select-difficulty="${id}" title="飞升 ${d.tier}/3 · ${d.shortDesc}">${d.tierLabel}${cleared}</button>`;
+        const pillText = unlocked ? `${d.tierLabel}${cleared}` : `🔒 ${d.tierLabel} · ${d.unlockShortHint}`;
+        const pillTitle = unlocked
+          ? `飞升 ${d.tier}/3 · ${d.shortDesc}`
+          : `🔒 未解锁：${d.unlockConditionDesc}\n词缀：${d.shortDesc}`;
+        return `<button class="rune-filter-pill diff-pill-${id}${active}${lockedCls}" type="button" data-select-difficulty="${id}" data-locked="${unlocked ? '0' : '1'}" title="${escapeHtml(pillTitle)}">${pillText}</button>`;
       }).join('');
       const curDiffDesc = getDifficultyDef(snapshot.difficulty).shortDesc;
+      const nextGoal = getNextAscensionGoal(metaData);
+      const nextTierStripHtml = options.lockedDifficultyNotice
+        ? `<div class="draft-next-tier-strip warn">${escapeHtml(options.lockedDifficultyNotice)}</div>`
+        : nextGoal
+          ? `<div class="draft-next-tier-strip">下一层 <b>${escapeHtml(nextGoal.tierLabel)}</b> 解锁条件：${escapeHtml(nextGoal.conditionDesc)}（${escapeHtml(nextGoal.progressText)}）</div>`
+          : '';
       this.draftMapBarEl.innerHTML = `
         <div class="draft-setup-row"><span class="draft-map-label">择道布阵：</span>${mapPills}</div>
         <div class="draft-setup-row"><span class="draft-map-label">飞升层级：</span>${diffPills}<span class="draft-diff-desc">${curDiffDesc}</span></div>
+        ${nextTierStripHtml}
       `;
     }
 
@@ -1292,10 +1312,12 @@ export class HudController {
     }
 
     const outcome = options.lastRunOutcome;
+    const nextAscensionGoal =
+      options.runMode === 'standard' ? getNextAscensionGoal(options.metaModal.metaData) : null;
     const unlockKey = outcome
-      ? `${outcome.isNewBestWave ? 1 : 0}:${outcome.isNewBestEndlessWave ? 1 : 0}:${outcome.isNewDailyBest ? 1 : 0}:${outcome.newlyUnlockedMilestones.map((m) => m.id).join(',')}`
+      ? `${outcome.isNewBestWave ? 1 : 0}:${outcome.isNewBestEndlessWave ? 1 : 0}:${outcome.isNewDailyBest ? 1 : 0}:${outcome.newlyUnlockedDifficulty ?? ''}:${outcome.newlyUnlockedMilestones.map((m) => m.id).join(',')}`
       : 'none';
-    const key = `${snapshot.phase}:${snapshot.endlessMode ? 1 : 0}:${snapshot.mapId}:${snapshot.difficulty}:${snapshot.seed}:${snapshot.wave}:${snapshot.baseHp}:${snapshot.stats.ultCasts}:${snapshot.stats.enemiesKilled}:${options.runMode}:${options.activeRunDailyDate}:${unlockKey}:${options.endReplayStatus}`;
+    const key = `${snapshot.phase}:${snapshot.endlessMode ? 1 : 0}:${snapshot.mapId}:${snapshot.difficulty}:${snapshot.seed}:${snapshot.wave}:${snapshot.baseHp}:${snapshot.stats.ultCasts}:${snapshot.stats.enemiesKilled}:${options.runMode}:${options.activeRunDailyDate}:${unlockKey}:${nextAscensionGoal?.nextTier ?? ''}:${nextAscensionGoal?.progressText ?? ''}:${options.endReplayStatus}`;
     if (key === this.lastModalKey) return;
     this.lastModalKey = key;
 
@@ -1325,6 +1347,10 @@ export class HudController {
           : `${modeLabel}止步第 ${snapshot.wave} 波（种子 ${snapshot.seed}）— 抓准破阵绝机与三地形摆位可逆转战局`;
 
     const badges: string[] = [];
+    if (outcome?.newlyUnlockedDifficulty) {
+      const unlockedDiff = DIFFICULTY_DEFS[outcome.newlyUnlockedDifficulty];
+      badges.push(`🔓 已解锁下一层飞升：「${unlockedDiff.tierLabel}」（${unlockedDiff.shortDesc}）`);
+    }
     if (outcome?.isNewBestWave) badges.push(`新纪录：最高抵达第 ${Math.min(snapshot.totalWaves, outcome.record.waveReached)} 波!`);
     if (outcome?.isNewBestEndlessWave) badges.push(`新纪录：无尽余潮最高抵达第 ${outcome.record.waveReached} 波!`);
     if (outcome?.isNewDailyBest) badges.push('刷新今日挑战最佳战绩!');
@@ -1339,6 +1365,11 @@ export class HudController {
         outcome.newlyUnlockedRunes.length > 6 ? ` 等 ${outcome.newlyUnlockedRunes.length} 块符文` : '';
       badges.push(
         `新解锁里程碑 ${mTitles}：${heroNames ? `英雄 ${heroNames}` : ''}${runeNames ? ` · 符文 ${runeNames}${runeMore}` : ''}`,
+      );
+    }
+    if (nextAscensionGoal) {
+      badges.push(
+        `下一层飞升「${nextAscensionGoal.tierLabel}」：${nextAscensionGoal.conditionDesc}（${nextAscensionGoal.progressText}）`,
       );
     }
     this.modalUnlocksEl.classList.toggle('hidden', badges.length === 0);

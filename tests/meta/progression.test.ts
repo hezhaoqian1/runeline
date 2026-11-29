@@ -11,11 +11,15 @@ import {
 } from '../../src/sim';
 import {
   META_MILESTONES,
+  META_STORAGE_KEY,
   MetaProgressStore,
   STARTER_UNLOCKED_HEROES,
   STARTER_UNLOCKED_RUNES,
   getDailyChallengeDateKey,
   getDailyChallengeSeed,
+  getNextAscensionGoal,
+  hasClearedDifficultyTier,
+  isDifficultyUnlocked,
   parseAndVerifyReplayJson,
   serializeReplayBundle,
 } from '../../src/meta/storage';
@@ -433,5 +437,100 @@ describe('M3: Meta persistence, progressive unlocks, daily challenge, and replay
     expect(html).toContain('青崖·1层·寻常 ✓');
     expect(html).toContain('幽涧·2层·墨劫 ✓');
     expect(html).toContain('diff-ink_tribulation');
+    expect(html).toContain('飞升阶梯');
+    expect(html).toContain('全部 3 层飞升已解锁');
+  });
+
+  it('enforces progressive Ascension tier unlocks (1 -> 2 -> 3), computes next-tier goal, and supports legacy saves & unlockAllOverride', () => {
+    const storage = new MemoryStorage();
+    const store = new MetaProgressStore(storage);
+
+    // Fresh save: only 1层·寻常 unlocked; next goal points to 2层·墨劫
+    expect(isDifficultyUnlocked(store.getData(), 'normal')).toBe(true);
+    expect(isDifficultyUnlocked(store.getData(), 'ink_tribulation')).toBe(false);
+    expect(isDifficultyUnlocked(store.getData(), 'abyss_seal')).toBe(false);
+    const goal1 = getNextAscensionGoal(store.getData());
+    expect(goal1?.nextTier).toBe('ink_tribulation');
+    expect(goal1?.tierLabel).toBe('2层·墨劫');
+    expect(goal1?.conditionDesc).toContain('1层·寻常');
+
+    // Clear 1层·寻常 on qingya_trail -> unlocks 2层·墨劫 across all maps, 3层·绝境 still locked!
+    const sim1 = new RunelineSim(9101, { waveSet: 'm1_full', difficulty: 'normal' });
+    const out1 = store.recordCompletedRun({
+      mode: 'standard',
+      snapshot: { ...sim1.getSnapshot(), phase: 'victory' as const, wave: 30 },
+      stateHash: sim1.getStateHash(),
+      replay: sim1.exportReplay(),
+      nowMs: 1795890001000,
+    });
+    expect(out1.newlyUnlockedDifficulty).toBe('ink_tribulation');
+    expect(hasClearedDifficultyTier(store.getData(), 'normal')).toBe(true);
+    expect(isDifficultyUnlocked(store.getData(), 'ink_tribulation')).toBe(true);
+    expect(isDifficultyUnlocked(store.getData(), 'abyss_seal')).toBe(false);
+    const goal2 = getNextAscensionGoal(store.getData());
+    expect(goal2?.nextTier).toBe('abyss_seal');
+    expect(goal2?.tierLabel).toBe('3层·绝境');
+    expect(goal2?.conditionDesc).toContain('2层·墨劫');
+
+    // Repeat clear of 1层·寻常 on youjian_ravine is idempotent (must NOT emit duplicate newlyUnlockedDifficulty)
+    const sim1b = new RunelineSim(9103, {
+      waveSet: 'm1_full',
+      mapId: 'youjian_ravine',
+      difficulty: 'normal',
+    });
+    const out1b = store.recordCompletedRun({
+      mode: 'standard',
+      snapshot: { ...sim1b.getSnapshot(), phase: 'victory' as const, wave: 30 },
+      stateHash: sim1b.getStateHash(),
+      replay: sim1b.exportReplay(),
+      nowMs: 1795890001500,
+    });
+    expect(out1b.newlyUnlockedDifficulty).toBeNull();
+
+    // Clear 2层·墨劫 on youjian_ravine -> unlocks 3层·绝境, next goal becomes null!
+    const sim2 = new RunelineSim(9102, {
+      waveSet: 'm1_full',
+      mapId: 'youjian_ravine',
+      difficulty: 'ink_tribulation',
+    });
+    const out2 = store.recordCompletedRun({
+      mode: 'standard',
+      snapshot: { ...sim2.getSnapshot(), phase: 'victory' as const, wave: 30 },
+      stateHash: sim2.getStateHash(),
+      replay: sim2.exportReplay(),
+      nowMs: 1795890002000,
+    });
+    expect(out2.newlyUnlockedDifficulty).toBe('abyss_seal');
+    expect(isDifficultyUnlocked(store.getData(), 'abyss_seal')).toBe(true);
+    expect(getNextAscensionGoal(store.getData())).toBeNull();
+
+    // Daily Challenge victory alone must NOT unlock standard 2层·墨劫
+    const dailyOnlyStore = new MetaProgressStore(new MemoryStorage());
+    const dailyDate = '2026-11-29';
+    const dailySim = new RunelineSim(getDailyChallengeSeed(dailyDate), { waveSet: 'm1_full' });
+    const dailyOut = dailyOnlyStore.recordCompletedRun({
+      mode: 'daily',
+      dailyDate,
+      snapshot: { ...dailySim.getSnapshot(), phase: 'victory' as const, wave: 30 },
+      stateHash: dailySim.getStateHash(),
+      replay: dailySim.exportReplay(),
+      nowMs: 1795890003000,
+    });
+    expect(dailyOut.newlyUnlockedDifficulty).toBeNull();
+    expect(isDifficultyUnlocked(dailyOnlyStore.getData(), 'ink_tribulation')).toBe(false);
+
+    // Pre-M5 legacy save (no clearedDifficulties key yet) with victories=1 migrates cleanly to unlock 2层·墨劫
+    const legacyStorage = new MemoryStorage();
+    legacyStorage.setItem(META_STORAGE_KEY, JSON.stringify({ version: 1, victories: 1 }));
+    const legacyStore = new MetaProgressStore(legacyStorage);
+    expect(isDifficultyUnlocked(legacyStore.getData(), 'ink_tribulation')).toBe(true);
+    expect(isDifficultyUnlocked(legacyStore.getData(), 'abyss_seal')).toBe(false);
+
+    // unlockAllOverride unlocks all 3 tiers immediately on a fresh save
+    const freshStore = new MetaProgressStore(new MemoryStorage());
+    freshStore.setUnlockAllOverride(true);
+    expect(isDifficultyUnlocked(freshStore.getData(), 'ink_tribulation')).toBe(true);
+    expect(isDifficultyUnlocked(freshStore.getData(), 'abyss_seal')).toBe(true);
+    expect(getNextAscensionGoal(freshStore.getData())).toBeNull();
   });
 });

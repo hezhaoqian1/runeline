@@ -4,6 +4,7 @@ import {
   ALL_TAGS,
   DEFAULT_DIFFICULTY_ID,
   DEFAULT_MAP_ID,
+  DIFFICULTY_DEFS,
   HERO_DEFS,
   RUNE_DEFS,
   RunelineSim,
@@ -121,9 +122,17 @@ export interface RecordRunOutcome {
   readonly newlyUnlockedMilestones: readonly MilestoneDef[];
   readonly newlyUnlockedHeroes: readonly HeroId[];
   readonly newlyUnlockedRunes: readonly RuneId[];
+  readonly newlyUnlockedDifficulty: DifficultyId | null;
   readonly isNewBestWave: boolean;
   readonly isNewBestEndlessWave: boolean;
   readonly isNewDailyBest: boolean;
+}
+
+export interface NextAscensionGoal {
+  readonly nextTier: DifficultyId;
+  readonly tierLabel: string;
+  readonly conditionDesc: string;
+  readonly progressText: string;
 }
 
 export interface ReplayBundle {
@@ -148,6 +157,39 @@ export interface RuneCodexEntry {
   readonly milestone?: MilestoneDef;
   readonly progressText: string;
   readonly progressRatio: number;
+}
+
+export function hasClearedDifficultyTier(data: MetaProgressData, tier: DifficultyId): boolean {
+  return data.clearedDifficulties.some((key) => key.endsWith(`:${tier}`));
+}
+
+export function isDifficultyUnlocked(data: MetaProgressData, difficulty: DifficultyId): boolean {
+  if (difficulty === 'normal' || data.unlockAllOverride) return true;
+  const req = DIFFICULTY_DEFS[difficulty].unlockRequiresTier;
+  return req === null || hasClearedDifficultyTier(data, req);
+}
+
+export function getNextAscensionGoal(data: MetaProgressData): NextAscensionGoal | null {
+  if (!isDifficultyUnlocked(data, 'ink_tribulation')) {
+    const def = DIFFICULTY_DEFS.ink_tribulation;
+    const curWave = Math.min(30, data.bestWave);
+    return {
+      nextTier: def.id,
+      tierLabel: def.tierLabel,
+      conditionDesc: def.unlockConditionDesc,
+      progressText: `当前最高第 ${curWave}/30 波`,
+    };
+  }
+  if (!isDifficultyUnlocked(data, 'abyss_seal')) {
+    const def = DIFFICULTY_DEFS.abyss_seal;
+    return {
+      nextTier: def.id,
+      tierLabel: def.tierLabel,
+      conditionDesc: def.unlockConditionDesc,
+      progressText: '已通关 1层·寻常，待破 2层·墨劫',
+    };
+  }
+  return null;
 }
 
 export const META_STORAGE_KEY = 'runeline.meta.v1';
@@ -808,6 +850,9 @@ export class MetaProgressStore {
       }
     }
 
+    const wasInkUnlocked = isDifficultyUnlocked(this.data, 'ink_tribulation');
+    const wasAbyssUnlocked = isDifficultyUnlocked(this.data, 'abyss_seal');
+
     const nextClearedSet = new Set<string>(this.data.clearedDifficulties);
     if (recordVictory && input.mode === 'standard') {
       nextClearedSet.add(`${snap.mapId}:${snap.difficulty}`);
@@ -834,11 +879,19 @@ export class MetaProgressStore {
     };
     this.save();
 
+    const newlyUnlockedDifficulty: DifficultyId | null =
+      !wasAbyssUnlocked && isDifficultyUnlocked(this.data, 'abyss_seal')
+        ? 'abyss_seal'
+        : !wasInkUnlocked && isDifficultyUnlocked(this.data, 'ink_tribulation')
+          ? 'ink_tribulation'
+          : null;
+
     return {
       record,
       newlyUnlockedMilestones,
       newlyUnlockedHeroes,
       newlyUnlockedRunes,
+      newlyUnlockedDifficulty,
       isNewBestWave: nextBestWave > prevBestWave,
       isNewBestEndlessWave: nextBestEndlessWave > prevBestEndlessWave,
       isNewDailyBest,
@@ -856,7 +909,8 @@ export class MetaProgressStore {
       const validMilestones = Array.isArray(parsed.unlockedMilestones)
         ? (parsed.unlockedMilestones.filter((id) => hasOwn(MILESTONE_BY_ID, id)) as MilestoneId[])
         : [];
-      const validClearedDifficulties = Array.isArray(parsed.clearedDifficulties)
+      const hasExplicitClearedList = Array.isArray(parsed.clearedDifficulties);
+      const validClearedDifficulties = hasExplicitClearedList
         ? parsed.clearedDifficulties.filter((entry): entry is string => {
             if (typeof entry !== 'string') return false;
             const parts = entry.split(':');
@@ -886,11 +940,19 @@ export class MetaProgressStore {
         }
       }
 
+      const victories = safeNonNegInt(parsed.victories);
+      // Migrate pre-M5 legacy saves (no clearedDifficulties key yet) that already had a standard victory
+      const onlyDailyVictories =
+        recentRuns.length > 0 && recentRuns.every((r) => !r.victory || r.mode === 'daily');
+      if (!hasExplicitClearedList && victories > 0 && !onlyDailyVictories) {
+        validClearedDifficulties.push(`${DEFAULT_MAP_ID}:${DEFAULT_DIFFICULTY_ID}`);
+      }
+
       const rawBestEndless = safeNonNegInt(parsed.bestEndlessWave);
       return {
         version: 1,
         totalRuns: safeNonNegInt(parsed.totalRuns),
-        victories: safeNonNegInt(parsed.victories),
+        victories,
         bestWave: safeNonNegInt(parsed.bestWave),
         bestEndlessWave: rawBestEndless > 30 ? rawBestEndless : 0,
         bestVictoryHp: safeNonNegInt(parsed.bestVictoryHp),
