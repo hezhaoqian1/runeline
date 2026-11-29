@@ -423,7 +423,7 @@ export interface SimReplay {
   readonly options?: RunelineSimOptions;
 }
 
-export type WaveSetId = 'm0' | 'm1_trial' | 'm1_full';
+export type WaveSetId = 'm0' | 'm1_trial' | 'm1_full' | 'stress_400';
 
 export interface RunelineSimOptions {
   readonly starterHeroes?: readonly HeroId[];

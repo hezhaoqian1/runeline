@@ -58,6 +58,10 @@ class RunelineApp {
   private readonly hud: HudController;
   private readonly game: Phaser.Game;
 
+  private readonly isBench400 =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('bench') === '400';
+
   private runMode: RunMode = 'standard';
   private activeRunDailyDate = getDailyChallengeDateKey();
   private todayDailyDate = getDailyChallengeDateKey();
@@ -254,6 +258,25 @@ class RunelineApp {
   }
 
   private createRunSim(seed: number, mode: RunMode = this.runMode): RunelineSim {
+    if (this.isBench400) {
+      this.activeHeroPoolCount = 16;
+      this.activeRunePoolCount = 40;
+      return new RunelineSim(seed, {
+        waveSet: 'stress_400',
+        enableDraft: false,
+        enableRewards: false,
+        starterHeroes: [
+          'jinge',
+          'chizhu',
+          'linyan',
+          'bingzhang',
+          'yanzhui',
+          'xingren',
+          'luodun',
+          'moyu',
+        ],
+      });
+    }
     if (mode === 'daily') {
       this.activeHeroPoolCount = 16;
       this.activeRunePoolCount = 40;
@@ -277,7 +300,7 @@ class RunelineApp {
   }
 
   private recordProgressBeforeAbandon(): void {
-    if (this.runRecorded) return;
+    if (this.runRecorded || this.isBench400) return;
     const snap = this.sim.getSnapshot();
     if (snap.phase === 'victory' || snap.phase === 'defeat') {
       this.maybeRecordFinishedRun(snap);
@@ -349,7 +372,7 @@ class RunelineApp {
   }
 
   private maybeRecordFinishedRun(snap: SimSnapshot): void {
-    if (this.runRecorded) return;
+    if (this.runRecorded || this.isBench400) return;
     if (snap.phase !== 'victory' && snap.phase !== 'defeat') return;
     this.runRecorded = true;
     this.lastRunOutcome = this.meta.recordCompletedRun({
@@ -391,7 +414,7 @@ class RunelineApp {
   }
 
   private checkLiveMilestoneToast(snap: SimSnapshot): void {
-    if (snap.phase === 'victory' || snap.phase === 'defeat') {
+    if (this.isBench400 || snap.phase === 'victory' || snap.phase === 'defeat') {
       this.liveUnlockToast = '';
       this.liveUnlockToastTimer = 0;
       return;

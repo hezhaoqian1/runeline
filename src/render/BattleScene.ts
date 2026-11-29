@@ -784,15 +784,17 @@ export class BattleScene extends Phaser.Scene {
       }
     }
 
-    this.enemyMap.forEach((entry, id) => {
-      if (entry.lastSeen !== stamp) {
-        entry.sprite.setVisible(false);
-        entry.sprite.setAlpha(1);
-        entry.sprite.setScale(1);
-        this.enemyFreePool.push(entry.sprite);
-        this.enemyMap.delete(id);
+    if (this.enemyMap.size > snapshot.enemies.length) {
+      for (const [id, entry] of this.enemyMap) {
+        if (entry.lastSeen !== stamp) {
+          entry.sprite.setVisible(false);
+          entry.sprite.setAlpha(1);
+          entry.sprite.setScale(1);
+          this.enemyFreePool.push(entry.sprite);
+          this.enemyMap.delete(id);
+        }
       }
-    });
+    }
   }
 
   private syncProjectiles(snapshot: SimSnapshot, dtSec: number): void {
@@ -871,13 +873,15 @@ export class BattleScene extends Phaser.Scene {
       entry.sprite.setRotation(angle);
     }
 
-    this.projectileMap.forEach((entry, id) => {
-      if (entry.lastSeen !== stamp) {
-        entry.sprite.setVisible(false);
-        this.projectileFreePool.push(entry.sprite);
-        this.projectileMap.delete(id);
+    if (this.projectileMap.size > snapshot.projectiles.length) {
+      for (const [id, entry] of this.projectileMap) {
+        if (entry.lastSeen !== stamp) {
+          entry.sprite.setVisible(false);
+          this.projectileFreePool.push(entry.sprite);
+          this.projectileMap.delete(id);
+        }
       }
-    });
+    }
   }
 
   private drawRangeAndSlotOverlays(snapshot: SimSnapshot): void {

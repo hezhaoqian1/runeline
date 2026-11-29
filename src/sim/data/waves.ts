@@ -549,9 +549,28 @@ export function generateEndlessWave(wave: number): WaveDef {
   return { wave: safeWave, name: title, groups };
 }
 
+/**
+ * Deterministic 400+ simultaneous-enemy stress wave used strictly for 60fps performance verification
+ * (marked non-standard in verifyReplay and excluded from meta persistence).
+ */
+export const STRESS_400_WAVES: readonly WaveDef[] = [
+  {
+    wave: 1,
+    name: '四百墨潮压测',
+    groups: [
+      { enemyId: 'ink_runner', count: 240, startTime: 0, interval: 0.006, hpScale: 12.0 },
+      { enemyId: 'stone_brute', count: 60, startTime: 0.05, interval: 0.025, hpScale: 8.0 },
+      { enemyId: 'gale_moth', count: 40, startTime: 0.1, interval: 0.035, hpScale: 10.0 },
+      { enemyId: 'mist_shade', count: 40, startTime: 0.15, interval: 0.035, hpScale: 10.0 },
+      { enemyId: 'ward_turtle', count: 40, startTime: 0.2, interval: 0.035, hpScale: 8.0 },
+    ],
+  },
+];
+
 export function getWaveSet(waveSet: WaveSetId = 'm0'): readonly WaveDef[] {
   if (waveSet === 'm1_full') return M1_FULL_WAVES;
   if (waveSet === 'm1_trial') return M1_TRIAL_WAVES;
+  if (waveSet === 'stress_400') return STRESS_400_WAVES;
   return M0_WAVES;
 }
 

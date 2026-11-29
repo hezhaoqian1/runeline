@@ -646,7 +646,13 @@ export class HudController {
     this.lastTopKey = topKey;
 
     const waveSetId =
-      snapshot.totalWaves > 10 ? 'm1_full' : snapshot.totalWaves > 5 ? 'm1_trial' : 'm0';
+      snapshot.totalWaves > 10
+        ? 'm1_full'
+        : snapshot.totalWaves > 5
+          ? 'm1_trial'
+          : snapshot.totalWaves === 1
+            ? 'stress_400'
+            : 'm0';
     const waveDef = getWaveDef(waveSetId, snapshot.wave);
     const waveName = waveDef ? ` · ${waveDef.name}` : '';
     this.waveEl.textContent = snapshot.endlessMode
