@@ -97,6 +97,7 @@ class RunelineApp {
   private accumulator = 0;
   private lastFrameMs = 0;
   private hudDirtyCounter = 0;
+  private lastUltPreviews: (UltPreview | null)[] = new Array(RUNE_SLOTS.length).fill(null);
   private rafId = 0;
 
   constructor(mount: HTMLElement) {
@@ -825,9 +826,9 @@ class RunelineApp {
     }
 
     // Only advance simulation ticks during active combat waves; still sync Phaser scene so prep hover rings & wave-clear banners animate smoothly!
-    const preSnap = this.sim.getSnapshot();
-    if (preSnap.phase !== 'wave') {
+    if (this.sim.getPhase() !== 'wave') {
       this.accumulator = 0;
+      const preSnap = this.sim.getSnapshot();
       this.scene.syncState(preSnap, [], rawDt);
       this.rafId = requestAnimationFrame(this.loop);
       return;
@@ -841,7 +842,7 @@ class RunelineApp {
       this.sim.step(1);
       this.accumulator -= DT;
       steps += 1;
-      if (this.sim.getSnapshot().phase !== 'wave') break;
+      if (this.sim.getPhase() !== 'wave') break;
     }
     if (steps >= MAX_CATCHUP_STEPS) {
       this.accumulator = Math.min(this.accumulator, DT);
@@ -852,7 +853,10 @@ class RunelineApp {
     this.maybeRecordFinishedRun(snap);
     this.checkLiveMilestoneToast(snap);
     this.onboarding.syncFromSnapshot(snap, events);
-    const ultPreviews = this.computeUltPreviews(snap);
+    if (steps > 0 || this.lastUltPreviews.length !== snap.slots.length) {
+      this.lastUltPreviews = this.computeUltPreviews(snap);
+    }
+    const ultPreviews = this.lastUltPreviews;
     let hasStructural = false;
     for (let i = 0; i < events.length; i++) {
       const ev = events[i]!;

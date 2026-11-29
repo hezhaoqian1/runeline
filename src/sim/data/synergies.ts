@@ -27,8 +27,8 @@ export const SYNERGY_DEFS: Readonly<Record<Tag, SynergyDef>> = {
     color: 'gold',
     tiers: [
       { tier: 2, label: '疾刃', desc: '全队攻速 +15%，护甲穿透 +25%' },
-      { tier: 4, label: '连斩', desc: '每第 4 次普攻对主目标造成 190% 无视护甲打击' },
-      { tier: 6, label: '绝锋', desc: '全队攻速 +45%，护甲穿透 +50%，暴击率 +30%' },
+      { tier: 4, label: '连斩', desc: '每第 4 次普攻对主目标造成 190% 无视护甲打击，单攻时顺劈周围最多 3 敌（65%）' },
+      { tier: 6, label: '绝锋', desc: '全队攻速 +45%，穿甲 +50%，暴击 +30%，单攻暴击顺劈周围 3 敌（35%）' },
     ],
   },
   盾: {
@@ -58,7 +58,7 @@ export const SYNERGY_DEFS: Readonly<Record<Tag, SynergyDef>> = {
     tiers: [
       { tier: 2, label: '洞微', desc: '全队隐身侦测，对半血以下目标伤害 +20%' },
       { tier: 4, label: '追魂', desc: '全队暴击率 +20%（1.6×），击杀为攻击者回复 5 能量（短时上限10）' },
-      { tier: 6, label: '断魄', desc: '全队暴击率 +40%（1.85×），直击令生命低于 18% 目标直接斩杀' },
+      { tier: 6, label: '断魄', desc: '全队暴击率 +40%（1.85×），直击令生命低于 18% 的非首领目标直接斩杀' },
     ],
   },
 };
@@ -93,6 +93,7 @@ export function computeSynergyBonuses(synergies: readonly SynergyStatus[]): Syne
     attackSpeedMult: blade >= 6 ? 1.45 : blade >= 2 ? 1.15 : 1.0,
     armorPenetration: blade >= 6 ? 0.5 : blade >= 2 ? 0.25 : 0,
     fourthHitBonusRatio: blade >= 4 ? 0.9 : 0,
+    critCleaveRatio: blade >= 6 ? 0.35 : 0,
     critChance,
     critMult,
     // 盾

@@ -336,6 +336,7 @@ export interface SynergyBonuses {
   readonly attackSpeedMult: number;
   readonly armorPenetration: number;
   readonly fourthHitBonusRatio: number;
+  readonly critCleaveRatio: number;
   readonly critChance: number;
   readonly critMult: number;
   // 盾

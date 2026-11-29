@@ -52,6 +52,9 @@ interface FloatingLabel {
   age: number;
   duration: number;
   active: boolean;
+  lastLabel: string;
+  lastColor: string;
+  lastSize: number;
 }
 
 interface PooledSpriteEntry {
@@ -120,7 +123,10 @@ export class BattleScene extends Phaser.Scene {
   private bursts: BurstVfx[] = [];
   private attackFlashes: AttackFlashVfx[] = [];
   private floatingLabels: FloatingLabel[] = [];
+  private floatingMetricsCache = new Map<number, Phaser.Types.GameObjects.Text.TextMetrics>();
   private reticleLabel!: Phaser.GameObjects.Text;
+  private lastReticleText = '';
+  private lastReticleColor = '';
   private bannerText!: Phaser.GameObjects.Text;
   private bannerRemaining = 0;
 
@@ -148,6 +154,9 @@ export class BattleScene extends Phaser.Scene {
 
     // Pre-allocate reusable floating text pool (zero Text create/destroy churn during combat)
     this.floatingLabels = [];
+    this.floatingMetricsCache.clear();
+    this.lastReticleText = '';
+    this.lastReticleColor = '';
     for (let i = 0; i < MAX_FLOATING_LABELS; i++) {
       const text = this.add
         .text(0, 0, '', {
@@ -161,7 +170,16 @@ export class BattleScene extends Phaser.Scene {
         .setOrigin(0.5, 0.5)
         .setDepth(54)
         .setVisible(false);
-      this.floatingLabels.push({ text, vy: -26, age: 0, duration: 0.65, active: false });
+      this.floatingLabels.push({
+        text,
+        vy: -26,
+        age: 0,
+        duration: 0.65,
+        active: false,
+        lastLabel: '',
+        lastColor: '#25211e',
+        lastSize: 14,
+      });
     }
 
     this.reticleLabel = this.add
@@ -206,6 +224,9 @@ export class BattleScene extends Phaser.Scene {
       this.bursts = [];
       this.attackFlashes = [];
       this.floatingLabels = [];
+      this.floatingMetricsCache.clear();
+      this.lastReticleText = '';
+      this.lastReticleColor = '';
       this.bannerRemaining = 0;
       this.heroSprites.clear();
       this.heroAttackKick.clear();
@@ -815,7 +836,10 @@ export class BattleScene extends Phaser.Scene {
         entry.sprite.setPosition(enemy.x, drawY);
       }
       const sprite = entry.sprite;
-      sprite.setDepth(enemy.isBoss ? 32 : enemy.isFlying ? 31 : 30);
+      const targetDepth = enemy.isBoss ? 32 : enemy.isFlying ? 31 : 30;
+      if (sprite.depth !== targetDepth) {
+        sprite.setDepth(targetDepth);
+      }
       sprite.setRotation(enemy.angle);
       sprite.setAlpha(enemy.isStealth ? 0.36 : 1.0);
       const telegraphScale =
@@ -1304,9 +1328,20 @@ export class BattleScene extends Phaser.Scene {
             ? `[${previewSlot + 1}] ${def.name} · 过早散阵 ×${preview.hitCount}`
             : `[${previewSlot + 1}] ${def.name} · 常规 ×${preview.hitCount}`;
 
+    const labelColor = isPerfect ? '#8c5400' : isEarly ? '#6e6559' : pal.css;
+    if (labelText !== this.lastReticleText || labelColor !== this.lastReticleColor) {
+      if (labelColor !== this.lastReticleColor) {
+        this.reticleLabel.style.color = labelColor;
+        this.lastReticleColor = labelColor;
+      }
+      if (labelText !== this.lastReticleText) {
+        this.reticleLabel.setText(labelText);
+        this.lastReticleText = labelText;
+      } else {
+        this.reticleLabel.updateText();
+      }
+    }
     this.reticleLabel
-      .setText(labelText)
-      .setColor(isPerfect ? '#8c5400' : isEarly ? '#6e6559' : pal.css)
       .setPosition(
         Math.max(110, Math.min(970, preview.x)),
         Math.max(92, preview.y - preview.radius - 14),
@@ -1368,13 +1403,39 @@ export class BattleScene extends Phaser.Scene {
     slot.age = 0;
     slot.duration = priority ? 0.85 : 0.65;
     slot.vy = -26;
-    slot.text
-      .setText(label)
-      .setColor(color)
-      .setFontSize(`${size}px`)
-      .setPosition(x + offsetX, y + offsetY)
-      .setAlpha(1)
-      .setVisible(true);
+    const sizeChanged = size !== slot.lastSize;
+    const colorChanged = color !== slot.lastColor;
+    const textChanged = label !== slot.lastLabel;
+    if (sizeChanged) {
+      let cached = this.floatingMetricsCache.get(size);
+      if (!cached) {
+        slot.text.style.setStyle({ color, fontSize: `${size}px` }, true, false);
+        cached = slot.text.style.getTextMetrics();
+        this.floatingMetricsCache.set(size, cached);
+      } else {
+        slot.text.style.setStyle({ color, fontSize: `${size}px`, metrics: cached }, false, false);
+      }
+      slot.lastSize = size;
+      slot.lastColor = color;
+      if (textChanged) {
+        slot.text.setText(label);
+        slot.lastLabel = label;
+      } else {
+        slot.text.updateText();
+      }
+    } else {
+      if (colorChanged) {
+        slot.text.style.color = color;
+        slot.lastColor = color;
+      }
+      if (textChanged) {
+        slot.text.setText(label);
+        slot.lastLabel = label;
+      } else if (colorChanged) {
+        slot.text.updateText();
+      }
+    }
+    slot.text.setPosition(x + offsetX, y + offsetY).setAlpha(1).setVisible(true);
   }
 
   private updateFloatingLabels(dtSec: number): void {

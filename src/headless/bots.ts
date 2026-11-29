@@ -531,7 +531,7 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
         priority = 92 + (isSetup ? 12 : 0) + preview.maxDangerRatio * 22;
       } else if (isSetup && hasReadyBurstAlly && preview.hitCount >= 3) {
         priority = 96 + preview.hitCount * 5;
-      } else if (h.energy >= h.maxOvercharge - 2 && preview.hitCount >= 3 && preview.maxDangerRatio >= 0.3) {
+      } else if (h.energy >= h.maxOvercharge - 4) {
         priority = 65 + preview.hitCount * 4;
       }
     } else if (isLastDitch) {

@@ -101,7 +101,11 @@ const LINYAN_ULT_LINGER_SEC = 0.4;
 const BURN_EVENT_INTERVAL_TICKS = 15;
 const BURN_EXPLODE_RADIUS = 92;
 const BURN_EXPLODE_CAP = 75;
-const MAX_BURN_EXPLOSIONS_PER_TICK = 48;
+const MAX_BURN_EXPLOSIONS_PER_TICK = 16;
+const BLADE_FOURTH_CLEAVE_RADIUS = 82;
+const BLADE_FOURTH_CLEAVE_RATIO = 0.65;
+const BLADE_CRIT_CLEAVE_RADIUS = 76;
+const BLADE_CLEAVE_MAX_TARGETS = 3;
 const SPLASH_SECONDARY_MULT = 0.6;
 const ALLY_ULT_ENERGY_WINDOW_SEC = 2.0;
 const ALLY_ULT_ENERGY_WINDOW_CAP = 10;
@@ -217,9 +221,21 @@ interface EnemyInternal {
   knockbackResistTimer: number;
   knockbackStacks: number;
   basicBurnDps: number;
-  ultBurnDps: number;
   basicBurnTimer: number;
+  basicBurnHeroId: HeroId;
+  basicBurnHeroInstanceId: number;
+  secondaryBasicBurnDps: number;
+  secondaryBasicBurnTimer: number;
+  secondaryBasicBurnHeroId: HeroId;
+  secondaryBasicBurnHeroInstanceId: number;
+  ultBurnDps: number;
   ultBurnTimer: number;
+  ultBurnHeroId: HeroId;
+  ultBurnHeroInstanceId: number;
+  secondaryUltBurnDps: number;
+  secondaryUltBurnTimer: number;
+  secondaryUltBurnHeroId: HeroId;
+  secondaryUltBurnHeroInstanceId: number;
   burnDps: number;
   burnTimer: number;
   burnHeroId: HeroId;
@@ -227,6 +243,7 @@ interface EnemyInternal {
   burnEventAccum: number;
   burnEventTicks: number;
   armorBreakTimer: number;
+  ultSetupTimer: number;
   basicVulnRatio: number;
   basicVulnTimer: number;
   secondaryVulnRatio: number;
@@ -893,6 +910,10 @@ export class RunelineSim {
     return sim;
   }
 
+  getPhase(): GamePhase {
+    return this.phase;
+  }
+
   getStateHash(): string {
     let h = 0x811c9dc5;
     h = mixFnvInt(h, this.seed);
@@ -1031,9 +1052,13 @@ export class RunelineSim {
       h = mixFnvFloat(h, e.knockbackResistTimer);
       h = mixFnvInt(h, e.knockbackStacks);
       h = mixFnvFloat(h, e.basicBurnDps);
-      h = mixFnvFloat(h, e.ultBurnDps);
       h = mixFnvFloat(h, e.basicBurnTimer);
+      h = mixFnvFloat(h, e.secondaryBasicBurnDps);
+      h = mixFnvFloat(h, e.secondaryBasicBurnTimer);
+      h = mixFnvFloat(h, e.ultBurnDps);
       h = mixFnvFloat(h, e.ultBurnTimer);
+      h = mixFnvFloat(h, e.secondaryUltBurnDps);
+      h = mixFnvFloat(h, e.secondaryUltBurnTimer);
       h = mixFnvFloat(h, e.burnDps);
       h = mixFnvFloat(h, e.burnTimer);
       h = mixFnvStr(h, e.burnHeroId);
@@ -1041,6 +1066,7 @@ export class RunelineSim {
       h = mixFnvFloat(h, e.burnEventAccum);
       h = mixFnvInt(h, e.burnEventTicks);
       h = mixFnvFloat(h, e.armorBreakTimer);
+      h = mixFnvFloat(h, e.ultSetupTimer);
       h = mixFnvFloat(h, e.basicVulnRatio);
       h = mixFnvFloat(h, e.basicVulnTimer);
       h = mixFnvFloat(h, e.secondaryVulnRatio);
@@ -1861,7 +1887,8 @@ export class RunelineSim {
   }
 
   private grantCappedAllyEnergy(hero: HeroInternal, rawAmount: number): void {
-    if (rawAmount <= 0 || hero.energy + EPS >= hero.maxEnergy) return;
+    const overCap = this.getMaxOvercharge(hero);
+    if (rawAmount <= 0 || hero.energy + EPS >= overCap) return;
     if (hero.allyEnergyWindowTimer <= 0) {
       hero.allyEnergyWindowTimer = ALLY_ULT_ENERGY_WINDOW_SEC;
       hero.allyEnergyWindowGained = 0;
@@ -1870,13 +1897,14 @@ export class RunelineSim {
     const grant = Math.min(rawAmount, remainingCap);
     if (grant > 0) {
       const before = hero.energy;
-      this.addHeroEnergy(hero, grant);
+      this.addHeroEnergy(hero, grant, true);
       hero.allyEnergyWindowGained += Math.max(0, hero.energy - before);
     }
   }
 
   private grantCappedKillEnergy(hero: HeroInternal, rawAmount: number): void {
-    if (rawAmount <= 0 || hero.energy + EPS >= hero.maxEnergy) return;
+    const overCap = this.getMaxOvercharge(hero);
+    if (rawAmount <= 0 || hero.energy + EPS >= overCap) return;
     if (hero.killEnergyWindowTimer <= 0) {
       hero.killEnergyWindowTimer = KILL_ENERGY_WINDOW_SEC;
       hero.killEnergyWindowGained = 0;
@@ -1885,7 +1913,7 @@ export class RunelineSim {
     const grant = Math.min(rawAmount, remainingCap);
     if (grant > 0) {
       const before = hero.energy;
-      this.addHeroEnergy(hero, grant);
+      this.addHeroEnergy(hero, grant, true);
       hero.killEnergyWindowGained += Math.max(0, hero.energy - before);
     }
   }
@@ -1976,8 +2004,8 @@ export class RunelineSim {
       // Key off natural enemy armor so Ascension global armor bonuses don't relax timing thresholds on unarmored mobs
       if (ENEMY_DEFS[enemy.type].armor > 0) hasArmored = true;
       if (enemy.bossTelegraphTimer > 0) hasBossTelegraph = true;
-      // True combo setup requires high-impact team debuff (freeze / vuln / armor-break), not basic slow/burn
-      if (enemy.freezeTimer > 0 || enemy.armorBreakTimer > 0 || enemy.vulnTimer > 0) {
+      // True combo setup requires a prior team ULT setup debuff (ult freeze / ult armor-break / ult vuln), not passive basic debuffs
+      if (enemy.ultSetupTimer > 0) {
         comboCount += 1;
         effectiveComboCount += weight;
       }
@@ -1991,7 +2019,7 @@ export class RunelineSim {
     } else if (leadingStyle) {
       if (
         maxDangerRatio >= 0.58 ||
-        (effectiveHitCount >= 2 && effectiveComboCount >= 2) ||
+        (effectiveHitCount >= 2 && effectiveComboCount >= 2 && maxDangerRatio >= 0.28) ||
         (hasArmored && maxDangerRatio >= 0.48)
       ) {
         grade = 'perfect';
@@ -2009,7 +2037,7 @@ export class RunelineSim {
         if (
           (effectiveHitCount >= 5 && maxDangerRatio >= 0.42) ||
           (effectiveHitCount >= 3 && maxDangerRatio >= 0.58) ||
-          (effectiveHitCount >= 3 && effectiveComboCount >= 2)
+          (effectiveHitCount >= 3 && effectiveComboCount >= 2 && maxDangerRatio >= 0.28)
         ) {
           grade = 'perfect';
         } else if (effectiveComboCount < 1 && maxDangerRatio < 0.4 && effectiveHitCount <= 4) {
@@ -2017,7 +2045,7 @@ export class RunelineSim {
         }
       } else {
         if (
-          (effectiveHitCount >= 3 && effectiveComboCount >= 2) ||
+          (effectiveHitCount >= 3 && effectiveComboCount >= 2 && maxDangerRatio >= 0.28) ||
           (effectiveHitCount >= 6 && maxDangerRatio >= 0.48) ||
           (effectiveHitCount >= 3 && maxDangerRatio >= 0.62)
         ) {
@@ -2174,14 +2202,14 @@ export class RunelineSim {
           this.applyDamage(enemy, JINGE_ULT_DAMAGE * ultScale, hero.id, hero.instanceId, 'ult', true);
           if (enemy.hp > 0) {
             this.knockbackEnemy(enemy, JINGE_ULT_KNOCKBACK * kbMult);
-            this.applyArmorBreak(enemy, JINGE_ULT_ARMOR_BREAK_SEC);
+            this.applyArmorBreak(enemy, JINGE_ULT_ARMOR_BREAK_SEC, true);
           }
           break;
         }
         case 'linyan': {
           this.applyDamage(enemy, LINYAN_ULT_DAMAGE * ultScale, hero.id, hero.instanceId, 'ult', false);
           if (enemy.hp > 0) {
-            this.applyFreeze(enemy, LINYAN_ULT_FREEZE_SEC * ctrlMult);
+            this.applyFreeze(enemy, LINYAN_ULT_FREEZE_SEC * ctrlMult, false, true);
             const frostLinger = LINYAN_ULT_LINGER_SEC * baseCtrlMult * (1 - enemy.ccResist);
             if (frostLinger > 0) {
               enemy.frostSlowTimer = Math.max(enemy.frostSlowTimer, frostLinger);
@@ -2209,7 +2237,13 @@ export class RunelineSim {
           }
           if (enemy.hp > 0) {
             enemy.basicBurnTimer = 0;
+            enemy.basicBurnDps = 0;
+            enemy.secondaryBasicBurnTimer = 0;
+            enemy.secondaryBasicBurnDps = 0;
             enemy.ultBurnTimer = 0;
+            enemy.ultBurnDps = 0;
+            enemy.secondaryUltBurnTimer = 0;
+            enemy.secondaryUltBurnDps = 0;
             this.syncEnemyDerivedBurn(enemy);
             this.applyBurn(enemy, 'ult', 3.5, hero.id, hero.instanceId, starBurnMult);
           }
@@ -2227,7 +2261,7 @@ export class RunelineSim {
           this.applyDamage(enemy, 135 * ultScale, hero.id, hero.instanceId, 'ult', false);
           if (enemy.hp > 0) {
             this.applyBurn(enemy, 'ult', 3.5, hero.id, hero.instanceId, starBurnMult);
-            this.applyBasicVuln(enemy, 0.25, 3.5);
+            this.applyBasicVuln(enemy, 0.25, 3.5, true);
           }
           break;
         }
@@ -2242,7 +2276,7 @@ export class RunelineSim {
             false,
           );
           if (enemy.hp > 0) {
-            this.applyArmorBreak(enemy, 3.5);
+            this.applyArmorBreak(enemy, 3.5, true);
           }
           break;
         }
@@ -2250,7 +2284,7 @@ export class RunelineSim {
           this.applyDamage(enemy, 85 * ultScale, hero.id, hero.instanceId, 'ult', false);
           if (enemy.hp > 0) {
             this.knockbackEnemy(enemy, 100 * kbMult);
-            this.applyFreeze(enemy, 1.0 * ctrlMult);
+            this.applyFreeze(enemy, 1.0 * ctrlMult, false, true);
             enemy.ultSlowRatio = Math.max(enemy.ultSlowRatio, 0.45);
             enemy.ultSlowTimer = Math.max(enemy.ultSlowTimer, 2.5 * ctrlMult * (1 - enemy.ccResist));
             this.syncEnemyDerivedSlow(enemy);
@@ -2260,7 +2294,7 @@ export class RunelineSim {
         case 'shuangxing': {
           this.applyDamage(enemy, 80 * ultScale, hero.id, hero.instanceId, 'ult', false);
           if (enemy.hp > 0) {
-            this.applyFreeze(enemy, 1.2 * ctrlMult);
+            this.applyFreeze(enemy, 1.2 * ctrlMult, false, true);
             const frostLinger = LINYAN_ULT_LINGER_SEC * baseCtrlMult * (1 - enemy.ccResist);
             if (frostLinger > 0) {
               enemy.frostSlowTimer = Math.max(enemy.frostSlowTimer, frostLinger);
@@ -2277,7 +2311,7 @@ export class RunelineSim {
         case 'yingfeng': {
           this.applyDamage(enemy, 195 * ultScale, hero.id, hero.instanceId, 'ult', true);
           if (enemy.hp > 0) {
-            this.applyBasicVuln(enemy, 0.2, 3.5);
+            this.applyBasicVuln(enemy, 0.2, 3.5, true);
           }
           break;
         }
@@ -2292,7 +2326,7 @@ export class RunelineSim {
           this.applyDamage(enemy, 95 * ultScale, hero.id, hero.instanceId, 'ult', false);
           if (enemy.hp > 0) {
             this.knockbackEnemy(enemy, 85 * kbMult);
-            this.applyArmorBreak(enemy, 4.0);
+            this.applyArmorBreak(enemy, 4.0, true);
             this.applyAuraVuln(enemy, 0.3, 4.0);
           }
           break;
@@ -2307,7 +2341,7 @@ export class RunelineSim {
         case 'shuangzhu': {
           this.applyDamage(enemy, 110 * ultScale, hero.id, hero.instanceId, 'ult', false);
           if (enemy.hp > 0) {
-            this.applyFreeze(enemy, 1.0 * ctrlMult);
+            this.applyFreeze(enemy, 1.0 * ctrlMult, false, true);
             this.applyBurn(enemy, 'ult', 3.5, hero.id, hero.instanceId, starBurnMult);
           }
           break;
@@ -2315,7 +2349,7 @@ export class RunelineSim {
         case 'chiwei': {
           this.applyDamage(enemy, 140 * ultScale, hero.id, hero.instanceId, 'ult', false);
           if (enemy.hp > 0) {
-            this.applyArmorBreak(enemy, 3.5);
+            this.applyArmorBreak(enemy, 3.5, true);
             this.applyBurn(enemy, 'ult', 3.5, hero.id, hero.instanceId, starBurnMult);
           }
           break;
@@ -2443,10 +2477,18 @@ export class RunelineSim {
     });
   }
 
-  private applyFreeze(enemy: EnemyInternal, duration: number, ignoreResist = false): void {
+  private applyFreeze(
+    enemy: EnemyInternal,
+    duration: number,
+    ignoreResist = false,
+    isUltSetup = false,
+  ): void {
     const eff = ignoreResist ? duration : duration * (1 - enemy.ccResist);
     if (eff > 0) {
       enemy.freezeTimer = Math.max(enemy.freezeTimer, eff);
+      if (isUltSetup) {
+        enemy.ultSetupTimer = Math.max(enemy.ultSetupTimer, eff);
+      }
     }
   }
 
@@ -2454,7 +2496,7 @@ export class RunelineSim {
     const def = ENEMY_DEFS[enemy.type];
     enemy.bossTelegraphTimer = 0;
     enemy.bossSkillTimer = def.bossSkillInterval ?? 7.0;
-    this.applyFreeze(enemy, BOSS_INTERRUPT_STUN_SEC, true);
+    this.applyFreeze(enemy, BOSS_INTERRUPT_STUN_SEC, true, true);
     this.events.push({
       type: 'boss_interrupted',
       tick: this.tick,
@@ -2480,8 +2522,11 @@ export class RunelineSim {
     enemy.dangerRatio = this.mapDef.totalLength > 0 ? enemy.progress / this.mapDef.totalLength : 0;
   }
 
-  private applyArmorBreak(enemy: EnemyInternal, duration: number): void {
+  private applyArmorBreak(enemy: EnemyInternal, duration: number, isUltSetup = false): void {
     enemy.armorBreakTimer = Math.max(enemy.armorBreakTimer, duration);
+    if (isUltSetup) {
+      enemy.ultSetupTimer = Math.max(enemy.ultSetupTimer, duration);
+    }
     enemy.effectiveArmor = 0;
   }
 
@@ -2600,10 +2645,22 @@ export class RunelineSim {
       brittleCooldown: 0,
       knockbackResistTimer: 0,
       knockbackStacks: 0,
-      basicBurnDps: CHIZHU_BASIC_BURN_DPS,
-      ultBurnDps: CHIZHU_ULT_BURN_DPS,
+      basicBurnDps: 0,
       basicBurnTimer: 0,
+      basicBurnHeroId: 'chizhu',
+      basicBurnHeroInstanceId: 0,
+      secondaryBasicBurnDps: 0,
+      secondaryBasicBurnTimer: 0,
+      secondaryBasicBurnHeroId: 'chizhu',
+      secondaryBasicBurnHeroInstanceId: 0,
+      ultBurnDps: 0,
       ultBurnTimer: 0,
+      ultBurnHeroId: 'chizhu',
+      ultBurnHeroInstanceId: 0,
+      secondaryUltBurnDps: 0,
+      secondaryUltBurnTimer: 0,
+      secondaryUltBurnHeroId: 'chizhu',
+      secondaryUltBurnHeroInstanceId: 0,
       burnDps: 0,
       burnTimer: 0,
       burnHeroId: 'chizhu',
@@ -2611,6 +2668,7 @@ export class RunelineSim {
       burnEventAccum: 0,
       burnEventTicks: 0,
       armorBreakTimer: 0,
+      ultSetupTimer: 0,
       basicVulnRatio: 0,
       basicVulnTimer: 0,
       secondaryVulnRatio: 0,
@@ -2683,7 +2741,7 @@ export class RunelineSim {
               this.applyAuraVuln(enemy, zone.vulnRatio, LINYAN_ULT_LINGER_SEC);
             }
             if (zone.heroId === 'moyu') {
-              this.applyArmorBreak(enemy, LINYAN_ULT_LINGER_SEC);
+              this.applyArmorBreak(enemy, LINYAN_ULT_LINGER_SEC, true);
             }
           }
         }
@@ -2772,6 +2830,8 @@ export class RunelineSim {
       if (enemy.hp <= 0 || enemy.leaked) continue;
 
       if (enemy.burnTimer > 0) {
+        const tickBurnHeroId = enemy.burnHeroId;
+        const tickBurnHeroInstanceId = enemy.burnHeroInstanceId;
         const tickDur = Math.min(DT, enemy.burnTimer);
         const burnRaw =
           enemy.burnDps *
@@ -2781,8 +2841,8 @@ export class RunelineSim {
         const result = this.applyDamageCore(
           enemy,
           burnRaw,
-          enemy.burnHeroId,
-          enemy.burnHeroInstanceId,
+          tickBurnHeroId,
+          tickBurnHeroInstanceId,
           false,
           this.cachedBonuses.burnArmorIgnore,
           false,
@@ -2792,11 +2852,47 @@ export class RunelineSim {
 
         if (enemy.ultBurnTimer > 0) {
           enemy.ultBurnTimer = Math.max(0, enemy.ultBurnTimer - DT);
-          if (enemy.ultBurnTimer <= EPS) enemy.ultBurnTimer = 0;
+          if (enemy.ultBurnTimer <= EPS) {
+            enemy.ultBurnTimer = 0;
+            enemy.ultBurnDps = 0;
+          }
+        }
+        if (enemy.secondaryUltBurnTimer > 0) {
+          enemy.secondaryUltBurnTimer = Math.max(0, enemy.secondaryUltBurnTimer - DT);
+          if (enemy.secondaryUltBurnTimer <= EPS) {
+            enemy.secondaryUltBurnTimer = 0;
+            enemy.secondaryUltBurnDps = 0;
+          }
+        }
+        if (enemy.ultBurnTimer <= 0 && enemy.secondaryUltBurnTimer > 0) {
+          enemy.ultBurnDps = enemy.secondaryUltBurnDps;
+          enemy.ultBurnTimer = enemy.secondaryUltBurnTimer;
+          enemy.ultBurnHeroId = enemy.secondaryUltBurnHeroId;
+          enemy.ultBurnHeroInstanceId = enemy.secondaryUltBurnHeroInstanceId;
+          enemy.secondaryUltBurnDps = 0;
+          enemy.secondaryUltBurnTimer = 0;
         }
         if (enemy.basicBurnTimer > 0) {
           enemy.basicBurnTimer = Math.max(0, enemy.basicBurnTimer - DT);
-          if (enemy.basicBurnTimer <= EPS) enemy.basicBurnTimer = 0;
+          if (enemy.basicBurnTimer <= EPS) {
+            enemy.basicBurnTimer = 0;
+            enemy.basicBurnDps = 0;
+          }
+        }
+        if (enemy.secondaryBasicBurnTimer > 0) {
+          enemy.secondaryBasicBurnTimer = Math.max(0, enemy.secondaryBasicBurnTimer - DT);
+          if (enemy.secondaryBasicBurnTimer <= EPS) {
+            enemy.secondaryBasicBurnTimer = 0;
+            enemy.secondaryBasicBurnDps = 0;
+          }
+        }
+        if (enemy.basicBurnTimer <= 0 && enemy.secondaryBasicBurnTimer > 0) {
+          enemy.basicBurnDps = enemy.secondaryBasicBurnDps;
+          enemy.basicBurnTimer = enemy.secondaryBasicBurnTimer;
+          enemy.basicBurnHeroId = enemy.secondaryBasicBurnHeroId;
+          enemy.basicBurnHeroInstanceId = enemy.secondaryBasicBurnHeroInstanceId;
+          enemy.secondaryBasicBurnDps = 0;
+          enemy.secondaryBasicBurnTimer = 0;
         }
         this.syncEnemyDerivedBurn(enemy);
 
@@ -2807,19 +2903,19 @@ export class RunelineSim {
           this.events.push({
             type: 'damage',
             tick: this.tick,
-            heroId: enemy.burnHeroId,
+            heroId: tickBurnHeroId,
             enemyId: enemy.id,
             x: enemy.x,
             y: enemy.y,
             amount: enemy.burnEventAccum,
             source: 'burn',
-            color: HERO_DEFS[enemy.burnHeroId].color,
+            color: HERO_DEFS[tickBurnHeroId].color,
           });
           enemy.burnEventAccum = 0;
           enemy.burnEventTicks = 0;
         }
         if (diedFromBurn) {
-          this.onEnemyKilled(enemy, enemy.burnHeroId, enemy.burnHeroInstanceId, true);
+          this.onEnemyKilled(enemy, tickBurnHeroId, tickBurnHeroInstanceId, true);
           continue;
         }
       }
@@ -2918,6 +3014,10 @@ export class RunelineSim {
       if (enemy.armorBreakTimer > 0) {
         enemy.armorBreakTimer = Math.max(0, enemy.armorBreakTimer - DT);
         if (enemy.armorBreakTimer <= EPS) enemy.armorBreakTimer = 0;
+      }
+      if (enemy.ultSetupTimer > 0) {
+        enemy.ultSetupTimer = Math.max(0, enemy.ultSetupTimer - DT);
+        if (enemy.ultSetupTimer <= EPS) enemy.ultSetupTimer = 0;
       }
       if (enemy.basicVulnTimer > 0) {
         enemy.basicVulnTimer = Math.max(0, enemy.basicVulnTimer - DT);
@@ -3268,7 +3368,7 @@ export class RunelineSim {
       }
     }
 
-    this.applyDamage(
+    const hitResult = this.applyDamageDetailed(
       target,
       rawDamage,
       proj.heroId,
@@ -3283,6 +3383,66 @@ export class RunelineSim {
 
     if (target.hp > 0) {
       this.applyHeroBasicOnHitEffects(proj, target, ctrlMult, true);
+    }
+
+    // 锋(4) fourth-hit armor-ignoring cleave & 锋(6) single-target crit cleave (keeps blade_highland competitive vs late swarms)
+    if (proj.isFourthHit) {
+      this.applyBladeCleave(
+        target.id,
+        target.x,
+        target.y,
+        BLADE_FOURTH_CLEAVE_RADIUS * this.cachedRuneBonuses.aoeRadiusMult,
+        rawDamage * BLADE_FOURTH_CLEAVE_RATIO,
+        proj.heroId,
+        proj.heroInstanceId,
+        true,
+        extraPen,
+      );
+    } else if (hitResult.isCrit && this.cachedBonuses.critCleaveRatio > 0) {
+      this.applyBladeCleave(
+        target.id,
+        target.x,
+        target.y,
+        BLADE_CRIT_CLEAVE_RADIUS * this.cachedRuneBonuses.aoeRadiusMult,
+        rawDamage * this.cachedBonuses.critCleaveRatio,
+        proj.heroId,
+        proj.heroInstanceId,
+        false,
+        extraPen,
+      );
+    }
+  }
+
+  private applyBladeCleave(
+    primaryEnemyId: number,
+    cx: number,
+    cy: number,
+    radius: number,
+    cleaveDamage: number,
+    heroId: HeroId,
+    heroInstanceId: number,
+    ignoreArmor: boolean,
+    extraPen: number,
+  ): void {
+    const rSq = radius * radius;
+    const initialCount = this.enemies.length;
+    let cleaved = 0;
+    for (let i = 0; i < initialCount && cleaved < BLADE_CLEAVE_MAX_TARGETS; i++) {
+      const other = this.enemies[i]!;
+      if (other.id === primaryEnemyId || other.hp <= 0 || other.leaked) continue;
+      if (distSq(other.x, other.y, cx, cy) <= rSq) {
+        cleaved += 1;
+        this.applyDamage(
+          other,
+          cleaveDamage,
+          heroId,
+          heroInstanceId,
+          'splash',
+          ignoreArmor,
+          false,
+          extraPen,
+        );
+      }
     }
   }
 
@@ -3365,7 +3525,12 @@ export class RunelineSim {
     this.syncEnemyDerivedSlow(enemy);
   }
 
-  private applyBasicVuln(enemy: EnemyInternal, ratio: number, duration: number): void {
+  private applyBasicVuln(
+    enemy: EnemyInternal,
+    ratio: number,
+    duration: number,
+    isUltSetup = false,
+  ): void {
     if (enemy.basicVulnTimer <= 0) {
       enemy.basicVulnRatio = ratio;
       enemy.basicVulnTimer = duration;
@@ -3388,6 +3553,9 @@ export class RunelineSim {
         enemy.secondaryVulnTimer = Math.max(enemy.secondaryVulnTimer, duration);
       }
     }
+    if (isUltSetup) {
+      enemy.ultSetupTimer = Math.max(enemy.ultSetupTimer, duration);
+    }
     this.syncEnemyDerivedVuln(enemy);
   }
 
@@ -3398,6 +3566,7 @@ export class RunelineSim {
     } else if (Math.abs(ratio - enemy.auraVulnRatio) <= EPS) {
       enemy.auraVulnTimer = Math.max(enemy.auraVulnTimer, duration);
     }
+    enemy.ultSetupTimer = Math.max(enemy.ultSetupTimer, duration);
     this.syncEnemyDerivedVuln(enemy);
   }
 
@@ -3559,6 +3728,32 @@ export class RunelineSim {
     extraCritChance = 0,
     minCritMult = 0,
   ): number {
+    return this.applyDamageDetailed(
+      enemy,
+      rawDamage,
+      heroId,
+      heroInstanceId,
+      source,
+      ignoreArmor,
+      canCrit,
+      extraArmorPen,
+      extraCritChance,
+      minCritMult,
+    ).dealt;
+  }
+
+  private applyDamageDetailed(
+    enemy: EnemyInternal,
+    rawDamage: number,
+    heroId: HeroId,
+    heroInstanceId: number,
+    source: DamageSource,
+    ignoreArmor: boolean,
+    canCrit = false,
+    extraArmorPen = 0,
+    extraCritChance = 0,
+    minCritMult = 0,
+  ): { dealt: number; isCrit: boolean } {
     const wasBurning = enemy.burnTimer > 0;
     const isDirectHit = source !== 'burn' && source !== 'synergy';
     const result = this.applyDamageCore(
@@ -3573,8 +3768,9 @@ export class RunelineSim {
       minCritMult,
       isDirectHit,
       source === 'ult',
+      source === 'synergy',
     );
-    if (result.finalDamage <= 0) return 0;
+    if (result.finalDamage <= 0) return { dealt: 0, isCrit: false };
 
     this.events.push({
       type: 'damage',
@@ -3593,7 +3789,7 @@ export class RunelineSim {
       this.onEnemyKilled(enemy, heroId, heroInstanceId, wasBurning);
     }
 
-    return result.dealt;
+    return { dealt: result.dealt, isCrit: result.isCrit };
   }
 
   private applyDamageCore(
@@ -3608,6 +3804,7 @@ export class RunelineSim {
     minCritMult = 0,
     isDirectHit = false,
     isUltSource = false,
+    skipBonusStacks = false,
   ): { dealt: number; finalDamage: number; killed: boolean; isCrit: boolean } {
     if (enemy.hp <= 0 || enemy.leaked || rawDamage <= 0) {
       return { dealt: 0, finalDamage: 0, killed: false, isCrit: false };
@@ -3618,11 +3815,6 @@ export class RunelineSim {
     const hero = this.findHeroByInstance(heroInstanceId, heroId);
     let dmg = rawDamage;
 
-    // Anti-air highland advantage: Highland heroes deal +25% damage vs flying enemies
-    if (enemy.isFlying && hero && hero.terrain === 'highland') {
-      dmg *= 1.25;
-    }
-
     // Unrevealed stealth enemies resist passive AoE/splash/burn damage (-45%) unless struck by a detector or ult
     if (
       this.isEnemyStealthed(enemy) &&
@@ -3632,64 +3824,72 @@ export class RunelineSim {
       dmg *= STEALTH_PASSIVE_DAMAGE_MULT;
     }
 
-    // 重墨凝锋符 global direct/ult damage bonus
-    if (isDirectHit && rBonus.globalDamageMult > 1) {
-      dmg *= rBonus.globalDamageMult;
-    }
-
-    // 聚星升华符 2★/3★ bonus damage
-    if (hero && hero.star >= 2 && rBonus.highStarDamageMult > 1) {
-      dmg *= rBonus.highStarDamageMult;
-    }
-
-    // 裂石穿岩符 bonus damage vs armored enemies
-    if (enemy.armor > 0 && rBonus.vsArmoredDamageMult > 1) {
-      dmg *= rBonus.vsArmoredDamageMult;
-    }
-
-    // 先声夺人符 (>=75% HP) & 斩草除根符 (<=45% HP)
-    const hpRatio = enemy.maxHp > 0 ? enemy.hp / enemy.maxHp : 0;
-    if (hpRatio >= 0.75 && rBonus.vsHighHpDamageMult > 1) {
-      dmg *= rBonus.vsHighHpDamageMult;
-    }
-    if (hpRatio <= 0.45 && rBonus.vsLowHpDamageMult > 1) {
-      dmg *= rBonus.vsLowHpDamageMult;
-    }
-
-    // 背水玄符 low gate HP (<=12) team damage bonus
-    if (this.baseHp <= 12 && rBonus.lowGateHpDamageMult > 1) {
-      dmg *= rBonus.lowGateHpDamageMult;
-    }
-
-    // 霜(2) + 寒脆裂甲符 / 寒渊凝霜符 vs controlled target damage bonus
     const isControlled = enemy.slowTimer > 0 || enemy.freezeTimer > 0;
-    const ctrlDmgMult = syn.vsControlledDamageMult * rBonus.vsControlledDamageMult;
-    if (isControlled && ctrlDmgMult > 1) {
-      dmg *= ctrlDmgMult;
-    }
-
-    // 盾(4/6) + 镇岳血誓符 / 前锋铁誓符 near-gate bonus damage
-    const gateMult = syn.nearGateDamageMult * rBonus.nearGateDamageMult;
-    if (enemy.dangerRatio >= NEAR_GATE_DANGER_RATIO && gateMult > 1) {
-      dmg *= gateMult;
-    }
-
-    // 影(2) low-HP bonus damage
-    if (enemy.hp < enemy.maxHp * 0.5 && syn.lowHpDamageMult > 1) {
-      dmg *= syn.lowHpDamageMult;
-    }
-
-    // Critical strike (锋6 / 影4 / 影6 / 影锋 passive / 破锋锐符 / 绝影会心符 / 暗影纹章符)
     let isCrit = false;
-    const totalCritChance = Math.min(0.95, syn.critChance + rBonus.critChance + extraCritChance);
-    if (canCrit && totalCritChance > 0 && this.rng.next() < totalCritChance) {
-      isCrit = true;
-      dmg *= Math.max(syn.critMult, minCritMult) + rBonus.critDamageBonus;
-    }
 
-    // 霜(6) brittle current-HP bonus damage added AFTER crit/multipliers and capped vs high-HP bosses
-    if (isControlled && syn.controlledHitCurrentHpRatio > 0 && isDirectHit) {
-      dmg += Math.min(FROST_CURRENT_HP_BONUS_CAP, enemy.hp * syn.controlledHitCurrentHpRatio);
+    if (!skipBonusStacks) {
+      // Anti-air highland advantage: Highland heroes deal +25% damage vs flying enemies
+      if (enemy.isFlying && hero && hero.terrain === 'highland') {
+        dmg *= 1.25;
+      }
+
+      // 重墨凝锋符 global direct/ult damage bonus
+      if (isDirectHit && rBonus.globalDamageMult > 1) {
+        dmg *= rBonus.globalDamageMult;
+      }
+
+      // 聚星升华符 2★/3★ bonus damage
+      if (hero && hero.star >= 2 && rBonus.highStarDamageMult > 1) {
+        dmg *= rBonus.highStarDamageMult;
+      }
+
+      // 裂石穿岩符 bonus damage vs armored enemies
+      if (enemy.armor > 0 && rBonus.vsArmoredDamageMult > 1) {
+        dmg *= rBonus.vsArmoredDamageMult;
+      }
+
+      // 先声夺人符 (>=75% HP) & 斩草除根符 (<=45% HP)
+      const hpRatio = enemy.maxHp > 0 ? enemy.hp / enemy.maxHp : 0;
+      if (hpRatio >= 0.75 && rBonus.vsHighHpDamageMult > 1) {
+        dmg *= rBonus.vsHighHpDamageMult;
+      }
+      if (hpRatio <= 0.45 && rBonus.vsLowHpDamageMult > 1) {
+        dmg *= rBonus.vsLowHpDamageMult;
+      }
+
+      // 背水玄符 low gate HP (<=12) team damage bonus
+      if (this.baseHp <= 12 && rBonus.lowGateHpDamageMult > 1) {
+        dmg *= rBonus.lowGateHpDamageMult;
+      }
+
+      // 霜(2) + 寒脆裂甲符 / 寒渊凝霜符 vs controlled target damage bonus
+      const ctrlDmgMult = syn.vsControlledDamageMult * rBonus.vsControlledDamageMult;
+      if (isControlled && ctrlDmgMult > 1) {
+        dmg *= ctrlDmgMult;
+      }
+
+      // 盾(4/6) + 镇岳血誓符 / 前锋铁誓符 near-gate bonus damage
+      const gateMult = syn.nearGateDamageMult * rBonus.nearGateDamageMult;
+      if (enemy.dangerRatio >= NEAR_GATE_DANGER_RATIO && gateMult > 1) {
+        dmg *= gateMult;
+      }
+
+      // 影(2) low-HP bonus damage
+      if (enemy.hp < enemy.maxHp * 0.5 && syn.lowHpDamageMult > 1) {
+        dmg *= syn.lowHpDamageMult;
+      }
+
+      // Critical strike (锋6 / 影4 / 影6 / 影锋 passive / 破锋锐符 / 绝影会心符 / 暗影纹章符)
+      const totalCritChance = Math.min(0.95, syn.critChance + rBonus.critChance + extraCritChance);
+      if (canCrit && totalCritChance > 0 && this.rng.next() < totalCritChance) {
+        isCrit = true;
+        dmg *= Math.max(syn.critMult, minCritMult) + rBonus.critDamageBonus;
+      }
+
+      // 霜(6) brittle current-HP bonus damage added AFTER crit/multipliers and capped vs high-HP bosses
+      if (isControlled && syn.controlledHitCurrentHpRatio > 0 && isDirectHit) {
+        dmg += Math.min(FROST_CURRENT_HP_BONUS_CAP, enemy.hp * syn.controlledHitCurrentHpRatio);
+      }
     }
 
     // Armor mitigation with armor penetration
@@ -3725,10 +3925,11 @@ export class RunelineSim {
     enemy.hp -= hpDealt;
     dealt += hpDealt;
 
-    // 影(6) + 绝命断煞符 execute threshold — strictly on direct hits against unshielded enemies
+    // 影(6) + 绝命断煞符 execute threshold — strictly on direct hits against unshielded non-boss enemies
     const execThreshold = Math.max(syn.executeThreshold, rBonus.executeThreshold);
     if (
       isDirectHit &&
+      !enemy.isBoss &&
       enemy.shield <= 0 &&
       enemy.hp > EPS &&
       execThreshold > 0 &&
@@ -3824,7 +4025,7 @@ export class RunelineSim {
       }
     }
 
-    // 焰(4) + 燎原纸符 synergy: burning enemies explode iteratively (capped damage, max 1 chain gen, max 48/tick)
+    // 焰(4) + 燎原纸符 synergy: burning enemies explode iteratively (capped damage, max 1 chain gen, max 16/tick)
     const burnExplodeRatio =
       this.cachedBonuses.burnDeathExplodeRatio + this.cachedRuneBonuses.extraBurnExplodeRatio;
     const burnExplodeCap = this.cachedBonuses.burnDeathExplodeRatio > 0 ? BURN_EXPLODE_CAP : 55;
@@ -3857,26 +4058,42 @@ export class RunelineSim {
             this.currentBurnExplosionGen = item.generation;
             this.burnExplosionsThisTick += 1;
             const genMult = item.generation === 0 ? 1.0 : 0.5;
-            const scaledCap = burnExplodeCap * Math.max(1, item.hpScale * 0.22);
+            // Sub-linear cap growth keeps 焰(4) AoE impactful without eclipsing manual ults in Waves 25-30
+            const scaledCap = burnExplodeCap * Math.max(1, Math.pow(item.hpScale, 0.72) * 0.42);
             const explodeDmg =
               Math.min(scaledCap, item.maxHp * burnExplodeRatio) * genMult;
             const killerHero = this.findHeroByInstance(item.killerInstanceId, item.killerHeroId);
             const burnScale = killerHero ? STAR_MULTIPLIERS[killerHero.star].burn : 1.0;
 
+            let explosionTotalDmg = 0;
+            let firstVictimId = -1;
             const initialEnemyCount = this.enemies.length;
             for (let i = 0; i < initialEnemyCount; i++) {
               const other = this.enemies[i]!;
               if (other.hp <= 0 || other.leaked) continue;
               if (distSq(other.x, other.y, item.x, item.y) <= rSq) {
-                this.applyDamage(
+                const otherWasBurning = other.burnTimer > 0;
+                const res = this.applyDamageCore(
                   other,
                   explodeDmg,
                   item.killerHeroId,
                   item.killerInstanceId,
-                  'synergy',
                   false,
+                  0,
+                  false,
+                  0,
+                  0,
+                  false,
+                  false,
+                  true,
                 );
-                if (other.hp > 0) {
+                if (res.finalDamage > 0) {
+                  explosionTotalDmg += res.finalDamage;
+                  if (firstVictimId < 0) firstVictimId = other.id;
+                }
+                if (res.killed) {
+                  this.onEnemyKilled(other, item.killerHeroId, item.killerInstanceId, otherWasBurning);
+                } else if (other.hp > 0) {
                   this.applyBurn(
                     other,
                     'basic',
@@ -3887,6 +4104,20 @@ export class RunelineSim {
                   );
                 }
               }
+            }
+            // Emit 1 aggregated synergy damage event per detonation (prevents 1,800+ events/tick floods on 400-enemy swarms)
+            if (explosionTotalDmg > 0 && firstVictimId >= 0) {
+              this.events.push({
+                type: 'damage',
+                tick: this.tick,
+                heroId: item.killerHeroId,
+                enemyId: firstVictimId,
+                x: item.x,
+                y: item.y,
+                amount: explosionTotalDmg,
+                source: 'synergy',
+                color: HERO_DEFS[item.killerHeroId].color,
+              });
             }
           }
         } finally {
@@ -3906,28 +4137,94 @@ export class RunelineSim {
     starBurnMult = 1.0,
   ): void {
     if (layer === 'ult') {
-      enemy.ultBurnTimer = Math.max(enemy.ultBurnTimer, duration);
-      enemy.ultBurnDps = Math.max(enemy.ultBurnDps, CHIZHU_ULT_BURN_DPS * starBurnMult);
-      enemy.burnHeroId = heroId;
-      enemy.burnHeroInstanceId = heroInstanceId;
-    } else {
-      enemy.basicBurnTimer = Math.max(enemy.basicBurnTimer, duration);
-      enemy.basicBurnDps = Math.max(enemy.basicBurnDps, CHIZHU_BASIC_BURN_DPS * starBurnMult);
+      const dps = CHIZHU_ULT_BURN_DPS * starBurnMult;
       if (enemy.ultBurnTimer <= 0) {
-        enemy.burnHeroId = heroId;
-        enemy.burnHeroInstanceId = heroInstanceId;
+        enemy.ultBurnDps = dps;
+        enemy.ultBurnTimer = duration;
+        enemy.ultBurnHeroId = heroId;
+        enemy.ultBurnHeroInstanceId = heroInstanceId;
+      } else if (Math.abs(dps - enemy.ultBurnDps) <= EPS) {
+        enemy.ultBurnTimer = Math.max(enemy.ultBurnTimer, duration);
+        enemy.ultBurnHeroId = heroId;
+        enemy.ultBurnHeroInstanceId = heroInstanceId;
+      } else if (dps > enemy.ultBurnDps) {
+        if (enemy.secondaryUltBurnTimer <= 0 || enemy.ultBurnDps > enemy.secondaryUltBurnDps + EPS) {
+          enemy.secondaryUltBurnDps = enemy.ultBurnDps;
+          enemy.secondaryUltBurnTimer = enemy.ultBurnTimer;
+          enemy.secondaryUltBurnHeroId = enemy.ultBurnHeroId;
+          enemy.secondaryUltBurnHeroInstanceId = enemy.ultBurnHeroInstanceId;
+        } else if (Math.abs(enemy.ultBurnDps - enemy.secondaryUltBurnDps) <= EPS) {
+          enemy.secondaryUltBurnTimer = Math.max(enemy.secondaryUltBurnTimer, enemy.ultBurnTimer);
+        }
+        enemy.ultBurnDps = dps;
+        enemy.ultBurnTimer = duration;
+        enemy.ultBurnHeroId = heroId;
+        enemy.ultBurnHeroInstanceId = heroInstanceId;
+      } else {
+        if (enemy.secondaryUltBurnTimer <= 0 || dps > enemy.secondaryUltBurnDps + EPS) {
+          enemy.secondaryUltBurnDps = dps;
+          enemy.secondaryUltBurnTimer = duration;
+          enemy.secondaryUltBurnHeroId = heroId;
+          enemy.secondaryUltBurnHeroInstanceId = heroInstanceId;
+        } else if (Math.abs(dps - enemy.secondaryUltBurnDps) <= EPS) {
+          enemy.secondaryUltBurnTimer = Math.max(enemy.secondaryUltBurnTimer, duration);
+          enemy.secondaryUltBurnHeroId = heroId;
+          enemy.secondaryUltBurnHeroInstanceId = heroInstanceId;
+        }
+      }
+    } else {
+      const dps = CHIZHU_BASIC_BURN_DPS * starBurnMult;
+      if (enemy.basicBurnTimer <= 0) {
+        enemy.basicBurnDps = dps;
+        enemy.basicBurnTimer = duration;
+        enemy.basicBurnHeroId = heroId;
+        enemy.basicBurnHeroInstanceId = heroInstanceId;
+      } else if (Math.abs(dps - enemy.basicBurnDps) <= EPS) {
+        enemy.basicBurnTimer = Math.max(enemy.basicBurnTimer, duration);
+        enemy.basicBurnHeroId = heroId;
+        enemy.basicBurnHeroInstanceId = heroInstanceId;
+      } else if (dps > enemy.basicBurnDps) {
+        if (enemy.secondaryBasicBurnTimer <= 0 || enemy.basicBurnDps > enemy.secondaryBasicBurnDps + EPS) {
+          enemy.secondaryBasicBurnDps = enemy.basicBurnDps;
+          enemy.secondaryBasicBurnTimer = enemy.basicBurnTimer;
+          enemy.secondaryBasicBurnHeroId = enemy.basicBurnHeroId;
+          enemy.secondaryBasicBurnHeroInstanceId = enemy.basicBurnHeroInstanceId;
+        } else if (Math.abs(enemy.basicBurnDps - enemy.secondaryBasicBurnDps) <= EPS) {
+          enemy.secondaryBasicBurnTimer = Math.max(enemy.secondaryBasicBurnTimer, enemy.basicBurnTimer);
+        }
+        enemy.basicBurnDps = dps;
+        enemy.basicBurnTimer = duration;
+        enemy.basicBurnHeroId = heroId;
+        enemy.basicBurnHeroInstanceId = heroInstanceId;
+      } else {
+        if (enemy.secondaryBasicBurnTimer <= 0 || dps > enemy.secondaryBasicBurnDps + EPS) {
+          enemy.secondaryBasicBurnDps = dps;
+          enemy.secondaryBasicBurnTimer = duration;
+          enemy.secondaryBasicBurnHeroId = heroId;
+          enemy.secondaryBasicBurnHeroInstanceId = heroInstanceId;
+        } else if (Math.abs(dps - enemy.secondaryBasicBurnDps) <= EPS) {
+          enemy.secondaryBasicBurnTimer = Math.max(enemy.secondaryBasicBurnTimer, duration);
+          enemy.secondaryBasicBurnHeroId = heroId;
+          enemy.secondaryBasicBurnHeroInstanceId = heroInstanceId;
+        }
       }
     }
     this.syncEnemyDerivedBurn(enemy);
   }
 
   private syncEnemyDerivedBurn(enemy: EnemyInternal): void {
-    if (enemy.ultBurnTimer > 0) {
-      enemy.burnDps = enemy.ultBurnDps;
+    const ultActive = enemy.ultBurnTimer > 0 ? enemy.ultBurnDps : 0;
+    const basicActive = enemy.basicBurnTimer > 0 ? enemy.basicBurnDps : 0;
+    if (ultActive > 0 && ultActive >= basicActive) {
+      enemy.burnDps = ultActive;
       enemy.burnTimer = enemy.ultBurnTimer;
-    } else if (enemy.basicBurnTimer > 0) {
-      enemy.burnDps = enemy.basicBurnDps;
+      enemy.burnHeroId = enemy.ultBurnHeroId;
+      enemy.burnHeroInstanceId = enemy.ultBurnHeroInstanceId;
+    } else if (basicActive > 0) {
+      enemy.burnDps = basicActive;
       enemy.burnTimer = enemy.basicBurnTimer;
+      enemy.burnHeroId = enemy.basicBurnHeroId;
+      enemy.burnHeroInstanceId = enemy.basicBurnHeroInstanceId;
     } else {
       enemy.burnDps = 0;
       enemy.burnTimer = 0;
@@ -4036,8 +4333,9 @@ export class RunelineSim {
       for (let j = 0; j < alive.length; j++) {
         const other = alive[j]!;
         if (distSq(cand.x, cand.y, other.x, other.y) <= rSq) {
-          score += weightByDanger ? 1 + 1.5 * other.dangerRatio : 1;
-          progressSum += other.progress;
+          const w = other.isSummon ? 0.5 : 1.0;
+          score += weightByDanger ? w * (1 + 1.5 * other.dangerRatio) : w;
+          progressSum += other.progress * w;
         }
       }
 

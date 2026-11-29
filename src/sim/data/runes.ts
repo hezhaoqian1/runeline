@@ -327,8 +327,8 @@ export const RUNE_DEFS: Readonly<Record<RuneId, RuneDef>> = {
     category: 'mechanic',
     rarity: 'epic',
     color: 'cyan',
-    shortEffect: '直击斩杀 ≤7% 生命山魅',
-    desc: '英雄普攻与大招直击命中后，若目标剩余生命 ≤7% 则直接斩灭。',
+    shortEffect: '直击斩杀 ≤7% 非首领山魅',
+    desc: '英雄普攻与大招直击命中非首领敌人后，若目标剩余生命 ≤7% 则直接斩灭。',
     effects: { executeThreshold: 0.07 },
   },
   rune_ult_shield: {

@@ -274,7 +274,7 @@ function buildFull30Waves(): readonly WaveDef[] {
       groups.push(
         { enemyId: 'ember_mite', count: 12, startTime: 0, interval: 0.38, hpScale: hp },
         { enemyId: 'mist_shade', count: 10, startTime: 1.2, interval: 0.45, hpScale: hp },
-        { enemyId: 'boss_w25_ember_titan', count: 1, startTime: 2.5, interval: 1.0, hpScale: 3.1 },
+        { enemyId: 'boss_w25_ember_titan', count: 1, startTime: 2.5, interval: 1.0, hpScale: 3.8 },
         { enemyId: 'elite_warden', count: 6, startTime: 5.5, interval: 0.95, hpScale: hp },
         { enemyId: 'scroll_summoner', count: 5, startTime: 8.5, interval: 0.9, hpScale: hp },
       );
@@ -283,7 +283,7 @@ function buildFull30Waves(): readonly WaveDef[] {
       groups.push(
         { enemyId: 'elite_warden', count: 7, startTime: 0, interval: 0.85, hpScale: hp },
         { enemyId: 'ward_turtle', count: 10, startTime: 0.8, interval: 0.52, hpScale: hp },
-        { enemyId: 'boss_w30_ink_sovereign', count: 1, startTime: 2.5, interval: 1.0, hpScale: 4.2 },
+        { enemyId: 'boss_w30_ink_sovereign', count: 1, startTime: 2.5, interval: 1.0, hpScale: 5.8 },
         { enemyId: 'lotus_mender', count: 6, startTime: 4.5, interval: 0.85, hpScale: hp },
         { enemyId: 'gale_moth', count: 14, startTime: 6.5, interval: 0.32, hpScale: hp },
         { enemyId: 'ember_mite', count: 12, startTime: 9.0, interval: 0.36, hpScale: hp },
@@ -428,7 +428,7 @@ const ENDLESS_SPEC_POOL: readonly EnemyId[] = [
 ];
 
 const WAVE30_BASE_HP_SCALE = 0.92 * Math.pow(1.183, 29);
-const WAVE30_BOSS_BASE_HP = ENEMY_DEFS.boss_w30_ink_sovereign.maxHp * 4.2;
+const WAVE30_BOSS_BASE_HP = ENEMY_DEFS.boss_w30_ink_sovereign.maxHp * 5.8;
 
 /**
  * Deterministic procedural wave generator for post-30 Endless Mode (Waves 31+).
