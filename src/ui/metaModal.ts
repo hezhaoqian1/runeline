@@ -95,10 +95,14 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
               const modeTag =
                 run.mode === 'daily'
                   ? `<span class="meta-tag daily">每日 ${escapeHtml(run.dailyDate ?? '')}</span>`
-                  : '<span class="meta-tag">标准</span>';
-              const resTag = run.victory
-                ? `<span class="meta-res win">通关 · 阵眼 ${run.baseHp}</span>`
-                : `<span class="meta-res loss">第 ${run.waveReached}/${run.totalWaves} 波</span>`;
+                  : run.endless
+                    ? '<span class="meta-tag endless">无尽</span>'
+                    : '<span class="meta-tag">标准</span>';
+              const resTag = run.endless
+                ? `<span class="meta-res win">无尽第 ${run.waveReached} 波</span>`
+                : run.victory
+                  ? `<span class="meta-res win">通关 · 阵眼 ${run.baseHp}</span>`
+                  : `<span class="meta-res loss">第 ${run.waveReached}/${run.totalWaves} 波</span>`;
               const synStr =
                 run.synergies.length > 0
                   ? run.synergies.map((s) => `${s.tag}${s.tier}`).join(' · ')
@@ -123,9 +127,14 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
             })
             .join('');
 
+    const bestWaveDisplay =
+      metaData.bestEndlessWave > 30
+        ? `${metaData.bestWave} / 30 · 无尽 ${metaData.bestEndlessWave}`
+        : `${metaData.bestWave} / 30`;
+
     return `
       <div class="meta-summary-grid">
-        <div class="meta-stat-card"><span>最高波次</span><b>${metaData.bestWave} / 30</b></div>
+        <div class="meta-stat-card"><span>最高波次</span><b>${bestWaveDisplay}</b></div>
         <div class="meta-stat-card"><span>通关 / 总局数</span><b>${metaData.victories} / ${metaData.totalRuns}</b></div>
         <div class="meta-stat-card"><span>已解锁英雄</span><b>${state.unlockedHeroCount} / 16</b></div>
         <div class="meta-stat-card"><span>已解锁符文</span><b>${state.unlockedRuneCount} / 40</b></div>
@@ -307,9 +316,12 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
   // Tab 3: replay verification
   const v = state.replayVerifyResult;
   const rulesTag = v && v.ok && v.isStandardRules === false ? '（调试配置回放）' : '';
+  const waveText = v && v.ok ? (v.endlessMode ? `无尽第 ${v.wave} 波` : `第 ${v.wave}/${v.totalWaves} 波`) : '';
+  const phaseText =
+    v && v.ok ? (v.endlessMode ? '无尽余潮' : v.victory ? '通关胜利' : v.phase) : '';
   const resultHtml = v
     ? v.ok
-      ? `<div class="verify-box ok">✓ 比特级确定性重放一致${rulesTag}！阶段：${v.victory ? '通关胜利' : v.phase} · 第 ${v.wave}/${v.totalWaves} 波 · 剩余阵眼 ${v.baseHp} · 哈希 <code>${escapeHtml(v.stateHash)}</code></div>`
+      ? `<div class="verify-box ok">✓ 比特级确定性重放一致${rulesTag}！阶段：${phaseText} · ${waveText} · 剩余阵眼 ${v.baseHp} · 哈希 <code>${escapeHtml(v.stateHash)}</code></div>`
       : `<div class="verify-box fail">✗ 校验失败：${escapeHtml(v.error ?? '哈希不一致或数据损坏')}</div>`
     : '<div class="verify-box idle">点击「载入当前对局回放」或粘贴含 stateHash 的回放 JSON，以 60Hz 确定性内核重新演算核验。</div>';
 

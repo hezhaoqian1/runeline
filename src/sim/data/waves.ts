@@ -1,4 +1,5 @@
 import type { EnemyId, WaveDef, WaveSetId } from '../types';
+import { ENEMY_DEFS } from './enemies';
 
 export const M0_WAVES: readonly WaveDef[] = [
   {
@@ -398,8 +399,169 @@ function buildFull30Waves(): readonly WaveDef[] {
 
 export const M1_FULL_WAVES: readonly WaveDef[] = buildFull30Waves();
 
+const ENDLESS_WAVE_TITLES = [
+  '无尽余潮·余墨',
+  '无尽余潮·裂岩',
+  '无尽余潮·玄雾',
+  '无尽余潮·焚风',
+  '无尽余潮·霜绝',
+  '无尽余潮·百魅',
+] as const;
+
+const ENDLESS_BOSS_CYCLE: readonly EnemyId[] = [
+  'boss_w5_rocklord',
+  'boss_w10_mistqueen',
+  'boss_w15_frostgale',
+  'boss_w20_healer_king',
+  'boss_w25_ember_titan',
+  'boss_w30_ink_sovereign',
+];
+
+const ENDLESS_SPEC_POOL: readonly EnemyId[] = [
+  'ward_turtle',
+  'mist_shade',
+  'gale_moth',
+  'ink_slime',
+  'ember_mite',
+  'lotus_mender',
+  'scroll_summoner',
+];
+
+const WAVE30_BASE_HP_SCALE = 0.92 * Math.pow(1.183, 29);
+const WAVE30_BOSS_BASE_HP = ENEMY_DEFS.boss_w30_ink_sovereign.maxHp * 4.2;
+
+/**
+ * Deterministic procedural wave generator for post-30 Endless Mode (Waves 31+).
+ * Continues smoothly from Wave 30 HP scaling (+19%/wave) with rotating normalized Bosses every 5 waves.
+ */
+export function generateEndlessWave(wave: number): WaveDef {
+  const safeWave = Math.max(31, Math.floor(wave));
+  const extra = Math.min(120, safeWave - 30);
+  const growth = Math.pow(1.19, extra);
+  const hp = Number((WAVE30_BASE_HP_SCALE * growth).toFixed(2));
+  const groups: {
+    enemyId: EnemyId;
+    count: number;
+    startTime: number;
+    interval: number;
+    hpScale: number;
+  }[] = [];
+
+  if (safeWave % 5 === 0) {
+    const bossIdx = (Math.floor(safeWave / 5) - 7) % ENDLESS_BOSS_CYCLE.length;
+    const bossId = ENDLESS_BOSS_CYCLE[(bossIdx + ENDLESS_BOSS_CYCLE.length) % ENDLESS_BOSS_CYCLE.length]!;
+    const bossDef = ENEMY_DEFS[bossId];
+    const bossHpScale = Number(((WAVE30_BOSS_BASE_HP * growth) / bossDef.maxHp).toFixed(2));
+    const escortA = ENDLESS_SPEC_POOL[safeWave % ENDLESS_SPEC_POOL.length]!;
+    const escortB = ENDLESS_SPEC_POOL[(safeWave + 3) % ENDLESS_SPEC_POOL.length]!;
+    const capBossSpec = (id: EnemyId, raw: number): number =>
+      id === 'lotus_mender' ? Math.min(5, raw) : id === 'scroll_summoner' ? Math.min(5, raw) : raw;
+
+    groups.push(
+      {
+        enemyId: 'elite_warden',
+        count: Math.min(12, 7 + Math.floor(extra / 5)),
+        startTime: 0,
+        interval: 0.72,
+        hpScale: hp,
+      },
+      {
+        enemyId: bossId,
+        count: 1,
+        startTime: 2.5,
+        interval: 1.0,
+        hpScale: bossHpScale,
+      },
+      {
+        enemyId: escortA,
+        count: capBossSpec(escortA, Math.min(12, 8 + Math.floor(extra / 6))),
+        startTime: 4.0,
+        interval: 0.45,
+        hpScale: hp,
+      },
+      {
+        enemyId: escortB,
+        count: capBossSpec(escortB, Math.min(12, 7 + Math.floor(extra / 6))),
+        startTime: 7.5,
+        interval: 0.48,
+        hpScale: hp,
+      },
+      {
+        enemyId: 'ink_runner',
+        count: Math.min(34, 24 + Math.floor(extra / 3)),
+        startTime: 9.5,
+        interval: 0.14,
+        hpScale: Number((hp * 0.92).toFixed(2)),
+      },
+    );
+    return {
+      wave: safeWave,
+      name: `无尽首领·${bossDef.name}`,
+      groups,
+    };
+  }
+
+  const specA = ENDLESS_SPEC_POOL[safeWave % ENDLESS_SPEC_POOL.length]!;
+  const specB = ENDLESS_SPEC_POOL[(safeWave + 2) % ENDLESS_SPEC_POOL.length]!;
+  const specC = ENDLESS_SPEC_POOL[(safeWave + 4) % ENDLESS_SPEC_POOL.length]!;
+  const capSpec = (id: EnemyId, raw: number): number =>
+    id === 'lotus_mender' ? Math.min(5, raw) : id === 'scroll_summoner' ? Math.min(6, raw) : raw;
+
+  groups.push(
+    {
+      enemyId: 'elite_warden',
+      count: Math.min(14, 8 + Math.floor(extra / 4)),
+      startTime: 0,
+      interval: 0.56,
+      hpScale: hp,
+    },
+    {
+      enemyId: 'ink_runner',
+      count: Math.min(34, 24 + Math.floor(extra / 3)),
+      startTime: 0.5,
+      interval: 0.14,
+      hpScale: Number((hp * 0.92).toFixed(2)),
+    },
+    {
+      enemyId: specA,
+      count: capSpec(specA, Math.min(12, 8 + Math.floor(extra / 5))),
+      startTime: 4.0,
+      interval: 0.44,
+      hpScale: hp,
+    },
+    {
+      enemyId: specB,
+      count: capSpec(specB, Math.min(12, 7 + Math.floor(extra / 5))),
+      startTime: 7.5,
+      interval: 0.46,
+      hpScale: hp,
+    },
+    {
+      enemyId: specC,
+      count: capSpec(specC, Math.min(10, 6 + Math.floor(extra / 6))),
+      startTime: 10.5,
+      interval: 0.5,
+      hpScale: Number((hp * 1.05).toFixed(2)),
+    },
+  );
+
+  const title = ENDLESS_WAVE_TITLES[(safeWave - 31) % ENDLESS_WAVE_TITLES.length]!;
+  return { wave: safeWave, name: title, groups };
+}
+
 export function getWaveSet(waveSet: WaveSetId = 'm0'): readonly WaveDef[] {
   if (waveSet === 'm1_full') return M1_FULL_WAVES;
   if (waveSet === 'm1_trial') return M1_TRIAL_WAVES;
   return M0_WAVES;
+}
+
+export function getWaveDef(waveSet: WaveSetId, wave: number): WaveDef | undefined {
+  const waves = getWaveSet(waveSet);
+  if (wave >= 1 && wave <= waves.length) {
+    return waves[wave - 1];
+  }
+  if (waveSet === 'm1_full' && wave > waves.length) {
+    return generateEndlessWave(wave);
+  }
+  return undefined;
 }

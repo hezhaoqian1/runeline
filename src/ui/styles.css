@@ -118,6 +118,12 @@ body {
   background: rgba(217, 38, 38, 0.08);
 }
 
+.stat-pill.endless-wave {
+  border-color: var(--rune-gold);
+  color: #7c4c00;
+  background: rgba(200, 138, 28, 0.16);
+}
+
 .controls-group {
   display: flex;
   align-items: center;
@@ -146,6 +152,20 @@ body {
 
 .hud-btn.daily-active:hover:not(:disabled) {
   background: #d89824;
+}
+
+.hud-btn.endless-btn {
+  background: var(--rune-gold);
+  border-color: #8f600e;
+  color: #fffdf5;
+}
+
+.hud-btn.endless-btn:hover:not(:disabled) {
+  background: #d89824;
+}
+
+.hud-btn.hidden {
+  display: none;
 }
 
 .seed-badge.daily-seed {
@@ -1161,7 +1181,7 @@ body {
 }
 
 .modal-scroll {
-  width: 480px;
+  width: 520px;
   max-width: 92%;
   max-height: 88%;
   overflow-y: auto;
@@ -1206,8 +1226,9 @@ body {
 
 .modal-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .modal-unlocks {
@@ -1383,6 +1404,11 @@ body {
 
 .meta-tag.daily {
   background: #c88a1c;
+  color: #fffdf5;
+}
+
+.meta-tag.endless {
+  background: var(--rune-cyan);
   color: #fffdf5;
 }
 

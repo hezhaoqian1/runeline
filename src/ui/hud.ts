@@ -6,7 +6,7 @@ import {
   SYNERGY_DEFS,
   getHeroTerrainFit,
   getTerrainBonus,
-  getWaveSet,
+  getWaveDef,
   type HeroId,
   type SimSnapshot,
   type TerrainType,
@@ -44,6 +44,7 @@ export interface HudCallbacks {
   readonly onLoadCurrentReplay: () => string;
   readonly onCopyCurrentReplay: () => void;
   readonly onVerifyCurrentRun: () => void;
+  readonly onEnterEndless: () => void;
   readonly onRestart: (newSeed: boolean) => void;
   readonly onSlotButtonClick: (slotIndex: number) => void;
   readonly onSlotButtonHover: (slotIndex: number | null) => void;
@@ -155,6 +156,7 @@ export class HudController {
   private readonly modalStatsEl: HTMLElement;
   private readonly modalHeroesEl: HTMLElement;
   private readonly modalReplayStatusEl: HTMLElement;
+  private readonly enterEndlessBtn: HTMLButtonElement;
 
   private readonly metaBackdropEl: HTMLElement;
   private readonly metaBodyEl: HTMLElement;
@@ -287,6 +289,7 @@ export class HudController {
             <span class="modal-replay-status" data-role="modal-replay-status"></span>
           </div>
           <div class="modal-actions">
+            <button class="hud-btn endless-btn hidden" type="button" data-action="enter-endless">续战无尽（第 31+ 波）</button>
             <button class="hud-btn primary" type="button" data-action="replay-same">同种子重战</button>
             <button class="hud-btn" type="button" data-action="replay-new">换种子开局</button>
             <button class="hud-btn" type="button" data-action="end-open-unlocks">查看图鉴</button>
@@ -363,6 +366,7 @@ export class HudController {
     this.modalStatsEl = root.querySelector('[data-role="modal-stats"]') as HTMLElement;
     this.modalHeroesEl = root.querySelector('[data-role="modal-heroes"]') as HTMLElement;
     this.modalReplayStatusEl = root.querySelector('[data-role="modal-replay-status"]') as HTMLElement;
+    this.enterEndlessBtn = root.querySelector('[data-action="enter-endless"]') as HTMLButtonElement;
 
     this.metaBackdropEl = root.querySelector('[data-role="meta-modal"]') as HTMLElement;
     this.metaBodyEl = root.querySelector('[data-role="meta-body"]') as HTMLElement;
@@ -481,6 +485,7 @@ export class HudController {
       () => callbacks.onRestart(false),
       { signal },
     );
+    this.enterEndlessBtn.addEventListener('click', callbacks.onEnterEndless, { signal });
     (root.querySelector('[data-action="replay-same"]') as HTMLButtonElement).addEventListener(
       'click',
       () => callbacks.onRestart(false),
@@ -636,16 +641,20 @@ export class HudController {
     const hasActiveBoss =
       snapshot.phase === 'wave' && snapshot.enemies.some((e) => e.isBoss);
     const skyGuideActive = options.guideTip !== null && options.guideTip.placement === 'sky';
-    const topKey = `${snapshot.phase}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.baseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${options.selectedSlot}|${options.selectedBench}|${readySummary}`;
+    const topKey = `${snapshot.phase}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${snapshot.baseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${options.selectedSlot}|${options.selectedBench}|${readySummary}`;
     if (topKey === this.lastTopKey) return;
     this.lastTopKey = topKey;
 
-    const waves = getWaveSet(
-      snapshot.totalWaves > 10 ? 'm1_full' : snapshot.totalWaves > 5 ? 'm1_trial' : 'm0',
-    );
-    const waveDef = waves[snapshot.wave - 1];
+    const waveSetId =
+      snapshot.totalWaves > 10 ? 'm1_full' : snapshot.totalWaves > 5 ? 'm1_trial' : 'm0';
+    const waveDef = getWaveDef(waveSetId, snapshot.wave);
     const waveName = waveDef ? ` · ${waveDef.name}` : '';
-    this.waveEl.textContent = `第 ${snapshot.wave} / ${snapshot.totalWaves} 波${waveName}`;
+    this.waveEl.textContent = snapshot.endlessMode
+      ? waveDef
+        ? `第 ${snapshot.wave} 波${waveName}`
+        : `无尽 · 第 ${snapshot.wave} 波`
+      : `第 ${snapshot.wave} / ${snapshot.totalWaves} 波${waveName}`;
+    this.waveEl.classList.toggle('endless-wave', snapshot.endlessMode);
 
     this.hpTextEl.textContent =
       snapshot.gateShield > 0
@@ -675,7 +684,9 @@ export class HudController {
 
     if (snapshot.phase === 'prep') {
       this.startWaveBtn.disabled = false;
-      this.startWaveBtn.textContent = `开始第 ${snapshot.wave} 波 [空格]`;
+      this.startWaveBtn.textContent = snapshot.endlessMode
+        ? `开始无尽第 ${snapshot.wave} 波 [空格]`
+        : `开始第 ${snapshot.wave} 波 [空格]`;
       this.prepStripEl.textContent =
         options.selectedBench !== null
           ? '已选备战英雄：点击下方或场上任意符位即可上阵/替换'
@@ -1056,11 +1067,13 @@ export class HudController {
         return id && options.sessionNewUnlockIds.has(id) ? id : '';
       })
       .join(',');
-    const key = `${snapshot.wave}|${snapshot.rerolls}|${options.runMode}|${runePoolCount}|${newUnlockKey}|${snapshot.rewardChoices.map((c) => `${c.kind}:${c.heroId ?? c.runeId}:${c.badge}`).join('|')}`;
+    const key = `${snapshot.wave}|${snapshot.endlessMode ? 1 : 0}|${snapshot.rerolls}|${options.runMode}|${runePoolCount}|${newUnlockKey}|${snapshot.rewardChoices.map((c) => `${c.kind}:${c.heroId ?? c.runeId}:${c.badge}`).join('|')}`;
     if (key === this.lastRewardKey) return;
     this.lastRewardKey = key;
 
-    this.rewardSubEl.textContent = `第 ${snapshot.wave - 1} 波已克 · 两秒看懂构筑增益 · 点击或按 [Q / W / E] 三选一`;
+    this.rewardSubEl.textContent = snapshot.endlessMode
+      ? `第 ${snapshot.wave - 1} 波已克（无尽余潮）· 两秒看懂构筑增益 · 点击或按 [Q / W / E] 三选一`
+      : `第 ${snapshot.wave - 1} 波已克 · 两秒看懂构筑增益 · 点击或按 [Q / W / E] 三选一`;
     this.rewardRunesCodexBtn.textContent = `本局符文池 (${runePoolCount}/40)`;
     this.rewardRerollBtn.disabled = snapshot.rerolls <= 0;
     this.rewardRerollBtn.textContent = `重随（剩 ${snapshot.rerolls} 次）[R]`;
@@ -1116,21 +1129,36 @@ export class HudController {
 
     const outcome = options.lastRunOutcome;
     const unlockKey = outcome
-      ? `${outcome.isNewBestWave ? 1 : 0}:${outcome.isNewDailyBest ? 1 : 0}:${outcome.newlyUnlockedMilestones.map((m) => m.id).join(',')}`
+      ? `${outcome.isNewBestWave ? 1 : 0}:${outcome.isNewBestEndlessWave ? 1 : 0}:${outcome.isNewDailyBest ? 1 : 0}:${outcome.newlyUnlockedMilestones.map((m) => m.id).join(',')}`
       : 'none';
-    const key = `${snapshot.phase}:${snapshot.seed}:${snapshot.wave}:${snapshot.baseHp}:${snapshot.stats.ultCasts}:${snapshot.stats.enemiesKilled}:${options.runMode}:${options.activeRunDailyDate}:${unlockKey}:${options.endReplayStatus}`;
+    const key = `${snapshot.phase}:${snapshot.endlessMode ? 1 : 0}:${snapshot.seed}:${snapshot.wave}:${snapshot.baseHp}:${snapshot.stats.ultCasts}:${snapshot.stats.enemiesKilled}:${options.runMode}:${options.activeRunDailyDate}:${unlockKey}:${options.endReplayStatus}`;
     if (key === this.lastModalKey) return;
     this.lastModalKey = key;
 
+    const canEnterEndless =
+      snapshot.phase === 'victory' &&
+      !snapshot.endlessMode &&
+      options.runMode === 'standard' &&
+      snapshot.totalWaves === 30;
+    this.enterEndlessBtn.classList.toggle('hidden', !canEnterEndless);
+
     const modeLabel = options.runMode === 'daily' ? `每日挑战 ${options.activeRunDailyDate} · ` : '';
-    this.modalTitleEl.textContent = snapshot.phase === 'victory' ? '守关大捷' : '封山失守';
+    this.modalTitleEl.textContent =
+      snapshot.phase === 'victory'
+        ? '守关大捷'
+        : snapshot.endlessMode
+          ? `无尽止步 · 第 ${snapshot.wave} 波`
+          : '封山失守';
     this.modalSubEl.textContent =
       snapshot.phase === 'victory'
         ? `${modeLabel}成功抵御全部 ${snapshot.totalWaves} 波墨潮（种子 ${snapshot.seed}）`
-        : `${modeLabel}止步第 ${snapshot.wave} 波（种子 ${snapshot.seed}）— 抓准破阵绝机与三地形摆位可逆转战局`;
+        : snapshot.endlessMode
+          ? `已破 ${snapshot.totalWaves} 波正战 · 无尽余潮坚持至第 ${snapshot.wave} 波（种子 ${snapshot.seed}）`
+          : `${modeLabel}止步第 ${snapshot.wave} 波（种子 ${snapshot.seed}）— 抓准破阵绝机与三地形摆位可逆转战局`;
 
     const badges: string[] = [];
-    if (outcome?.isNewBestWave) badges.push(`新纪录：最高抵达第 ${outcome.record.waveReached} 波!`);
+    if (outcome?.isNewBestWave) badges.push(`新纪录：最高抵达第 ${Math.min(snapshot.totalWaves, outcome.record.waveReached)} 波!`);
+    if (outcome?.isNewBestEndlessWave) badges.push(`新纪录：无尽余潮最高抵达第 ${outcome.record.waveReached} 波!`);
     if (outcome?.isNewDailyBest) badges.push('刷新今日挑战最佳战绩!');
     if (outcome && outcome.newlyUnlockedMilestones.length > 0) {
       const mTitles = outcome.newlyUnlockedMilestones.map((m) => `「${m.title}」`).join(' ');
@@ -1184,7 +1212,7 @@ export class HudController {
     const rKey = state.replayVerifyResult
       ? `${state.replayVerifyResult.ok ? 1 : 0}:${state.replayVerifyResult.isStandardRules ? 1 : 0}:${state.replayVerifyResult.stateHash}:${state.replayVerifyResult.error ?? ''}`
       : 'none';
-    const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.totalPerfectUlts}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.activeHeroPoolCount}/${state.activeRunePoolCount}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.recentRuns.length}`;
+    const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.bestEndlessWave}:${state.metaData.totalPerfectUlts}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.activeHeroPoolCount}/${state.activeRunePoolCount}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.recentRuns.length}:${state.metaData.recentRuns[0]?.id ?? ''}`;
     const key = `${state.activeTab}|${state.codexSubTab}|${state.runeFilter}|${state.runMode}|${state.todayDailyDate}|${dKey}|${vKey}|${rKey}`;
     if (key === this.lastMetaKey) return;
     this.lastMetaKey = key;

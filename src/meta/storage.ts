@@ -48,6 +48,7 @@ export interface RunRecord {
   readonly timestamp: number;
   readonly mode: RunMode;
   readonly dailyDate?: string;
+  readonly endless?: boolean;
   readonly seed: number;
   readonly victory: boolean;
   readonly waveReached: number;
@@ -80,6 +81,7 @@ export interface MetaProgressData {
   readonly totalRuns: number;
   readonly victories: number;
   readonly bestWave: number;
+  readonly bestEndlessWave: number;
   readonly bestVictoryHp: number;
   readonly totalKills: number;
   readonly totalPerfectUlts: number;
@@ -89,6 +91,12 @@ export interface MetaProgressData {
   readonly dailyRecords: Readonly<Record<string, DailyBestRecord>>;
 }
 
+export interface EndlessContinuationBase {
+  readonly recordId: string;
+  readonly enemiesKilled: number;
+  readonly perfectUlts: number;
+}
+
 export interface RecordRunInput {
   readonly mode: RunMode;
   readonly dailyDate?: string;
@@ -96,6 +104,7 @@ export interface RecordRunInput {
   readonly stateHash: string;
   readonly replay: SimReplay;
   readonly nowMs?: number;
+  readonly continuationBase?: EndlessContinuationBase;
 }
 
 export interface RecordRunOutcome {
@@ -104,6 +113,7 @@ export interface RecordRunOutcome {
   readonly newlyUnlockedHeroes: readonly HeroId[];
   readonly newlyUnlockedRunes: readonly RuneId[];
   readonly isNewBestWave: boolean;
+  readonly isNewBestEndlessWave: boolean;
   readonly isNewDailyBest: boolean;
 }
 
@@ -504,6 +514,7 @@ function isValidRunRecord(r: unknown): r is RunRecord {
     (rec.mode === 'standard' || rec.mode === 'daily') &&
     (rec.dailyDate === undefined ||
       (typeof rec.dailyDate === 'string' && DATE_KEY_PATTERN.test(rec.dailyDate))) &&
+    (rec.endless === undefined || typeof rec.endless === 'boolean') &&
     typeof rec.seed === 'number' &&
     Number.isFinite(rec.seed) &&
     typeof rec.victory === 'boolean' &&
@@ -592,6 +603,7 @@ function defaultMetaData(): MetaProgressData {
     totalRuns: 0,
     victories: 0,
     bestWave: 0,
+    bestEndlessWave: 0,
     bestVictoryHp: 0,
     totalKills: 0,
     totalPerfectUlts: 0,
@@ -677,22 +689,28 @@ export class MetaProgressStore {
 
   recordCompletedRun(input: RecordRunInput): RecordRunOutcome {
     const snap = input.snapshot;
-    const victory = snap.phase === 'victory';
-    const waveReached = victory ? snap.totalWaves : snap.wave;
+    const isEndlessRun = Boolean(snap.endlessMode);
+    const campaignVictory = snap.phase === 'victory';
+    const waveReached = campaignVictory ? snap.totalWaves : snap.wave;
+    const campaignWave = Math.min(snap.totalWaves, waveReached);
     const timestamp = input.nowMs ?? Date.now();
+    const base = input.continuationBase;
+    const recordVictory = campaignVictory || (isEndlessRun && waveReached > snap.totalWaves);
 
     const activeSynergies: RunSynergyBadge[] = snap.synergies
       .filter((s) => s.activeTier > 0)
       .sort((a, b) => b.activeTier - a.activeTier || b.count - a.count)
       .map((s) => ({ tag: s.tag, tier: s.activeTier as 2 | 4 | 6 }));
 
+    const nextTotalRuns = base ? this.data.totalRuns : this.data.totalRuns + 1;
     const record: RunRecord = {
-      id: `${timestamp}-${snap.seed}-${this.data.totalRuns + 1}`,
+      id: base ? `${base.recordId}-endless` : `${timestamp}-${snap.seed}-${nextTotalRuns}`,
       timestamp,
       mode: input.mode,
       ...(input.dailyDate ? { dailyDate: input.dailyDate } : {}),
+      ...(isEndlessRun ? { endless: true } : {}),
       seed: snap.seed,
-      victory,
+      victory: recordVictory,
       waveReached,
       totalWaves: snap.totalWaves,
       baseHp: snap.baseHp,
@@ -707,25 +725,37 @@ export class MetaProgressStore {
     };
 
     const prevBestWave = this.data.bestWave;
-    const nextBestWave = Math.max(prevBestWave, waveReached);
-    const nextTotalPerfectUlts = this.data.totalPerfectUlts + snap.stats.perfectUlts;
-    const nextVictories = this.data.victories + (victory ? 1 : 0);
-    const nextBestVictoryHp = victory
-      ? Math.max(this.data.bestVictoryHp, snap.baseHp)
-      : this.data.bestVictoryHp;
+    const nextBestWave = Math.max(prevBestWave, campaignWave);
+    const prevBestEndlessWave = this.data.bestEndlessWave;
+    const nextBestEndlessWave =
+      isEndlessRun && waveReached > snap.totalWaves
+        ? Math.max(prevBestEndlessWave, waveReached)
+        : prevBestEndlessWave;
+    const deltaKills = base
+      ? Math.max(0, snap.stats.enemiesKilled - base.enemiesKilled)
+      : snap.stats.enemiesKilled;
+    const deltaPerfectUlts = base
+      ? Math.max(0, snap.stats.perfectUlts - base.perfectUlts)
+      : snap.stats.perfectUlts;
+    const nextTotalPerfectUlts = this.data.totalPerfectUlts + deltaPerfectUlts;
+    const nextVictories = base ? this.data.victories : this.data.victories + (recordVictory ? 1 : 0);
+    const nextBestVictoryHp =
+      campaignVictory && !base
+        ? Math.max(this.data.bestVictoryHp, snap.baseHp)
+        : this.data.bestVictoryHp;
 
     const existingMilestones = new Set<MilestoneId>(this.data.unlockedMilestones);
     const newlyUnlockedMilestones: MilestoneDef[] = [];
     const newlyUnlockedHeroes: HeroId[] = [];
     const newlyUnlockedRunes: RuneId[] = [];
 
-    const clearedBoss5 = victory || waveReached >= 6;
+    const clearedBoss5 = recordVictory || campaignWave >= 6;
     const checks: Readonly<Record<MilestoneId, boolean>> = {
-      reach_wave_5: waveReached >= 5,
+      reach_wave_5: campaignWave >= 5,
       clear_boss_5: clearedBoss5,
       perfect_ults_10: nextTotalPerfectUlts >= 10,
-      reach_wave_15: waveReached >= 15,
-      reach_wave_25: waveReached >= 25,
+      reach_wave_15: campaignWave >= 15,
+      reach_wave_25: campaignWave >= 25,
       first_victory: nextVictories >= 1,
     };
 
@@ -741,6 +771,7 @@ export class MetaProgressStore {
     const nextDailyRecords: Record<string, DailyBestRecord> = { ...this.data.dailyRecords };
     let isNewDailyBest = false;
     if (
+      !isEndlessRun &&
       input.mode === 'daily' &&
       input.dailyDate &&
       DATE_KEY_PATTERN.test(input.dailyDate) &&
@@ -749,8 +780,8 @@ export class MetaProgressStore {
       const candidate: DailyBestRecord = {
         dateKey: input.dailyDate,
         seed: snap.seed,
-        victory,
-        waveReached,
+        victory: campaignVictory,
+        waveReached: campaignWave,
         totalWaves: snap.totalWaves,
         baseHp: snap.baseHp,
         perfectUlts: snap.stats.perfectUlts,
@@ -763,17 +794,22 @@ export class MetaProgressStore {
       }
     }
 
+    const baseRuns = base
+      ? this.data.recentRuns.filter((r) => r.id !== base.recordId)
+      : this.data.recentRuns;
+
     this.data = {
       version: 1,
-      totalRuns: this.data.totalRuns + 1,
+      totalRuns: nextTotalRuns,
       victories: nextVictories,
       bestWave: nextBestWave,
+      bestEndlessWave: nextBestEndlessWave,
       bestVictoryHp: nextBestVictoryHp,
-      totalKills: this.data.totalKills + snap.stats.enemiesKilled,
+      totalKills: this.data.totalKills + deltaKills,
       totalPerfectUlts: nextTotalPerfectUlts,
       unlockAllOverride: this.data.unlockAllOverride,
       unlockedMilestones: META_MILESTONES.map((m) => m.id).filter((id) => existingMilestones.has(id)),
-      recentRuns: [record, ...this.data.recentRuns].slice(0, MAX_RECENT_RUNS),
+      recentRuns: [record, ...baseRuns].slice(0, MAX_RECENT_RUNS),
       dailyRecords: pruneDailyRecords(nextDailyRecords),
     };
     this.save();
@@ -784,6 +820,7 @@ export class MetaProgressStore {
       newlyUnlockedHeroes,
       newlyUnlockedRunes,
       isNewBestWave: nextBestWave > prevBestWave,
+      isNewBestEndlessWave: nextBestEndlessWave > prevBestEndlessWave,
       isNewDailyBest,
     };
   }
@@ -822,11 +859,13 @@ export class MetaProgressStore {
         }
       }
 
+      const rawBestEndless = safeNonNegInt(parsed.bestEndlessWave);
       return {
         version: 1,
         totalRuns: safeNonNegInt(parsed.totalRuns),
         victories: safeNonNegInt(parsed.victories),
         bestWave: safeNonNegInt(parsed.bestWave),
+        bestEndlessWave: rawBestEndless > 30 ? rawBestEndless : 0,
         bestVictoryHp: safeNonNegInt(parsed.bestVictoryHp),
         totalKills: safeNonNegInt(parsed.totalKills),
         totalPerfectUlts: safeNonNegInt(parsed.totalPerfectUlts),

@@ -8,7 +8,7 @@ import {
 } from './data/heroes';
 import { ALL_RUNE_IDS, computeRuneBonuses, createEmptyRuneBonuses, RUNE_DEFS } from './data/runes';
 import { computeSynergyBonuses, SYNERGY_DEFS } from './data/synergies';
-import { getWaveSet } from './data/waves';
+import { generateEndlessWave, getWaveSet } from './data/waves';
 import {
   getTerrainBonus,
   LEAK_DANGER_RATIO,
@@ -337,6 +337,7 @@ export class RunelineSim {
   private wave = 1;
   private readonly waves: readonly WaveDef[];
   private readonly totalWaves: number;
+  private endlessMode = false;
   private waveTime = 0;
   private baseHp = INITIAL_BASE_HP;
   private readonly maxBaseHp = INITIAL_BASE_HP;
@@ -608,6 +609,8 @@ export class RunelineSim {
         return this.handleRerollReward();
       case 'skip_reward':
         return this.handleSkipReward();
+      case 'enter_endless':
+        return this.handleEnterEndless();
       case 'start_wave':
         return this.handleStartWave();
       case 'cast_ult':
@@ -655,6 +658,7 @@ export class RunelineSim {
       phase: this.phase,
       wave: this.wave,
       totalWaves: this.totalWaves,
+      endlessMode: this.endlessMode,
       waveTime: this.waveTime,
       pendingSpawns: Math.max(0, this.spawnQueue.length - this.spawnCursor),
       baseHp: this.baseHp,
@@ -820,6 +824,7 @@ export class RunelineSim {
         totalWaves: snap.totalWaves,
         baseHp: snap.baseHp,
         victory: snap.phase === 'victory',
+        endlessMode: snap.endlessMode,
         hashMatched,
         isStandardRules,
         ...(hashMatched ? {} : { error: `校验哈希不匹配（期望 ${expectedHash || '空'}，实得 ${stateHash}）` }),
@@ -871,6 +876,9 @@ export class RunelineSim {
     h = mixFnvStr(h, this.phase);
     h = mixFnvInt(h, this.wave);
     h = mixFnvInt(h, this.totalWaves);
+    if (this.endlessMode) {
+      h = mixFnvInt(h, 1);
+    }
     h = mixFnvStr(h, this.options.waveSet ?? 'm0');
     h = mixFnvInt(h, this.baseHp);
     h = mixFnvInt(h, this.gateShield);
@@ -1586,9 +1594,49 @@ export class RunelineSim {
     };
   }
 
+  private getCurrentWaveDef(): WaveDef | undefined {
+    if (this.wave >= 1 && this.wave <= this.waves.length) {
+      return this.waves[this.wave - 1];
+    }
+    if (this.endlessMode && this.options.waveSet === 'm1_full' && this.wave > this.waves.length) {
+      return generateEndlessWave(this.wave);
+    }
+    return undefined;
+  }
+
+  private handleEnterEndless(): boolean {
+    if (this.phase !== 'victory' || this.endlessMode || this.options.waveSet !== 'm1_full') {
+      return false;
+    }
+    this.endlessMode = true;
+    this.wave += 1;
+    this.waveTime = 0;
+
+    for (let i = 0; i < this.slots.length; i++) {
+      const hero = this.slots[i];
+      if (hero) {
+        hero.energy = Math.max(CARRYOVER_ENERGY_MIN, Math.min(CARRYOVER_ENERGY_MAX, hero.energy));
+        hero.attackCooldown = 0;
+      }
+    }
+
+    if (this.enableRewards) {
+      this.generateRewardChoices();
+      this.phase = this.rewardChoices.length > 0 ? 'reward' : 'prep';
+    } else {
+      this.phase = 'prep';
+    }
+
+    this.commandLog.push({
+      tick: this.tick,
+      command: { type: 'enter_endless' },
+    });
+    return true;
+  }
+
   private handleStartWave(): boolean {
     if (this.phase !== 'prep') return false;
-    const waveDef = this.waves[this.wave - 1];
+    const waveDef = this.getCurrentWaveDef();
     if (!waveDef) return false;
 
     const queue: SpawnEntry[] = [];
@@ -3413,7 +3461,7 @@ export class RunelineSim {
       baseHp: this.baseHp,
     });
 
-    if (this.wave >= this.totalWaves) {
+    if (!this.endlessMode && this.wave >= this.totalWaves) {
       this.phase = 'victory';
       this.events.push({
         type: 'game_over',

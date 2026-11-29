@@ -21,6 +21,7 @@ import {
   getDailyChallengeSeed,
   parseAndVerifyReplayJson,
   serializeReplayBundle,
+  type EndlessContinuationBase,
   type MilestoneId,
   type RecordRunOutcome,
   type RunMode,
@@ -63,6 +64,7 @@ class RunelineApp {
   private activeHeroPoolCount = 16;
   private activeRunePoolCount = 40;
   private runRecorded = false;
+  private endlessContinuationBase: EndlessContinuationBase | null = null;
   private lastRunOutcome: RecordRunOutcome | null = null;
   private endReplayStatus = '';
 
@@ -216,6 +218,7 @@ class RunelineApp {
           : `✗ 校验失败：${res.error ?? ''}`;
         this.renderHudNow();
       },
+      onEnterEndless: () => this.enterEndless(),
       onRestart: (newSeed) => this.restart(newSeed),
       onSlotButtonClick: (slotIndex) => this.handleSlotButtonClick(slotIndex),
       onSlotButtonHover: (slotIndex) => {
@@ -286,6 +289,7 @@ class RunelineApp {
       const outcome = this.meta.recordCompletedRun({
         mode: this.runMode,
         ...(this.runMode === 'daily' ? { dailyDate: this.activeRunDailyDate } : {}),
+        ...(this.endlessContinuationBase ? { continuationBase: this.endlessContinuationBase } : {}),
         snapshot: { ...snap, phase: 'defeat', baseHp: 0 },
         stateHash: this.sim.getStateHash(),
         replay: this.sim.exportReplay(),
@@ -351,11 +355,39 @@ class RunelineApp {
     this.lastRunOutcome = this.meta.recordCompletedRun({
       mode: this.runMode,
       ...(this.runMode === 'daily' ? { dailyDate: this.activeRunDailyDate } : {}),
+      ...(this.endlessContinuationBase ? { continuationBase: this.endlessContinuationBase } : {}),
       snapshot: snap,
       stateHash: this.sim.getStateHash(),
       replay: this.sim.exportReplay(),
     });
     this.recordSessionNewUnlocks(this.lastRunOutcome);
+  }
+
+  private enterEndless(): void {
+    this.audio.unlock();
+    if (this.runMode !== 'standard') return;
+    const snap = this.sim.getSnapshot();
+    if (snap.phase !== 'victory' || snap.endlessMode || snap.totalWaves !== 30) return;
+
+    this.maybeRecordFinishedRun(snap);
+    const prevRecord = this.lastRunOutcome?.record;
+    if (prevRecord) {
+      this.endlessContinuationBase = {
+        recordId: prevRecord.id,
+        enemiesKilled: prevRecord.enemiesKilled,
+        perfectUlts: prevRecord.perfectUlts,
+      };
+    }
+
+    if (this.sim.issueCommand({ type: 'enter_endless' })) {
+      this.runRecorded = false;
+      this.lastRunOutcome = null;
+      this.endReplayStatus = '';
+      this.audio.playSwap();
+      this.flushEventsAndRender(0);
+    } else {
+      this.audio.playInvalid();
+    }
   }
 
   private checkLiveMilestoneToast(snap: SimSnapshot): void {
@@ -627,6 +659,7 @@ class RunelineApp {
   private startFreshRun(seed: number, mode: RunMode): void {
     this.sim = this.createRunSim(seed, mode);
     this.runRecorded = false;
+    this.endlessContinuationBase = null;
     this.lastRunOutcome = null;
     this.endReplayStatus = '';
     this.replayVerifyResult = null;

@@ -408,6 +408,7 @@ export type SimCommand =
   | { readonly type: 'pick_reward'; readonly choiceIndex: number }
   | { readonly type: 'reroll_reward' }
   | { readonly type: 'skip_reward' }
+  | { readonly type: 'enter_endless' }
   | { readonly type: 'cast_ult'; readonly slotIndex: number };
 
 export interface RecordedCommand {
@@ -444,6 +445,7 @@ export interface ReplayVerifyResult {
   readonly totalWaves: number;
   readonly baseHp: number;
   readonly victory: boolean;
+  readonly endlessMode?: boolean;
   readonly hashMatched: boolean;
   readonly isStandardRules?: boolean;
   readonly error?: string;
@@ -684,6 +686,7 @@ export interface SimSnapshot {
   readonly phase: GamePhase;
   readonly wave: number;
   readonly totalWaves: number;
+  readonly endlessMode: boolean;
   readonly waveTime: number;
   readonly pendingSpawns: number;
   readonly baseHp: number;
