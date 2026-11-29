@@ -983,6 +983,20 @@ body {
   color: var(--ink-muted);
 }
 
+.draft-map-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.draft-map-label {
+  font-size: 0.84em;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
 .draft-grid {
   display: grid;
   grid-template-columns: repeat(5, 1fr);

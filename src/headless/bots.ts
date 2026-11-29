@@ -1,7 +1,7 @@
 import {
   HERO_DEFS,
   RUNE_DEFS,
-  RUNE_SLOTS,
+  getMapDef,
   getHeroTerrainFit,
   type HeroId,
   type RewardChoice,
@@ -340,7 +340,7 @@ function scoreHeroSlotPlacement(
   snapshot: SimSnapshot,
   policy: PlacementPolicy,
 ): number {
-  const slot = RUNE_SLOTS[slotIndex]!;
+  const slot = getMapDef(snapshot.mapId).slots[slotIndex]!;
   const terrain = slot.terrain;
   const fit = getHeroTerrainFit(heroId, terrain).fit;
   const fitScore = fit === 'ideal' ? 42 : fit === 'good' ? 16 : 2;
@@ -425,9 +425,10 @@ export function arrangeBoardPlacement(
     let swapA = -1;
     let swapB = -1;
 
-    for (let i = 0; i < RUNE_SLOTS.length; i++) {
+    const mapSlots = getMapDef(snap.mapId).slots;
+    for (let i = 0; i < mapSlots.length; i++) {
       const hA = snap.slots[i];
-      for (let j = i + 1; j < RUNE_SLOTS.length; j++) {
+      for (let j = i + 1; j < mapSlots.length; j++) {
         const hB = snap.slots[j];
         if (!hA && !hB) continue;
 

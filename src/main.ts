@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import './ui/styles.css';
 import {
+  DEFAULT_MAP_ID,
   DT,
   HERO_DEFS,
   RUNE_SLOTS,
@@ -8,6 +9,7 @@ import {
   WORLD_HEIGHT,
   WORLD_WIDTH,
   type HeroId,
+  type MapId,
   type ReplayVerifyResult,
   type SimEvent,
   type SimSnapshot,
@@ -63,6 +65,7 @@ class RunelineApp {
     new URLSearchParams(window.location.search).get('bench') === '400';
 
   private runMode: RunMode = 'standard';
+  private selectedMapId: MapId = DEFAULT_MAP_ID;
   private activeRunDailyDate = getDailyChallengeDateKey();
   private todayDailyDate = getDailyChallengeDateKey();
   private activeHeroPoolCount = 16;
@@ -223,6 +226,7 @@ class RunelineApp {
         this.renderHudNow();
       },
       onEnterEndless: () => this.enterEndless(),
+      onSelectMap: (mapId) => this.selectMap(mapId),
       onRestart: (newSeed) => this.restart(newSeed),
       onSlotButtonClick: (slotIndex) => this.handleSlotButtonClick(slotIndex),
       onSlotButtonHover: (slotIndex) => {
@@ -294,6 +298,7 @@ class RunelineApp {
       enableDraft: true,
       enableRewards: true,
       waveSet: 'm1_full',
+      ...(this.selectedMapId !== DEFAULT_MAP_ID ? { mapId: this.selectedMapId } : {}),
       unlockedHeroes,
       unlockedRunes,
     });
@@ -384,6 +389,17 @@ class RunelineApp {
       replay: this.sim.exportReplay(),
     });
     this.recordSessionNewUnlocks(this.lastRunOutcome);
+  }
+
+  private selectMap(mapId: MapId): void {
+    this.audio.unlock();
+    if (this.runMode !== 'standard' || this.isBench400) return;
+    if (this.selectedMapId === mapId) return;
+    const snap = this.sim.getSnapshot();
+    if (snap.phase !== 'draft') return;
+    this.selectedMapId = mapId;
+    this.audio.playSwap();
+    this.startFreshRun(this.sim.seed, 'standard');
   }
 
   private enterEndless(): void {

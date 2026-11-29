@@ -1,13 +1,18 @@
 import {
+  ALL_MAP_IDS,
   ENEMY_DEFS,
   HERO_DEFS,
+  MAP_DEFS,
   RUNE_DEFS,
   RUNE_SLOTS,
   SYNERGY_DEFS,
   getHeroTerrainFit,
+  getMapDef,
   getTerrainBonus,
   getWaveDef,
+  isValidMapId,
   type HeroId,
+  type MapId,
   type SimSnapshot,
   type TerrainType,
   type UltPreview,
@@ -45,6 +50,7 @@ export interface HudCallbacks {
   readonly onCopyCurrentReplay: () => void;
   readonly onVerifyCurrentRun: () => void;
   readonly onEnterEndless: () => void;
+  readonly onSelectMap: (mapId: MapId) => void;
   readonly onRestart: (newSeed: boolean) => void;
   readonly onSlotButtonClick: (slotIndex: number) => void;
   readonly onSlotButtonHover: (slotIndex: number | null) => void;
@@ -140,6 +146,7 @@ export class HudController {
   private readonly draftBackdropEl: HTMLElement;
   private readonly draftProgressEl: HTMLElement;
   private readonly draftPoolPillEl: HTMLElement;
+  private readonly draftMapBarEl: HTMLElement;
   private readonly draftCardsEl: HTMLElement;
   private readonly draftPreviewEl: HTMLElement;
 
@@ -255,6 +262,7 @@ export class HudController {
               <div class="draft-syn-preview" data-role="draft-preview"></div>
             </div>
           </div>
+          <div class="draft-map-bar" data-role="draft-map-bar"></div>
           <div class="draft-grid" data-role="draft-cards"></div>
         </div>
       </div>
@@ -348,6 +356,7 @@ export class HudController {
     this.draftBackdropEl = root.querySelector('[data-role="draft-modal"]') as HTMLElement;
     this.draftProgressEl = root.querySelector('[data-role="draft-progress"]') as HTMLElement;
     this.draftPoolPillEl = root.querySelector('[data-role="draft-pool-pill"]') as HTMLElement;
+    this.draftMapBarEl = root.querySelector('[data-role="draft-map-bar"]') as HTMLElement;
     this.draftCardsEl = root.querySelector('[data-role="draft-cards"]') as HTMLElement;
     this.draftPreviewEl = root.querySelector('[data-role="draft-preview"]') as HTMLElement;
 
@@ -504,6 +513,16 @@ export class HudController {
     );
 
     // Event delegation for dynamic draft/reward/bench/inspector buttons
+    this.draftMapBarEl.addEventListener(
+      'click',
+      (e) => {
+        const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-select-map]');
+        if (btn && isValidMapId(btn.dataset.selectMap)) {
+          this.callbacks.onSelectMap(btn.dataset.selectMap);
+        }
+      },
+      { signal },
+    );
     this.draftCardsEl.addEventListener(
       'click',
       (e) => {
@@ -857,18 +876,19 @@ export class HudController {
   }
 
   private renderInspector(snapshot: SimSnapshot, focusSlot: number | null): void {
+    const mapSlots = getMapDef(snapshot.mapId).slots;
     const slotIndex =
-      focusSlot !== null && focusSlot >= 0 && focusSlot < RUNE_SLOTS.length
+      focusSlot !== null && focusSlot >= 0 && focusSlot < mapSlots.length
         ? focusSlot
         : (snapshot.heroes[0]?.slotIndex ?? 0);
-    const slotDef = RUNE_SLOTS[slotIndex]!;
+    const slotDef = mapSlots[slotIndex]!;
     const terrain = getTerrainBonus(slotDef.terrain);
     const hero = snapshot.slots[slotIndex];
     const canMoveBench = snapshot.phase === 'prep' && snapshot.heroes.length > 1 && snapshot.bench.length < 6;
 
     const key = hero
-      ? `${slotIndex}:${hero.id}:${hero.star}:${Math.round(hero.effectiveRange)}:${Math.round(hero.totalDamage)}:${hero.kills}:${hero.ultCasts}:${canMoveBench ? 1 : 0}`
-      : `${slotIndex}:empty:${snapshot.phase}`;
+      ? `${snapshot.mapId}:${slotIndex}:${hero.id}:${hero.star}:${Math.round(hero.effectiveRange)}:${Math.round(hero.totalDamage)}:${hero.kills}:${hero.ultCasts}:${canMoveBench ? 1 : 0}`
+      : `${snapshot.mapId}:${slotIndex}:empty:${snapshot.phase}`;
     if (key === this.lastInspectorKey) return;
     this.lastInspectorKey = key;
 
@@ -933,19 +953,21 @@ export class HudController {
     selectedSlot: number | null,
     ultPreviews: readonly (UltPreview | null)[],
   ): void {
-    for (let i = 0; i < RUNE_SLOTS.length; i++) {
-      const slotDef = RUNE_SLOTS[i]!;
+    const mapSlots = getMapDef(snapshot.mapId).slots;
+    for (let i = 0; i < mapSlots.length; i++) {
+      const slotDef = mapSlots[i]!;
       const hero = snapshot.slots[i];
       const refs = this.slotCards[i]!;
       const isSelected = selectedSlot === i;
       const preview = ultPreviews[i] ?? null;
 
       if (!hero) {
-        const emptyKey = `empty|${isSelected ? 1 : 0}|${snapshot.phase}`;
+        const emptyKey = `empty|${snapshot.mapId}|${isSelected ? 1 : 0}|${snapshot.phase}`;
         if (emptyKey === refs.lastRenderKey) continue;
         refs.lastRenderKey = emptyKey;
 
         refs.hotkeyEl.textContent = String(slotDef.hotkey);
+        refs.terrainEl.className = `terrain-chip terrain-${slotDef.terrain}`;
         refs.terrainEl.textContent = slotDef.label;
         refs.button.className = `slot-card empty${isSelected ? ' selected' : ''}`;
         refs.nameEl.textContent = '空符位';
@@ -967,9 +989,12 @@ export class HudController {
       const isReady = snapshot.phase === 'wave' && hero.energy >= hero.maxEnergy;
       const gradeKey = isReady && preview ? `${preview.grade}:${preview.hitCount}` : 'none';
 
-      const slotKey = `${hero.id}|${hero.star}|${isSelected ? 1 : 0}|${pct}|${ocExtra}|${isReady ? 1 : 0}|${gradeKey}`;
+      const slotKey = `${snapshot.mapId}|${hero.id}|${hero.star}|${isSelected ? 1 : 0}|${pct}|${ocExtra}|${isReady ? 1 : 0}|${gradeKey}`;
       if (slotKey === refs.lastRenderKey) continue;
       refs.lastRenderKey = slotKey;
+
+      refs.terrainEl.className = `terrain-chip terrain-${slotDef.terrain}`;
+      refs.terrainEl.textContent = slotDef.label;
 
       const perfectCls = isReady && preview?.grade === 'perfect' ? ' timing-perfect' : '';
       const readyClass = isReady ? ` ready-${def.color}${perfectCls}` : '';
@@ -1017,9 +1042,21 @@ export class HudController {
     const newUnlockKey = draft.candidates
       .filter((id) => options.sessionNewUnlockIds.has(id))
       .join(',');
-    const key = `${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${poolCount}|${newUnlockKey}`;
+    const key = `${snapshot.mapId}|${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${poolCount}|${newUnlockKey}`;
     if (key === this.lastDraftKey) return;
     this.lastDraftKey = key;
+
+    if (options.runMode === 'daily') {
+      const m = getMapDef(snapshot.mapId);
+      this.draftMapBarEl.innerHTML = `<span class="draft-map-label">每日固定山道：<b>${m.name}</b>（${m.tagline}）</span>`;
+    } else {
+      const pills = ALL_MAP_IDS.map((id) => {
+        const m = MAP_DEFS[id];
+        const active = snapshot.mapId === id ? ' active' : '';
+        return `<button class="rune-filter-pill${active}" type="button" data-select-map="${id}">${m.name} · ${m.tagline}</button>`;
+      }).join('');
+      this.draftMapBarEl.innerHTML = `<span class="draft-map-label">择道布阵：</span>${pills}`;
+    }
 
     const remaining = Math.max(0, draft.picksNeeded - draft.picked.length);
     this.draftProgressEl.textContent = `已选 ${draft.picked.length} / ${draft.picksNeeded} 名（还需选 ${remaining} 名 · 点击卡片或按 [1~5] 点将）`;
@@ -1195,11 +1232,12 @@ export class HudController {
       <div class="modal-stat-item">已获符文：<b>${snapshot.runes.length} 块</b></div>
     `;
 
+    const endMapSlots = getMapDef(snapshot.mapId).slots;
     this.modalHeroesEl.innerHTML = snapshot.heroes
       .map((h) => {
         const def = HERO_DEFS[h.id];
         const starText = h.star > 1 ? ` ${'★'.repeat(h.star)}` : '';
-        return `<div><b>${def.name}${starText}</b>（${RUNE_SLOTS[h.slotIndex]!.label}）：伤害 ${Math.round(h.totalDamage)} · 击杀 ${h.kills} · 大招 ${h.ultCasts} 次</div>`;
+        return `<div><b>${def.name}${starText}</b>（${endMapSlots[h.slotIndex]!.label}）：伤害 ${Math.round(h.totalDamage)} · 击杀 ${h.kills} · 大招 ${h.ultCasts} 次</div>`;
       })
       .join('');
     this.modalReplayStatusEl.textContent = options.endReplayStatus;

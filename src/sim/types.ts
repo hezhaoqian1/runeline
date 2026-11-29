@@ -425,6 +425,8 @@ export interface SimReplay {
 
 export type WaveSetId = 'm0' | 'm1_trial' | 'm1_full' | 'stress_400';
 
+export type MapId = 'qingya_trail' | 'youjian_ravine';
+
 export interface RunelineSimOptions {
   readonly starterHeroes?: readonly HeroId[];
   readonly starterRunes?: readonly RuneId[];
@@ -434,6 +436,7 @@ export interface RunelineSimOptions {
   readonly enableDraft?: boolean;
   readonly enableRewards?: boolean;
   readonly waveSet?: WaveSetId;
+  readonly mapId?: MapId;
   readonly startWave?: number;
 }
 
@@ -683,6 +686,7 @@ export interface SimStats {
 export interface SimSnapshot {
   readonly seed: number;
   readonly tick: number;
+  readonly mapId: MapId;
   readonly phase: GamePhase;
   readonly wave: number;
   readonly totalWaves: number;

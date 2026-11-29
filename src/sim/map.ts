@@ -1,20 +1,25 @@
-import type { PathSample, RuneSlotDef, TerrainBonus, TerrainType, Vec2 } from './types';
+import type { MapId, PathSample, RuneSlotDef, TerrainBonus, TerrainType, Vec2 } from './types';
 
-export const MAP_NAME = '青崖山径';
+export const DEFAULT_MAP_ID: MapId = 'qingya_trail';
 export const LEAK_DANGER_RATIO = 0.78;
 
-export const PATH_WAYPOINTS: readonly Vec2[] = [
-  { x: 80, y: 145 },
-  { x: 860, y: 145 },
-  { x: 935, y: 190 },
-  { x: 935, y: 290 },
-  { x: 860, y: 335 },
-  { x: 240, y: 335 },
-  { x: 165, y: 380 },
-  { x: 165, y: 480 },
-  { x: 240, y: 525 },
-  { x: 995, y: 525 },
-];
+export interface MapTerraceRect {
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+}
+
+export interface MapDef {
+  readonly id: MapId;
+  readonly name: string;
+  readonly tagline: string;
+  readonly waypoints: readonly Vec2[];
+  readonly totalLength: number;
+  readonly slots: readonly RuneSlotDef[];
+  readonly terraceRects: readonly MapTerraceRect[];
+  readonly sealPos: Vec2;
+}
 
 interface PathSegment {
   readonly from: Vec2;
@@ -25,12 +30,15 @@ interface PathSegment {
   readonly angle: number;
 }
 
-const PATH_SEGMENTS: readonly PathSegment[] = (() => {
+function buildSegments(waypoints: readonly Vec2[]): {
+  readonly segments: readonly PathSegment[];
+  readonly totalLength: number;
+} {
   const segments: PathSegment[] = [];
   let acc = 0;
-  for (let i = 0; i < PATH_WAYPOINTS.length - 1; i++) {
-    const from = PATH_WAYPOINTS[i]!;
-    const to = PATH_WAYPOINTS[i + 1]!;
+  for (let i = 0; i < waypoints.length - 1; i++) {
+    const from = waypoints[i]!;
+    const to = waypoints[i + 1]!;
     const dx = to.x - from.x;
     const dy = to.y - from.y;
     const length = Math.hypot(dx, dy);
@@ -45,35 +53,141 @@ const PATH_SEGMENTS: readonly PathSegment[] = (() => {
     });
     acc += length;
   }
-  return segments;
-})();
+  return {
+    segments,
+    totalLength: segments.length > 0 ? segments[segments.length - 1]!.endDist : 0,
+  };
+}
 
-export const PATH_TOTAL_LENGTH: number =
-  PATH_SEGMENTS.length > 0 ? PATH_SEGMENTS[PATH_SEGMENTS.length - 1]!.endDist : 0;
+const QINGYA_WAYPOINTS: readonly Vec2[] = [
+  { x: 80, y: 145 },
+  { x: 860, y: 145 },
+  { x: 935, y: 190 },
+  { x: 935, y: 290 },
+  { x: 860, y: 335 },
+  { x: 240, y: 335 },
+  { x: 165, y: 380 },
+  { x: 165, y: 480 },
+  { x: 240, y: 525 },
+  { x: 995, y: 525 },
+];
 
-export function samplePathInto(
+const QINGYA_SLOTS: readonly RuneSlotDef[] = [
+  { index: 0, hotkey: 1, x: 290, y: 238, terrain: 'highland', label: '高台' },
+  { index: 1, hotkey: 2, x: 555, y: 238, terrain: 'choke', label: '隘口' },
+  { index: 2, hotkey: 3, x: 805, y: 238, terrain: 'spring', label: '泉眼' },
+  { index: 3, hotkey: 4, x: 995, y: 240, terrain: 'highland', label: '高台' },
+  { index: 4, hotkey: 5, x: 285, y: 430, terrain: 'choke', label: '隘口' },
+  { index: 5, hotkey: 6, x: 555, y: 430, terrain: 'spring', label: '泉眼' },
+  { index: 6, hotkey: 7, x: 815, y: 430, terrain: 'highland', label: '高台' },
+  { index: 7, hotkey: 8, x: 955, y: 430, terrain: 'choke', label: '隘口' },
+];
+
+const YOUJIAN_WAYPOINTS: readonly Vec2[] = [
+  { x: 90, y: 145 },
+  { x: 90, y: 492 },
+  { x: 130, y: 530 },
+  { x: 295, y: 530 },
+  { x: 335, y: 492 },
+  { x: 335, y: 168 },
+  { x: 375, y: 130 },
+  { x: 575, y: 130 },
+  { x: 615, y: 168 },
+  { x: 615, y: 492 },
+  { x: 655, y: 530 },
+  { x: 845, y: 530 },
+  { x: 885, y: 492 },
+  { x: 885, y: 185 },
+  { x: 920, y: 150 },
+  { x: 980, y: 150 },
+];
+
+const YOUJIAN_SLOTS: readonly RuneSlotDef[] = [
+  { index: 0, hotkey: 1, x: 212, y: 238, terrain: 'choke', label: '隘口' },
+  { index: 1, hotkey: 2, x: 212, y: 410, terrain: 'spring', label: '泉眼' },
+  { index: 2, hotkey: 3, x: 475, y: 245, terrain: 'spring', label: '泉眼' },
+  { index: 3, hotkey: 4, x: 475, y: 415, terrain: 'highland', label: '高台' },
+  { index: 4, hotkey: 5, x: 750, y: 245, terrain: 'choke', label: '隘口' },
+  { index: 5, hotkey: 6, x: 750, y: 415, terrain: 'spring', label: '泉眼' },
+  { index: 6, hotkey: 7, x: 975, y: 290, terrain: 'choke', label: '隘口' },
+  { index: 7, hotkey: 8, x: 975, y: 445, terrain: 'highland', label: '高台' },
+];
+
+const QINGYA_BUILT = buildSegments(QINGYA_WAYPOINTS);
+const YOUJIAN_BUILT = buildSegments(YOUJIAN_WAYPOINTS);
+
+const MAP_SEGMENTS: Readonly<Record<MapId, readonly PathSegment[]>> = {
+  qingya_trail: QINGYA_BUILT.segments,
+  youjian_ravine: YOUJIAN_BUILT.segments,
+};
+
+export const MAP_DEFS: Readonly<Record<MapId, MapDef>> = {
+  qingya_trail: {
+    id: 'qingya_trail',
+    name: '青崖山径',
+    tagline: '均衡三折 · 3高台 / 3隘口 / 2泉眼',
+    waypoints: QINGYA_WAYPOINTS,
+    totalLength: QINGYA_BUILT.totalLength,
+    slots: QINGYA_SLOTS,
+    terraceRects: [
+      { x: 200, y: 196, w: 680, h: 88 },
+      { x: 205, y: 388, w: 800, h: 88 },
+    ],
+    sealPos: { x: 1044, y: 118 },
+  },
+  youjian_ravine: {
+    id: 'youjian_ravine',
+    name: '幽涧回廊',
+    tagline: '三泉竖峡 · 2高台 / 3隘口 / 3泉眼',
+    waypoints: YOUJIAN_WAYPOINTS,
+    totalLength: YOUJIAN_BUILT.totalLength,
+    slots: YOUJIAN_SLOTS,
+    terraceRects: [
+      { x: 148, y: 180, w: 128, h: 290 },
+      { x: 405, y: 188, w: 140, h: 290 },
+      { x: 682, y: 188, w: 136, h: 290 },
+      { x: 932, y: 230, w: 88, h: 275 },
+    ],
+    sealPos: { x: 1044, y: 215 },
+  },
+};
+
+export const ALL_MAP_IDS: readonly MapId[] = ['qingya_trail', 'youjian_ravine'];
+
+export function isValidMapId(val: unknown): val is MapId {
+  return typeof val === 'string' && Object.prototype.hasOwnProperty.call(MAP_DEFS, val);
+}
+
+export function getMapDef(mapId?: MapId): MapDef {
+  return isValidMapId(mapId) ? MAP_DEFS[mapId] : MAP_DEFS[DEFAULT_MAP_ID];
+}
+
+export function sampleMapPathInto(
+  mapId: MapId,
   progress: number,
   out: { x: number; y: number; angle: number },
 ): void {
   if (Number.isNaN(progress)) {
     throw new RangeError('Path progress must not be NaN');
   }
-  const first = PATH_SEGMENTS[0]!;
+  const segments = MAP_SEGMENTS[mapId] ?? MAP_SEGMENTS[DEFAULT_MAP_ID];
+  const totalLen = (MAP_DEFS[mapId] ?? MAP_DEFS[DEFAULT_MAP_ID]).totalLength;
+  const first = segments[0]!;
   if (progress <= 0) {
     out.x = first.from.x;
     out.y = first.from.y;
     out.angle = first.angle;
     return;
   }
-  const last = PATH_SEGMENTS[PATH_SEGMENTS.length - 1]!;
-  if (progress >= PATH_TOTAL_LENGTH) {
+  const last = segments[segments.length - 1]!;
+  if (progress >= totalLen) {
     out.x = last.to.x;
     out.y = last.to.y;
     out.angle = last.angle;
     return;
   }
-  for (let i = 0; i < PATH_SEGMENTS.length; i++) {
-    const seg = PATH_SEGMENTS[i]!;
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i]!;
     if (progress <= seg.endDist) {
       const t = seg.length > 0 ? (progress - seg.startDist) / seg.length : 0;
       out.x = seg.from.x + (seg.to.x - seg.from.x) * t;
@@ -87,22 +201,28 @@ export function samplePathInto(
   out.angle = last.angle;
 }
 
-export function samplePath(progress: number): PathSample {
+export function sampleMapPath(mapId: MapId, progress: number): PathSample {
   const out = { x: 0, y: 0, angle: 0 };
-  samplePathInto(progress, out);
+  sampleMapPathInto(mapId, progress, out);
   return out;
 }
 
-export const RUNE_SLOTS: readonly RuneSlotDef[] = [
-  { index: 0, hotkey: 1, x: 290, y: 238, terrain: 'highland', label: '高台' },
-  { index: 1, hotkey: 2, x: 555, y: 238, terrain: 'choke', label: '隘口' },
-  { index: 2, hotkey: 3, x: 805, y: 238, terrain: 'spring', label: '泉眼' },
-  { index: 3, hotkey: 4, x: 995, y: 240, terrain: 'highland', label: '高台' },
-  { index: 4, hotkey: 5, x: 285, y: 430, terrain: 'choke', label: '隘口' },
-  { index: 5, hotkey: 6, x: 555, y: 430, terrain: 'spring', label: '泉眼' },
-  { index: 6, hotkey: 7, x: 815, y: 430, terrain: 'highland', label: '高台' },
-  { index: 7, hotkey: 8, x: 955, y: 430, terrain: 'choke', label: '隘口' },
-];
+// Backward-compatible default Map 1 exports
+export const MAP_NAME = MAP_DEFS[DEFAULT_MAP_ID].name;
+export const PATH_WAYPOINTS: readonly Vec2[] = MAP_DEFS[DEFAULT_MAP_ID].waypoints;
+export const PATH_TOTAL_LENGTH: number = MAP_DEFS[DEFAULT_MAP_ID].totalLength;
+export const RUNE_SLOTS: readonly RuneSlotDef[] = MAP_DEFS[DEFAULT_MAP_ID].slots;
+
+export function samplePathInto(
+  progress: number,
+  out: { x: number; y: number; angle: number },
+): void {
+  sampleMapPathInto(DEFAULT_MAP_ID, progress, out);
+}
+
+export function samplePath(progress: number): PathSample {
+  return sampleMapPath(DEFAULT_MAP_ID, progress);
+}
 
 const TERRAIN_BONUSES: Readonly<Record<TerrainType, TerrainBonus>> = {
   highland: {

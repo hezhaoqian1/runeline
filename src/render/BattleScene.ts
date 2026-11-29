@@ -1,14 +1,14 @@
 import Phaser from 'phaser';
 import {
+  DEFAULT_MAP_ID,
   ENEMY_DEFS,
   HERO_DEFS,
   LEAK_DANGER_RATIO,
-  PATH_TOTAL_LENGTH,
-  PATH_WAYPOINTS,
-  RUNE_SLOTS,
   WORLD_HEIGHT,
   WORLD_WIDTH,
-  samplePath,
+  getMapDef,
+  sampleMapPath,
+  type MapId,
   type SimEvent,
   type SimSnapshot,
   type UltPreview,
@@ -81,6 +81,8 @@ export class BattleScene extends Phaser.Scene {
   private benchSelected = false;
   private pulseTime = 0;
   private frameStamp = 0;
+  private currentMapId: MapId = DEFAULT_MAP_ID;
+  private mapStaticObjects: Phaser.GameObjects.GameObject[] = [];
 
   private slotImages: Phaser.GameObjects.Image[] = [];
   private heroSprites = new Map<number, Phaser.GameObjects.Image>();
@@ -136,8 +138,7 @@ export class BattleScene extends Phaser.Scene {
       .setDepth(0);
 
     this.drawMountainBackdrop();
-    this.drawMountainPath();
-    this.createRuneSlots();
+    this.buildMapStaticLayer(this.currentMapId);
 
     this.rangeGraphics = this.add.graphics().setDepth(18);
     this.zoneGraphics = this.add.graphics().setDepth(22);
@@ -228,6 +229,7 @@ export class BattleScene extends Phaser.Scene {
       this.prevVulnCount = 0;
       this.prevBurstCount = 0;
       this.slotImages = [];
+      this.mapStaticObjects = [];
     });
 
     this.isCreated = true;
@@ -279,6 +281,10 @@ export class BattleScene extends Phaser.Scene {
       return;
     }
 
+    if (snapshot.mapId !== this.currentMapId) {
+      this.rebuildMapStaticLayer(snapshot.mapId);
+    }
+
     this.frameStamp += 1;
     this.consumeEvents(events);
     this.syncHeroes(snapshot, dtSec);
@@ -315,22 +321,46 @@ export class BattleScene extends Phaser.Scene {
     g.closePath();
     g.fillPath();
 
-    g.fillStyle(0xe7ddc9, 0.9);
-    g.fillRoundedRect(200, 196, 680, 88, 22);
-    g.fillRoundedRect(205, 388, 800, 88, 22);
-
-    g.lineStyle(1.4, 0x9b8f7a, 0.45);
-    g.strokeRoundedRect(200, 196, 680, 88, 22);
-    g.strokeRoundedRect(205, 388, 800, 88, 22);
-
     g.lineStyle(1.2, 0x8f836e, 0.25);
     for (let i = 0; i < 4; i++) {
       g.strokeEllipse(100, 560, 180 + i * 38, 90 + i * 24);
       g.strokeEllipse(1030, 150, 170 + i * 34, 85 + i * 20);
     }
+  }
 
-    this.add
-      .text(1044, 118, '青\n崖\n山\n径', {
+  private rebuildMapStaticLayer(mapId: MapId): void {
+    for (let i = 0; i < this.mapStaticObjects.length; i++) {
+      this.mapStaticObjects[i]!.destroy();
+    }
+    this.mapStaticObjects = [];
+    this.slotImages = [];
+    for (const sprite of this.heroSprites.values()) {
+      sprite.destroy();
+    }
+    this.heroSprites.clear();
+    this.heroAttackKick.clear();
+    this.currentMapId = mapId;
+    this.buildMapStaticLayer(mapId);
+  }
+
+  private buildMapStaticLayer(mapId: MapId): void {
+    const mapDef = getMapDef(mapId);
+
+    const terraceG = this.add.graphics().setDepth(3);
+    terraceG.fillStyle(0xe7ddc9, 0.9);
+    for (let i = 0; i < mapDef.terraceRects.length; i++) {
+      const r = mapDef.terraceRects[i]!;
+      terraceG.fillRoundedRect(r.x, r.y, r.w, r.h, 22);
+    }
+    terraceG.lineStyle(1.4, 0x9b8f7a, 0.45);
+    for (let i = 0; i < mapDef.terraceRects.length; i++) {
+      const r = mapDef.terraceRects[i]!;
+      terraceG.strokeRoundedRect(r.x, r.y, r.w, r.h, 22);
+    }
+    this.mapStaticObjects.push(terraceG);
+
+    const sealText = this.add
+      .text(mapDef.sealPos.x, mapDef.sealPos.y, mapDef.name.split('').join('\n'), {
         fontFamily: '"Noto Serif SC", "Songti SC", serif',
         fontSize: '15px',
         color: '#8f836e',
@@ -340,18 +370,25 @@ export class BattleScene extends Phaser.Scene {
       .setOrigin(0.5, 0)
       .setAlpha(0.55)
       .setDepth(4);
+    this.mapStaticObjects.push(sealText);
+
+    this.drawMountainPath(mapDef.id);
+    this.createRuneSlots(mapDef.id);
   }
 
-  private drawMountainPath(): void {
+  private drawMountainPath(mapId: MapId): void {
+    const mapDef = getMapDef(mapId);
+    const waypoints = mapDef.waypoints;
     const g = this.add.graphics().setDepth(6);
+    this.mapStaticObjects.push(g);
 
     const strokePolyline = (width: number, color: number, alpha: number) => {
       g.lineStyle(width, color, alpha);
       g.beginPath();
-      const first = PATH_WAYPOINTS[0]!;
+      const first = waypoints[0]!;
       g.moveTo(first.x, first.y);
-      for (let i = 1; i < PATH_WAYPOINTS.length; i++) {
-        const pt = PATH_WAYPOINTS[i]!;
+      for (let i = 1; i < waypoints.length; i++) {
+        const pt = waypoints[i]!;
         g.lineTo(pt.x, pt.y);
       }
       g.strokePath();
@@ -363,8 +400,8 @@ export class BattleScene extends Phaser.Scene {
     strokePolyline(34, 0xdad0bc, 0.72);
 
     const step = 76;
-    for (let dist = 54; dist < PATH_TOTAL_LENGTH - 50; dist += step) {
-      const sample = samplePath(dist);
+    for (let dist = 54; dist < mapDef.totalLength - 50; dist += step) {
+      const sample = sampleMapPath(mapId, dist);
       const cos = Math.cos(sample.angle);
       const sin = Math.sin(sample.angle);
       const nx = -sin;
@@ -390,13 +427,21 @@ export class BattleScene extends Phaser.Scene {
       }
     }
 
-    const entry = PATH_WAYPOINTS[0]!;
+    const entry = waypoints[0]!;
+    const second = waypoints[1] ?? entry;
+    const verticalEntry = Math.abs(second.y - entry.y) > Math.abs(second.x - entry.x);
     g.fillStyle(0x272422, 0.92);
-    g.fillRoundedRect(entry.x - 24, entry.y - 30, 28, 60, 6);
-    g.lineStyle(2, 0x6e6454, 1);
-    g.strokeRoundedRect(entry.x - 24, entry.y - 30, 28, 60, 6);
-    this.add
-      .text(entry.x - 10, entry.y - 42, '入山关', {
+    if (verticalEntry) {
+      g.fillRoundedRect(entry.x - 30, entry.y - 24, 60, 28, 6);
+      g.lineStyle(2, 0x6e6454, 1);
+      g.strokeRoundedRect(entry.x - 30, entry.y - 24, 60, 28, 6);
+    } else {
+      g.fillRoundedRect(entry.x - 24, entry.y - 30, 28, 60, 6);
+      g.lineStyle(2, 0x6e6454, 1);
+      g.strokeRoundedRect(entry.x - 24, entry.y - 30, 28, 60, 6);
+    }
+    const entryLabel = this.add
+      .text(verticalEntry ? entry.x : entry.x - 10, verticalEntry ? entry.y - 38 : entry.y - 42, '入山关', {
         fontFamily: '"Noto Serif SC", "Microsoft YaHei", serif',
         fontSize: '12px',
         fontStyle: 'bold',
@@ -404,15 +449,16 @@ export class BattleScene extends Phaser.Scene {
       })
       .setOrigin(0.5, 0.5)
       .setDepth(10);
+    this.mapStaticObjects.push(entryLabel);
 
-    const exit = PATH_WAYPOINTS[PATH_WAYPOINTS.length - 1]!;
+    const exit = waypoints[waypoints.length - 1]!;
     g.fillStyle(0xf6efe0, 1);
     g.fillCircle(exit.x + 12, exit.y, 28);
     g.lineStyle(2.5, 0x1f8a8c, 0.9);
     g.strokeCircle(exit.x + 12, exit.y, 28);
     g.lineStyle(1.4, 0xc88a1c, 0.85);
     g.strokeCircle(exit.x + 12, exit.y, 20);
-    this.add
+    const exitChar = this.add
       .text(exit.x + 12, exit.y, '阵', {
         fontFamily: '"Noto Serif SC", "Songti SC", serif',
         fontSize: '19px',
@@ -421,7 +467,7 @@ export class BattleScene extends Phaser.Scene {
       })
       .setOrigin(0.5, 0.5)
       .setDepth(10);
-    this.add
+    const exitLabel = this.add
       .text(exit.x + 12, exit.y - 40, '封山阵眼', {
         fontFamily: '"Noto Serif SC", "Microsoft YaHei", serif',
         fontSize: '12px',
@@ -430,12 +476,14 @@ export class BattleScene extends Phaser.Scene {
       })
       .setOrigin(0.5, 0.5)
       .setDepth(10);
+    this.mapStaticObjects.push(exitChar, exitLabel);
   }
 
-  private createRuneSlots(): void {
+  private createRuneSlots(mapId: MapId): void {
+    const slots = getMapDef(mapId).slots;
     this.slotImages = [];
-    for (let i = 0; i < RUNE_SLOTS.length; i++) {
-      const slot = RUNE_SLOTS[i]!;
+    for (let i = 0; i < slots.length; i++) {
+      const slot = slots[i]!;
       const img = this.add
         .image(slot.x, slot.y, slotTextureKey(slot.terrain))
         .setDepth(12)
@@ -445,8 +493,9 @@ export class BattleScene extends Phaser.Scene {
       img.on('pointerover', () => this.callbacks.onSlotHover(slot.index));
       img.on('pointerout', () => this.callbacks.onSlotHover(null));
       this.slotImages.push(img);
+      this.mapStaticObjects.push(img);
 
-      this.add
+      const hk = this.add
         .text(slot.x - 35, slot.y - 33, `${slot.hotkey}`, {
           fontFamily: '"Noto Serif SC", monospace',
           fontSize: '12px',
@@ -460,7 +509,7 @@ export class BattleScene extends Phaser.Scene {
 
       const labelColor =
         slot.terrain === 'highland' ? '#8c6115' : slot.terrain === 'choke' ? '#9c3623' : '#186b6a';
-      this.add
+      const lbl = this.add
         .text(slot.x, slot.y + 42, slot.label, {
           fontFamily: '"Noto Serif SC", "Microsoft YaHei", serif',
           fontSize: '11px',
@@ -471,6 +520,7 @@ export class BattleScene extends Phaser.Scene {
         })
         .setOrigin(0.5, 0.5)
         .setDepth(26);
+      this.mapStaticObjects.push(hk, lbl);
     }
   }
 
@@ -641,7 +691,7 @@ export class BattleScene extends Phaser.Scene {
           const heroDef = HERO_DEFS[ev.heroId];
           this.showBanner(`★ ${heroDef.name} 升至 ${ev.newStar} 星!`);
           if (ev.slotIndex !== null) {
-            const s = RUNE_SLOTS[ev.slotIndex]!;
+            const s = getMapDef(this.currentMapId).slots[ev.slotIndex]!;
             this.pushBurst({
               x: s.x,
               y: s.y,
@@ -888,9 +938,10 @@ export class BattleScene extends Phaser.Scene {
     const g = this.rangeGraphics;
     g.clear();
 
+    const mapSlots = getMapDef(snapshot.mapId).slots;
     const focusSlot = this.selectedSlot ?? this.hoveredSlot;
-    if (focusSlot !== null && focusSlot >= 0 && focusSlot < RUNE_SLOTS.length) {
-      const slotDef = RUNE_SLOTS[focusSlot]!;
+    if (focusSlot !== null && focusSlot >= 0 && focusSlot < mapSlots.length) {
+      const slotDef = mapSlots[focusSlot]!;
       const hero = snapshot.slots[focusSlot];
       if (hero) {
         const def = HERO_DEFS[hero.id];
@@ -910,9 +961,9 @@ export class BattleScene extends Phaser.Scene {
     }
 
     if (snapshot.phase === 'prep' && (this.selectedSlot !== null || this.benchSelected)) {
-      for (let i = 0; i < RUNE_SLOTS.length; i++) {
+      for (let i = 0; i < mapSlots.length; i++) {
         if (i === this.selectedSlot) continue;
-        const s = RUNE_SLOTS[i]!;
+        const s = mapSlots[i]!;
         g.lineStyle(1.6, 0x1f8a8c, 0.42 + 0.2 * Math.sin(this.pulseTime * 5));
         g.strokeCircle(s.x, s.y, 39);
       }
@@ -1168,7 +1219,8 @@ export class BattleScene extends Phaser.Scene {
     this.prevVulnCount = vulnIdx;
 
     if (snapshot.anyLeakDanger) {
-      const exit = PATH_WAYPOINTS[PATH_WAYPOINTS.length - 1]!;
+      const wp = getMapDef(snapshot.mapId).waypoints;
+      const exit = wp[wp.length - 1]!;
       const pulse = 0.5 + 0.5 * Math.sin(this.pulseTime * 12);
       gate.lineStyle(3.4, DANGER_RED, 0.45 + 0.5 * pulse);
       gate.strokeCircle(exit.x + 12, exit.y, 32 + pulse * 9);

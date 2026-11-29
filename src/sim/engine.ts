@@ -10,12 +10,14 @@ import { ALL_RUNE_IDS, computeRuneBonuses, createEmptyRuneBonuses, RUNE_DEFS } f
 import { computeSynergyBonuses, SYNERGY_DEFS } from './data/synergies';
 import { generateEndlessWave, getWaveSet } from './data/waves';
 import {
+  DEFAULT_MAP_ID,
+  getMapDef,
   getTerrainBonus,
+  isValidMapId,
   LEAK_DANGER_RATIO,
-  PATH_TOTAL_LENGTH,
-  RUNE_SLOTS,
-  samplePath,
-  samplePathInto,
+  sampleMapPath,
+  sampleMapPathInto,
+  type MapDef,
 } from './map';
 import { SeededRng } from './rng';
 import {
@@ -328,6 +330,7 @@ function mixFnvStr(hash: number, str: string): number {
 export class RunelineSim {
   readonly seed: number;
   private readonly options: RunelineSimOptions;
+  private readonly mapDef: MapDef;
   private readonly heroPool: readonly HeroId[];
   private readonly runePool: readonly RuneId[];
   private readonly rng: SeededRng;
@@ -344,7 +347,7 @@ export class RunelineSim {
   private gateShield = 0;
   private leakHalfCarry = 0;
 
-  private readonly slots: (HeroInternal | null)[] = RUNE_SLOTS.map(() => null);
+  private readonly slots: (HeroInternal | null)[];
   private readonly bench: BenchHeroInternal[] = [];
   private readonly bonusTagCounts: Record<Tag, number> = {
     焰: 0,
@@ -409,6 +412,8 @@ export class RunelineSim {
     const effectiveRunePool =
       normalizedRunes && normalizedRunes.length > 0 ? normalizedRunes : ALL_RUNE_IDS;
 
+    this.mapDef = getMapDef(options.mapId);
+    this.slots = this.mapDef.slots.map(() => null);
     this.heroPool = effectiveHeroPool;
     this.runePool = effectiveRunePool;
     this.options = {
@@ -424,6 +429,7 @@ export class RunelineSim {
       enableDraft: options.enableDraft,
       enableRewards: options.enableRewards,
       waveSet: options.waveSet,
+      mapId: isValidMapId(options.mapId) ? options.mapId : undefined,
       startWave: options.startWave,
     };
     this.waves = getWaveSet(options.waveSet);
@@ -655,6 +661,7 @@ export class RunelineSim {
     return {
       seed: this.seed,
       tick: this.tick,
+      mapId: this.mapDef.id,
       phase: this.phase,
       wave: this.wave,
       totalWaves: this.totalWaves,
@@ -710,6 +717,7 @@ export class RunelineSim {
       this.options.enableDraft !== undefined ||
       this.options.enableRewards !== undefined ||
       this.options.waveSet !== undefined ||
+      this.options.mapId !== undefined ||
       this.options.startWave !== undefined;
     return {
       seed: this.seed,
@@ -731,6 +739,7 @@ export class RunelineSim {
               ...(this.options.enableDraft !== undefined ? { enableDraft: this.options.enableDraft } : {}),
               ...(this.options.enableRewards !== undefined ? { enableRewards: this.options.enableRewards } : {}),
               ...(this.options.waveSet !== undefined ? { waveSet: this.options.waveSet } : {}),
+              ...(this.options.mapId !== undefined ? { mapId: this.options.mapId } : {}),
               ...(this.options.startWave !== undefined ? { startWave: this.options.startWave } : {}),
             },
           }
@@ -782,9 +791,10 @@ export class RunelineSim {
               !opt.starterHeroes.every((id) => hasOwnKey(HERO_DEFS, id)))) ||
           (opt.starterRunes !== undefined &&
             (!Array.isArray(opt.starterRunes) ||
-              !opt.starterRunes.every((id) => hasOwnKey(RUNE_DEFS, id))))
+              !opt.starterRunes.every((id) => hasOwnKey(RUNE_DEFS, id)))) ||
+          (opt.mapId !== undefined && !isValidMapId(opt.mapId))
         ) {
-          return fail('回放配置中含非法英雄或符文标识');
+          return fail('回放配置中含非法英雄、符文或山道标识');
         }
       }
       for (let i = 0; i < replay.commands.length; i++) {
@@ -878,6 +888,9 @@ export class RunelineSim {
     h = mixFnvInt(h, this.totalWaves);
     if (this.endlessMode) {
       h = mixFnvInt(h, 1);
+    }
+    if (this.mapDef.id !== DEFAULT_MAP_ID) {
+      h = mixFnvStr(h, this.mapDef.id);
     }
     h = mixFnvStr(h, this.options.waveSet ?? 'm0');
     h = mixFnvInt(h, this.baseHp);
@@ -1073,7 +1086,7 @@ export class RunelineSim {
       readonly ultCasts: number;
     },
   ): HeroInternal {
-    const slotDef = RUNE_SLOTS[slotIndex]!;
+    const slotDef = this.mapDef.slots[slotIndex]!;
     const heroDef = HERO_DEFS[heroId];
     return {
       instanceId: existing ? existing.instanceId : this.nextHeroInstanceId++,
@@ -1237,9 +1250,9 @@ export class RunelineSim {
       !Number.isInteger(fromSlot) ||
       !Number.isInteger(toSlot) ||
       fromSlot < 0 ||
-      fromSlot >= RUNE_SLOTS.length ||
+      fromSlot >= this.mapDef.slots.length ||
       toSlot < 0 ||
-      toSlot >= RUNE_SLOTS.length ||
+      toSlot >= this.mapDef.slots.length ||
       fromSlot === toSlot
     ) {
       return false;
@@ -1270,7 +1283,7 @@ export class RunelineSim {
       benchIndex < 0 ||
       benchIndex >= this.bench.length ||
       slotIndex < 0 ||
-      slotIndex >= RUNE_SLOTS.length
+      slotIndex >= this.mapDef.slots.length
     ) {
       return false;
     }
@@ -1310,7 +1323,7 @@ export class RunelineSim {
 
   private handleMoveToBench(slotIndex: number): boolean {
     if (this.phase !== 'prep') return false;
-    if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= RUNE_SLOTS.length) {
+    if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= this.mapDef.slots.length) {
       return false;
     }
     const hero = this.slots[slotIndex];
@@ -1736,7 +1749,7 @@ export class RunelineSim {
    */
   previewUlt(slotIndex: number): UltPreview | null {
     if (this.phase !== 'wave' || this.enemies.length === 0) return null;
-    if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= RUNE_SLOTS.length) {
+    if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= this.mapDef.slots.length) {
       return null;
     }
     const hero = this.slots[slotIndex];
@@ -1783,7 +1796,7 @@ export class RunelineSim {
 
   private handleCastUlt(slotIndex: number): boolean {
     if (this.phase !== 'wave') return false;
-    if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= RUNE_SLOTS.length) {
+    if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= this.mapDef.slots.length) {
       return false;
     }
     const hero = this.slots[slotIndex];
@@ -2436,8 +2449,8 @@ export class RunelineSim {
     enemy.knockbackResistTimer = KNOCKBACK_DECAY_WINDOW_SEC;
 
     enemy.progress = Math.max(0, enemy.progress - distance * factor);
-    samplePathInto(enemy.progress, enemy);
-    enemy.dangerRatio = PATH_TOTAL_LENGTH > 0 ? enemy.progress / PATH_TOTAL_LENGTH : 0;
+    sampleMapPathInto(this.mapDef.id, enemy.progress, enemy);
+    enemy.dangerRatio = this.mapDef.totalLength > 0 ? enemy.progress / this.mapDef.totalLength : 0;
   }
 
   private applyArmorBreak(enemy: EnemyInternal, duration: number): void {
@@ -2501,8 +2514,9 @@ export class RunelineSim {
   ): void {
     if (isSummon && this.enemies.length >= MAX_ACTIVE_ENEMIES) return;
     const def = ENEMY_DEFS[enemyId];
-    const progress = Math.max(0, Math.min(PATH_TOTAL_LENGTH - 12, initialProgress));
-    const start = samplePath(progress);
+    const totalLen = this.mapDef.totalLength;
+    const progress = Math.max(0, Math.min(totalLen - 12, initialProgress));
+    const start = sampleMapPath(this.mapDef.id, progress);
     const maxHp = Math.max(1, Math.round(def.maxHp * hpScale));
     const maxShield = def.shieldRatio ? Math.round(maxHp * def.shieldRatio) : 0;
     const enemy: EnemyInternal = {
@@ -2512,7 +2526,7 @@ export class RunelineSim {
       y: start.y,
       angle: start.angle,
       progress,
-      dangerRatio: PATH_TOTAL_LENGTH > 0 ? progress / PATH_TOTAL_LENGTH : 0,
+      dangerRatio: totalLen > 0 ? progress / totalLen : 0,
       hp: maxHp,
       maxHp,
       hpScale,
@@ -2780,12 +2794,13 @@ export class RunelineSim {
         const eliteRageBonus = enemy.isElite && enemy.hp < enemy.maxHp * 0.5 ? 0.25 : 0;
         const effectiveSpeed = enemy.speed * (1 + hasteBonus + eliteRageBonus) * (1 - enemy.slowRatio);
         enemy.progress += effectiveSpeed * DT;
-        if (enemy.progress >= PATH_TOTAL_LENGTH) {
-          const exit = samplePath(PATH_TOTAL_LENGTH);
+        const totalLen = this.mapDef.totalLength;
+        if (enemy.progress >= totalLen) {
+          const exit = sampleMapPath(this.mapDef.id, totalLen);
           enemy.x = exit.x;
           enemy.y = exit.y;
           enemy.angle = exit.angle;
-          enemy.progress = PATH_TOTAL_LENGTH;
+          enemy.progress = totalLen;
           enemy.dangerRatio = 1;
           enemy.leaked = true;
 
@@ -2814,8 +2829,8 @@ export class RunelineSim {
           });
           continue;
         } else {
-          samplePathInto(enemy.progress, enemy);
-          enemy.dangerRatio = PATH_TOTAL_LENGTH > 0 ? enemy.progress / PATH_TOTAL_LENGTH : 0;
+          sampleMapPathInto(this.mapDef.id, enemy.progress, enemy);
+          enemy.dangerRatio = totalLen > 0 ? enemy.progress / totalLen : 0;
         }
       }
 
@@ -3017,9 +3032,10 @@ export class RunelineSim {
         break;
       }
       case 'boss_w15_frostgale': {
-        boss.progress = Math.max(boss.progress, Math.min(PATH_TOTAL_LENGTH - 24, boss.progress + 90));
-        samplePathInto(boss.progress, boss);
-        boss.dangerRatio = PATH_TOTAL_LENGTH > 0 ? boss.progress / PATH_TOTAL_LENGTH : 0;
+        const totalLen = this.mapDef.totalLength;
+        boss.progress = Math.max(boss.progress, Math.min(totalLen - 24, boss.progress + 90));
+        sampleMapPathInto(this.mapDef.id, boss.progress, boss);
+        boss.dangerRatio = totalLen > 0 ? boss.progress / totalLen : 0;
         break;
       }
       case 'boss_w20_healer_king': {
@@ -3050,9 +3066,10 @@ export class RunelineSim {
             this.spawnEnemy('ink_runner', boss.hpScale * 0.75, Math.max(0, boss.progress - 18 - s * 14), true);
           }
         } else {
-          boss.progress = Math.max(boss.progress, Math.min(PATH_TOTAL_LENGTH - 24, boss.progress + 70));
-          samplePathInto(boss.progress, boss);
-          boss.dangerRatio = PATH_TOTAL_LENGTH > 0 ? boss.progress / PATH_TOTAL_LENGTH : 0;
+          const totalLen = this.mapDef.totalLength;
+          boss.progress = Math.max(boss.progress, Math.min(totalLen - 24, boss.progress + 70));
+          sampleMapPathInto(this.mapDef.id, boss.progress, boss);
+          boss.dangerRatio = totalLen > 0 ? boss.progress / totalLen : 0;
         }
         break;
       }
@@ -4037,7 +4054,7 @@ export class RunelineSim {
   }
 
   private syncHeroSlotGeometry(hero: HeroInternal, slotIndex: number): void {
-    const slotDef = RUNE_SLOTS[slotIndex]!;
+    const slotDef = this.mapDef.slots[slotIndex]!;
     hero.slotIndex = slotDef.index;
     hero.x = slotDef.x;
     hero.y = slotDef.y;
