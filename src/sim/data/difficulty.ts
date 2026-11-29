@@ -2,6 +2,8 @@ import type { DifficultyId } from '../types';
 
 export interface DifficultyDef {
   readonly id: DifficultyId;
+  readonly tier: 1 | 2 | 3;
+  readonly tierLabel: string;
   readonly name: string;
   readonly shortDesc: string;
   readonly enemyHpMult: number;
@@ -27,6 +29,8 @@ export const ALL_DIFFICULTY_IDS: readonly DifficultyId[] = [
 export const DIFFICULTY_DEFS: Readonly<Record<DifficultyId, DifficultyDef>> = {
   normal: {
     id: 'normal',
+    tier: 1,
+    tierLabel: '1层·寻常',
     name: '寻常',
     shortDesc: '标准守关 · 关隘20命',
     enemyHpMult: 1.0,
@@ -42,6 +46,8 @@ export const DIFFICULTY_DEFS: Readonly<Record<DifficultyId, DifficultyDef>> = {
   },
   ink_tribulation: {
     id: 'ink_tribulation',
+    tier: 2,
+    tierLabel: '2层·墨劫',
     name: '墨劫',
     shortDesc: '敌血+15%/甲+4 · 17命 · 2秒灵脉震荡 · 未断震盾1/伤1命 · 失位-12%伤',
     enemyHpMult: 1.15,
@@ -57,6 +63,8 @@ export const DIFFICULTY_DEFS: Readonly<Record<DifficultyId, DifficultyDef>> = {
   },
   abyss_seal: {
     id: 'abyss_seal',
+    tier: 3,
+    tierLabel: '3层·绝境',
     name: '绝境',
     shortDesc: '敌血+24%/甲+7 · 14命 · 3秒灵脉震荡 · 未断震盾2/伤1命 · 失位-20%伤',
     enemyHpMult: 1.24,

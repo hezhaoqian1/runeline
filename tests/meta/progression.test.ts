@@ -430,8 +430,8 @@ describe('M3: Meta persistence, progressive unlocks, daily challenge, and replay
       verifiedRunStatuses: {},
       replayVerifyResult: null,
     });
-    expect(html).toContain('青崖·寻常 ✓');
-    expect(html).toContain('幽涧·墨劫 ✓');
+    expect(html).toContain('青崖·1层·寻常 ✓');
+    expect(html).toContain('幽涧·2层·墨劫 ✓');
     expect(html).toContain('diff-ink_tribulation');
   });
 });

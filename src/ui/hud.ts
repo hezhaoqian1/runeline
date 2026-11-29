@@ -125,6 +125,7 @@ export class HudController {
   private readonly callbacks: HudCallbacks;
   private readonly abortController = new AbortController();
 
+  private readonly tierPillEl: HTMLElement;
   private readonly waveEl: HTMLElement;
   private readonly hpPillEl: HTMLElement;
   private readonly hpTextEl: HTMLElement;
@@ -207,6 +208,7 @@ export class HudController {
       <div class="hud-top hud-panel">
         <div class="brand-group">
           <span class="brand-seal">符阵一线</span>
+          <span class="stat-pill tier-pill tier-normal" data-role="tier-pill">1层·寻常</span>
           <span class="stat-pill" data-role="wave">第 1 / 30 波</span>
           <span class="stat-pill" data-role="hp-pill">阵眼 <span data-role="hp">20 / 20</span></span>
           <span class="stat-pill" data-role="enemies">山魅 0</span>
@@ -353,6 +355,7 @@ export class HudController {
       </div>
     `;
 
+    this.tierPillEl = root.querySelector('[data-role="tier-pill"]') as HTMLElement;
     this.waveEl = root.querySelector('[data-role="wave"]') as HTMLElement;
     this.hpPillEl = root.querySelector('[data-role="hp-pill"]') as HTMLElement;
     this.hpTextEl = root.querySelector('[data-role="hp"]') as HTMLElement;
@@ -735,12 +738,14 @@ export class HudController {
             ? '破敌赏符'
             : '山道静谧';
 
-    const diffPrefix =
-      snapshot.difficulty !== 'normal' ? `${getDifficultyDef(snapshot.difficulty).name} · ` : '';
+    const diffDef = getDifficultyDef(snapshot.difficulty);
+    this.tierPillEl.textContent = diffDef.tierLabel;
+    this.tierPillEl.className = `stat-pill tier-pill tier-${diffDef.id}`;
+    this.tierPillEl.title = `飞升 ${diffDef.tier}/3 · ${diffDef.shortDesc}`;
     this.seedEl.textContent =
       options.runMode === 'daily'
         ? `每日 ${options.activeRunDailyDate.slice(5)} · #${snapshot.seed}`
-        : `${diffPrefix}种子 ${snapshot.seed}`;
+        : `种子 ${snapshot.seed}`;
     this.seedEl.classList.toggle('daily-seed', options.runMode === 'daily');
     this.speedBtn.textContent = `${options.speedMultiplier}×`;
     this.muteBtn.textContent = options.muted ? '静音' : '音效';
@@ -1048,18 +1053,27 @@ export class HudController {
       const ocSpan = Math.max(1, hero.maxOvercharge - hero.maxEnergy);
       const ocPct = ocExtra > 0 ? Math.min(100, Math.floor((ocExtra / ocSpan) * 100)) : 0;
       const isReady = snapshot.phase === 'wave' && hero.energy >= hero.maxEnergy;
+      const resonanceActive = snapshot.phase === 'wave' && snapshot.ultResonanceTimer > 0;
+      const bossTel = resonanceActive && isReady && snapshot.anyBossTelegraph ? 1 : 0;
       const gradeKey =
         isReady && preview ? `${preview.grade}:${preview.ultConflict ? 1 : 0}:${preview.hitCount}` : 'none';
 
-      const slotKey = `${snapshot.mapId}|${hero.id}|${hero.star}|${isSelected ? 1 : 0}|${pct}|${ocExtra}|${isReady ? 1 : 0}|${gradeKey}`;
+      const slotKey = `${snapshot.mapId}|${hero.id}|${hero.star}|${isSelected ? 1 : 0}|${pct}|${ocExtra}|${isReady ? 1 : 0}|${resonanceActive ? 1 : 0}|${bossTel}|${gradeKey}`;
       if (slotKey === refs.lastRenderKey) continue;
       refs.lastRenderKey = slotKey;
 
       refs.terrainEl.className = `terrain-chip terrain-${slotDef.terrain}`;
       refs.terrainEl.textContent = slotDef.label;
 
+      const isConflict = isReady && Boolean(preview?.ultConflict);
+      const isResonanceExempt = isReady && resonanceActive && Boolean(preview) && !isConflict;
       const perfectCls = isReady && preview?.grade === 'perfect' ? ' timing-perfect' : '';
-      const readyClass = isReady ? ` ready-${def.color}${perfectCls}` : '';
+      const resonanceCls = isConflict
+        ? ' timing-conflict'
+        : isResonanceExempt
+          ? ' timing-exempt'
+          : '';
+      const readyClass = isReady ? ` ready-${def.color}${perfectCls}${resonanceCls}` : '';
 
       refs.button.className = `slot-card${isSelected ? ' selected' : ''}${readyClass}`;
       const starMark = hero.star > 1 ? ` ${'★'.repeat(hero.star)}` : '';
@@ -1073,18 +1087,24 @@ export class HudController {
       refs.overchargeFillEl.style.width = `${ocPct}%`;
 
       if (isReady && preview) {
-        if (preview.grade === 'perfect') {
-          refs.statusEl.className = 'ready-badge perfect';
-          refs.statusEl.textContent = `★破阵绝机 ×${preview.hitCount}`;
-        } else if (preview.ultConflict) {
-          refs.statusEl.className = 'ready-badge early';
+        if (preview.ultConflict) {
+          refs.statusEl.className = 'ready-badge conflict';
           refs.statusEl.textContent = `灵脉冲突 ×${preview.hitCount}`;
+        } else if (preview.grade === 'perfect') {
+          refs.statusEl.className = 'ready-badge perfect';
+          refs.statusEl.textContent = resonanceActive
+            ? bossTel
+              ? `★破招免冲 ×${preview.hitCount}`
+              : `★连招免冲 ×${preview.hitCount}`
+            : `★破阵绝机 ×${preview.hitCount}`;
         } else if (preview.grade === 'early') {
           refs.statusEl.className = 'ready-badge early';
           refs.statusEl.textContent = `过早散阵 ×${preview.hitCount}`;
         } else {
-          refs.statusEl.className = 'ready-badge';
-          refs.statusEl.textContent = `常规 ×${preview.hitCount}`;
+          refs.statusEl.className = isResonanceExempt ? 'ready-badge exempt' : 'ready-badge';
+          refs.statusEl.textContent = isResonanceExempt
+            ? `连招免冲 ×${preview.hitCount}`
+            : `常规 ×${preview.hitCount}`;
         }
       } else {
         refs.statusEl.className = isReady ? 'ready-badge' : '';
@@ -1115,7 +1135,7 @@ export class HudController {
 
     if (options.runMode === 'daily') {
       const m = getMapDef(snapshot.mapId);
-      this.draftMapBarEl.innerHTML = `<div class="draft-setup-row"><span class="draft-map-label">每日固定：<b>${m.name}</b> · 寻常难度（20命 · 全图鉴公平池）</span></div>`;
+      this.draftMapBarEl.innerHTML = `<div class="draft-setup-row"><span class="draft-map-label">每日固定：<b>${m.name}</b> · ${DIFFICULTY_DEFS.normal.tierLabel}（20命 · 全图鉴公平池）</span></div>`;
     } else {
       const mapPills = ALL_MAP_IDS.map((id) => {
         const m = MAP_DEFS[id];
@@ -1126,12 +1146,12 @@ export class HudController {
         const d = DIFFICULTY_DEFS[id];
         const active = snapshot.difficulty === id ? ' active' : '';
         const cleared = clearedSet.has(`${snapshot.mapId}:${id}`) ? ' ✓' : '';
-        return `<button class="rune-filter-pill diff-pill-${id}${active}" type="button" data-select-difficulty="${id}" title="${d.shortDesc}">${d.name}${cleared}</button>`;
+        return `<button class="rune-filter-pill diff-pill-${id}${active}" type="button" data-select-difficulty="${id}" title="飞升 ${d.tier}/3 · ${d.shortDesc}">${d.tierLabel}${cleared}</button>`;
       }).join('');
       const curDiffDesc = getDifficultyDef(snapshot.difficulty).shortDesc;
       this.draftMapBarEl.innerHTML = `
         <div class="draft-setup-row"><span class="draft-map-label">择道布阵：</span>${mapPills}</div>
-        <div class="draft-setup-row"><span class="draft-map-label">试炼难度：</span>${diffPills}<span class="draft-diff-desc">${curDiffDesc}</span></div>
+        <div class="draft-setup-row"><span class="draft-map-label">飞升层级：</span>${diffPills}<span class="draft-diff-desc">${curDiffDesc}</span></div>
       `;
     }
 
@@ -1188,13 +1208,14 @@ export class HudController {
       })
       .join(',');
     const heroStateKey = snapshot.heroes.map((h) => `${h.id}${h.star}@${h.terrain[0]}`).join(',');
-    const key = `${snapshot.mapId}|${snapshot.wave}|${snapshot.endlessMode ? 1 : 0}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.rerolls}|${snapshot.bench.length}|${heroStateKey}|${options.runMode}|${runePoolCount}|${newUnlockKey}|${snapshot.rewardChoices.map((c) => `${c.kind}:${c.heroId ?? c.runeId}:${c.badge}`).join('|')}`;
+    const key = `${snapshot.mapId}|${snapshot.difficulty}|${snapshot.wave}|${snapshot.endlessMode ? 1 : 0}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.rerolls}|${snapshot.bench.length}|${heroStateKey}|${options.runMode}|${runePoolCount}|${newUnlockKey}|${snapshot.rewardChoices.map((c) => `${c.kind}:${c.heroId ?? c.runeId}:${c.badge}`).join('|')}`;
     if (key === this.lastRewardKey) return;
     this.lastRewardKey = key;
 
+    const rewardTier = getDifficultyDef(snapshot.difficulty).tierLabel;
     this.rewardSubEl.textContent = snapshot.endlessMode
-      ? `第 ${snapshot.wave - 1} 波已克（无尽余潮）· 两秒看懂构筑增益 · 点击或按 [Q / W / E] 三选一`
-      : `第 ${snapshot.wave - 1} 波已克 · 两秒看懂构筑增益 · 点击或按 [Q / W / E] 三选一`;
+      ? `${rewardTier} · 第 ${snapshot.wave - 1} 波已克（无尽余潮）· 两秒看懂构筑增益 · 点击或按 [Q / W / E] 三选一`
+      : `${rewardTier} · 第 ${snapshot.wave - 1} 波已克 · 两秒看懂构筑增益 · 点击或按 [Q / W / E] 三选一`;
     this.rewardContextEl.textContent = formatRewardContextStrip(snapshot);
     this.rewardRunesCodexBtn.textContent = `本局符文池 (${runePoolCount}/40)`;
     this.rewardRerollBtn.disabled = snapshot.rerolls <= 0;
@@ -1270,10 +1291,11 @@ export class HudController {
       snapshot.totalWaves === 30;
     this.enterEndlessBtn.classList.toggle('hidden', !canEnterEndless);
 
-    const diffLabel =
-      snapshot.difficulty !== 'normal' ? `${getDifficultyDef(snapshot.difficulty).name} · ` : '';
+    const diffLabel = `${getDifficultyDef(snapshot.difficulty).tierLabel} · `;
     const modeLabel =
-      options.runMode === 'daily' ? `每日挑战 ${options.activeRunDailyDate} · ` : diffLabel;
+      options.runMode === 'daily'
+        ? `每日挑战 ${options.activeRunDailyDate} · ${diffLabel}`
+        : diffLabel;
     this.modalTitleEl.textContent =
       snapshot.phase === 'victory'
         ? '守关大捷'

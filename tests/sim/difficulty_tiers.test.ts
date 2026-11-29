@@ -65,6 +65,8 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
 
     expect(DIFFICULTY_DEFS.normal).toMatchObject({
       id: 'normal',
+      tier: 1,
+      tierLabel: '1层·寻常',
       name: '寻常',
       enemyHpMult: 1.0,
       enemyArmorBonus: 0,
@@ -79,6 +81,8 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
     });
     expect(DIFFICULTY_DEFS.ink_tribulation).toMatchObject({
       id: 'ink_tribulation',
+      tier: 2,
+      tierLabel: '2层·墨劫',
       name: '墨劫',
       enemyHpMult: 1.15,
       enemyArmorBonus: 4,
@@ -93,6 +97,8 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
     });
     expect(DIFFICULTY_DEFS.abyss_seal).toMatchObject({
       id: 'abyss_seal',
+      tier: 3,
+      tierLabel: '3层·绝境',
       name: '绝境',
       enemyHpMult: 1.24,
       enemyArmorBonus: 7,

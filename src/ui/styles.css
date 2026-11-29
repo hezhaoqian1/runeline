@@ -124,6 +124,31 @@ body {
   background: rgba(200, 138, 28, 0.16);
 }
 
+.stat-pill.tier-pill {
+  font-size: 0.9em;
+  letter-spacing: 0.4px;
+  cursor: help;
+}
+
+.stat-pill.tier-pill.tier-normal {
+  color: #4f463a;
+  background: rgba(231, 221, 200, 0.72);
+  border-color: rgba(141, 128, 106, 0.6);
+}
+
+.stat-pill.tier-pill.tier-ink_tribulation {
+  color: #7c4706;
+  background: rgba(212, 146, 32, 0.22);
+  border-color: #b57712;
+}
+
+.stat-pill.tier-pill.tier-abyss_seal {
+  color: #fff6ea;
+  background: #8c3419;
+  border-color: #5e1f0c;
+  box-shadow: 0 1px 6px rgba(140, 52, 25, 0.28);
+}
+
 .controls-group {
   display: flex;
   align-items: center;
@@ -813,6 +838,21 @@ body {
   transform: translateY(-6px);
 }
 
+.slot-card.timing-exempt {
+  border-color: #c88a1c;
+  box-shadow: 0 0 16px rgba(200, 138, 28, 0.72);
+  transform: translateY(-5px);
+}
+
+.slot-card.timing-conflict {
+  border-color: #8f7e6a;
+  border-style: dashed;
+  background: rgba(234, 226, 210, 0.84);
+  box-shadow: none;
+  opacity: 0.78;
+  transform: translateY(0);
+}
+
 .slot-head {
   display: flex;
   align-items: center;
@@ -921,6 +961,14 @@ body {
 
 .ready-badge.perfect {
   color: #9c5e00;
+}
+
+.ready-badge.exempt {
+  color: #136e70;
+}
+
+.ready-badge.conflict {
+  color: #7d4a1b;
 }
 
 .ready-badge.early {

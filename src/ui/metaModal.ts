@@ -110,7 +110,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
                     : '<span class="meta-tag">标准</span>';
               const diffTag =
                 run.difficulty && run.difficulty !== 'normal'
-                  ? `<span class="meta-tag diff-${run.difficulty}">${DIFFICULTY_DEFS[run.difficulty].name}</span>`
+                  ? `<span class="meta-tag diff-${run.difficulty}">${DIFFICULTY_DEFS[run.difficulty].tierLabel}</span>`
                   : '';
               const mapTag =
                 run.mapId && run.mapId !== 'qingya_trail'
@@ -156,7 +156,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
             .map((key) => {
               const [mId, dId] = key.split(':');
               if (!isValidMapId(mId) || !isValidDifficultyId(dId)) return '';
-              return `<span class="meta-medal-chip diff-${dId}">${MAP_DEFS[mId].name.slice(0, 2)}·${DIFFICULTY_DEFS[dId].name} ✓</span>`;
+              return `<span class="meta-medal-chip diff-${dId}">${MAP_DEFS[mId].name.slice(0, 2)}·${DIFFICULTY_DEFS[dId].tierLabel} ✓</span>`;
             })
             .join('')}</div>`
         : '';
