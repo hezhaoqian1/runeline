@@ -68,7 +68,9 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
       name: '寻常',
       enemyHpMult: 1.0,
       enemyArmorBonus: 0,
+      enemySpeedMult: 1.0,
       bossTelegraphMult: 1.0,
+      bossSkillEnergyDrain: 0,
       perfectUltBonusMult: 0,
       earlyUltDamageMult: 1.0,
       baseHp: 20,
@@ -78,20 +80,24 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
       name: '墨劫',
       enemyHpMult: 1.15,
       enemyArmorBonus: 4,
-      bossTelegraphMult: 0.85,
-      perfectUltBonusMult: 0.1,
-      earlyUltDamageMult: 0.9,
-      baseHp: 18,
+      enemySpeedMult: 1.07,
+      bossTelegraphMult: 0.8,
+      bossSkillEnergyDrain: 8,
+      perfectUltBonusMult: 0.12,
+      earlyUltDamageMult: 0.78,
+      baseHp: 16,
     });
     expect(DIFFICULTY_DEFS.abyss_seal).toMatchObject({
       id: 'abyss_seal',
       name: '绝境',
-      enemyHpMult: 1.32,
-      enemyArmorBonus: 8,
-      bossTelegraphMult: 0.8,
-      perfectUltBonusMult: 0.15,
-      earlyUltDamageMult: 0.82,
-      baseHp: 15,
+      enemyHpMult: 1.24,
+      enemyArmorBonus: 7,
+      enemySpeedMult: 1.12,
+      bossTelegraphMult: 0.65,
+      bossSkillEnergyDrain: 15,
+      perfectUltBonusMult: 0.25,
+      earlyUltDamageMult: 0.55,
+      baseHp: 14,
     });
 
     for (const id of ALL_DIFFICULTY_IDS) {
@@ -231,19 +237,19 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
 
     expect(sNorm.getSnapshot().baseHp).toBe(20);
     expect(sNorm.getSnapshot().maxBaseHp).toBe(20);
-    expect(sInk.getSnapshot().baseHp).toBe(18);
-    expect(sInk.getSnapshot().maxBaseHp).toBe(18);
-    expect(sAbyss.getSnapshot().baseHp).toBe(15);
-    expect(sAbyss.getSnapshot().maxBaseHp).toBe(15);
+    expect(sInk.getSnapshot().baseHp).toBe(16);
+    expect(sInk.getSnapshot().maxBaseHp).toBe(16);
+    expect(sAbyss.getSnapshot().baseHp).toBe(14);
+    expect(sAbyss.getSnapshot().maxBaseHp).toBe(14);
 
-    // Healing rune (rune_jade_repair) must never exceed tier maxBaseHp (15) at full HP or after reward heal
+    // Healing rune (rune_jade_repair) must never exceed tier maxBaseHp (14) at full HP or after reward heal
     const healAbyss = new RunelineSim(5101, {
       difficulty: 'abyss_seal',
       starterHeroes: ['jinge'],
       starterRunes: ['rune_jade_repair'],
     });
-    expect(healAbyss.getSnapshot().baseHp).toBe(15);
-    expect(healAbyss.getSnapshot().maxBaseHp).toBe(15);
+    expect(healAbyss.getSnapshot().baseHp).toBe(14);
+    expect(healAbyss.getSnapshot().maxBaseHp).toBe(14);
 
     const postLeakHealSim = new RunelineSim(5109, {
       difficulty: 'abyss_seal',
@@ -258,13 +264,13 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
     }
     const beforeHealSnap = postLeakHealSim.getSnapshot();
     expect(beforeHealSnap.phase).toBe('reward');
-    expect(beforeHealSnap.baseHp).toBeLessThan(15);
+    expect(beforeHealSnap.baseHp).toBeLessThan(14);
     const repairIdx = beforeHealSnap.rewardChoices.findIndex((c) => c.runeId === 'rune_jade_repair');
     expect(repairIdx).toBeGreaterThanOrEqual(0);
     expect(postLeakHealSim.issueCommand({ type: 'pick_reward', choiceIndex: repairIdx })).toBe(true);
     const afterHealSnap = postLeakHealSim.getSnapshot();
-    expect(afterHealSnap.baseHp).toBe(Math.min(15, beforeHealSnap.baseHp + 3));
-    expect(afterHealSnap.maxBaseHp).toBe(15);
+    expect(afterHealSnap.baseHp).toBe(Math.min(14, beforeHealSnap.baseHp + 3));
+    expect(afterHealSnap.maxBaseHp).toBe(14);
 
     // 2) Enemy HP & armor scaling on Wave 1 (ink_runner + stone_brute at hpScale = 1.0)
     const runnerDef = ENEMY_DEFS.ink_runner;
@@ -295,44 +301,67 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
       expect(brute!.effectiveArmor).toBe(bruteDef.armor + diff.enemyArmorBonus);
     }
 
-    // 3) Tighter boss red-telegraph interrupt window: 1.2s (normal) / 1.02s (ink_tribulation) / 0.96s (abyss_seal)
-    const measureBossTelegraph = (difficulty: DifficultyId) => {
-      // Use a single low-DPS hero placed far on slot 7 so boss is never frozen or killed before telegraphing
+    // 3) Tighter boss red-telegraph interrupt window (1.20s / 0.96s / 0.78s), faster enemy speed, and boss skill energy drain
+    const measureBossTelegraphAndDrain = (difficulty: DifficultyId) => {
+      // Use a single hero placed far on slot 7 so boss is never interrupted before completing its skill
       const sim = new RunelineSim(5102, {
         difficulty,
         waveSet: 'm1_full',
         startWave: 5,
         starterHeroes: ['luodun'],
+        starterRunes: ['rune_wave_charge'],
       });
       sim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 7 });
       sim.issueCommand({ type: 'start_wave' });
 
       let initialTelegraph = 0;
       let telegraphTicks = 0;
+      let energyBeforeSkill = 0;
+      let energyAfterSkill = 0;
+      let runnerProgAfter60 = 0;
       for (let t = 0; t < TICK_RATE * 30; t++) {
+        const preSnap = sim.getSnapshot();
+        const preHero = preSnap.slots[7]!;
         sim.step(1);
-        const boss = sim.getSnapshot().enemies.find((e) => e.isBoss);
+        const snap = sim.getSnapshot();
+        if (t === 59) {
+          runnerProgAfter60 = snap.enemies.find((e) => e.type === 'ink_runner')?.progress ?? 0;
+        }
+        const evs = sim.drainEvents();
+        if (evs.some((e) => e.type === 'boss_skill')) {
+          energyBeforeSkill = preHero.energy;
+          energyAfterSkill = snap.slots[7]!.energy;
+          break;
+        }
+        const boss = snap.enemies.find((e) => e.isBoss);
         if (boss && boss.bossTelegraphTimer > 0) {
           if (initialTelegraph === 0) {
             initialTelegraph = boss.bossTelegraphTimer;
           }
           telegraphTicks += 1;
-        } else if (initialTelegraph > 0) {
-          break;
         }
       }
-      return { initialTelegraph, telegraphTicks };
+      return { initialTelegraph, telegraphTicks, energyBeforeSkill, energyAfterSkill, runnerProgAfter60 };
     };
 
-    const telNorm = measureBossTelegraph('normal');
-    const telInk = measureBossTelegraph('ink_tribulation');
-    const telAbyss = measureBossTelegraph('abyss_seal');
+    const telNorm = measureBossTelegraphAndDrain('normal');
+    const telInk = measureBossTelegraphAndDrain('ink_tribulation');
+    const telAbyss = measureBossTelegraphAndDrain('abyss_seal');
 
     expect(telNorm.initialTelegraph).toBeCloseTo(1.2, 5);
-    expect(telInk.initialTelegraph).toBeCloseTo(1.2 * 0.85, 5); // 1.02s
-    expect(telAbyss.initialTelegraph).toBeCloseTo(1.2 * 0.8, 5); // 0.96s
+    expect(telInk.initialTelegraph).toBeCloseTo(1.2 * 0.8, 5); // 0.96s
+    expect(telAbyss.initialTelegraph).toBeCloseTo(1.2 * 0.65, 5); // 0.78s
     expect(telNorm.telegraphTicks).toBeGreaterThan(telInk.telegraphTicks);
     expect(telInk.telegraphTicks).toBeGreaterThan(telAbyss.telegraphTicks);
+
+    // Enemy tempo scaling: ink_tribulation +7% speed, abyss_seal +12% speed
+    expect(telInk.runnerProgAfter60 / telNorm.runnerProgAfter60).toBeCloseTo(1.07, 2);
+    expect(telAbyss.runnerProgAfter60 / telNorm.runnerProgAfter60).toBeCloseTo(1.12, 2);
+
+    // Uninterrupted boss skill drains exact 0 / 8 / 15 energy from nearest heroes in normal / ink_tribulation / abyss_seal
+    expect(telNorm.energyBeforeSkill - telNorm.energyAfterSkill).toBeLessThan(0.5);
+    expect(telInk.energyBeforeSkill - telInk.energyAfterSkill).toBeCloseTo(8, 0);
+    expect(telAbyss.energyBeforeSkill - telAbyss.energyAfterSkill).toBeCloseTo(15, 0);
 
     // 4) Armor break temporarily sets effectiveArmor=0, then restores def.armor + enemyArmorBonus on expiry
     const breakSim = new RunelineSim(5103, {
@@ -382,8 +411,8 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
     //    while naturally armored mist_shade (def.armor > 0) still earns 'perfect' at dangerRatio ~0.50.
     for (const [diff, expectedEarlyMult, expectedPerfectMult] of [
       ['normal', 0.45, 1.5],
-      ['ink_tribulation', 0.45 * 0.9, 1.6],
-      ['abyss_seal', 0.45 * 0.82, 1.65],
+      ['ink_tribulation', 0.45 * 0.78, 1.62],
+      ['abyss_seal', 0.45 * 0.55, 1.75],
     ] as const) {
       const unarmoredSim = new RunelineSim(5202, {
         difficulty: diff,
@@ -479,10 +508,10 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
     const earlyAbyss = measureEarlyUlt('abyss_seal');
 
     expect(earlyNorm.previewMult).toBeCloseTo(0.45, 6);
-    expect(earlyInk.previewMult).toBeCloseTo(0.45 * 0.9, 6); // 0.405
-    expect(earlyAbyss.previewMult).toBeCloseTo(0.45 * 0.82, 6); // 0.369
-    expect(earlyInk.dealt / earlyNorm.dealt).toBeCloseTo(0.9, 4);
-    expect(earlyAbyss.dealt / earlyNorm.dealt).toBeCloseTo(0.82, 4);
+    expect(earlyInk.previewMult).toBeCloseTo(0.45 * 0.78, 6);
+    expect(earlyAbyss.previewMult).toBeCloseTo(0.45 * 0.55, 6);
+    expect(earlyInk.dealt / earlyNorm.dealt).toBeCloseTo(0.78, 4);
+    expect(earlyAbyss.dealt / earlyNorm.dealt).toBeCloseTo(0.55, 4);
 
     const measurePerfectUlt = (difficulty: DifficultyId, withPerfectEcho = false) => {
       const sim = new RunelineSim(5202, {
@@ -526,15 +555,36 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
     const perfAbyss = measurePerfectUlt('abyss_seal');
 
     expect(perfNorm.previewMult).toBeCloseTo(1.5, 6);
-    expect(perfInk.previewMult).toBeCloseTo(1.6, 6);
-    expect(perfAbyss.previewMult).toBeCloseTo(1.65, 6);
-    expect(perfInk.firstDealt / perfNorm.firstDealt).toBeCloseTo(1.6 / 1.5, 4);
-    expect(perfAbyss.firstDealt / perfNorm.firstDealt).toBeCloseTo(1.65 / 1.5, 4);
+    expect(perfInk.previewMult).toBeCloseTo(1.62, 6);
+    expect(perfAbyss.previewMult).toBeCloseTo(1.75, 6);
+    expect(perfInk.firstDealt / perfNorm.firstDealt).toBeCloseTo(1.62 / 1.5, 4);
+    expect(perfAbyss.firstDealt / perfNorm.firstDealt).toBeCloseTo(1.75 / 1.5, 4);
 
     // Verify perfectUltBonusMult stacks additively with rune_perfect_echo
     const echoBonus = RUNE_DEFS.rune_perfect_echo.effects.perfectUltExtraMult ?? 0;
     const perfAbyssEcho = measurePerfectUlt('abyss_seal', true);
-    expect(perfAbyssEcho.previewMult).toBeCloseTo(1.5 + echoBonus + 0.15, 6);
+    expect(perfAbyssEcho.previewMult).toBeCloseTo(1.5 + echoBonus + 0.25, 6);
+
+    // Ascension early-ult self-refund suppression: 三曜回潮符 grants 28 refund on normal early >=3 hits, but 0 on abyss_seal early
+    const checkTriRefundOnEarly = (difficulty: DifficultyId) => {
+      const sim = new RunelineSim(5308, {
+        difficulty,
+        starterHeroes: ['chizhu'],
+        starterRunes: ['rune_ult_tri_refund', 'rune_wave_charge'],
+      });
+      sim.issueCommand({ type: 'start_wave' });
+      for (let t = 0; t < TICK_RATE * 20; t++) {
+        sim.step(1);
+        const p = sim.previewUlt(0);
+        if (p && p.grade === 'early' && p.hitCount >= 3) {
+          return p.refundEnergy;
+        }
+      }
+      return -1;
+    };
+    expect(checkTriRefundOnEarly('normal')).toBeGreaterThanOrEqual(28);
+    expect(checkTriRefundOnEarly('ink_tribulation')).toBe(0);
+    expect(checkTriRefundOnEarly('abyss_seal')).toBe(0);
 
     // 3) Delayed fire ult (chizhu detonateFireUlt) early & perfect dealt-damage ratio check
     const measureChizhuEarlyRaw = (difficulty: DifficultyId) => {
@@ -571,8 +621,8 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
     const chizhuEarlyInk = measureChizhuEarlyRaw('ink_tribulation');
     const chizhuEarlyAbyss = measureChizhuEarlyRaw('abyss_seal');
     expect(chizhuEarlyNorm).toBeGreaterThan(0);
-    expect(chizhuEarlyInk / chizhuEarlyNorm).toBeCloseTo(0.9, 4);
-    expect(chizhuEarlyAbyss / chizhuEarlyNorm).toBeCloseTo(0.82, 4);
+    expect(chizhuEarlyInk / chizhuEarlyNorm).toBeCloseTo(0.78, 4);
+    expect(chizhuEarlyAbyss / chizhuEarlyNorm).toBeCloseTo(0.55, 4);
 
     const measureChizhuPerfectRaw = (difficulty: DifficultyId) => {
       const sim = new RunelineSim(5301, {
@@ -580,18 +630,18 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
         waveSet: 'm1_full',
         startWave: 5,
         starterHeroes: ['chizhu'],
-        starterRunes: ['rune_wave_charge'],
+        starterRunes: ['rune_wave_charge', 'rune_spring_surge'],
       });
-      sim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 7 });
+      sim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 5 });
       sim.issueCommand({ type: 'start_wave' });
-      for (let t = 0; t < TICK_RATE * 30; t++) {
+      for (let t = 0; t < TICK_RATE * 35; t++) {
         sim.step(1);
         sim.drainEvents();
         const snap = sim.getSnapshot();
         const boss = snap.enemies.find((e) => e.isBoss);
-        const h = snap.slots[7];
-        if (boss && boss.bossTelegraphTimer >= 0.85 && h && h.energy >= h.maxEnergy) {
-          expect(sim.issueCommand({ type: 'cast_ult', slotIndex: 7 })).toBe(true);
+        const h = snap.slots[5];
+        if (boss && boss.bossTelegraphTimer >= 0.65 && h && h.energy >= h.maxEnergy) {
+          expect(sim.issueCommand({ type: 'cast_ult', slotIndex: 5 })).toBe(true);
           for (let d = 0; d < TICK_RATE * 2; d++) {
             sim.step(1);
             const evs = sim.drainEvents();
@@ -615,8 +665,8 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
     const chizhuPerfInk = measureChizhuPerfectRaw('ink_tribulation');
     const chizhuPerfAbyss = measureChizhuPerfectRaw('abyss_seal');
     expect(chizhuPerfNorm).toBeGreaterThan(0);
-    expect(chizhuPerfInk / chizhuPerfNorm).toBeCloseTo(1.6 / 1.5, 4);
-    expect(chizhuPerfAbyss / chizhuPerfNorm).toBeCloseTo(1.65 / 1.5, 4);
+    expect(chizhuPerfInk / chizhuPerfNorm).toBeCloseTo(1.62 / 1.5, 4);
+    expect(chizhuPerfAbyss / chizhuPerfNorm).toBeCloseTo(1.75 / 1.5, 4);
   });
 
   it(

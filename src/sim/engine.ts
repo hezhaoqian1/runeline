@@ -1755,7 +1755,10 @@ export class RunelineSim {
     hitCount: number,
     gradeRefund: number,
     maxEnergy: number,
+    grade: UltTimingGrade,
   ): number {
+    // In Ascension tiers (墨劫 / 绝境), premature 过早散阵 casts forfeit all self-refunds (punishing mindless spam)
+    if (grade === 'early' && this.difficultyDef.earlyUltDamageMult < 1) return 0;
     let selfRefund = gradeRefund;
     if (heroId === 'xingren' && hitCount >= 4) {
       selfRefund += 25;
@@ -1815,6 +1818,7 @@ export class RunelineSim {
       evalRes.effectiveHitCount,
       evalRes.refundEnergy,
       hero.maxEnergy,
+      evalRes.grade,
     );
     const postCastBase = Math.min(MAX_POST_CAST_ENERGY_WITH_REFUND, overchargeAmt);
     const refundEnergy = Math.min(
@@ -2383,6 +2387,7 @@ export class RunelineSim {
       evalRes.effectiveHitCount,
       evalRes.refundEnergy,
       hero.maxEnergy,
+      evalRes.grade,
     );
     const actualRefund = this.applyPostCastRefund(hero, rawRefund);
 
@@ -2599,6 +2604,10 @@ export class RunelineSim {
       this.difficultyDef.enemyArmorBonus > 0
         ? def.armor + this.difficultyDef.enemyArmorBonus
         : def.armor;
+    const baseSpeed =
+      this.difficultyDef.enemySpeedMult === 1
+        ? def.speed
+        : def.speed * this.difficultyDef.enemySpeedMult;
     const enemy: EnemyInternal = {
       id: this.nextEnemyId++,
       type: enemyId,
@@ -2612,7 +2621,7 @@ export class RunelineSim {
       hpScale,
       shield: maxShield,
       maxShield,
-      speed: def.speed,
+      speed: baseSpeed,
       armor: baseArmor,
       effectiveArmor: baseArmor,
       leakDamage: def.leakDamage,
@@ -2800,6 +2809,7 @@ export class RunelineSim {
       evalRes.effectiveHitCount,
       evalRes.refundEnergy,
       HERO_DEFS[zone.heroId].maxEnergy,
+      evalRes.grade,
     );
     let actualRefund = 0;
     if (rawRefund > 0) {
@@ -3213,6 +3223,21 @@ export class RunelineSim {
       }
       default:
         break;
+    }
+
+    // Ascension pressure (墨劫 / 绝境): uninterrupted boss skills drain energy from the 2 nearest deployed heroes
+    if (this.difficultyDef.bossSkillEnergyDrain > 0) {
+      const drain = this.difficultyDef.bossSkillEnergyDrain;
+      const nearest = this.slots
+        .filter((h): h is HeroInternal => h !== null)
+        .sort(
+          (a, b) =>
+            distSq(a.x, a.y, boss.x, boss.y) - distSq(b.x, b.y, boss.x, boss.y) ||
+            a.slotIndex - b.slotIndex,
+        );
+      for (let i = 0; i < Math.min(2, nearest.length); i++) {
+        nearest[i]!.energy = Math.max(0, nearest[i]!.energy - drain);
+      }
     }
 
     this.events.push({
