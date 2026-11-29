@@ -1345,7 +1345,11 @@ export class HudController {
         ? `墨晶 ${metaData.inkShards} · 可解锁新符`
         : `墨晶 ${metaData.inkShards}`;
     this.draftShardsPillEl.classList.toggle('can-unlock', canUnlockNow);
-    this.draftShardsPillEl.dataset.targetSubtab = !canUnlockHero && canUnlockRune ? 'runes' : 'heroes';
+    this.draftShardsPillEl.dataset.targetSubtab =
+      (!canUnlockHero && canUnlockRune) ||
+      (cheapestLockedCost === null && cheapestLockedRuneCost !== null)
+        ? 'runes'
+        : 'heroes';
     const minUnlockAny =
       cheapestLockedCost !== null && cheapestLockedRuneCost !== null
         ? Math.min(cheapestLockedCost, cheapestLockedRuneCost)
@@ -1493,6 +1497,7 @@ export class HudController {
       options.runMode === 'standard'
         ? endMeta.pendingSpotlightHeroes
             .filter((id) => Object.prototype.hasOwnProperty.call(HERO_DEFS, id))
+            .slice(0, 5)
             .map((id) => HERO_DEFS[id].name)
         : [];
     const queuedRuneNames =
