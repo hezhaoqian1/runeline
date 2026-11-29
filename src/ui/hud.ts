@@ -926,7 +926,11 @@ export class HudController {
 
     const def = HERO_DEFS[hero.id];
     const fit = getHeroTerrainFit(hero.id, slotDef.terrain);
-    const fitLabel = fit.fit === 'ideal' ? '地形绝配' : fit.fit === 'good' ? '地形良好' : '可换位';
+    const misMult = getDifficultyDef(snapshot.difficulty).mismatchedTerrainDamageMult;
+    const misPenaltyTag =
+      fit.fit === 'neutral' && misMult < 1 ? ` · 失位 -${Math.round((1 - misMult) * 100)}%伤` : '';
+    const fitLabel =
+      fit.fit === 'ideal' ? '地形绝配' : fit.fit === 'good' ? '地形良好' : `可换位${misPenaltyTag}`;
     const starText = hero.star > 1 ? ` ${'★'.repeat(hero.star)}` : '';
     const benchBtn = canMoveBench
       ? `<button class="hud-btn mini-btn" type="button" data-move-bench="${slotIndex}">移入备战席</button>`
@@ -1009,7 +1013,8 @@ export class HudController {
       const ocSpan = Math.max(1, hero.maxOvercharge - hero.maxEnergy);
       const ocPct = ocExtra > 0 ? Math.min(100, Math.floor((ocExtra / ocSpan) * 100)) : 0;
       const isReady = snapshot.phase === 'wave' && hero.energy >= hero.maxEnergy;
-      const gradeKey = isReady && preview ? `${preview.grade}:${preview.hitCount}` : 'none';
+      const gradeKey =
+        isReady && preview ? `${preview.grade}:${preview.ultConflict ? 1 : 0}:${preview.hitCount}` : 'none';
 
       const slotKey = `${snapshot.mapId}|${hero.id}|${hero.star}|${isSelected ? 1 : 0}|${pct}|${ocExtra}|${isReady ? 1 : 0}|${gradeKey}`;
       if (slotKey === refs.lastRenderKey) continue;
@@ -1036,6 +1041,9 @@ export class HudController {
         if (preview.grade === 'perfect') {
           refs.statusEl.className = 'ready-badge perfect';
           refs.statusEl.textContent = `★破阵绝机 ×${preview.hitCount}`;
+        } else if (preview.ultConflict) {
+          refs.statusEl.className = 'ready-badge early';
+          refs.statusEl.textContent = `灵脉冲突 ×${preview.hitCount}`;
         } else if (preview.grade === 'early') {
           refs.statusEl.className = 'ready-badge early';
           refs.statusEl.textContent = `过早散阵 ×${preview.hitCount}`;

@@ -6,9 +6,11 @@ export interface DifficultyDef {
   readonly shortDesc: string;
   readonly enemyHpMult: number;
   readonly enemyArmorBonus: number;
-  readonly enemySpeedMult: number;
   readonly bossTelegraphMult: number;
-  readonly bossSkillEnergyDrain: number;
+  readonly bossSkillGateShock: number;
+  readonly ultResonanceWindowSec: number;
+  readonly ultConflictDamageMult: number;
+  readonly mismatchedTerrainDamageMult: number;
   readonly perfectUltBonusMult: number;
   readonly earlyUltDamageMult: number;
   readonly baseHp: number;
@@ -29,9 +31,11 @@ export const DIFFICULTY_DEFS: Readonly<Record<DifficultyId, DifficultyDef>> = {
     shortDesc: '标准守关 · 关隘20命',
     enemyHpMult: 1.0,
     enemyArmorBonus: 0,
-    enemySpeedMult: 1.0,
     bossTelegraphMult: 1.0,
-    bossSkillEnergyDrain: 0,
+    bossSkillGateShock: 0,
+    ultResonanceWindowSec: 0,
+    ultConflictDamageMult: 1.0,
+    mismatchedTerrainDamageMult: 1.0,
     perfectUltBonusMult: 0,
     earlyUltDamageMult: 1.0,
     baseHp: 20,
@@ -39,26 +43,30 @@ export const DIFFICULTY_DEFS: Readonly<Record<DifficultyId, DifficultyDef>> = {
   ink_tribulation: {
     id: 'ink_tribulation',
     name: '墨劫',
-    shortDesc: '敌血+15%/甲+4/速+7% · 16命 · 读条0.96s未断吸8能 · 绝机+12%/早放无返',
+    shortDesc: '敌血+15%/甲+4 · 17命 · 2秒灵脉震荡 · 未断震盾1/伤1命 · 失位-12%伤',
     enemyHpMult: 1.15,
     enemyArmorBonus: 4,
-    enemySpeedMult: 1.07,
     bossTelegraphMult: 0.8,
-    bossSkillEnergyDrain: 8,
-    perfectUltBonusMult: 0.12,
+    bossSkillGateShock: 1,
+    ultResonanceWindowSec: 2.0,
+    ultConflictDamageMult: 0.6,
+    mismatchedTerrainDamageMult: 0.88,
+    perfectUltBonusMult: 0.1,
     earlyUltDamageMult: 0.78,
-    baseHp: 16,
+    baseHp: 17,
   },
   abyss_seal: {
     id: 'abyss_seal',
     name: '绝境',
-    shortDesc: '敌血+24%/甲+7/速+12% · 14命 · 读条0.78s未断吸15能 · 绝机+25%/早放0.25×',
+    shortDesc: '敌血+24%/甲+7 · 14命 · 3秒灵脉震荡 · 未断震盾2/伤1命 · 失位-20%伤',
     enemyHpMult: 1.24,
     enemyArmorBonus: 7,
-    enemySpeedMult: 1.12,
     bossTelegraphMult: 0.65,
-    bossSkillEnergyDrain: 15,
-    perfectUltBonusMult: 0.25,
+    bossSkillGateShock: 2,
+    ultResonanceWindowSec: 3.0,
+    ultConflictDamageMult: 0.45,
+    mismatchedTerrainDamageMult: 0.8,
+    perfectUltBonusMult: 0.15,
     earlyUltDamageMult: 0.55,
     baseHp: 14,
   },

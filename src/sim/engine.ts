@@ -8,6 +8,7 @@ import { ENEMY_DEFS } from './data/enemies';
 import {
   ALL_HERO_IDS,
   getHeroEffectiveRange,
+  getHeroTerrainFit,
   HERO_DEFS,
   STAR_MULTIPLIERS,
   STARTER_HERO_IDS,
@@ -291,6 +292,7 @@ interface ActiveZoneInternal {
   aoeDamageMult: number;
   vulnRatio: number;
   starBurnMult: number;
+  resonanceActive?: boolean;
 }
 
 interface BurnExplosionItem {
@@ -368,6 +370,7 @@ export class RunelineSim {
   private baseHp: number;
   private readonly maxBaseHp: number;
   private gateShield = 0;
+  private ultResonanceTimer = 0;
   private leakHalfCarry = 0;
 
   private readonly slots: (HeroInternal | null)[];
@@ -699,6 +702,7 @@ export class RunelineSim {
       baseHp: this.baseHp,
       maxBaseHp: this.maxBaseHp,
       gateShield: this.gateShield,
+      ultResonanceTimer: this.ultResonanceTimer,
       anyLeakDanger,
       anyBossTelegraph,
       slots,
@@ -933,6 +937,9 @@ export class RunelineSim {
     h = mixFnvStr(h, this.options.waveSet ?? 'm0');
     h = mixFnvInt(h, this.baseHp);
     h = mixFnvInt(h, this.gateShield);
+    if (this.ultResonanceTimer > 0) {
+      h = mixFnvFloat(h, this.ultResonanceTimer);
+    }
     h = mixFnvInt(h, this.leakHalfCarry);
     h = mixFnvInt(h, this.rng.getState());
     h = mixFnvInt(h, this.rewardRng.getState());
@@ -1112,6 +1119,9 @@ export class RunelineSim {
       h = mixFnvFloat(h, z.aoeDamageMult);
       h = mixFnvFloat(h, z.vulnRatio);
       h = mixFnvFloat(h, z.starBurnMult);
+      if (z.resonanceActive) {
+        h = mixFnvInt(h, 1);
+      }
     }
 
     return (h >>> 0).toString(16).padStart(8, '0');
@@ -1723,6 +1733,7 @@ export class RunelineSim {
     this.phase = 'wave';
 
     this.recomputeSynergies();
+    this.ultResonanceTimer = 0;
     this.gateShield = this.cachedBonuses.waveStartShield + this.cachedRuneBonuses.waveStartShield;
 
     const waveStartEnergy = this.cachedRuneBonuses.waveStartEnergy;
@@ -1817,7 +1828,13 @@ export class RunelineSim {
     const target = this.selectUltTargetForHero(hero.id, radius, isFrostHero);
     if (!target) return null;
 
-    const evalRes = this.evaluateUltArea(hero.id, target.x, target.y, radius);
+    const evalRes = this.evaluateUltArea(
+      hero.id,
+      target.x,
+      target.y,
+      radius,
+      this.ultResonanceTimer > 0,
+    );
     const overchargeAmt = Math.max(0, hero.energy - hero.maxEnergy);
     const overchargeMult = 1 + (overchargeAmt / 10) * this.cachedRuneBonuses.overchargeAmpPer10;
     const rawRefund = this.computeUltSelfRefund(
@@ -1845,6 +1862,7 @@ export class RunelineSim {
       damageMult: evalRes.damageMult * overchargeMult,
       refundEnergy,
       label: evalRes.label,
+      ...(evalRes.ultConflict ? { ultConflict: true } : {}),
     };
   }
 
@@ -1876,7 +1894,11 @@ export class RunelineSim {
       this.grantAlliesEnergy(hero.instanceId, this.cachedBonuses.ultAllyEnergyGrant);
     }
 
-    this.executeHeroUlt(hero, overchargeMult);
+    const resonanceActive = this.ultResonanceTimer > 0;
+    this.executeHeroUlt(hero, overchargeMult, resonanceActive);
+    if (this.difficultyDef.ultResonanceWindowSec > 0) {
+      this.ultResonanceTimer = this.difficultyDef.ultResonanceWindowSec;
+    }
     this.pruneEnemies();
 
     this.commandLog.push({
@@ -1983,6 +2005,7 @@ export class RunelineSim {
     cx: number,
     cy: number,
     radius: number,
+    resonanceActive = false,
   ): {
     hitCount: number;
     effectiveHitCount: number;
@@ -1994,6 +2017,7 @@ export class RunelineSim {
     controlMult: number;
     refundEnergy: number;
     label: string;
+    ultConflict: boolean;
   } {
     const rSq = radius * radius;
     let hitCount = 0;
@@ -2067,6 +2091,39 @@ export class RunelineSim {
       }
     }
 
+    const earlyDamageMult =
+      this.difficultyDef.earlyUltDamageMult === 1
+        ? ULT_EARLY_DAMAGE_MULT
+        : ULT_EARLY_DAMAGE_MULT * this.difficultyDef.earlyUltDamageMult;
+
+    // Ascension Resonance Shock (灵脉震荡): blindly overlapping non-combo, non-interrupt ults inside the
+    // shock window triggers 灵脉冲突 (steep damage cut & 0 refund); real combos (>=2) & boss interrupts are exempt!
+    // Never let conflict raise damage above an already-'early' cast (monotonic penalty guarantee).
+    const ultConflict =
+      resonanceActive &&
+      this.difficultyDef.ultConflictDamageMult < 1 &&
+      !hasBossTelegraph &&
+      effectiveComboCount < 2;
+    if (ultConflict) {
+      const conflictDamageMult =
+        grade === 'early'
+          ? Math.min(this.difficultyDef.ultConflictDamageMult, earlyDamageMult)
+          : this.difficultyDef.ultConflictDamageMult;
+      return {
+        hitCount,
+        effectiveHitCount,
+        comboCount,
+        maxDangerRatio,
+        hasArmored,
+        grade: 'early',
+        damageMult: conflictDamageMult,
+        controlMult: ULT_EARLY_CONTROL_MULT,
+        refundEnergy: 0,
+        label: '灵脉冲突',
+        ultConflict: true,
+      };
+    }
+
     if (grade === 'perfect') {
       const basePerfectMult = ULT_PERFECT_DAMAGE_MULT + this.cachedRuneBonuses.perfectUltExtraMult;
       const damageMult =
@@ -2084,13 +2141,10 @@ export class RunelineSim {
         controlMult: ULT_PERFECT_CONTROL_MULT,
         refundEnergy: ULT_PERFECT_REFUND,
         label: '破阵绝机',
+        ultConflict: false,
       };
     }
     if (grade === 'early') {
-      const damageMult =
-        this.difficultyDef.earlyUltDamageMult === 1
-          ? ULT_EARLY_DAMAGE_MULT
-          : ULT_EARLY_DAMAGE_MULT * this.difficultyDef.earlyUltDamageMult;
       return {
         hitCount,
         effectiveHitCount,
@@ -2098,10 +2152,11 @@ export class RunelineSim {
         maxDangerRatio,
         hasArmored,
         grade,
-        damageMult,
+        damageMult: earlyDamageMult,
         controlMult: ULT_EARLY_CONTROL_MULT,
         refundEnergy: 0,
         label: '过早散阵',
+        ultConflict: false,
       };
     }
     return {
@@ -2115,10 +2170,11 @@ export class RunelineSim {
       controlMult: 1.0,
       refundEnergy: 0,
       label: '常规施放',
+      ultConflict: false,
     };
   }
 
-  private executeHeroUlt(hero: HeroInternal, overchargeMult = 1.0): void {
+  private executeHeroUlt(hero: HeroInternal, overchargeMult = 1.0, resonanceActive = false): void {
     const def = HERO_DEFS[hero.id];
     const bonus = getTerrainBonus(hero.terrain);
     const rBonus = this.cachedRuneBonuses;
@@ -2169,6 +2225,7 @@ export class RunelineSim {
         aoeDamageMult: baseUltScale,
         vulnRatio: 0,
         starBurnMult,
+        ...(resonanceActive ? { resonanceActive: true } : {}),
       });
       return;
     }
@@ -2182,7 +2239,7 @@ export class RunelineSim {
     hero.facingAngle = Math.atan2(cy - hero.y, cx - hero.x);
     this.emitUltCast(hero, cx, cy, radius);
 
-    const evalRes = this.evaluateUltArea(hero.id, cx, cy, radius);
+    const evalRes = this.evaluateUltArea(hero.id, cx, cy, radius, resonanceActive);
     if (evalRes.grade === 'perfect') this.stats.perfectUlts += 1;
     else if (evalRes.grade === 'early') this.stats.earlyUlts += 1;
 
@@ -2469,6 +2526,7 @@ export class RunelineSim {
       color: def.color,
       timingGrade: evalRes.grade,
       energyRefund: actualRefund,
+      ...(evalRes.ultConflict ? { ultConflict: true } : {}),
     });
   }
 
@@ -2551,6 +2609,10 @@ export class RunelineSim {
 
     this.processSpawns();
     this.waveTime += DT;
+    if (this.ultResonanceTimer > 0) {
+      this.ultResonanceTimer = Math.max(0, this.ultResonanceTimer - DT);
+      if (this.ultResonanceTimer <= EPS) this.ultResonanceTimer = 0;
+    }
 
     this.updateTimedZones();
     this.pruneEnemies();
@@ -2611,10 +2673,6 @@ export class RunelineSim {
       this.difficultyDef.enemyArmorBonus > 0
         ? def.armor + this.difficultyDef.enemyArmorBonus
         : def.armor;
-    const baseSpeed =
-      this.difficultyDef.enemySpeedMult === 1
-        ? def.speed
-        : def.speed * this.difficultyDef.enemySpeedMult;
     const enemy: EnemyInternal = {
       id: this.nextEnemyId++,
       type: enemyId,
@@ -2628,7 +2686,7 @@ export class RunelineSim {
       hpScale,
       shield: maxShield,
       maxShield,
-      speed: baseSpeed,
+      speed: def.speed,
       armor: baseArmor,
       effectiveArmor: baseArmor,
       leakDamage: def.leakDamage,
@@ -2774,7 +2832,13 @@ export class RunelineSim {
 
   private detonateFireUlt(zone: ActiveZoneInternal): void {
     const rSq = zone.radius * zone.radius;
-    const evalRes = this.evaluateUltArea(zone.heroId, zone.x, zone.y, zone.radius);
+    const evalRes = this.evaluateUltArea(
+      zone.heroId,
+      zone.x,
+      zone.y,
+      zone.radius,
+      Boolean(zone.resonanceActive),
+    );
     if (evalRes.grade === 'perfect') this.stats.perfectUlts += 1;
     else if (evalRes.grade === 'early') this.stats.earlyUlts += 1;
 
@@ -2837,6 +2901,7 @@ export class RunelineSim {
       color: zone.color,
       timingGrade: evalRes.grade,
       energyRefund: actualRefund,
+      ...(evalRes.ultConflict ? { ultConflict: true } : {}),
     });
   }
 
@@ -3232,18 +3297,13 @@ export class RunelineSim {
         break;
     }
 
-    // Ascension pressure (墨劫 / 绝境): uninterrupted boss skills drain energy from the 2 nearest deployed heroes
-    if (this.difficultyDef.bossSkillEnergyDrain > 0) {
-      const drain = this.difficultyDef.bossSkillEnergyDrain;
-      const nearest = this.slots
-        .filter((h): h is HeroInternal => h !== null)
-        .sort(
-          (a, b) =>
-            distSq(a.x, a.y, boss.x, boss.y) - distSq(b.x, b.y, boss.x, boss.y) ||
-            a.slotIndex - b.slotIndex,
-        );
-      for (let i = 0; i < Math.min(2, nearest.length); i++) {
-        nearest[i]!.energy = Math.max(0, nearest[i]!.energy - drain);
+    // Ascension Boss Gate Shock (首领威压): uninterrupted boss skills shatter gate shields (or crack 1 baseHp if unshielded)
+    if (this.difficultyDef.bossSkillGateShock > 0) {
+      const shock = this.difficultyDef.bossSkillGateShock;
+      if (this.gateShield > 0) {
+        this.gateShield = Math.max(0, this.gateShield - shock);
+      } else {
+        this.baseHp = Math.max(0, this.baseHp - 1);
       }
     }
 
@@ -3709,6 +3769,7 @@ export class RunelineSim {
 
     this.projectiles = [];
     this.zones = [];
+    this.ultResonanceTimer = 0;
 
     this.events.push({
       type: 'wave_cleared',
@@ -3860,6 +3921,15 @@ export class RunelineSim {
     let isCrit = false;
 
     if (!skipBonusStacks) {
+      // Ascension terrain mastery enforcement: heroes parked on mismatched (neutral) terrain suffer damage penalty
+      if (
+        this.difficultyDef.mismatchedTerrainDamageMult < 1 &&
+        hero &&
+        getHeroTerrainFit(hero.id, hero.terrain).fit === 'neutral'
+      ) {
+        dmg *= this.difficultyDef.mismatchedTerrainDamageMult;
+      }
+
       // Anti-air highland advantage: Highland heroes deal +25% damage vs flying enemies
       if (enemy.isFlying && hero && hero.terrain === 'highland') {
         dmg *= 1.25;

@@ -509,7 +509,7 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
     const isSetup = SETUP_ULT_HEROES.has(h.id);
     const isLastDitch = preview.maxDangerRatio >= 0.86;
 
-    if (preview.grade === 'early' && !isLastDitch) {
+    if ((preview.grade === 'early' || preview.ultConflict) && !isLastDitch) {
       continue;
     }
 

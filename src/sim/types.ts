@@ -249,6 +249,7 @@ export interface UltPreview {
   readonly damageMult: number;
   readonly refundEnergy: number;
   readonly label: string;
+  readonly ultConflict?: boolean;
 }
 
 export interface HeroTerrainFit {
@@ -507,6 +508,7 @@ export type SimEvent =
       readonly color: RuneColor;
       readonly timingGrade: UltTimingGrade;
       readonly energyRefund: number;
+      readonly ultConflict?: boolean;
     }
   | {
       readonly type: 'hero_starred_up';
@@ -701,6 +703,7 @@ export interface SimSnapshot {
   readonly baseHp: number;
   readonly maxBaseHp: number;
   readonly gateShield: number;
+  readonly ultResonanceTimer: number;
   readonly anyLeakDanger: boolean;
   readonly anyBossTelegraph: boolean;
   readonly slots: readonly (HeroState | null)[];

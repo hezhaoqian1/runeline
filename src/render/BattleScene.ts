@@ -623,11 +623,13 @@ export class BattleScene extends Phaser.Scene {
           });
           if (ev.hitCount > 0) {
             const refundText = ev.energyRefund >= 1 ? ` +${Math.round(ev.energyRefund)}能` : '';
-            const callout = isPerfect
-              ? `破阵绝机 ×${ev.hitCount}${refundText}`
-              : isEarly
-                ? `过早散阵 ×${ev.hitCount}`
-                : `命中 ${ev.hitCount}`;
+            const callout = ev.ultConflict
+              ? `灵脉冲突 ×${ev.hitCount}`
+              : isPerfect
+                ? `破阵绝机 ×${ev.hitCount}${refundText}`
+                : isEarly
+                  ? `过早散阵 ×${ev.hitCount}`
+                  : `命中 ${ev.hitCount}`;
             const textColor = isPerfect ? '#b8760b' : isEarly ? '#6e6559' : RUNE_PALETTE[ev.color].css;
             this.spawnFloatingText(ev.x, ev.y - 30, callout, textColor, isPerfect ? 17 : 14, true);
           }
@@ -1324,6 +1326,8 @@ export class BattleScene extends Phaser.Scene {
         ? `[${previewSlot + 1}] ${def.name} · 破招打断! ×${preview.hitCount}`
         : isPerfect
           ? `[${previewSlot + 1}] ${def.name} · 破阵绝机 ×${preview.hitCount}`
+        : preview.ultConflict
+          ? `[${previewSlot + 1}] ${def.name} · 灵脉冲突 ×${preview.hitCount}`
           : isEarly
             ? `[${previewSlot + 1}] ${def.name} · 过早散阵 ×${preview.hitCount}`
             : `[${previewSlot + 1}] ${def.name} · 常规 ×${preview.hitCount}`;

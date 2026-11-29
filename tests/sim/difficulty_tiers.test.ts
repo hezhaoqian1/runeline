@@ -68,9 +68,11 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
       name: '寻常',
       enemyHpMult: 1.0,
       enemyArmorBonus: 0,
-      enemySpeedMult: 1.0,
       bossTelegraphMult: 1.0,
-      bossSkillEnergyDrain: 0,
+      bossSkillGateShock: 0,
+      ultResonanceWindowSec: 0,
+      ultConflictDamageMult: 1.0,
+      mismatchedTerrainDamageMult: 1.0,
       perfectUltBonusMult: 0,
       earlyUltDamageMult: 1.0,
       baseHp: 20,
@@ -80,22 +82,26 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
       name: '墨劫',
       enemyHpMult: 1.15,
       enemyArmorBonus: 4,
-      enemySpeedMult: 1.07,
       bossTelegraphMult: 0.8,
-      bossSkillEnergyDrain: 8,
-      perfectUltBonusMult: 0.12,
+      bossSkillGateShock: 1,
+      ultResonanceWindowSec: 2.0,
+      ultConflictDamageMult: 0.6,
+      mismatchedTerrainDamageMult: 0.88,
+      perfectUltBonusMult: 0.1,
       earlyUltDamageMult: 0.78,
-      baseHp: 16,
+      baseHp: 17,
     });
     expect(DIFFICULTY_DEFS.abyss_seal).toMatchObject({
       id: 'abyss_seal',
       name: '绝境',
       enemyHpMult: 1.24,
       enemyArmorBonus: 7,
-      enemySpeedMult: 1.12,
       bossTelegraphMult: 0.65,
-      bossSkillEnergyDrain: 15,
-      perfectUltBonusMult: 0.25,
+      bossSkillGateShock: 2,
+      ultResonanceWindowSec: 3.0,
+      ultConflictDamageMult: 0.45,
+      mismatchedTerrainDamageMult: 0.8,
+      perfectUltBonusMult: 0.15,
       earlyUltDamageMult: 0.55,
       baseHp: 14,
     });
@@ -237,8 +243,8 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
 
     expect(sNorm.getSnapshot().baseHp).toBe(20);
     expect(sNorm.getSnapshot().maxBaseHp).toBe(20);
-    expect(sInk.getSnapshot().baseHp).toBe(16);
-    expect(sInk.getSnapshot().maxBaseHp).toBe(16);
+    expect(sInk.getSnapshot().baseHp).toBe(17);
+    expect(sInk.getSnapshot().maxBaseHp).toBe(17);
     expect(sAbyss.getSnapshot().baseHp).toBe(14);
     expect(sAbyss.getSnapshot().maxBaseHp).toBe(14);
 
@@ -301,27 +307,29 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
       expect(brute!.effectiveArmor).toBe(bruteDef.armor + diff.enemyArmorBonus);
     }
 
-    // 3) Tighter boss red-telegraph interrupt window (1.20s / 0.96s / 0.78s), faster enemy speed, and boss skill energy drain
-    const measureBossTelegraphAndDrain = (difficulty: DifficultyId) => {
-      // Use a single hero placed far on slot 7 so boss is never interrupted before completing its skill
+    // 3) Tighter boss red-telegraph interrupt window (1.20s / 0.96s / 0.78s), invariant enemy speed,
+    //    and Boss Gate Shock (shatters 0/1/2 gateShield, or cracks 0/1/1 baseHp when unshielded)
+    const measureBossTelegraphAndShock = (difficulty: DifficultyId, withShield: boolean) => {
+      // Place a single low-DPS hero far on slot 7 so the boss completes its skill without being killed or interrupted
       const sim = new RunelineSim(5102, {
         difficulty,
         waveSet: 'm1_full',
         startWave: 5,
         starterHeroes: ['luodun'],
-        starterRunes: ['rune_wave_charge'],
+        starterRunes: withShield ? ['rune_emblem_shield'] : [],
       });
       sim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 7 });
       sim.issueCommand({ type: 'start_wave' });
 
       let initialTelegraph = 0;
       let telegraphTicks = 0;
-      let energyBeforeSkill = 0;
-      let energyAfterSkill = 0;
+      let shieldBeforeSkill = 0;
+      let shieldAfterSkill = 0;
+      let hpBeforeSkill = 0;
+      let hpAfterSkill = 0;
       let runnerProgAfter60 = 0;
       for (let t = 0; t < TICK_RATE * 30; t++) {
         const preSnap = sim.getSnapshot();
-        const preHero = preSnap.slots[7]!;
         sim.step(1);
         const snap = sim.getSnapshot();
         if (t === 59) {
@@ -329,8 +337,10 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
         }
         const evs = sim.drainEvents();
         if (evs.some((e) => e.type === 'boss_skill')) {
-          energyBeforeSkill = preHero.energy;
-          energyAfterSkill = snap.slots[7]!.energy;
+          shieldBeforeSkill = preSnap.gateShield;
+          shieldAfterSkill = snap.gateShield;
+          hpBeforeSkill = preSnap.baseHp;
+          hpAfterSkill = snap.baseHp;
           break;
         }
         const boss = snap.enemies.find((e) => e.isBoss);
@@ -341,27 +351,52 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
           telegraphTicks += 1;
         }
       }
-      return { initialTelegraph, telegraphTicks, energyBeforeSkill, energyAfterSkill, runnerProgAfter60 };
+      return {
+        initialTelegraph,
+        telegraphTicks,
+        shieldBeforeSkill,
+        shieldAfterSkill,
+        hpBeforeSkill,
+        hpAfterSkill,
+        runnerProgAfter60,
+      };
     };
 
-    const telNorm = measureBossTelegraphAndDrain('normal');
-    const telInk = measureBossTelegraphAndDrain('ink_tribulation');
-    const telAbyss = measureBossTelegraphAndDrain('abyss_seal');
+    const telNormShield = measureBossTelegraphAndShock('normal', true);
+    const telInkShield = measureBossTelegraphAndShock('ink_tribulation', true);
+    const telAbyssShield = measureBossTelegraphAndShock('abyss_seal', true);
 
-    expect(telNorm.initialTelegraph).toBeCloseTo(1.2, 5);
-    expect(telInk.initialTelegraph).toBeCloseTo(1.2 * 0.8, 5); // 0.96s
-    expect(telAbyss.initialTelegraph).toBeCloseTo(1.2 * 0.65, 5); // 0.78s
-    expect(telNorm.telegraphTicks).toBeGreaterThan(telInk.telegraphTicks);
-    expect(telInk.telegraphTicks).toBeGreaterThan(telAbyss.telegraphTicks);
+    expect(telNormShield.initialTelegraph).toBeCloseTo(1.2, 5);
+    expect(telInkShield.initialTelegraph).toBeCloseTo(1.2 * 0.8, 5); // 0.96s
+    expect(telAbyssShield.initialTelegraph).toBeCloseTo(1.2 * 0.65, 5); // 0.78s
+    expect(telNormShield.telegraphTicks).toBeGreaterThan(telInkShield.telegraphTicks);
+    expect(telInkShield.telegraphTicks).toBeGreaterThan(telAbyssShield.telegraphTicks);
 
-    // Enemy tempo scaling: ink_tribulation +7% speed, abyss_seal +12% speed
-    expect(telInk.runnerProgAfter60 / telNorm.runnerProgAfter60).toBeCloseTo(1.07, 2);
-    expect(telAbyss.runnerProgAfter60 / telNorm.runnerProgAfter60).toBeCloseTo(1.12, 2);
+    // Enemy march speed must stay invariant across tiers (no speed bloat that hands spam_ult free dangerRatio)
+    expect(telInkShield.runnerProgAfter60).toBeCloseTo(telNormShield.runnerProgAfter60, 5);
+    expect(telAbyssShield.runnerProgAfter60).toBeCloseTo(telNormShield.runnerProgAfter60, 5);
 
-    // Uninterrupted boss skill drains exact 0 / 8 / 15 energy from nearest heroes in normal / ink_tribulation / abyss_seal
-    expect(telNorm.energyBeforeSkill - telNorm.energyAfterSkill).toBeLessThan(0.5);
-    expect(telInk.energyBeforeSkill - telInk.energyAfterSkill).toBeCloseTo(8, 0);
-    expect(telAbyss.energyBeforeSkill - telAbyss.energyAfterSkill).toBeCloseTo(15, 0);
+    // With gateShield from 盾(2) (luodun + rune_emblem_shield) + emblem (+2) = 5 shield:
+    // uninterrupted boss skill shatters exact 0 / 1 / 2 shield without touching baseHp
+    expect(telNormShield.shieldBeforeSkill).toBe(5);
+    expect(telNormShield.shieldAfterSkill).toBe(5);
+    expect(telNormShield.hpBeforeSkill - telNormShield.hpAfterSkill).toBe(0);
+
+    expect(telInkShield.shieldBeforeSkill).toBe(5);
+    expect(telInkShield.shieldAfterSkill).toBe(4);
+    expect(telInkShield.hpBeforeSkill - telInkShield.hpAfterSkill).toBe(0);
+
+    expect(telAbyssShield.shieldBeforeSkill).toBe(5);
+    expect(telAbyssShield.shieldAfterSkill).toBe(3);
+    expect(telAbyssShield.hpBeforeSkill - telAbyssShield.hpAfterSkill).toBe(0);
+
+    // Unshielded (gateShield === 0): uninterrupted boss skill cracks 0 / 1 / 1 baseHp
+    const telNormBare = measureBossTelegraphAndShock('normal', false);
+    const telInkBare = measureBossTelegraphAndShock('ink_tribulation', false);
+    const telAbyssBare = measureBossTelegraphAndShock('abyss_seal', false);
+    expect(telNormBare.hpBeforeSkill - telNormBare.hpAfterSkill).toBe(0);
+    expect(telInkBare.hpBeforeSkill - telInkBare.hpAfterSkill).toBe(1);
+    expect(telAbyssBare.hpBeforeSkill - telAbyssBare.hpAfterSkill).toBe(1);
 
     // 4) Armor break temporarily sets effectiveArmor=0, then restores def.armor + enemyArmorBonus on expiry
     const breakSim = new RunelineSim(5103, {
@@ -406,13 +441,13 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
   });
 
   it('amplifies 破阵绝机 perfect ult bonus, deepens 过早散阵 early ult penalty, and preserves unarmored timing thresholds', () => {
-    // 1) Regression guard: Ascension global enemyArmorBonus (+4/+8) must NOT relax leading-style
+    // 1) Regression guard: Ascension global enemyArmorBonus (+4/+7) must NOT relax leading-style
     //    timing thresholds on naturally unarmored ink_runner at dangerRatio ~0.50 (must stay 'early'!),
     //    while naturally armored mist_shade (def.armor > 0) still earns 'perfect' at dangerRatio ~0.50.
     for (const [diff, expectedEarlyMult, expectedPerfectMult] of [
       ['normal', 0.45, 1.5],
-      ['ink_tribulation', 0.45 * 0.78, 1.62],
-      ['abyss_seal', 0.45 * 0.55, 1.75],
+      ['ink_tribulation', 0.45 * 0.78, 1.6],
+      ['abyss_seal', 0.45 * 0.55, 1.65],
     ] as const) {
       const unarmoredSim = new RunelineSim(5202, {
         difficulty: diff,
@@ -555,15 +590,15 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
     const perfAbyss = measurePerfectUlt('abyss_seal');
 
     expect(perfNorm.previewMult).toBeCloseTo(1.5, 6);
-    expect(perfInk.previewMult).toBeCloseTo(1.62, 6);
-    expect(perfAbyss.previewMult).toBeCloseTo(1.75, 6);
-    expect(perfInk.firstDealt / perfNorm.firstDealt).toBeCloseTo(1.62 / 1.5, 4);
-    expect(perfAbyss.firstDealt / perfNorm.firstDealt).toBeCloseTo(1.75 / 1.5, 4);
+    expect(perfInk.previewMult).toBeCloseTo(1.6, 6);
+    expect(perfAbyss.previewMult).toBeCloseTo(1.65, 6);
+    expect(perfInk.firstDealt / perfNorm.firstDealt).toBeCloseTo(1.6 / 1.5, 4);
+    expect(perfAbyss.firstDealt / perfNorm.firstDealt).toBeCloseTo(1.65 / 1.5, 4);
 
     // Verify perfectUltBonusMult stacks additively with rune_perfect_echo
     const echoBonus = RUNE_DEFS.rune_perfect_echo.effects.perfectUltExtraMult ?? 0;
     const perfAbyssEcho = measurePerfectUlt('abyss_seal', true);
-    expect(perfAbyssEcho.previewMult).toBeCloseTo(1.5 + echoBonus + 0.25, 6);
+    expect(perfAbyssEcho.previewMult).toBeCloseTo(1.5 + echoBonus + 0.15, 6);
 
     // Ascension early-ult self-refund suppression: 三曜回潮符 grants 28 refund on normal early >=3 hits, but 0 on abyss_seal early
     const checkTriRefundOnEarly = (difficulty: DifficultyId) => {
@@ -665,12 +700,286 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
     const chizhuPerfInk = measureChizhuPerfectRaw('ink_tribulation');
     const chizhuPerfAbyss = measureChizhuPerfectRaw('abyss_seal');
     expect(chizhuPerfNorm).toBeGreaterThan(0);
-    expect(chizhuPerfInk / chizhuPerfNorm).toBeCloseTo(1.62 / 1.5, 4);
-    expect(chizhuPerfAbyss / chizhuPerfNorm).toBeCloseTo(1.75 / 1.5, 4);
+    expect(chizhuPerfInk / chizhuPerfNorm).toBeCloseTo(1.6 / 1.5, 4);
+    expect(chizhuPerfAbyss / chizhuPerfNorm).toBeCloseTo(1.65 / 1.5, 4);
+  });
+
+  it('enforces 灵脉震荡 ult conflict (with combo & telegraph exemptions, non-self-conflict delayed fire) and 地形失位反噬', () => {
+    // 1a) Ult Resonance Shock (灵脉震荡 / 灵脉冲突) on a non-early target + delayed fire conflict snapshot:
+    //     Hero A (xingren, non-setup) sets ultResonanceTimer=3.0s.
+    //     Hero B (chizhu with rune_ult_tri_refund) previewing a non-early, non-combo cluster sees
+    //     ultConflict=true, label='灵脉冲突', exact 0.45x damageMult, 0 refund, and emits ult_impact.ultConflict=true.
+    const conflictSim = new RunelineSim(5401, {
+      difficulty: 'abyss_seal',
+      waveSet: 'm1_full',
+      startWave: 4,
+      starterHeroes: ['xingren', 'chizhu'],
+      starterRunes: ['rune_wave_charge', 'rune_ult_tri_refund', 'rune_spring_surge'],
+    });
+    conflictSim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 7 });
+    conflictSim.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 6 });
+    conflictSim.issueCommand({ type: 'start_wave' });
+    let checkedConflict = false;
+    let checkedDelayedConflictImpact = false;
+    for (let t = 0; t < TICK_RATE * 35; t++) {
+      conflictSim.step(1);
+      conflictSim.drainEvents();
+      const snap = conflictSim.getSnapshot();
+      const xingren = snap.slots[7];
+      const chizhu = snap.slots[6];
+      const beforePreview = chizhu && chizhu.energy >= chizhu.maxEnergy ? conflictSim.previewUlt(6) : null;
+      if (
+        xingren &&
+        xingren.energy >= xingren.maxEnergy &&
+        beforePreview &&
+        beforePreview.grade !== 'early' &&
+        beforePreview.hitCount >= 4
+      ) {
+        expect(snap.ultResonanceTimer).toBe(0);
+        expect(beforePreview.ultConflict).toBeUndefined();
+
+        expect(conflictSim.issueCommand({ type: 'cast_ult', slotIndex: 7 })).toBe(true);
+        const afterCast = conflictSim.getSnapshot();
+        expect(afterCast.ultResonanceTimer).toBeCloseTo(3.0, 5);
+
+        const duringPreview = conflictSim.previewUlt(6);
+        expect(duringPreview).not.toBeNull();
+        expect(duringPreview!.ultConflict).toBe(true);
+        expect(duringPreview!.grade).toBe('early');
+        expect(duringPreview!.label).toBe('灵脉冲突');
+        expect(duringPreview!.damageMult).toBeCloseTo(0.45, 5);
+        expect(duringPreview!.refundEnergy).toBe(0);
+        checkedConflict = true;
+
+        // Cast chizhu while resonance is active -> 0.25s delayed detonation must keep ultConflict=true!
+        conflictSim.drainEvents();
+        expect(conflictSim.issueCommand({ type: 'cast_ult', slotIndex: 6 })).toBe(true);
+        for (let d = 0; d < TICK_RATE * 1; d++) {
+          conflictSim.step(1);
+          const imp = conflictSim
+            .drainEvents()
+            .find((e) => e.type === 'ult_impact' && e.heroId === 'chizhu');
+          if (imp && imp.type === 'ult_impact') {
+            expect(imp.ultConflict).toBe(true);
+            expect(imp.timingGrade).toBe('early');
+            expect(imp.energyRefund).toBe(0);
+            checkedDelayedConflictImpact = true;
+            break;
+          }
+        }
+
+        // After 3.0s (180 ticks) decay, ultResonanceTimer returns to 0 and conflict clears
+        conflictSim.step(TICK_RATE * 3 + 1);
+        expect(conflictSim.getSnapshot().ultResonanceTimer).toBe(0);
+        const afterDecay = conflictSim.previewUlt(6);
+        if (afterDecay) {
+          expect(afterDecay.ultConflict).toBeUndefined();
+        }
+        break;
+      }
+    }
+    expect(checkedConflict).toBe(true);
+    expect(checkedDelayedConflictImpact).toBe(true);
+
+    // 1b) Monotonicity guard: if the 2nd ult is ALREADY 'early' (0.45 * 0.55 = 0.2475x on abyss_seal),
+    //     triggering 灵脉冲突 must NEVER boost its damageMult up to 0.45x!
+    const earlyConflictSim = new RunelineSim(5405, {
+      difficulty: 'abyss_seal',
+      waveSet: 'm0',
+      starterHeroes: ['xingren', 'chizhu'],
+      starterRunes: ['rune_wave_charge'],
+    });
+    earlyConflictSim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 7 });
+    earlyConflictSim.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 6 });
+    earlyConflictSim.issueCommand({ type: 'start_wave' });
+    let checkedEarlyMonotonic = false;
+    for (let t = 0; t < TICK_RATE * 20; t++) {
+      earlyConflictSim.step(1);
+      const snap = earlyConflictSim.getSnapshot();
+      const xingren = snap.slots[7];
+      const chizhu = snap.slots[6];
+      const beforeEarly = chizhu && chizhu.energy >= chizhu.maxEnergy ? earlyConflictSim.previewUlt(6) : null;
+      if (xingren && xingren.energy >= xingren.maxEnergy && beforeEarly && beforeEarly.grade === 'early') {
+        expect(beforeEarly.damageMult).toBeCloseTo(0.45 * 0.55, 5);
+        expect(earlyConflictSim.issueCommand({ type: 'cast_ult', slotIndex: 7 })).toBe(true);
+        const duringEarly = earlyConflictSim.previewUlt(6);
+        expect(duringEarly).not.toBeNull();
+        expect(duringEarly!.ultConflict).toBe(true);
+        expect(duringEarly!.label).toBe('灵脉冲突');
+        expect(duringEarly!.damageMult).toBeCloseTo(0.45 * 0.55, 5);
+        checkedEarlyMonotonic = true;
+        break;
+      }
+    }
+    expect(checkedEarlyMonotonic).toBe(true);
+
+    // 2) Combo exemption: linyan (setup freeze ult) sets ultResonanceTimer=3.0 AND ultSetupTimer>0 on >=2 enemies;
+    //    chizhu chaining onto the frozen cluster is EXEMPT from 灵脉冲突 and earns 破阵绝机!
+    const comboSim = new RunelineSim(5402, {
+      difficulty: 'abyss_seal',
+      waveSet: 'm1_full',
+      startWave: 4,
+      starterHeroes: ['linyan', 'chizhu'],
+      starterRunes: ['rune_wave_charge', 'rune_spring_surge'],
+    });
+    // Park both near the exit so they don't prematurely thin the approaching cluster before linyan freezes it
+    comboSim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 7 });
+    comboSim.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 6 });
+    comboSim.issueCommand({ type: 'start_wave' });
+    let checkedComboExempt = false;
+    for (let t = 0; t < TICK_RATE * 35; t++) {
+      comboSim.step(1);
+      const snap = comboSim.getSnapshot();
+      const linyan = snap.slots[7];
+      const chizhu = snap.slots[6];
+      const linPrev = linyan && linyan.energy >= linyan.maxEnergy ? comboSim.previewUlt(7) : null;
+      if (
+        linPrev &&
+        linPrev.hitCount >= 4 &&
+        linPrev.maxDangerRatio >= 0.35 &&
+        chizhu &&
+        chizhu.energy >= chizhu.maxEnergy
+      ) {
+        expect(comboSim.issueCommand({ type: 'cast_ult', slotIndex: 7 })).toBe(true);
+        expect(comboSim.getSnapshot().ultResonanceTimer).toBeCloseTo(3.0, 5);
+        const chainPreview = comboSim.previewUlt(6);
+        expect(chainPreview).not.toBeNull();
+        expect(chainPreview!.hitCount).toBeGreaterThanOrEqual(3);
+        expect(chainPreview!.comboCount).toBeGreaterThanOrEqual(2);
+        expect(chainPreview!.ultConflict).toBeUndefined();
+        expect(chainPreview!.grade).toBe('perfect');
+        checkedComboExempt = true;
+        break;
+      }
+    }
+    expect(checkedComboExempt).toBe(true);
+
+    // 3a) Unmasked delayed fire non-self-conflict check (non-boss Wave 4, NO telegraph, NO combo):
+    //     chizhu cast at ultResonanceTimer===0 sets timer=3.0 immediately, yet 0.25s later detonates
+    //     while ultResonanceTimer>2.5 WITHOUT self-conflicting (zone.resonanceActive snapshotted false).
+    const noSelfConflictSim = new RunelineSim(5406, {
+      difficulty: 'abyss_seal',
+      waveSet: 'm1_full',
+      startWave: 4,
+      starterHeroes: ['chizhu'],
+      starterRunes: ['rune_wave_charge'],
+    });
+    noSelfConflictSim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 7 });
+    noSelfConflictSim.issueCommand({ type: 'start_wave' });
+    let checkedDelayedNonSelfConflict = false;
+    for (let t = 0; t < TICK_RATE * 35; t++) {
+      noSelfConflictSim.step(1);
+      noSelfConflictSim.drainEvents();
+      const snap = noSelfConflictSim.getSnapshot();
+      const chizhu = snap.slots[7];
+      const prev = chizhu && chizhu.energy >= chizhu.maxEnergy ? noSelfConflictSim.previewUlt(7) : null;
+      if (prev && prev.grade !== 'early' && prev.hitCount >= 4) {
+        expect(snap.ultResonanceTimer).toBe(0);
+        expect(noSelfConflictSim.issueCommand({ type: 'cast_ult', slotIndex: 7 })).toBe(true);
+        expect(noSelfConflictSim.getSnapshot().ultResonanceTimer).toBeCloseTo(3.0, 5);
+        for (let d = 0; d < TICK_RATE * 1; d++) {
+          noSelfConflictSim.step(1);
+          const imp = noSelfConflictSim
+            .drainEvents()
+            .find((e) => e.type === 'ult_impact' && e.heroId === 'chizhu');
+          if (imp && imp.type === 'ult_impact') {
+            expect(noSelfConflictSim.getSnapshot().ultResonanceTimer).toBeGreaterThan(2.5);
+            expect(imp.ultConflict).toBeUndefined();
+            expect(imp.timingGrade).not.toBe('early');
+            checkedDelayedNonSelfConflict = true;
+            break;
+          }
+        }
+        break;
+      }
+    }
+    expect(checkedDelayedNonSelfConflict).toBe(true);
+
+    // 3b) Boss red-telegraph exemption: inside the 3.0s resonance window, interrupting a telegraphing boss
+    //     must remain exempt from 灵脉冲突 and earn 破阵绝机.
+    const telegraphExemptSim = new RunelineSim(5403, {
+      difficulty: 'abyss_seal',
+      waveSet: 'm1_full',
+      startWave: 5,
+      starterHeroes: ['chizhu', 'jinge'],
+      starterRunes: ['rune_wave_charge', 'rune_spring_surge'],
+    });
+    telegraphExemptSim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 5 });
+    telegraphExemptSim.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 7 });
+    telegraphExemptSim.issueCommand({ type: 'start_wave' });
+    let checkedTelegraphExempt = false;
+    for (let t = 0; t < TICK_RATE * 35; t++) {
+      telegraphExemptSim.step(1);
+      telegraphExemptSim.drainEvents();
+      const snap = telegraphExemptSim.getSnapshot();
+      const chizhu = snap.slots[5];
+      const jinge = snap.slots[7];
+      const boss = snap.enemies.find((e) => e.isBoss);
+      if (
+        boss &&
+        boss.bossTelegraphTimer >= 0.65 &&
+        chizhu &&
+        chizhu.energy >= chizhu.maxEnergy &&
+        jinge &&
+        jinge.energy >= jinge.maxEnergy
+      ) {
+        expect(snap.ultResonanceTimer).toBe(0);
+        expect(telegraphExemptSim.issueCommand({ type: 'cast_ult', slotIndex: 5 })).toBe(true);
+        expect(telegraphExemptSim.getSnapshot().ultResonanceTimer).toBeCloseTo(3.0, 5);
+
+        const bossIntPreview = telegraphExemptSim.previewUlt(7);
+        expect(bossIntPreview).not.toBeNull();
+        expect(bossIntPreview!.ultConflict).toBeUndefined();
+        expect(bossIntPreview!.grade).toBe('perfect');
+        checkedTelegraphExempt = true;
+        break;
+      }
+    }
+    expect(checkedTelegraphExempt).toBe(true);
+
+    // 4) Mismatched Terrain Damage Penalty (地形失位反噬):
+    //    Single-target jinge is 'ideal' on highland (slot 0 -> 1.00x across tiers)
+    //    and 'neutral' on choke (slot 1 -> 0.88x on ink_tribulation, 0.80x on abyss_seal vs normal).
+    const measureFirstBasicRaw = (difficulty: DifficultyId, moveToChoke: boolean) => {
+      const sim = new RunelineSim(5404, {
+        difficulty,
+        waveSet: 'm0',
+        starterHeroes: ['jinge'],
+      });
+      if (moveToChoke) {
+        expect(sim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 1 })).toBe(true);
+      }
+      sim.issueCommand({ type: 'start_wave' });
+      for (let t = 0; t < TICK_RATE * 20; t++) {
+        sim.step(1);
+        const dmgEv = sim
+          .drainEvents()
+          .find((e) => e.type === 'damage' && e.heroId === 'jinge' && e.source === 'basic');
+        if (dmgEv && dmgEv.type === 'damage') {
+          const armor = ENEMY_DEFS.ink_runner.armor + DIFFICULTY_DEFS[difficulty].enemyArmorBonus;
+          return (dmgEv.amount * (100 + armor)) / 100;
+        }
+      }
+      return 0;
+    };
+
+    const idealNorm = measureFirstBasicRaw('normal', false);
+    const idealInk = measureFirstBasicRaw('ink_tribulation', false);
+    const idealAbyss = measureFirstBasicRaw('abyss_seal', false);
+    expect(idealNorm).toBeGreaterThan(0);
+    expect(idealInk / idealNorm).toBeCloseTo(1.0, 4);
+    expect(idealAbyss / idealNorm).toBeCloseTo(1.0, 4);
+
+    const misNorm = measureFirstBasicRaw('normal', true);
+    const misInk = measureFirstBasicRaw('ink_tribulation', true);
+    const misAbyss = measureFirstBasicRaw('abyss_seal', true);
+    expect(misNorm).toBeGreaterThan(0);
+    expect(misInk / misNorm).toBeCloseTo(0.88, 4);
+    expect(misAbyss / misNorm).toBeCloseTo(0.8, 4);
   });
 
   it(
-    'plays multi-wave combat with bit-exact 60Hz verifyReplay across tiers/maps/endless and proves smart_ult outperforms spam_ult on ink_tribulation',
+    'plays multi-wave combat with bit-exact 60Hz verifyReplay across tiers/maps/endless and proves smart_ult outperforms spam_ult on ink_tribulation & abyss_seal',
     () => {
       // 1) Multi-wave m1_full combat (through Boss 1 镇崖石王) + 60Hz bit-exact verifyReplay
       //    on ink_tribulation, abyss_seal, and combined abyss_seal + youjian_ravine
