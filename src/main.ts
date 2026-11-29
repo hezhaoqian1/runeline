@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import './ui/styles.css';
 import {
+  DEFAULT_DIFFICULTY_ID,
   DEFAULT_MAP_ID,
   DT,
   HERO_DEFS,
@@ -8,6 +9,7 @@ import {
   RunelineSim,
   WORLD_HEIGHT,
   WORLD_WIDTH,
+  type DifficultyId,
   type HeroId,
   type MapId,
   type ReplayVerifyResult,
@@ -66,6 +68,7 @@ class RunelineApp {
 
   private runMode: RunMode = 'standard';
   private selectedMapId: MapId = DEFAULT_MAP_ID;
+  private selectedDifficulty: DifficultyId = DEFAULT_DIFFICULTY_ID;
   private activeRunDailyDate = getDailyChallengeDateKey();
   private todayDailyDate = getDailyChallengeDateKey();
   private activeHeroPoolCount = 16;
@@ -227,6 +230,7 @@ class RunelineApp {
       },
       onEnterEndless: () => this.enterEndless(),
       onSelectMap: (mapId) => this.selectMap(mapId),
+      onSelectDifficulty: (difficulty) => this.selectDifficulty(difficulty),
       onRestart: (newSeed) => this.restart(newSeed),
       onSlotButtonClick: (slotIndex) => this.handleSlotButtonClick(slotIndex),
       onSlotButtonHover: (slotIndex) => {
@@ -299,6 +303,9 @@ class RunelineApp {
       enableRewards: true,
       waveSet: 'm1_full',
       ...(this.selectedMapId !== DEFAULT_MAP_ID ? { mapId: this.selectedMapId } : {}),
+      ...(this.selectedDifficulty !== DEFAULT_DIFFICULTY_ID
+        ? { difficulty: this.selectedDifficulty }
+        : {}),
       unlockedHeroes,
       unlockedRunes,
     });
@@ -398,6 +405,17 @@ class RunelineApp {
     const snap = this.sim.getSnapshot();
     if (snap.phase !== 'draft') return;
     this.selectedMapId = mapId;
+    this.audio.playSwap();
+    this.startFreshRun(this.sim.seed, 'standard');
+  }
+
+  private selectDifficulty(difficulty: DifficultyId): void {
+    this.audio.unlock();
+    if (this.runMode !== 'standard' || this.isBench400) return;
+    if (this.selectedDifficulty === difficulty) return;
+    const snap = this.sim.getSnapshot();
+    if (snap.phase !== 'draft') return;
+    this.selectedDifficulty = difficulty;
     this.audio.playSwap();
     this.startFreshRun(this.sim.seed, 'standard');
   }

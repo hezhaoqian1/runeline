@@ -1,3 +1,9 @@
+import {
+  DEFAULT_DIFFICULTY_ID,
+  getDifficultyDef,
+  isValidDifficultyId,
+  type DifficultyDef,
+} from './data/difficulty';
 import { ENEMY_DEFS } from './data/enemies';
 import {
   ALL_HERO_IDS,
@@ -57,7 +63,6 @@ import {
 
 const EPS = 1e-9;
 const DEFAULT_SEED = 20261128;
-const INITIAL_BASE_HP = 20;
 const INITIAL_HERO_ENERGY = 28;
 const CARRYOVER_ENERGY_MIN = 22;
 const CARRYOVER_ENERGY_MAX = 55;
@@ -331,6 +336,7 @@ export class RunelineSim {
   readonly seed: number;
   private readonly options: RunelineSimOptions;
   private readonly mapDef: MapDef;
+  private readonly difficultyDef: DifficultyDef;
   private readonly heroPool: readonly HeroId[];
   private readonly runePool: readonly RuneId[];
   private readonly rng: SeededRng;
@@ -342,8 +348,8 @@ export class RunelineSim {
   private readonly totalWaves: number;
   private endlessMode = false;
   private waveTime = 0;
-  private baseHp = INITIAL_BASE_HP;
-  private readonly maxBaseHp = INITIAL_BASE_HP;
+  private baseHp: number;
+  private readonly maxBaseHp: number;
   private gateShield = 0;
   private leakHalfCarry = 0;
 
@@ -413,6 +419,9 @@ export class RunelineSim {
       normalizedRunes && normalizedRunes.length > 0 ? normalizedRunes : ALL_RUNE_IDS;
 
     this.mapDef = getMapDef(options.mapId);
+    this.difficultyDef = getDifficultyDef(options.difficulty);
+    this.baseHp = this.difficultyDef.baseHp;
+    this.maxBaseHp = this.difficultyDef.baseHp;
     this.slots = this.mapDef.slots.map(() => null);
     this.heroPool = effectiveHeroPool;
     this.runePool = effectiveRunePool;
@@ -430,6 +439,7 @@ export class RunelineSim {
       enableRewards: options.enableRewards,
       waveSet: options.waveSet,
       mapId: isValidMapId(options.mapId) ? options.mapId : undefined,
+      difficulty: isValidDifficultyId(options.difficulty) ? options.difficulty : undefined,
       startWave: options.startWave,
     };
     this.waves = getWaveSet(options.waveSet);
@@ -662,6 +672,7 @@ export class RunelineSim {
       seed: this.seed,
       tick: this.tick,
       mapId: this.mapDef.id,
+      difficulty: this.difficultyDef.id,
       phase: this.phase,
       wave: this.wave,
       totalWaves: this.totalWaves,
@@ -718,6 +729,7 @@ export class RunelineSim {
       this.options.enableRewards !== undefined ||
       this.options.waveSet !== undefined ||
       this.options.mapId !== undefined ||
+      this.options.difficulty !== undefined ||
       this.options.startWave !== undefined;
     return {
       seed: this.seed,
@@ -740,6 +752,7 @@ export class RunelineSim {
               ...(this.options.enableRewards !== undefined ? { enableRewards: this.options.enableRewards } : {}),
               ...(this.options.waveSet !== undefined ? { waveSet: this.options.waveSet } : {}),
               ...(this.options.mapId !== undefined ? { mapId: this.options.mapId } : {}),
+              ...(this.options.difficulty !== undefined ? { difficulty: this.options.difficulty } : {}),
               ...(this.options.startWave !== undefined ? { startWave: this.options.startWave } : {}),
             },
           }
@@ -792,9 +805,10 @@ export class RunelineSim {
           (opt.starterRunes !== undefined &&
             (!Array.isArray(opt.starterRunes) ||
               !opt.starterRunes.every((id) => hasOwnKey(RUNE_DEFS, id)))) ||
-          (opt.mapId !== undefined && !isValidMapId(opt.mapId))
+          (opt.mapId !== undefined && !isValidMapId(opt.mapId)) ||
+          (opt.difficulty !== undefined && !isValidDifficultyId(opt.difficulty))
         ) {
-          return fail('回放配置中含非法英雄、符文或山道标识');
+          return fail('回放配置中含非法英雄、符文、山道或难度标识');
         }
       }
       for (let i = 0; i < replay.commands.length; i++) {
@@ -891,6 +905,9 @@ export class RunelineSim {
     }
     if (this.mapDef.id !== DEFAULT_MAP_ID) {
       h = mixFnvStr(h, this.mapDef.id);
+    }
+    if (this.difficultyDef.id !== DEFAULT_DIFFICULTY_ID) {
+      h = mixFnvStr(h, this.difficultyDef.id);
     }
     h = mixFnvStr(h, this.options.waveSet ?? 'm0');
     h = mixFnvInt(h, this.baseHp);
@@ -1956,7 +1973,8 @@ export class RunelineSim {
       hitCount += 1;
       effectiveHitCount += weight;
       if (enemy.dangerRatio > maxDangerRatio) maxDangerRatio = enemy.dangerRatio;
-      if (enemy.armor > 0) hasArmored = true;
+      // Key off natural enemy armor so Ascension global armor bonuses don't relax timing thresholds on unarmored mobs
+      if (ENEMY_DEFS[enemy.type].armor > 0) hasArmored = true;
       if (enemy.bossTelegraphTimer > 0) hasBossTelegraph = true;
       // True combo setup requires high-impact team debuff (freeze / vuln / armor-break), not basic slow/burn
       if (enemy.freezeTimer > 0 || enemy.armorBreakTimer > 0 || enemy.vulnTimer > 0) {
@@ -2011,6 +2029,11 @@ export class RunelineSim {
     }
 
     if (grade === 'perfect') {
+      const basePerfectMult = ULT_PERFECT_DAMAGE_MULT + this.cachedRuneBonuses.perfectUltExtraMult;
+      const damageMult =
+        this.difficultyDef.perfectUltBonusMult === 0
+          ? basePerfectMult
+          : basePerfectMult + this.difficultyDef.perfectUltBonusMult;
       return {
         hitCount,
         effectiveHitCount,
@@ -2018,13 +2041,17 @@ export class RunelineSim {
         maxDangerRatio,
         hasArmored,
         grade,
-        damageMult: ULT_PERFECT_DAMAGE_MULT + this.cachedRuneBonuses.perfectUltExtraMult,
+        damageMult,
         controlMult: ULT_PERFECT_CONTROL_MULT,
         refundEnergy: ULT_PERFECT_REFUND,
         label: '破阵绝机',
       };
     }
     if (grade === 'early') {
+      const damageMult =
+        this.difficultyDef.earlyUltDamageMult === 1
+          ? ULT_EARLY_DAMAGE_MULT
+          : ULT_EARLY_DAMAGE_MULT * this.difficultyDef.earlyUltDamageMult;
       return {
         hitCount,
         effectiveHitCount,
@@ -2032,7 +2059,7 @@ export class RunelineSim {
         maxDangerRatio,
         hasArmored,
         grade,
-        damageMult: ULT_EARLY_DAMAGE_MULT,
+        damageMult,
         controlMult: ULT_EARLY_CONTROL_MULT,
         refundEnergy: 0,
         label: '过早散阵',
@@ -2517,8 +2544,16 @@ export class RunelineSim {
     const totalLen = this.mapDef.totalLength;
     const progress = Math.max(0, Math.min(totalLen - 12, initialProgress));
     const start = sampleMapPath(this.mapDef.id, progress);
-    const maxHp = Math.max(1, Math.round(def.maxHp * hpScale));
+    const rawHp =
+      this.difficultyDef.enemyHpMult === 1
+        ? def.maxHp * hpScale
+        : def.maxHp * hpScale * this.difficultyDef.enemyHpMult;
+    const maxHp = Math.max(1, Math.round(rawHp));
     const maxShield = def.shieldRatio ? Math.round(maxHp * def.shieldRatio) : 0;
+    const baseArmor =
+      this.difficultyDef.enemyArmorBonus > 0
+        ? def.armor + this.difficultyDef.enemyArmorBonus
+        : def.armor;
     const enemy: EnemyInternal = {
       id: this.nextEnemyId++,
       type: enemyId,
@@ -2533,8 +2568,8 @@ export class RunelineSim {
       shield: maxShield,
       maxShield,
       speed: def.speed,
-      armor: def.armor,
-      effectiveArmor: def.armor,
+      armor: baseArmor,
+      effectiveArmor: baseArmor,
       leakDamage: def.leakDamage,
       radius: def.radius,
       isFlying: Boolean(def.isFlying),
@@ -2965,7 +3000,10 @@ export class RunelineSim {
           } else {
             enemy.bossSkillTimer -= DT;
             if (enemy.bossSkillTimer <= EPS) {
-              enemy.bossTelegraphTimer = BOSS_TELEGRAPH_SEC;
+              enemy.bossTelegraphTimer =
+                this.difficultyDef.bossTelegraphMult === 1
+                  ? BOSS_TELEGRAPH_SEC
+                  : BOSS_TELEGRAPH_SEC * this.difficultyDef.bossTelegraphMult;
             }
           }
         }

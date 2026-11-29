@@ -1,4 +1,14 @@
-import { HERO_DEFS, RUNE_DEFS, type ReplayVerifyResult, type RuneCategory, type RuneRarity } from '../sim';
+import {
+  DIFFICULTY_DEFS,
+  HERO_DEFS,
+  MAP_DEFS,
+  RUNE_DEFS,
+  isValidDifficultyId,
+  isValidMapId,
+  type ReplayVerifyResult,
+  type RuneCategory,
+  type RuneRarity,
+} from '../sim';
 import {
   META_MILESTONES,
   getHeroCodexEntries,
@@ -98,6 +108,14 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
                   : run.endless
                     ? '<span class="meta-tag endless">无尽</span>'
                     : '<span class="meta-tag">标准</span>';
+              const diffTag =
+                run.difficulty && run.difficulty !== 'normal'
+                  ? `<span class="meta-tag diff-${run.difficulty}">${DIFFICULTY_DEFS[run.difficulty].name}</span>`
+                  : '';
+              const mapTag =
+                run.mapId && run.mapId !== 'qingya_trail'
+                  ? `<span class="meta-tag map-alt">${MAP_DEFS[run.mapId].name.slice(0, 2)}</span>`
+                  : '';
               const resTag = run.endless
                 ? `<span class="meta-res win">无尽第 ${run.waveReached} 波</span>`
                 : run.victory
@@ -113,7 +131,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
               const verified = state.verifiedRunStatuses[run.id];
               return `<div class="meta-run-row">
                 <div class="meta-run-main">
-                  <div class="meta-run-head">${modeTag}${resTag}<span class="meta-run-seed">种子 ${run.seed} · 绝机 ${run.perfectUlts}/${run.ultCasts} · 符文 ${run.runes.length}</span></div>
+                  <div class="meta-run-head">${modeTag}${diffTag}${mapTag}${resTag}<span class="meta-run-seed">种子 ${run.seed} · 绝机 ${run.perfectUlts}/${run.ultCasts} · 符文 ${run.runes.length}</span></div>
                   <div class="meta-run-comp">${escapeHtml(synStr)} ｜ ${escapeHtml(heroStr || '无英雄')}</div>
                 </div>
                 <div class="meta-run-actions">
@@ -132,6 +150,17 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
         ? `${metaData.bestWave} / 30 · 无尽 ${metaData.bestEndlessWave}`
         : `${metaData.bestWave} / 30`;
 
+    const medalsHtml =
+      metaData.clearedDifficulties.length > 0
+        ? `<div class="meta-medals-bar"><span class="draft-map-label">通关勋章：</span>${metaData.clearedDifficulties
+            .map((key) => {
+              const [mId, dId] = key.split(':');
+              if (!isValidMapId(mId) || !isValidDifficultyId(dId)) return '';
+              return `<span class="meta-medal-chip diff-${dId}">${MAP_DEFS[mId].name.slice(0, 2)}·${DIFFICULTY_DEFS[dId].name} ✓</span>`;
+            })
+            .join('')}</div>`
+        : '';
+
     return `
       <div class="meta-summary-grid">
         <div class="meta-stat-card"><span>最高波次</span><b>${bestWaveDisplay}</b></div>
@@ -139,6 +168,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
         <div class="meta-stat-card"><span>已解锁英雄</span><b>${state.unlockedHeroCount} / 16</b></div>
         <div class="meta-stat-card"><span>已解锁符文</span><b>${state.unlockedRuneCount} / 40</b></div>
       </div>
+      ${medalsHtml}
 
       <div class="meta-daily-card">
         <div>

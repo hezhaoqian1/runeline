@@ -1,16 +1,21 @@
 import {
+  ALL_DIFFICULTY_IDS,
   ALL_MAP_IDS,
+  DIFFICULTY_DEFS,
   ENEMY_DEFS,
   HERO_DEFS,
   MAP_DEFS,
   RUNE_DEFS,
   RUNE_SLOTS,
   SYNERGY_DEFS,
+  getDifficultyDef,
   getHeroTerrainFit,
   getMapDef,
   getTerrainBonus,
   getWaveDef,
+  isValidDifficultyId,
   isValidMapId,
+  type DifficultyId,
   type HeroId,
   type MapId,
   type SimSnapshot,
@@ -51,6 +56,7 @@ export interface HudCallbacks {
   readonly onVerifyCurrentRun: () => void;
   readonly onEnterEndless: () => void;
   readonly onSelectMap: (mapId: MapId) => void;
+  readonly onSelectDifficulty: (difficulty: DifficultyId) => void;
   readonly onRestart: (newSeed: boolean) => void;
   readonly onSlotButtonClick: (slotIndex: number) => void;
   readonly onSlotButtonHover: (slotIndex: number | null) => void;
@@ -516,9 +522,15 @@ export class HudController {
     this.draftMapBarEl.addEventListener(
       'click',
       (e) => {
-        const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-select-map]');
-        if (btn && isValidMapId(btn.dataset.selectMap)) {
-          this.callbacks.onSelectMap(btn.dataset.selectMap);
+        const target = e.target as HTMLElement;
+        const mapBtn = target.closest<HTMLButtonElement>('[data-select-map]');
+        if (mapBtn && isValidMapId(mapBtn.dataset.selectMap)) {
+          this.callbacks.onSelectMap(mapBtn.dataset.selectMap);
+          return;
+        }
+        const diffBtn = target.closest<HTMLButtonElement>('[data-select-difficulty]');
+        if (diffBtn && isValidDifficultyId(diffBtn.dataset.selectDifficulty)) {
+          this.callbacks.onSelectDifficulty(diffBtn.dataset.selectDifficulty);
         }
       },
       { signal },
@@ -660,7 +672,7 @@ export class HudController {
     const hasActiveBoss =
       snapshot.phase === 'wave' && snapshot.enemies.some((e) => e.isBoss);
     const skyGuideActive = options.guideTip !== null && options.guideTip.placement === 'sky';
-    const topKey = `${snapshot.phase}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${snapshot.baseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${options.selectedSlot}|${options.selectedBench}|${readySummary}`;
+    const topKey = `${snapshot.phase}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${options.selectedSlot}|${options.selectedBench}|${readySummary}`;
     if (topKey === this.lastTopKey) return;
     this.lastTopKey = topKey;
 
@@ -696,10 +708,12 @@ export class HudController {
             ? '破敌赏符'
             : '山道静谧';
 
+    const diffPrefix =
+      snapshot.difficulty !== 'normal' ? `${getDifficultyDef(snapshot.difficulty).name} · ` : '';
     this.seedEl.textContent =
       options.runMode === 'daily'
         ? `每日 ${options.activeRunDailyDate.slice(5)} · #${snapshot.seed}`
-        : `种子 ${snapshot.seed}`;
+        : `${diffPrefix}种子 ${snapshot.seed}`;
     this.seedEl.classList.toggle('daily-seed', options.runMode === 'daily');
     this.speedBtn.textContent = `${options.speedMultiplier}×`;
     this.muteBtn.textContent = options.muted ? '静音' : '音效';
@@ -1042,20 +1056,32 @@ export class HudController {
     const newUnlockKey = draft.candidates
       .filter((id) => options.sessionNewUnlockIds.has(id))
       .join(',');
-    const key = `${snapshot.mapId}|${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${poolCount}|${newUnlockKey}`;
+    const clearedSet = new Set(options.metaModal.metaData.clearedDifficulties);
+    const clearedKey = options.metaModal.metaData.clearedDifficulties.join(',');
+    const key = `${snapshot.mapId}|${snapshot.difficulty}|${clearedKey}|${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${poolCount}|${newUnlockKey}`;
     if (key === this.lastDraftKey) return;
     this.lastDraftKey = key;
 
     if (options.runMode === 'daily') {
       const m = getMapDef(snapshot.mapId);
-      this.draftMapBarEl.innerHTML = `<span class="draft-map-label">每日固定山道：<b>${m.name}</b>（${m.tagline}）</span>`;
+      this.draftMapBarEl.innerHTML = `<div class="draft-setup-row"><span class="draft-map-label">每日固定：<b>${m.name}</b> · 寻常难度（20命 · 全图鉴公平池）</span></div>`;
     } else {
-      const pills = ALL_MAP_IDS.map((id) => {
+      const mapPills = ALL_MAP_IDS.map((id) => {
         const m = MAP_DEFS[id];
         const active = snapshot.mapId === id ? ' active' : '';
         return `<button class="rune-filter-pill${active}" type="button" data-select-map="${id}">${m.name} · ${m.tagline}</button>`;
       }).join('');
-      this.draftMapBarEl.innerHTML = `<span class="draft-map-label">择道布阵：</span>${pills}`;
+      const diffPills = ALL_DIFFICULTY_IDS.map((id) => {
+        const d = DIFFICULTY_DEFS[id];
+        const active = snapshot.difficulty === id ? ' active' : '';
+        const cleared = clearedSet.has(`${snapshot.mapId}:${id}`) ? ' ✓' : '';
+        return `<button class="rune-filter-pill diff-pill-${id}${active}" type="button" data-select-difficulty="${id}" title="${d.shortDesc}">${d.name}${cleared}</button>`;
+      }).join('');
+      const curDiffDesc = getDifficultyDef(snapshot.difficulty).shortDesc;
+      this.draftMapBarEl.innerHTML = `
+        <div class="draft-setup-row"><span class="draft-map-label">择道布阵：</span>${mapPills}</div>
+        <div class="draft-setup-row"><span class="draft-map-label">试炼难度：</span>${diffPills}<span class="draft-diff-desc">${curDiffDesc}</span></div>
+      `;
     }
 
     const remaining = Math.max(0, draft.picksNeeded - draft.picked.length);
@@ -1174,7 +1200,7 @@ export class HudController {
     const unlockKey = outcome
       ? `${outcome.isNewBestWave ? 1 : 0}:${outcome.isNewBestEndlessWave ? 1 : 0}:${outcome.isNewDailyBest ? 1 : 0}:${outcome.newlyUnlockedMilestones.map((m) => m.id).join(',')}`
       : 'none';
-    const key = `${snapshot.phase}:${snapshot.endlessMode ? 1 : 0}:${snapshot.seed}:${snapshot.wave}:${snapshot.baseHp}:${snapshot.stats.ultCasts}:${snapshot.stats.enemiesKilled}:${options.runMode}:${options.activeRunDailyDate}:${unlockKey}:${options.endReplayStatus}`;
+    const key = `${snapshot.phase}:${snapshot.endlessMode ? 1 : 0}:${snapshot.mapId}:${snapshot.difficulty}:${snapshot.seed}:${snapshot.wave}:${snapshot.baseHp}:${snapshot.stats.ultCasts}:${snapshot.stats.enemiesKilled}:${options.runMode}:${options.activeRunDailyDate}:${unlockKey}:${options.endReplayStatus}`;
     if (key === this.lastModalKey) return;
     this.lastModalKey = key;
 
@@ -1185,7 +1211,10 @@ export class HudController {
       snapshot.totalWaves === 30;
     this.enterEndlessBtn.classList.toggle('hidden', !canEnterEndless);
 
-    const modeLabel = options.runMode === 'daily' ? `每日挑战 ${options.activeRunDailyDate} · ` : '';
+    const diffLabel =
+      snapshot.difficulty !== 'normal' ? `${getDifficultyDef(snapshot.difficulty).name} · ` : '';
+    const modeLabel =
+      options.runMode === 'daily' ? `每日挑战 ${options.activeRunDailyDate} · ` : diffLabel;
     this.modalTitleEl.textContent =
       snapshot.phase === 'victory'
         ? '守关大捷'
@@ -1256,7 +1285,7 @@ export class HudController {
     const rKey = state.replayVerifyResult
       ? `${state.replayVerifyResult.ok ? 1 : 0}:${state.replayVerifyResult.isStandardRules ? 1 : 0}:${state.replayVerifyResult.stateHash}:${state.replayVerifyResult.error ?? ''}`
       : 'none';
-    const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.bestEndlessWave}:${state.metaData.totalPerfectUlts}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.activeHeroPoolCount}/${state.activeRunePoolCount}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.recentRuns.length}:${state.metaData.recentRuns[0]?.id ?? ''}`;
+    const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.bestEndlessWave}:${state.metaData.totalPerfectUlts}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.activeHeroPoolCount}/${state.activeRunePoolCount}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.clearedDifficulties.join(',')}:${state.metaData.recentRuns.length}:${state.metaData.recentRuns[0]?.id ?? ''}`;
     const key = `${state.activeTab}|${state.codexSubTab}|${state.runeFilter}|${state.runMode}|${state.todayDailyDate}|${dKey}|${vKey}|${rKey}`;
     if (key === this.lastMetaKey) return;
     this.lastMetaKey = key;

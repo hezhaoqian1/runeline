@@ -2,11 +2,17 @@ import {
   ALL_HERO_IDS,
   ALL_RUNE_IDS,
   ALL_TAGS,
+  DEFAULT_DIFFICULTY_ID,
+  DEFAULT_MAP_ID,
   HERO_DEFS,
   RUNE_DEFS,
   RunelineSim,
+  isValidDifficultyId,
+  isValidMapId,
+  type DifficultyId,
   type HeroId,
   type HeroStar,
+  type MapId,
   type ReplayVerifyResult,
   type RuneId,
   type SimReplay,
@@ -49,6 +55,8 @@ export interface RunRecord {
   readonly mode: RunMode;
   readonly dailyDate?: string;
   readonly endless?: boolean;
+  readonly mapId?: MapId;
+  readonly difficulty?: DifficultyId;
   readonly seed: number;
   readonly victory: boolean;
   readonly waveReached: number;
@@ -87,6 +95,7 @@ export interface MetaProgressData {
   readonly totalPerfectUlts: number;
   readonly unlockAllOverride: boolean;
   readonly unlockedMilestones: readonly MilestoneId[];
+  readonly clearedDifficulties: readonly string[];
   readonly recentRuns: readonly RunRecord[];
   readonly dailyRecords: Readonly<Record<string, DailyBestRecord>>;
 }
@@ -515,6 +524,8 @@ function isValidRunRecord(r: unknown): r is RunRecord {
     (rec.dailyDate === undefined ||
       (typeof rec.dailyDate === 'string' && DATE_KEY_PATTERN.test(rec.dailyDate))) &&
     (rec.endless === undefined || typeof rec.endless === 'boolean') &&
+    (rec.mapId === undefined || isValidMapId(rec.mapId)) &&
+    (rec.difficulty === undefined || isValidDifficultyId(rec.difficulty)) &&
     typeof rec.seed === 'number' &&
     Number.isFinite(rec.seed) &&
     typeof rec.victory === 'boolean' &&
@@ -609,6 +620,7 @@ function defaultMetaData(): MetaProgressData {
     totalPerfectUlts: 0,
     unlockAllOverride: false,
     unlockedMilestones: [],
+    clearedDifficulties: [],
     recentRuns: [],
     dailyRecords: {},
   };
@@ -709,6 +721,8 @@ export class MetaProgressStore {
       mode: input.mode,
       ...(input.dailyDate ? { dailyDate: input.dailyDate } : {}),
       ...(isEndlessRun ? { endless: true } : {}),
+      ...(snap.mapId !== DEFAULT_MAP_ID ? { mapId: snap.mapId } : {}),
+      ...(snap.difficulty !== DEFAULT_DIFFICULTY_ID ? { difficulty: snap.difficulty } : {}),
       seed: snap.seed,
       victory: recordVictory,
       waveReached,
@@ -794,6 +808,11 @@ export class MetaProgressStore {
       }
     }
 
+    const nextClearedSet = new Set<string>(this.data.clearedDifficulties);
+    if (recordVictory && input.mode === 'standard') {
+      nextClearedSet.add(`${snap.mapId}:${snap.difficulty}`);
+    }
+
     const baseRuns = base
       ? this.data.recentRuns.filter((r) => r.id !== base.recordId)
       : this.data.recentRuns;
@@ -809,6 +828,7 @@ export class MetaProgressStore {
       totalPerfectUlts: nextTotalPerfectUlts,
       unlockAllOverride: this.data.unlockAllOverride,
       unlockedMilestones: META_MILESTONES.map((m) => m.id).filter((id) => existingMilestones.has(id)),
+      clearedDifficulties: [...nextClearedSet].sort(),
       recentRuns: [record, ...baseRuns].slice(0, MAX_RECENT_RUNS),
       dailyRecords: pruneDailyRecords(nextDailyRecords),
     };
@@ -835,6 +855,13 @@ export class MetaProgressStore {
 
       const validMilestones = Array.isArray(parsed.unlockedMilestones)
         ? (parsed.unlockedMilestones.filter((id) => hasOwn(MILESTONE_BY_ID, id)) as MilestoneId[])
+        : [];
+      const validClearedDifficulties = Array.isArray(parsed.clearedDifficulties)
+        ? parsed.clearedDifficulties.filter((entry): entry is string => {
+            if (typeof entry !== 'string') return false;
+            const parts = entry.split(':');
+            return parts.length === 2 && isValidMapId(parts[0]) && isValidDifficultyId(parts[1]);
+          })
         : [];
       const recentRuns = Array.isArray(parsed.recentRuns)
         ? parsed.recentRuns.filter(isValidRunRecord).slice(0, MAX_RECENT_RUNS)
@@ -871,6 +898,7 @@ export class MetaProgressStore {
         totalPerfectUlts: safeNonNegInt(parsed.totalPerfectUlts),
         unlockAllOverride: Boolean(parsed.unlockAllOverride),
         unlockedMilestones: [...new Set(validMilestones)],
+        clearedDifficulties: [...new Set(validClearedDifficulties)].sort(),
         recentRuns,
         dailyRecords: pruneDailyRecords(dailyRecords),
       };

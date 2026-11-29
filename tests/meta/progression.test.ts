@@ -382,4 +382,56 @@ describe('M3: Meta persistence, progressive unlocks, daily challenge, and replay
     expect(extractRuneIds(emptyLockedHtml)).toHaveLength(0);
     expect(emptyLockedHtml).toContain('全部 40 块符文均已解锁');
   });
+
+  it('persists and sanitizes per-map difficulty clear medals and renders them in Records tab', () => {
+    const storage = new MemoryStorage();
+    storage.setItem(
+      'runeline.meta.v1',
+      JSON.stringify({
+        version: 1,
+        clearedDifficulties: ['toString:normal', 'qingya_trail:bogus', 'qingya_trail:normal'],
+      }),
+    );
+    const store = new MetaProgressStore(storage);
+    expect(store.getData().clearedDifficulties).toEqual(['qingya_trail:normal']);
+
+    const sim = new RunelineSim(9090, {
+      waveSet: 'm1_full',
+      mapId: 'youjian_ravine',
+      difficulty: 'ink_tribulation',
+    });
+    const winSnap = { ...sim.getSnapshot(), phase: 'victory' as const, wave: 30 };
+    store.recordCompletedRun({
+      mode: 'standard',
+      snapshot: winSnap,
+      stateHash: sim.getStateHash(),
+      replay: sim.exportReplay(),
+      nowMs: 1795890000000,
+    });
+
+    const reloaded = new MetaProgressStore(storage);
+    expect(reloaded.getData().clearedDifficulties).toEqual([
+      'qingya_trail:normal',
+      'youjian_ravine:ink_tribulation',
+    ]);
+    const html = renderMetaModalBody({
+      open: true,
+      activeTab: 'records',
+      codexSubTab: 'heroes',
+      runeFilter: 'all',
+      runMode: 'standard',
+      todayDailyDate: '2026-11-29',
+      dailySeed: getDailyChallengeSeed('2026-11-29'),
+      metaData: reloaded.getData(),
+      unlockedHeroCount: reloaded.getUnlockedHeroes().length,
+      unlockedRuneCount: reloaded.getUnlockedRunes().length,
+      activeHeroPoolCount: 16,
+      activeRunePoolCount: 40,
+      verifiedRunStatuses: {},
+      replayVerifyResult: null,
+    });
+    expect(html).toContain('青崖·寻常 ✓');
+    expect(html).toContain('幽涧·墨劫 ✓');
+    expect(html).toContain('diff-ink_tribulation');
+  });
 });

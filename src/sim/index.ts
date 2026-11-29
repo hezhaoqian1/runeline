@@ -6,4 +6,5 @@ export * from './data/synergies';
 export * from './data/runes';
 export * from './data/enemies';
 export * from './data/waves';
+export * from './data/difficulty';
 export * from './engine';

@@ -985,16 +985,41 @@ body {
 
 .draft-map-bar {
   display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.draft-setup-row {
+  display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 10px;
+  gap: 6px;
 }
 
 .draft-map-label {
   font-size: 0.84em;
   font-weight: 700;
   color: var(--ink-muted);
+}
+
+.draft-diff-desc {
+  font-size: 0.8em;
+  color: #6b4e18;
+  font-weight: 700;
+  margin-left: 4px;
+}
+
+.rune-filter-pill.diff-pill-ink_tribulation.active {
+  background: var(--rune-gold);
+  border-color: var(--rune-gold);
+  color: #fffdf5;
+}
+
+.rune-filter-pill.diff-pill-abyss_seal.active {
+  background: #8c3d22;
+  border-color: #8c3d22;
+  color: #fffdf5;
 }
 
 .draft-grid {
@@ -1424,6 +1449,50 @@ body {
 .meta-tag.endless {
   background: var(--rune-cyan);
   color: #fffdf5;
+}
+
+.meta-tag.diff-ink_tribulation {
+  background: var(--rune-gold);
+  color: #fffdf5;
+}
+
+.meta-tag.diff-abyss_seal {
+  background: #8c3d22;
+  color: #fffdf5;
+}
+
+.meta-tag.map-alt {
+  background: #52625a;
+  color: #f6efe0;
+}
+
+.meta-medals-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.meta-medal-chip {
+  font-size: 0.78em;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(31, 138, 140, 0.14);
+  border: 1px solid var(--rune-cyan);
+  color: #135c5e;
+}
+
+.meta-medal-chip.diff-ink_tribulation {
+  background: rgba(200, 138, 28, 0.16);
+  border-color: var(--rune-gold);
+  color: #7c4c00;
+}
+
+.meta-medal-chip.diff-abyss_seal {
+  background: rgba(140, 61, 34, 0.14);
+  border-color: #8c3d22;
+  color: #722f18;
 }
 
 .meta-res.win {
