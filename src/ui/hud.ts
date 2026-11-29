@@ -149,6 +149,7 @@ export class HudController {
   private readonly muteBtn: HTMLButtonElement;
   private readonly guideBtn: HTMLButtonElement;
   private readonly dailyBtn: HTMLButtonElement;
+  private readonly metaBtn: HTMLButtonElement;
   private readonly prepStripEl: HTMLElement;
   private readonly guideBannerEl: HTMLElement;
   private readonly guideBadgeEl: HTMLElement;
@@ -174,7 +175,7 @@ export class HudController {
   private readonly draftBackdropEl: HTMLElement;
   private readonly draftProgressEl: HTMLElement;
   private readonly draftPoolPillEl: HTMLElement;
-  private readonly draftShardsPillEl: HTMLElement;
+  private readonly draftShardsPillEl: HTMLButtonElement;
   private readonly draftMapBarEl: HTMLElement;
   private readonly draftCardsEl: HTMLElement;
   private readonly draftPreviewEl: HTMLElement;
@@ -301,7 +302,7 @@ export class HudController {
             </div>
             <div class="draft-header-right">
               <div class="draft-pool-row">
-                <span class="draft-shards-pill" data-role="draft-shards-pill"></span>
+                <button class="draft-shards-pill" type="button" data-role="draft-shards-pill" data-action="draft-open-shards"></button>
                 <span class="draft-pool-pill" data-role="draft-pool-pill"></span>
                 <button class="hud-btn mini-btn" type="button" data-action="draft-open-unlocks">英雄图鉴</button>
               </div>
@@ -383,6 +384,7 @@ export class HudController {
     this.muteBtn = root.querySelector('[data-action="mute"]') as HTMLButtonElement;
     this.guideBtn = root.querySelector('[data-action="guide"]') as HTMLButtonElement;
     this.dailyBtn = root.querySelector('[data-action="daily"]') as HTMLButtonElement;
+    this.metaBtn = root.querySelector('[data-action="open-meta"]') as HTMLButtonElement;
     this.prepStripEl = root.querySelector('[data-role="prep-strip"]') as HTMLElement;
     this.guideBannerEl = root.querySelector('[data-role="guide-banner"]') as HTMLElement;
     this.guideBadgeEl = root.querySelector('[data-role="guide-badge"]') as HTMLElement;
@@ -407,7 +409,7 @@ export class HudController {
     this.draftBackdropEl = root.querySelector('[data-role="draft-modal"]') as HTMLElement;
     this.draftProgressEl = root.querySelector('[data-role="draft-progress"]') as HTMLElement;
     this.draftPoolPillEl = root.querySelector('[data-role="draft-pool-pill"]') as HTMLElement;
-    this.draftShardsPillEl = root.querySelector('[data-role="draft-shards-pill"]') as HTMLElement;
+    this.draftShardsPillEl = root.querySelector('[data-role="draft-shards-pill"]') as HTMLButtonElement;
     this.draftMapBarEl = root.querySelector('[data-role="draft-map-bar"]') as HTMLElement;
     this.draftCardsEl = root.querySelector('[data-role="draft-cards"]') as HTMLElement;
     this.draftPreviewEl = root.querySelector('[data-role="draft-preview"]') as HTMLElement;
@@ -487,11 +489,7 @@ export class HudController {
     this.muteBtn.addEventListener('click', callbacks.onToggleMute, { signal });
     this.guideBtn.addEventListener('click', callbacks.onToggleGuide, { signal });
     this.dailyBtn.addEventListener('click', callbacks.onToggleDaily, { signal });
-    (root.querySelector('[data-action="open-meta"]') as HTMLButtonElement).addEventListener(
-      'click',
-      () => callbacks.onOpenMeta(),
-      { signal },
-    );
+    this.metaBtn.addEventListener('click', () => callbacks.onOpenMeta(), { signal });
     (root.querySelector('[data-action="close-meta"]') as HTMLButtonElement).addEventListener(
       'click',
       callbacks.onCloseMeta,
@@ -530,6 +528,15 @@ export class HudController {
     (root.querySelector('[data-action="draft-open-unlocks"]') as HTMLButtonElement).addEventListener(
       'click',
       () => callbacks.onOpenMeta('unlocks', 'heroes'),
+      { signal },
+    );
+    this.draftShardsPillEl.addEventListener(
+      'click',
+      () => {
+        const subTab: CodexSubTab =
+          this.draftShardsPillEl.dataset.targetSubtab === 'runes' ? 'runes' : 'heroes';
+        callbacks.onOpenMeta('unlocks', subTab);
+      },
       { signal },
     );
     this.rewardRunesCodexBtn.addEventListener(
@@ -765,7 +772,16 @@ export class HudController {
       .map((id) => RUNE_DEFS[id].name)
       .join('、');
     const prepSpotlightCount = activePrepSpotlightRunes.length;
-    const topKey = `${snapshot.phase}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${options.selectedSlot}|${options.selectedBench}|${prepMismatchCount}|${estShards}|${prepSpotlightRunes}:${prepSpotlightCount}|${readySummary}`;
+    const metaData = options.metaModal.metaData;
+    const cheapestHeroCost = getCheapestLockedHeroCost(metaData);
+    const cheapestRuneCost = getCheapestLockedRuneCost(metaData);
+    const minUnlockCost =
+      cheapestHeroCost !== null && cheapestRuneCost !== null
+        ? Math.min(cheapestHeroCost, cheapestRuneCost)
+        : (cheapestHeroCost ?? cheapestRuneCost);
+    const canAffordMetaUnlock =
+      !metaData.unlockAllOverride && minUnlockCost !== null && metaData.inkShards >= minUnlockCost;
+    const topKey = `${snapshot.phase}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${options.selectedSlot}|${options.selectedBench}|${prepMismatchCount}|${estShards}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${readySummary}`;
     if (topKey === this.lastTopKey) return;
     this.lastTopKey = topKey;
 
@@ -814,6 +830,10 @@ export class HudController {
     this.guideBtn.textContent = options.guideEnabled ? '指引开' : '指引关';
     this.dailyBtn.textContent = options.runMode === 'daily' ? '每日中' : '每日';
     this.dailyBtn.classList.toggle('daily-active', options.runMode === 'daily');
+    this.metaBtn.classList.toggle('has-unlock', canAffordMetaUnlock);
+    this.metaBtn.title = canAffordMetaUnlock
+      ? `当前 ${metaData.inkShards} 墨晶，可前往「图鉴与解锁」直接解锁新英雄或新符文`
+      : '最高波次、通关阵容、图鉴解锁与回放校验';
 
     if (snapshot.phase === 'prep') {
       this.startWaveBtn.disabled = false;
@@ -1325,13 +1345,14 @@ export class HudController {
         ? `墨晶 ${metaData.inkShards} · 可解锁新符`
         : `墨晶 ${metaData.inkShards}`;
     this.draftShardsPillEl.classList.toggle('can-unlock', canUnlockNow);
+    this.draftShardsPillEl.dataset.targetSubtab = !canUnlockHero && canUnlockRune ? 'runes' : 'heroes';
     const minUnlockAny =
       cheapestLockedCost !== null && cheapestLockedRuneCost !== null
         ? Math.min(cheapestLockedCost, cheapestLockedRuneCost)
         : (cheapestLockedCost ?? cheapestLockedRuneCost);
     this.draftShardsPillEl.title = canUnlockNow
-      ? `当前墨晶 ${metaData.inkShards}（最低需 ${minUnlockAny}），点右侧「英雄图鉴」即可永久解锁新英雄或新符文`
-      : '过波(+15)与破阵绝机(+5)在结算时转化为局外墨晶，用于在图鉴直接解锁进阶英雄与符文';
+      ? `当前墨晶 ${metaData.inkShards}（最低需 ${minUnlockAny}），点击直达图鉴永久解锁新英雄或新符文`
+      : '点击打开图鉴 · 过波(+15)与破阵绝机(+5)在结算时转化为局外墨晶，用于解锁进阶英雄与符文';
 
     const activeSynChips = snapshot.synergies
       .filter((s) => s.count > 0)
@@ -1465,12 +1486,26 @@ export class HudController {
     }
 
     const outcome = options.lastRunOutcome;
+    const endMeta = options.metaModal.metaData;
     const nextAscensionGoal =
-      options.runMode === 'standard' ? getNextAscensionGoal(options.metaModal.metaData) : null;
+      options.runMode === 'standard' ? getNextAscensionGoal(endMeta) : null;
+    const queuedHeroNames =
+      options.runMode === 'standard'
+        ? endMeta.pendingSpotlightHeroes
+            .filter((id) => Object.prototype.hasOwnProperty.call(HERO_DEFS, id))
+            .map((id) => HERO_DEFS[id].name)
+        : [];
+    const queuedRuneNames =
+      options.runMode === 'standard'
+        ? endMeta.pendingSpotlightRunes
+            .filter((id) => Object.prototype.hasOwnProperty.call(RUNE_DEFS, id))
+            .slice(0, 3)
+            .map((id) => RUNE_DEFS[id].name)
+        : [];
     const unlockKey = outcome
       ? `${outcome.isNewBestWave ? 1 : 0}:${outcome.isNewBestEndlessWave ? 1 : 0}:${outcome.isNewDailyBest ? 1 : 0}:${outcome.newlyUnlockedDifficulty ?? ''}:${outcome.inkShardsEarned}:${outcome.newlyUnlockedMilestones.map((m) => m.id).join(',')}`
       : 'none';
-    const key = `${snapshot.phase}:${snapshot.endlessMode ? 1 : 0}:${snapshot.mapId}:${snapshot.difficulty}:${snapshot.seed}:${snapshot.wave}:${snapshot.baseHp}:${snapshot.stats.ultCasts}:${snapshot.stats.enemiesKilled}:${options.runMode}:${options.activeRunDailyDate}:${options.metaModal.metaData.inkShards}:${unlockKey}:${nextAscensionGoal?.nextTier ?? ''}:${nextAscensionGoal?.progressText ?? ''}:${options.endReplayStatus}`;
+    const key = `${snapshot.phase}:${snapshot.endlessMode ? 1 : 0}:${snapshot.mapId}:${snapshot.difficulty}:${snapshot.seed}:${snapshot.wave}:${snapshot.baseHp}:${snapshot.stats.ultCasts}:${snapshot.stats.enemiesKilled}:${options.runMode}:${options.activeRunDailyDate}:${endMeta.inkShards}:${queuedHeroNames.join(',')}:${queuedRuneNames.join(',')}:${unlockKey}:${nextAscensionGoal?.nextTier ?? ''}:${nextAscensionGoal?.progressText ?? ''}:${options.endReplayStatus}`;
     if (key === this.lastModalKey) return;
     this.lastModalKey = key;
 
@@ -1524,7 +1559,16 @@ export class HudController {
     }
     if (outcome && outcome.inkShardsEarned > 0) {
       badges.push(
-        `获得局外墨晶 +${outcome.inkShardsEarned}（当前余额 ${options.metaModal.metaData.inkShards}，可在「查看图鉴」直接解锁英雄与符文）`,
+        `获得局外墨晶 +${outcome.inkShardsEarned}（当前余额 ${endMeta.inkShards}，可在「查看图鉴」直接解锁英雄与符文）`,
+      );
+    }
+    if (queuedHeroNames.length > 0 || queuedRuneNames.length > 0) {
+      const queuedParts = [
+        queuedHeroNames.length > 0 ? `英雄 ${queuedHeroNames.join('、')}` : '',
+        queuedRuneNames.length > 0 ? `符文 ${queuedRuneNames.join('、')}` : '',
+      ].filter(Boolean);
+      badges.push(
+        `✦ 待下局亮相：${queuedParts.join(' · ')}（点击下方「同种子重战」或「换种子开局」即刻可见）`,
       );
     }
     if (nextAscensionGoal) {
