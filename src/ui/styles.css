@@ -1346,8 +1346,27 @@ body {
 .draft-resume-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
   flex-shrink: 0;
+}
+
+.draft-resume-confirm-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 8px;
+  border-left: 1px dashed rgba(141, 128, 106, 0.45);
+}
+
+.hud-btn.danger-btn {
+  background: #c5422c;
+  border-color: #9e2d1b;
+  color: #fffdf5;
+  font-weight: 700;
+}
+
+.hud-btn.danger-btn:hover:not(:disabled) {
+  background: #b03622;
 }
 
 .resume-pause-overlay {

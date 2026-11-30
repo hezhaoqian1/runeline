@@ -239,6 +239,7 @@ export class HudController {
   private lastInspectorStatsText = '';
   private lastBenchKey = '';
   private lastDraftKey = '';
+  private discardConfirmSaveAt: number | null = null;
   private lastResumePauseKey = '';
   private lastRewardKey = '';
   private lastModalKey = '';
@@ -618,10 +619,32 @@ export class HudController {
       (e) => {
         const target = e.target as HTMLElement;
         if (target.closest<HTMLButtonElement>('[data-action="resume-active-run"]')) {
+          this.discardConfirmSaveAt = null;
           this.callbacks.onResumeActiveRun();
           return;
         }
-        if (target.closest<HTMLButtonElement>('[data-action="discard-active-run"]')) {
+        const promptBtn = target.closest<HTMLButtonElement>('[data-action="discard-active-run"]');
+        if (promptBtn) {
+          const savedAt = Number(promptBtn.dataset.savedAt ?? '');
+          if (Number.isFinite(savedAt)) {
+            this.discardConfirmSaveAt = savedAt;
+            this.syncDraftResumeActionsDom(true, savedAt);
+            this.lastDraftKey = '';
+          }
+          return;
+        }
+        const cancelBtn = target.closest<HTMLButtonElement>('[data-action="cancel-discard-active-run"]');
+        if (cancelBtn) {
+          const savedAt = Number(cancelBtn.dataset.savedAt ?? '');
+          this.discardConfirmSaveAt = null;
+          if (Number.isFinite(savedAt)) {
+            this.syncDraftResumeActionsDom(false, savedAt);
+          }
+          this.lastDraftKey = '';
+          return;
+        }
+        if (target.closest<HTMLButtonElement>('[data-action="confirm-discard-active-run"]')) {
+          this.discardConfirmSaveAt = null;
           this.callbacks.onDiscardActiveRun();
         }
       },
@@ -864,7 +887,7 @@ export class HudController {
       snapshot.phase === 'prep' && (options.selectedSlot !== null || options.selectedBench !== null)
         ? String(options.hoveredSlot)
         : '-';
-    const topKey = `${snapshot.phase}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${options.selectedSlot}|${options.selectedBench}|${prepHoverKey}|${prepMismatchCount}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
+    const topKey = `${snapshot.phase}|${snapshot.mapId}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${options.selectedSlot}|${options.selectedBench}|${prepHoverKey}|${prepMismatchCount}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
     if (topKey === this.lastTopKey) return;
     this.lastTopKey = topKey;
 
@@ -878,11 +901,13 @@ export class HudController {
             : 'm0';
     const waveDef = getWaveDef(waveSetId, snapshot.wave);
     const waveName = waveDef ? ` · ${waveDef.name}` : '';
+    const mapName = getMapDef(snapshot.mapId).name;
     this.waveEl.textContent = snapshot.endlessMode
       ? waveDef
         ? `第 ${snapshot.wave} 波${waveName}`
         : `无尽 · 第 ${snapshot.wave} 波`
       : `第 ${snapshot.wave} / ${snapshot.totalWaves} 波${waveName}`;
+    this.waveEl.title = waveDef ? `第 ${snapshot.wave} 波波次名：${waveDef.name}` : '';
     this.waveEl.classList.toggle('endless-wave', snapshot.endlessMode);
 
     this.hpTextEl.textContent =
@@ -900,9 +925,9 @@ export class HudController {
             ? '破敌赏符'
             : '山道静谧';
 
-    this.tierPillEl.textContent = diffDef.tierLabel;
+    this.tierPillEl.textContent = `${mapName} · ${diffDef.tierLabel}`;
     this.tierPillEl.className = `stat-pill tier-pill tier-${diffDef.id}`;
-    this.tierPillEl.title = `飞升 ${diffDef.tier}/3 · ${diffDef.shortDesc}`;
+    this.tierPillEl.title = `当前山道：${mapName} · 飞升 ${diffDef.tier}/3 · ${diffDef.shortDesc}`;
     this.seedEl.textContent =
       options.runMode === 'daily'
         ? `每日 ${options.activeRunDailyDate.slice(5)} · #${snapshot.seed}`
@@ -1387,10 +1412,33 @@ export class HudController {
     }
   }
 
+  private buildDraftResumeActionsHtml(confirmingDiscard: boolean, savedAt: number): string {
+    const safeSavedAt = escapeHtml(String(savedAt));
+    if (confirmingDiscard) {
+      return `
+        <button class="hud-btn primary" type="button" data-action="resume-active-run">继续上次对局</button>
+        <span class="draft-resume-confirm-group" data-role="discard-confirm-group">
+          <button class="hud-btn mini-btn danger-btn" type="button" data-action="confirm-discard-active-run">确认放弃？</button>
+          <button class="hud-btn mini-btn" type="button" data-action="cancel-discard-active-run" data-saved-at="${safeSavedAt}">取消</button>
+        </span>
+      `;
+    }
+    return `
+      <button class="hud-btn primary" type="button" data-action="resume-active-run">继续上次对局</button>
+      <button class="hud-btn mini-btn" type="button" data-action="discard-active-run" data-saved-at="${safeSavedAt}">放弃存档</button>
+    `;
+  }
+
+  private syncDraftResumeActionsDom(confirmingDiscard: boolean, savedAt: number): void {
+    const actionsEl = this.draftResumeEl.querySelector<HTMLElement>('[data-role="draft-resume-actions"]');
+    if (!actionsEl) return;
+    actionsEl.innerHTML = this.buildDraftResumeActionsHtml(confirmingDiscard, savedAt);
+  }
+
   private renderResumePauseOverlay(snapshot: SimSnapshot, options: HudViewOptions): void {
     const show = options.resumeWavePaused && snapshot.phase === 'wave';
     const key = show
-      ? `on|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${snapshot.baseHp}/${snapshot.maxBaseHp}|${snapshot.enemies.length}`
+      ? `on|${snapshot.mapId}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${snapshot.baseHp}/${snapshot.maxBaseHp}|${snapshot.enemies.length}`
       : 'off';
     if (key === this.lastResumePauseKey) return;
     this.lastResumePauseKey = key;
@@ -1398,10 +1446,11 @@ export class HudController {
     this.resumePauseEl.classList.toggle('hidden', !show);
     if (!show) return;
 
+    const mapName = getMapDef(snapshot.mapId).name;
     const waveTitle = snapshot.endlessMode
       ? `无尽第 ${snapshot.wave} 波`
       : `第 ${snapshot.wave} / ${snapshot.totalWaves} 波`;
-    this.resumePauseTitleEl.textContent = `⏸ 已恢复 ${waveTitle} 战中存档`;
+    this.resumePauseTitleEl.textContent = `⏸ 已恢复 ${mapName} · ${waveTitle} 战中存档`;
     this.resumePauseSubEl.textContent = `阵眼 ${snapshot.baseHp}/${snapshot.maxBaseHp} · 场上山魅 ${snapshot.enemies.length} · 确认局势后按 [空格] 或点击继续战斗`;
   }
 
@@ -1410,6 +1459,7 @@ export class HudController {
     this.draftBackdropEl.classList.toggle('hidden', !isDraft);
     if (!isDraft || !snapshot.draft) {
       this.lastDraftKey = '';
+      this.discardConfirmSaveAt = null;
       return;
     }
 
@@ -1448,8 +1498,12 @@ export class HudController {
     const resetCountdown = formatTimeUntilNextDailyReset();
     const dailyKey = `${options.activeRunDailyDate}:${todayDate}:${dailyStats.totalDaysPlayed}:${dailyStats.currentStreak}:${dailyStats.todayRecord?.victory ? 1 : 0}:${dailyStats.todayRecord?.waveReached ?? -1}:${activeDailyRec?.victory ? 1 : 0}:${activeDailyRec?.waveReached ?? -1}:${resetCountdown}`;
     const saveSum = options.pendingActiveSave;
+    if (!saveSum || this.discardConfirmSaveAt !== saveSum.savedAt) {
+      this.discardConfirmSaveAt = null;
+    }
+    const confirmingDiscard = saveSum !== null && this.discardConfirmSaveAt === saveSum.savedAt;
     const resumeKey = saveSum
-      ? `${saveSum.mode}:${saveSum.dailyDate ?? ''}:${saveSum.mapId}:${saveSum.difficulty}:${saveSum.wave}:${saveSum.phase}:${saveSum.baseHp}:${saveSum.heroCount}:${saveSum.runeCount}:${saveSum.savedAt}`
+      ? `${saveSum.mode}:${saveSum.dailyDate ?? ''}:${saveSum.mapId}:${saveSum.difficulty}:${saveSum.wave}:${saveSum.endlessMode ? 1 : 0}:${saveSum.phase}:${saveSum.baseHp}:${saveSum.heroCount}:${saveSum.runeCount}:${saveSum.savedAt}:${confirmingDiscard ? 1 : 0}`
       : `none:${options.resumeNotice}`;
     const key = `${snapshot.mapId}|${snapshot.difficulty}|${clearedKey}|${metaData.unlockAllOverride ? 1 : 0}|${metaData.bestWave}|${metaData.victories}|${metaData.inkShards}|${cheapestLockedCost ?? 'none'}|${cheapestLockedRuneCost ?? 'none'}|${metaData.pendingSpotlightHeroes.join(',')}|${spotlightRunesInPool.join(',')}|${spotlightDiffs.join(',')}|${options.lockedDifficultyNotice}|${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${dailyKey}|${resumeKey}|${poolCount}|${options.activeRunePoolCount}|${newUnlockKey}`;
     if (key === this.lastDraftKey) return;
@@ -1486,9 +1540,8 @@ export class HudController {
             </div>
             <div class="draft-resume-sub">阵眼 ${saveSum.baseHp}/${saveSum.maxBaseHp} · ${escapeHtml(heroNames)} · 符文 ${saveSum.runeCount} 块 · 存自 ${escapeHtml(savedTime)}</div>
           </div>
-          <div class="draft-resume-actions">
-            <button class="hud-btn primary" type="button" data-action="resume-active-run">继续上次对局</button>
-            <button class="hud-btn mini-btn" type="button" data-action="discard-active-run">放弃存档</button>
+          <div class="draft-resume-actions" data-role="draft-resume-actions">
+            ${this.buildDraftResumeActionsHtml(confirmingDiscard, saveSum.savedAt)}
           </div>
         </div>
       `;
