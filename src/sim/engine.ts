@@ -129,7 +129,7 @@ const ULT_PERFECT_REFUND = 22;
 const ULT_EARLY_DAMAGE_MULT = 0.45;
 const ULT_EARLY_CONTROL_MULT = 0.65;
 const BRITTLE_FREEZE_COOLDOWN_SEC = 3.0;
-const FROST_CURRENT_HP_BONUS_CAP = 30;
+const FROST_CURRENT_HP_BONUS_CAP = 24;
 const MAX_ACTIVE_ENEMIES = 400;
 const MAX_VERIFY_REPLAY_TICKS = TICK_RATE * 7200; // 2 hours @ 60Hz DoS guard for untrusted replay JSON
 const MAX_VERIFY_REPLAY_COMMANDS = 20_000;
@@ -4184,7 +4184,7 @@ export class RunelineSim {
       this.applyBasicVuln(enemy, 0.15, 2.5);
     }
 
-    // 霜(4) synergy: 12% chance on primary basic hit to apply 0.5s brittle freeze (3s per-enemy cooldown)
+    // 霜(4) synergy: 8% chance on primary basic hit to apply 0.5s brittle freeze (3s per-enemy cooldown)
     if (
       isPrimary &&
       enemy.shield <= 0 &&
@@ -5000,6 +5000,10 @@ export class RunelineSim {
     if (enemy.basicSlowTimer > 0 && enemy.basicSlowRatio > bestRatio) {
       bestRatio = enemy.basicSlowRatio;
       bestTimer = enemy.basicSlowTimer;
+    }
+    // Boss ccResist also dampens slow magnitude (not just duration, which ground frost_seals refresh every tick)
+    if (enemy.isBoss && bestRatio > 0 && enemy.ccResist > 0) {
+      bestRatio *= Math.max(0.42, 1 - enemy.ccResist * 0.48);
     }
     enemy.slowRatio = bestRatio;
     enemy.slowTimer = bestTimer;

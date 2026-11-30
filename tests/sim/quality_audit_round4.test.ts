@@ -373,4 +373,41 @@ describe('Round-4 Read-Only 4-Axis Audit — Complete Regression Suite (M6-3)', 
     expect(mixedImpact.text).toContain('并上阵');
     expect(mixedImpact.text).not.toContain('不占新人口');
   });
+
+  it('[Balance] dampens Boss slow magnitude via ccResist while leaving non-boss slow intact', () => {
+    const sim = new RunelineSim(9730, {
+      waveSet: 'm1_full',
+      startWave: 30,
+      difficulty: 'normal',
+      starterHeroes: ['linyan'],
+      starterRunes: ['rune_wave_charge'],
+    });
+    sim.issueCommand({ type: 'start_wave' });
+    let checkedBossSlow = false;
+    let checkedMobSlow = false;
+    for (let t = 0; t < TICK_RATE * 25 && !(checkedBossSlow && checkedMobSlow); t++) {
+      sim.step(1);
+      sim.drainEvents();
+      const sn = sim.getSnapshot();
+      const lin = sn.slots[0];
+      if (lin && lin.energy >= lin.maxEnergy && sn.enemies.some((e) => e.isBoss)) {
+        sim.issueCommand({ type: 'cast_ult', slotIndex: 0 });
+        const post = sim.getSnapshot();
+        const boss = post.enemies.find((e) => e.type === 'boss_w30_ink_sovereign');
+        const mob = post.enemies.find((e) => !e.isBoss && e.slowTimer > 0 && !e.isFlying);
+        if (boss && boss.slowTimer > 0) {
+          // W30 Boss has ccResist=0.72 -> 0.60 * (1 - 0.72 * 0.48) = ~0.393 (strictly < 0.45, not unmitigated 0.60!)
+          expect(boss.slowRatio).toBeGreaterThan(0.3);
+          expect(boss.slowRatio).toBeLessThan(0.45);
+          checkedBossSlow = true;
+        }
+        if (mob) {
+          expect(mob.slowRatio).toBeCloseTo(0.6, 3);
+          checkedMobSlow = true;
+        }
+      }
+    }
+    expect(checkedBossSlow).toBe(true);
+    expect(checkedMobSlow).toBe(true);
+  });
 });

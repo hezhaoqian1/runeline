@@ -16,9 +16,9 @@ export const SYNERGY_DEFS: Readonly<Record<Tag, SynergyDef>> = {
     name: '玄霜',
     color: 'cyan',
     tiers: [
-      { tier: 2, label: '凝寒', desc: '减速/冰封/冰印时长 +25%，对受控目标伤害 +15%' },
-      { tier: 4, label: '脆冰', desc: '冰封额外 +15% 易伤，普攻主目标 12% 概率定身 0.5秒（3秒冷却）' },
-      { tier: 6, label: '极冬', desc: '寒霜大招范围 +18%，受控目标受直击附加 1.5% 当前生命碎冰伤（基础上限30随波次成长）' },
+      { tier: 2, label: '凝寒', desc: '减速/冰封/冰印时长 +20%，对受控目标伤害 +15%' },
+      { tier: 4, label: '脆冰', desc: '冰封额外 +15% 易伤，普攻主目标 8% 概率定身 0.5秒（3秒冷却）' },
+      { tier: 6, label: '极冬', desc: '寒霜大招范围 +18%，受控目标受直击附加 1.0% 当前生命碎冰伤（基础上限24随波次成长）' },
     ],
   },
   锋: {
@@ -83,12 +83,12 @@ export function computeSynergyBonuses(synergies: readonly SynergyStatus[]): Syne
     burnDeathExplodeRatio: fire >= 4 ? 0.14 : 0,
     burnArmorIgnore: fire >= 6 ? 0.5 : 0,
     // 霜
-    controlDurationMult: frost >= 2 ? 1.25 : 1.0,
+    controlDurationMult: frost >= 2 ? 1.2 : 1.0,
     vsControlledDamageMult: frost >= 2 ? 1.15 : 1.0,
     frozenExtraVuln: frost >= 4 ? 0.15 : 0,
-    basicBrittleChance: frost >= 4 ? 0.12 : 0,
+    basicBrittleChance: frost >= 4 ? 0.08 : 0,
     frostUltRadiusMult: frost >= 6 ? 1.18 : 1.0,
-    controlledHitCurrentHpRatio: frost >= 6 ? 0.015 : 0,
+    controlledHitCurrentHpRatio: frost >= 6 ? 0.01 : 0,
     // 锋
     attackSpeedMult: blade >= 6 ? 1.45 : blade >= 2 ? 1.15 : 1.0,
     armorPenetration: blade >= 6 ? 0.5 : blade >= 2 ? 0.25 : 0,

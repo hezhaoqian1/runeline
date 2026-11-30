@@ -300,7 +300,7 @@ function buildFull30Waves(): readonly WaveDef[] {
       groups.push(
         { enemyId: 'ember_mite', count: 12, startTime: 0, interval: 0.32, hpScale: hp, ...speedOpt },
         { enemyId: 'mist_shade', count: 10, startTime: 1.0, interval: 0.38, hpScale: hp, ...speedOpt },
-        { enemyId: 'boss_w25_ember_titan', count: 1, startTime: 2.2, interval: 1.0, hpScale: 3.1, ...bossSpeedOpt },
+        { enemyId: 'boss_w25_ember_titan', count: 1, startTime: 2.2, interval: 1.0, hpScale: 3.15, ...bossSpeedOpt },
         { enemyId: 'elite_warden', count: 4, startTime: 4.2, interval: 0.85, hpScale: hp, ...speedOpt },
         { enemyId: 'scroll_summoner', count: 4, startTime: 6.5, interval: 0.8, hpScale: hp, ...speedOpt },
       );

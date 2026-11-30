@@ -263,7 +263,7 @@ describe('Round-3 Read-Only 4-Axis Audit — P0 Sim Regression Suite (M5-9d-1)',
       (without6!.amount / (1 + without6!.vuln)) * ((100 + without6!.armor) / 100);
     expect(rawDiff).toBeGreaterThan(65);
 
-    // 6b) 霜(2) (1.25) + 寒渊凝霜符 (1.25) + 玄霜纹章符 (1.08) is no longer silently swallowed by 1.55 cap
+    // 6b) 霜(2) (1.20) + 寒渊凝霜符 (1.25) + 玄霜纹章符 (1.08) is no longer silently swallowed by 1.55 cap
     const measureFreezeDur = (withEmblem: boolean) => {
       const sim = new RunelineSim(9608, {
         difficulty: 'normal',
@@ -426,37 +426,44 @@ describe('Round-3 Read-Only 4-Axis Audit — P0 Sim Regression Suite (M5-9d-1)',
     expect(verifiedPostDetonation).toBe(true);
   });
 
-  it('[M6-1] normalizes boss hpScale by maxHp/250 for 霜(6) brittle cap so Wave 20 Boss is not throttled to flat 30 dmg', () => {
+  it('[M6-1] normalizes boss hpScale by maxHp/250 for 霜(6) brittle cap so Wave 20 Boss is not throttled to flat base cap', () => {
     const measureBossFrost6Hit = (withFrost6: boolean) => {
       const sim = new RunelineSim(9620, {
         difficulty: 'normal',
         waveSet: 'm1_full',
         startWave: 20,
-        starterHeroes: ['linyan', 'hanfeng', 'bingzhang', 'shuangxing', 'shuangzhu'],
-        starterRunes: withFrost6 ? ['rune_emblem_frost', 'rune_wave_charge'] : ['rune_wave_charge'],
+        starterHeroes: ['linyan', 'shuangxing'],
+        bonusTagCounts: { 霜: withFrost6 ? 4 : 3 },
+        starterRunes: ['rune_wave_charge'],
       });
       sim.issueCommand({ type: 'start_wave' });
       for (let t = 0; t < TICK_RATE * 45; t++) {
-        const controlledBefore = new Set(
-          sim
-            .getSnapshot()
-            .enemies.filter((e) => e.freezeTimer > 0 || e.slowTimer > 0)
-            .map((e) => e.id),
-        );
         sim.step(1);
         const sn = sim.getSnapshot();
         const linyan = sn.slots[0];
-        if (linyan && linyan.energy >= linyan.maxEnergy && sn.enemies.some((e) => e.isBoss)) {
-          sim.issueCommand({ type: 'cast_ult', slotIndex: 0 });
-        }
-        for (const ev of sim.drainEvents()) {
-          if (ev.type === 'damage' && ev.heroId === 'shuangxing' && ev.source === 'basic' && !ev.isCrit) {
-            const target = sn.enemies.find((e) => e.id === ev.enemyId);
-            if (target && target.isBoss && controlledBefore.has(target.id) && target.hp > 8000) {
-              return { amount: ev.amount, armor: target.effectiveArmor, vuln: target.vulnRatio };
+        const shuangxing = sn.slots[1];
+        if (
+          linyan &&
+          linyan.energy >= linyan.maxEnergy &&
+          shuangxing &&
+          shuangxing.energy >= shuangxing.maxEnergy &&
+          sn.enemies.some((e) => e.isBoss)
+        ) {
+          expect(sim.issueCommand({ type: 'cast_ult', slotIndex: 0 })).toBe(true);
+          sim.drainEvents();
+          expect(sim.issueCommand({ type: 'cast_ult', slotIndex: 1 })).toBe(true);
+          const post = sim.getSnapshot();
+          for (const ev of sim.drainEvents()) {
+            if (ev.type === 'damage' && ev.heroId === 'shuangxing' && ev.source === 'ult') {
+              const target = post.enemies.find((e) => e.id === ev.enemyId);
+              if (target && target.isBoss) {
+                return { amount: ev.amount, armor: target.effectiveArmor, vuln: target.vulnRatio };
+              }
             }
           }
+          break;
         }
+        sim.drainEvents();
       }
       return null;
     };
@@ -468,7 +475,7 @@ describe('Round-3 Read-Only 4-Axis Audit — P0 Sim Regression Suite (M5-9d-1)',
     const rawDiff =
       (with6!.amount / (1 + with6!.vuln)) * ((100 + with6!.armor) / 100) -
       (without6!.amount / (1 + without6!.vuln)) * ((100 + without6!.armor) / 100);
-    // Wave 20 Boss has 10.35k HP (effectiveHpScale ~41.4); 1.2% current HP should deal ~110+ raw bonus, NOT flat 30!
+    // Wave 20 Boss has 10.35k HP (effectiveHpScale ~41.4); 1.0% current HP adds ~103+ raw bonus, NOT flat base cap 24!
     expect(rawDiff).toBeGreaterThan(80);
   });
 });
