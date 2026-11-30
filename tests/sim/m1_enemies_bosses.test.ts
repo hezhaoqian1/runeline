@@ -503,13 +503,19 @@ describe('M1-6b-1: 10 enemy archetypes, 6 interruptible bosses, and 30-wave camp
       expect(def.groups.every((g) => g.speedScale === undefined)).toBe(true);
     }
 
-    // Waves 21..30 scale march speed monotonically from 1.05x up to 1.50x and keep Boss 30 strictly tankier than escorts
+    // Waves 21..30 scale regular march speed monotonically from 1.05x up to 1.50x while keeping late bosses <= 1.12x so DPS comps can kill them
     let prevSpeed = 1.0;
     for (let w = 21; w <= 30; w++) {
       const def = M1_FULL_WAVES[w - 1]!;
-      const spd = def.groups[0]!.speedScale!;
+      const regularGroups = def.groups.filter((g) => !ENEMY_DEFS[g.enemyId].isBoss);
+      const bossGroups = def.groups.filter((g) => ENEMY_DEFS[g.enemyId].isBoss);
+      const spd = regularGroups[0]!.speedScale!;
       expect(spd).toBeGreaterThan(prevSpeed);
-      expect(def.groups.every((g) => g.speedScale === spd)).toBe(true);
+      expect(regularGroups.every((g) => g.speedScale === spd)).toBe(true);
+      for (const bg of bossGroups) {
+        expect(bg.speedScale!).toBeGreaterThan(1.0);
+        expect(bg.speedScale!).toBeLessThanOrEqual(1.12);
+      }
       prevSpeed = spd;
     }
     expect(prevSpeed).toBe(1.5);

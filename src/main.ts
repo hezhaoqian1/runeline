@@ -43,18 +43,24 @@ const DEFAULT_SEED = 20261128;
 const MAX_CATCHUP_STEPS_1X = 2;
 const MAX_CATCHUP_STEPS_2X = 3;
 
-function isStructuralHudEvent(ev: SimEvent): boolean {
+function isUltPreviewTriggerEvent(ev: SimEvent): boolean {
   return (
     ev.type === 'wave_started' ||
     ev.type === 'wave_cleared' ||
     ev.type === 'game_over' ||
     ev.type === 'ult_cast' ||
     ev.type === 'ult_impact' ||
-    ev.type === 'enemy_leaked' ||
-    ev.type === 'hero_starred_up' ||
-    ev.type === 'rune_acquired' ||
     ev.type === 'boss_skill' ||
     ev.type === 'boss_interrupted'
+  );
+}
+
+function isStructuralHudEvent(ev: SimEvent): boolean {
+  return (
+    isUltPreviewTriggerEvent(ev) ||
+    ev.type === 'enemy_leaked' ||
+    ev.type === 'hero_starred_up' ||
+    ev.type === 'rune_acquired'
   );
 }
 
@@ -105,7 +111,9 @@ class RunelineApp {
   private accumulator = 0;
   private lastFrameMs = 0;
   private hudDirtyCounter = 0;
+  private ultPreviewDirtyCounter = 0;
   private lastUltPreviews: (UltPreview | null)[] = new Array(RUNE_SLOTS.length).fill(null);
+  private lastNonWaveSnap: SimSnapshot | null = null;
   private rafId = 0;
 
   constructor(mount: HTMLElement) {
@@ -824,6 +832,7 @@ class RunelineApp {
       } else {
         // Coalesce active-wave render into the next rAF to prevent synchronous double snapshot/text-upload spikes
         this.hudDirtyCounter = 4;
+        this.ultPreviewDirtyCounter = 4;
       }
     } else {
       this.audio.playInvalid();
@@ -859,6 +868,7 @@ class RunelineApp {
     this.selectedBench = null;
     this.accumulator = 0;
     this.hudDirtyCounter = 0;
+    this.ultPreviewDirtyCounter = 0;
     this.lastFrameMs = performance.now();
     this.scene.resetEffects();
     this.scene.setSelection(null, this.hoveredSlot);
@@ -880,12 +890,14 @@ class RunelineApp {
   private flushEventsAndRender(dtSec: number): void {
     const events = this.sim.drainEvents();
     const snap = this.sim.getSnapshot();
+    this.lastNonWaveSnap = snap.phase === 'wave' ? null : snap;
     this.maybeRecordFinishedRun(snap);
     this.checkLiveMilestoneToast(snap);
     this.onboarding.syncFromSnapshot(snap, events);
     const ultPreviews = this.computeUltPreviews(snap);
     this.lastUltPreviews = ultPreviews;
     this.hudDirtyCounter = 0;
+    this.ultPreviewDirtyCounter = 0;
     if (events.some((e) => e.type === 'wave_cleared' || e.type === 'game_over')) {
       this.selectedSlot = null;
       this.selectedBench = null;
@@ -898,11 +910,13 @@ class RunelineApp {
 
   private renderHudNow(): void {
     const snap = this.sim.getSnapshot();
+    this.lastNonWaveSnap = snap.phase === 'wave' ? null : snap;
     this.maybeRecordFinishedRun(snap);
     this.checkLiveMilestoneToast(snap);
     this.onboarding.syncFromSnapshot(snap);
     const ultPreviews = this.computeUltPreviews(snap);
     this.lastUltPreviews = ultPreviews;
+    this.ultPreviewDirtyCounter = 0;
     this.hud.render(snap, this.hudOptions(snap, ultPreviews));
   }
 
@@ -966,7 +980,7 @@ class RunelineApp {
     // Only advance simulation ticks during active combat waves; still sync Phaser scene so prep hover rings & wave-clear banners animate smoothly!
     if (this.sim.getPhase() !== 'wave') {
       this.accumulator = 0;
-      const preSnap = this.sim.getSnapshot();
+      const preSnap = this.lastNonWaveSnap ?? (this.lastNonWaveSnap = this.sim.getSnapshot());
       this.scene.syncState(preSnap, [], rawDt);
       this.rafId = requestAnimationFrame(this.loop);
       return;
@@ -989,11 +1003,13 @@ class RunelineApp {
 
     const events: SimEvent[] = this.sim.drainEvents();
     const snap = this.sim.getSnapshot();
+    this.lastNonWaveSnap = snap.phase === 'wave' ? null : snap;
     this.maybeRecordFinishedRun(snap);
     this.checkLiveMilestoneToast(snap);
     this.onboarding.syncFromSnapshot(snap, events);
 
     let hasStructural = false;
+    let hasUltPreviewTrigger = false;
     for (let i = 0; i < events.length; i++) {
       const ev = events[i]!;
       if (ev.type === 'wave_cleared' || ev.type === 'game_over') {
@@ -1004,16 +1020,24 @@ class RunelineApp {
       if (isStructuralHudEvent(ev)) {
         hasStructural = true;
       }
+      if (isUltPreviewTriggerEvent(ev)) {
+        hasUltPreviewTrigger = true;
+      }
     }
 
     this.hudDirtyCounter += 1;
-    const refreshHudNow = hasStructural || this.hudDirtyCounter >= 4;
-    // Throttle O(N^2) cluster ult previews to 15Hz HUD cadence (+ immediate on structural events) for 400-enemy 60fps
+    this.ultPreviewDirtyCounter += 1;
+    const periodicHudTick = this.hudDirtyCounter >= 4;
+    const periodicUltTick = this.ultPreviewDirtyCounter >= 4;
+    const refreshHudNow = hasStructural || periodicHudTick;
+    // Keep O(N^2) cluster ult previews on an independent 15Hz cadence (+ ult/wave/boss events) so mass enemy_leaked storms neither force 60Hz O(N^2) spikes nor starve preview updates
     if (
-      refreshHudNow ||
+      periodicUltTick ||
+      hasUltPreviewTrigger ||
       this.lastUltPreviews.length !== snap.slots.length ||
       snap.phase !== 'wave'
     ) {
+      this.ultPreviewDirtyCounter = 0;
       this.lastUltPreviews = this.computeUltPreviews(snap);
     }
     const ultPreviews = this.lastUltPreviews;

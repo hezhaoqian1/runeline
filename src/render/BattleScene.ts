@@ -136,6 +136,7 @@ export class BattleScene extends Phaser.Scene {
   private floatingMetricsCache = new Map<number, Phaser.Types.GameObjects.Text.TextMetrics>();
   private lastBasicDmgLabelTime = -1;
   private lastCritDmgLabelTime = -1;
+  private lastLeakTextTime = -1;
   private reticleLabel!: Phaser.GameObjects.Text;
   private lastReticleText = '';
   private lastReticleColor = '';
@@ -165,6 +166,7 @@ export class BattleScene extends Phaser.Scene {
     this.floatingMetricsCache.clear();
     this.lastBasicDmgLabelTime = -1;
     this.lastCritDmgLabelTime = -1;
+    this.lastLeakTextTime = -1;
     this.lastReticleText = '';
     this.lastReticleColor = '';
     this.lastReticleMetaKey = '';
@@ -257,6 +259,7 @@ export class BattleScene extends Phaser.Scene {
       this.floatingMetricsCache.clear();
       this.lastBasicDmgLabelTime = -1;
       this.lastCritDmgLabelTime = -1;
+      this.lastLeakTextTime = -1;
       this.lastReticleText = '';
       this.lastReticleColor = '';
       this.lastReticleMetaKey = '';
@@ -304,6 +307,7 @@ export class BattleScene extends Phaser.Scene {
     this.heroAttackKick.clear();
     this.lastBasicDmgLabelTime = -1;
     this.lastCritDmgLabelTime = -1;
+    this.lastLeakTextTime = -1;
     this.lastReticleMetaKey = '';
     this.lastReticleUploadTime = -1;
     for (let i = 0; i < this.floatingLabels.length; i++) {
@@ -610,6 +614,13 @@ export class BattleScene extends Phaser.Scene {
         }
         case 'enemy_leaked': {
           const blocked = ev.damage === 0;
+          const isMajorLeak = ev.damage >= 5 || ev.remainingHp === 0;
+          const canShowLeakFx =
+            isMajorLeak ||
+            this.lastLeakTextTime < 0 ||
+            this.pulseTime - this.lastLeakTextTime >= 0.12;
+          if (!canShowLeakFx) break;
+          this.lastLeakTextTime = this.pulseTime;
           this.pushBurst({
             x: ev.x + 12,
             y: ev.y,
@@ -1179,10 +1190,13 @@ export class BattleScene extends Phaser.Scene {
     let armorBreakIdx = 0;
     let vulnIdx = 0;
     const dangerPulseAlpha = 0.65 + 0.35 * Math.sin(this.pulseTime * 14);
+    const highDensity = snapshot.enemies.length > 150;
+    const maxStatusSprites = highDensity ? 96 : 400;
 
     for (let i = 0; i < snapshot.enemies.length; i++) {
       const e = snapshot.enemies[i]!;
       const isBrute = e.type === 'stone_brute';
+      const isMajor = e.isBoss || e.isElite;
       const drawY = e.isFlying ? e.y - 6 : e.y;
       const visualRadius = e.isBoss ? 38 : e.isElite ? 30 : isBrute ? 28 : e.type === 'ward_turtle' ? 24 : 19;
       const barW = e.isBoss ? 70 : e.isElite ? 52 : isBrute ? 46 : e.type === 'ward_turtle' ? 40 : 30;
@@ -1191,7 +1205,10 @@ export class BattleScene extends Phaser.Scene {
       const barY = drawY - visualRadius - 10;
 
       // Red outline STRICTLY reserved for imminent leak danger or boss skill telegraph (pooled sprite, 2 tris)
-      if (e.dangerRatio >= LEAK_DANGER_RATIO || e.bossTelegraphTimer > 0) {
+      if (
+        (e.dangerRatio >= LEAK_DANGER_RATIO || e.bossTelegraphTimer > 0) &&
+        (isMajor || dangerIdx < maxStatusSprites)
+      ) {
         const ring = this.acquirePooledImage(this.dangerRingPool, dangerIdx++, 'vfx_danger_ring', 40);
         ring.x = e.x;
         ring.y = drawY;
@@ -1201,7 +1218,7 @@ export class BattleScene extends Phaser.Scene {
         if (!ring.visible) ring.setVisible(true);
       }
 
-      if (e.armorBreakTimer > 0) {
+      if (e.armorBreakTimer > 0 && (isMajor || armorBreakIdx < maxStatusSprites)) {
         const ring = this.acquirePooledImage(
           this.armorBreakRingPool,
           armorBreakIdx++,
@@ -1215,7 +1232,7 @@ export class BattleScene extends Phaser.Scene {
         if (!ring.visible) ring.setVisible(true);
       }
 
-      if (e.vulnTimer > 0) {
+      if (e.vulnTimer > 0 && (isMajor || vulnIdx < maxStatusSprites)) {
         const tri = this.acquirePooledImage(this.vulnTriPool, vulnIdx++, 'vfx_vuln_tri', 44);
         tri.x = e.x;
         tri.y = barY - (e.shield > 0 ? 10 : 6);
@@ -1240,7 +1257,7 @@ export class BattleScene extends Phaser.Scene {
           this.barShieldBuf.push(barX, barY - 4, Math.max(1, barW * shRatio), 3);
         }
 
-        if (e.effectiveArmor > 0) {
+        if (e.effectiveArmor > 0 && (!highDensity || isMajor)) {
           this.barArmorBuf.push(barX, barY + barH + 1, barW * 0.45, 2.2);
         }
       }

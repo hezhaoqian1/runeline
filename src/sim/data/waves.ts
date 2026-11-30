@@ -207,6 +207,11 @@ function computeLateWaveSpeedScale(w: number): number | undefined {
   return Number(Math.min(1.5, 1 + (w - 20) * 0.05).toFixed(2));
 }
 
+function computeLateBossSpeedScale(w: number): number | undefined {
+  if (w <= 20) return undefined;
+  return Number(Math.min(1.06, 1 + (w - 20) * 0.006).toFixed(2));
+}
+
 function buildFull30Waves(): readonly WaveDef[] {
   const waves: WaveDef[] = [];
   for (let w = 1; w <= 30; w++) {
@@ -215,7 +220,9 @@ function buildFull30Waves(): readonly WaveDef[] {
     // Waves 1..20 follow 1.171x/wave; Waves 21..30 trade raw HP sponge bloat (1.142x) for brisk march speed & tighter bursts
     const hp = computeFullWaveHpScale(w);
     const speedScale = computeLateWaveSpeedScale(w);
+    const bossSpeedScale = computeLateBossSpeedScale(w);
     const speedOpt = speedScale !== undefined ? { speedScale } : {};
+    const bossSpeedOpt = bossSpeedScale !== undefined ? { speedScale: bossSpeedScale } : {};
     const groups: {
       enemyId: EnemyId;
       count: number;
@@ -293,16 +300,17 @@ function buildFull30Waves(): readonly WaveDef[] {
       groups.push(
         { enemyId: 'ember_mite', count: 12, startTime: 0, interval: 0.32, hpScale: hp, ...speedOpt },
         { enemyId: 'mist_shade', count: 10, startTime: 1.0, interval: 0.38, hpScale: hp, ...speedOpt },
-        { enemyId: 'boss_w25_ember_titan', count: 1, startTime: 2.2, interval: 1.0, hpScale: 3.5, ...speedOpt },
+        { enemyId: 'boss_w25_ember_titan', count: 1, startTime: 2.2, interval: 1.0, hpScale: 3.1, ...bossSpeedOpt },
         { enemyId: 'elite_warden', count: 4, startTime: 4.2, interval: 0.85, hpScale: hp, ...speedOpt },
         { enemyId: 'scroll_summoner', count: 4, startTime: 6.5, interval: 0.8, hpScale: hp, ...speedOpt },
       );
     } else if (w === 30) {
-      // Final Boss 6: 青崖墨主 (Boss is the true centerpiece instead of a 7-warden / 6-healer stall wall)
+      // Final Boss 6: 青崖墨主 (killable centerpiece with modest boss speed instead of a 190k-EHP warden wall + 63px/s sprint boss)
+      const w30WardenHp = Number((hp * 0.52).toFixed(2));
       groups.push(
-        { enemyId: 'elite_warden', count: 5, startTime: 0, interval: 0.72, hpScale: hp, ...speedOpt },
-        { enemyId: 'ward_turtle', count: 7, startTime: 0.8, interval: 0.45, hpScale: hp, ...speedOpt },
-        { enemyId: 'boss_w30_ink_sovereign', count: 1, startTime: 2.2, interval: 1.0, hpScale: 5.6, ...speedOpt },
+        { enemyId: 'elite_warden', count: 3, startTime: 0, interval: 0.78, hpScale: w30WardenHp, ...speedOpt },
+        { enemyId: 'ward_turtle', count: 5, startTime: 0.8, interval: 0.5, hpScale: hp, ...speedOpt },
+        { enemyId: 'boss_w30_ink_sovereign', count: 1, startTime: 2.2, interval: 1.0, hpScale: 3.05, ...bossSpeedOpt },
         { enemyId: 'lotus_mender', count: 4, startTime: 3.5, interval: 0.75, hpScale: hp, ...speedOpt },
         { enemyId: 'gale_moth', count: 14, startTime: 4.8, interval: 0.28, hpScale: hp, ...speedOpt },
         { enemyId: 'ember_mite', count: 12, startTime: 6.8, interval: 0.32, hpScale: hp, ...speedOpt },
@@ -454,7 +462,10 @@ const ENDLESS_SPEC_POOL: readonly EnemyId[] = [
 ];
 
 const WAVE30_BASE_HP_SCALE = computeFullWaveHpScale(30);
-const WAVE30_BOSS_BASE_HP = ENEMY_DEFS.boss_w30_ink_sovereign.maxHp * 5.6;
+const WAVE30_BOSS_BASE_HP = Math.max(
+  ENEMY_DEFS.boss_w30_ink_sovereign.maxHp * 3.8,
+  Math.ceil(ENEMY_DEFS.elite_warden.maxHp * WAVE30_BASE_HP_SCALE * 1.2),
+);
 
 /**
  * Deterministic procedural wave generator for post-30 Endless Mode (Waves 31+).
@@ -466,6 +477,7 @@ export function generateEndlessWave(wave: number): WaveDef {
   const growth = Math.pow(1.19, extra);
   const hp = Number((WAVE30_BASE_HP_SCALE * growth).toFixed(2));
   const endlessSpeed = Number(Math.min(1.65, 1.5 + extra * 0.01).toFixed(2));
+  const endlessBossSpeed = Number(Math.min(1.25, 1.12 + extra * 0.005).toFixed(2));
   const groups: {
     enemyId: EnemyId;
     count: number;
@@ -500,7 +512,7 @@ export function generateEndlessWave(wave: number): WaveDef {
         startTime: 2.5,
         interval: 1.0,
         hpScale: bossHpScale,
-        speedScale: endlessSpeed,
+        speedScale: endlessBossSpeed,
       },
       {
         enemyId: escortA,

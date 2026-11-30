@@ -93,14 +93,29 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
   if (choice.kind === 'hero' && choice.heroId) {
     const heroId = choice.heroId;
     const recTerrain = recommendedTerrainLabel(heroId);
+    const alreadyOnBoard = snapshot.heroes.some((h) => h.id === heroId);
+    const hasEmptySlot = snapshot.slots.some((s) => s === null);
     if (choice.willStarUp !== null) {
+      const hasBoardStar1 = snapshot.heroes.some((h) => h.id === heroId && h.star === 1);
+      const hasBoardStar2 = snapshot.heroes.some((h) => h.id === heroId && h.star === 2);
+      const mergesOnBoard = hasBoardStar1 || (choice.willStarUp === 3 && hasBoardStar2);
+      if (mergesOnBoard) {
+        return {
+          text: `立即合 ${choice.willStarUp}★（原位升级，不占新人口）`,
+          tone: 'good',
+        };
+      }
+      if (hasEmptySlot) {
+        return {
+          text: `立即合 ${choice.willStarUp}★ 并上阵（占 1 空位 · 推荐「${recTerrain}」）`,
+          tone: 'good',
+        };
+      }
       return {
-        text: `立即合 ${choice.willStarUp}★（原位升级，不占新人口）`,
+        text: `备战席立即合 ${choice.willStarUp}★（备战可换上）`,
         tone: 'good',
       };
     }
-    const alreadyOnBoard = snapshot.heroes.some((h) => h.id === heroId);
-    const hasEmptySlot = snapshot.slots.some((s) => s === null);
     if (!hasEmptySlot) {
       return {
         text: `满员入备战席 (${snapshot.bench.length + 1}/6 · 备战可换上)`,

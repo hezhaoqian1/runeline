@@ -328,7 +328,7 @@ describe('M5-9a: Deep Audit Round-2 Core & Bot Fixes', () => {
       difficulty: 'abyss_seal',
       waveSet: 'm1_full',
       startWave: 4,
-      starterHeroes: ['linyan', 'chizhu', 'xingren'],
+      starterHeroes: ['bingzhang', 'chizhu', 'xingren'],
       starterRunes: ['rune_wave_charge', 'rune_spring_surge'],
     });
     sim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 7 });
@@ -764,9 +764,10 @@ describe('M5-9a: Deep Audit Round-2 Core & Bot Fixes', () => {
     expect(onlyFlame4).not.toBeNull();
     expect(flame4PlusSpread).not.toBeNull();
 
-    // Before fix, both hit identical BURN_EXPLODE_CAP=75 (rawExplode ~75 -> +0.0 gain!).
-    // After fix, 焰(4) + 燎原纸符 scales cap synergistically (75 -> 110, ~1.467x) while staying capped (< 2.0x).
-    expect(onlyFlame4!).toBeCloseTo(75, 0);
+    // After Round-4 [P1-2] boss hpScale normalization (boss_w5 maxHp=1250 -> effectiveScale=5.0 -> 1.339x -> ~100.7),
+    // 焰(4) + 燎原纸符 still scales cap synergistically (~1.467x) while staying capped (< 2.0x).
+    expect(onlyFlame4!).toBeGreaterThan(95);
+    expect(onlyFlame4!).toBeLessThan(110);
     expect(flame4PlusSpread!).toBeGreaterThan(onlyFlame4! * 1.3);
     expect(flame4PlusSpread!).toBeLessThan(onlyFlame4! * 2.0);
   });

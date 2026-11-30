@@ -26,36 +26,26 @@ describe('M1-3 & M1-6a: 40 original combo runes, 5-choose-3 draft, and 2s-readab
   });
 
   it('combos 三曜回潮符 (28% refund on >=3 hits) + 绝机回响符 (+18% perfect dmg) + 连环阵印符 (+3 ally energy) while preserving 0-tick anti-loop', () => {
-    const baseSim = new RunelineSim(7101, { starterHeroes: ['jinge', 'linyan'] });
+    const baseSim = new RunelineSim(7101, {
+      waveSet: 'm1_full',
+      startWave: 4,
+      starterHeroes: ['jinge', 'linyan'],
+    });
     const comboSim = new RunelineSim(7101, {
+      waveSet: 'm1_full',
+      startWave: 4,
       starterHeroes: ['jinge', 'linyan'],
       starterRunes: ['rune_ult_tri_refund', 'rune_perfect_echo', 'rune_combo_chain'],
     });
 
-    // Clear Wave 1 so jinge starts Wave 2 at 55 carryover energy on bottom spring (slot 5)
-    for (const sim of [baseSim, comboSim]) {
-      sim.issueCommand({ type: 'start_wave' });
-    }
-    while (baseSim.getSnapshot().phase === 'wave' || comboSim.getSnapshot().phase === 'wave') {
-      if (baseSim.getSnapshot().phase === 'wave') {
-        baseSim.step(1);
-        baseSim.drainEvents();
-      }
-      if (comboSim.getSnapshot().phase === 'wave') {
-        comboSim.step(1);
-        comboSim.drainEvents();
-      }
-    }
-    expect(baseSim.getSnapshot().wave).toBe(2);
-    expect(comboSim.getSnapshot().wave).toBe(2);
-    // Put linyan on slot 1 (choke) and jinge on slot 2 (spring) for Wave 2 freeze -> perfect ult combo
+    // Put jinge on slot 2 (spring) and linyan on slot 3 (rear highland, stays well below maxOvercharge 140 so +3 ally grant is cleanly isolated)
     for (const sim of [baseSim, comboSim]) {
       sim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 2 });
+      sim.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 3 });
       sim.issueCommand({ type: 'start_wave' });
     }
 
-    // Step until both heroes are >=100 energy and linyan can freeze a >=3 cluster (non-perfect so both sims deal identical freeze damage),
-    // dropping linyan below 90 energy and immediately setting up jinge's >=3-hit 破阵绝机 combo!
+    // Step until jinge reaches a natural >=3-hit 破阵绝机 window (identical pre-cast state in both sims)
     let castDone = false;
     for (let i = 0; i < TICK_RATE * 60 && !castDone; i++) {
       baseSim.step(1);
@@ -63,34 +53,18 @@ describe('M1-3 & M1-6a: 40 original combo runes, 5-choose-3 draft, and 2s-readab
       baseSim.drainEvents();
       comboSim.drainEvents();
       const sBase = baseSim.getSnapshot();
-      const lBase = sBase.slots[1]!;
       const jBase = sBase.slots[2]!;
-      const pLin = baseSim.previewUlt(1);
-      const pJinPre = baseSim.previewUlt(2);
-      if (
-        lBase.energy >= 100 &&
-        jBase.energy >= 100 &&
-        pLin &&
-        pJinPre &&
-        pLin.grade !== 'perfect' &&
-        pLin.hitCount >= 3 &&
-        pJinPre.hitCount >= 3
-      ) {
-        // 1) Cast linyan freeze setup identically in both sims (non-perfect -> identical damage & freeze, drops linyan <= 65 energy)
-        expect(baseSim.issueCommand({ type: 'cast_ult', slotIndex: 1 })).toBe(true);
-        expect(comboSim.issueCommand({ type: 'cast_ult', slotIndex: 1 })).toBe(true);
-        baseSim.drainEvents();
-        comboSim.drainEvents();
-
+      const lBase = sBase.slots[3]!;
+      if (jBase.energy >= 100 && lBase.energy < lBase.maxOvercharge - 10) {
         const pBase = baseSim.previewUlt(2);
         const pCombo = comboSim.previewUlt(2);
         if (!pBase || !pCombo || pBase.grade !== 'perfect' || pCombo.grade !== 'perfect' || pCombo.hitCount < 3) {
           continue;
         }
 
-        const allyBaseBefore = baseSim.getSnapshot().slots[1]!.energy;
-        const allyComboBefore = comboSim.getSnapshot().slots[1]!.energy;
-        expect(allyComboBefore).toBeLessThan(90);
+        const allyBaseBefore = baseSim.getSnapshot().slots[3]!.energy;
+        const allyComboBefore = comboSim.getSnapshot().slots[3]!.energy;
+        expect(allyComboBefore).toBeLessThan(lBase.maxOvercharge - 10);
 
         expect(pCombo.damageMult).toBeCloseTo(1.68, 4); // 1.5 + 0.18 from 绝机回响符
         expect(pBase.damageMult).toBeCloseTo(1.5, 4);
@@ -98,7 +72,7 @@ describe('M1-3 & M1-6a: 40 original combo runes, 5-choose-3 draft, and 2s-readab
         expect(expectedRefund).toBeGreaterThanOrEqual(22);
         expect(expectedRefund).toBeLessThanOrEqual(28.01);
 
-        // 2) Cast jinge's 破阵绝机 into the frozen pack
+        // Cast jinge's 破阵绝机
         expect(baseSim.issueCommand({ type: 'cast_ult', slotIndex: 2 })).toBe(true);
         expect(comboSim.issueCommand({ type: 'cast_ult', slotIndex: 2 })).toBe(true);
 
@@ -123,10 +97,11 @@ describe('M1-3 & M1-6a: 40 original combo runes, 5-choose-3 draft, and 2s-readab
         expect(comboSim.getSnapshot().slots[2]!.energy).toBeLessThanOrEqual(65.01);
         expect(comboSim.issueCommand({ type: 'cast_ult', slotIndex: 2 })).toBe(false);
 
-        // 连环阵印符 unconditionally granted ally (linyan) +3 energy
-        const allyComboAfter = comboSim.getSnapshot().slots[1]!.energy;
-        expect(allyComboAfter - allyComboBefore).toBeCloseTo(3, 2);
-        expect(baseSim.getSnapshot().slots[1]!.energy).toBeCloseTo(allyBaseBefore, 4);
+        // 连环阵印符 granted ally (linyan) +3 energy (scaled by 0.8x overcharge rate if already >= 100)
+        const allyComboAfter = comboSim.getSnapshot().slots[3]!.energy;
+        const expectedAllyGain = allyComboBefore >= 100 ? 3 * 0.8 : 3;
+        expect(allyComboAfter - allyComboBefore).toBeCloseTo(expectedAllyGain, 2);
+        expect(baseSim.getSnapshot().slots[3]!.energy).toBeCloseTo(allyBaseBefore, 4);
         castDone = true;
       }
     }
