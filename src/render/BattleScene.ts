@@ -127,6 +127,7 @@ export class BattleScene extends Phaser.Scene {
   private barDangerBuf: number[] = [];
   private barArmorBuf: number[] = [];
   private barShieldBuf: number[] = [];
+  private setupMarkBuf: number[] = [];
 
   private rangeGraphics!: Phaser.GameObjects.Graphics;
   private zoneGraphics!: Phaser.GameObjects.Graphics;
@@ -294,6 +295,7 @@ export class BattleScene extends Phaser.Scene {
       this.barDangerBuf = [];
       this.barArmorBuf = [];
       this.barShieldBuf = [];
+      this.setupMarkBuf = [];
       this.slotImages = [];
       this.mapStaticObjects = [];
     });
@@ -1320,11 +1322,14 @@ export class BattleScene extends Phaser.Scene {
     this.barDangerBuf.length = 0;
     this.barArmorBuf.length = 0;
     this.barShieldBuf.length = 0;
+    this.setupMarkBuf.length = 0;
 
     let dangerIdx = 0;
     let armorBreakIdx = 0;
     let vulnIdx = 0;
+    let setupMarkCount = 0;
     const dangerPulseAlpha = 0.65 + 0.35 * Math.sin(this.pulseTime * 14);
+    const setupPulse = 0.62 + 0.32 * Math.sin(this.pulseTime * 10);
     const highDensity = snapshot.enemies.length > 150;
     const maxStatusSprites = highDensity ? 96 : 400;
 
@@ -1374,6 +1379,15 @@ export class BattleScene extends Phaser.Scene {
         if (!tri.visible) tri.setVisible(true);
       }
 
+      // Subtle turquoise-gold diamond marker on enemies primed by a Setup Ult (capped at <=24 for 400-enemy 60fps; drawn at depth 43 above sprites & HP bars!)
+      if ((e.ultSetupTimer ?? 0) > 0.05 && (isMajor || setupMarkCount < 24)) {
+        setupMarkCount += 1;
+        const mx = e.x + barW * 0.5 + 7;
+        const my = barY + 2;
+        const sz = e.isBoss ? 6.8 : 5.2;
+        this.setupMarkBuf.push(mx, my, sz);
+      }
+
       if (e.hp < e.maxHp || e.shield > 0 || e.isBoss || e.isElite || isBrute) {
         const hpRatio = Math.max(0, Math.min(1, e.hp / e.maxHp));
         this.barBgBuf.push(barX - 1, barY - 1, barW + 2, barH + 2);
@@ -1407,6 +1421,23 @@ export class BattleScene extends Phaser.Scene {
     this.flushRectBatch(bars, this.barDangerBuf, DANGER_RED, 1);
     this.flushRectBatch(bars, this.barArmorBuf, 0xe8b84b, 0.95);
     this.flushRectBatch(bars, this.barShieldBuf, 0x6fe6df, 0.95);
+    if (this.setupMarkBuf.length > 0) {
+      bars.fillStyle(GOLD_PERFECT, setupPulse);
+      bars.lineStyle(1.5, 0x1f8a8c, 0.95);
+      for (let i = 0; i < this.setupMarkBuf.length; i += 3) {
+        const mx = this.setupMarkBuf[i]!;
+        const my = this.setupMarkBuf[i + 1]!;
+        const sz = this.setupMarkBuf[i + 2]!;
+        bars.beginPath();
+        bars.moveTo(mx, my - sz);
+        bars.lineTo(mx + sz, my);
+        bars.lineTo(mx, my + sz);
+        bars.lineTo(mx - sz, my);
+        bars.closePath();
+        bars.fillPath();
+        bars.strokePath();
+      }
+    }
 
     this.hideUnused(this.dangerRingPool, dangerIdx, this.prevDangerCount);
     this.hideUnused(this.armorBreakRingPool, armorBreakIdx, this.prevArmorBreakCount);
@@ -1457,11 +1488,28 @@ export class BattleScene extends Phaser.Scene {
     const pal = RUNE_PALETTE[def.color];
     const isInterrupt = Boolean(preview.willInterruptBoss);
     const isPerfect = preview.grade === 'perfect';
+    const isComboPerfect = isPerfect && !isInterrupt && preview.comboCount >= 2;
     const isEarly = preview.grade === 'early';
-    const pulse = 0.5 + 0.5 * Math.sin(this.pulseTime * (isInterrupt ? 14 : 9));
+    const pulse = 0.5 + 0.5 * Math.sin(this.pulseTime * (isInterrupt ? 14 : isComboPerfect ? 11 : 9));
 
-    const ringColor = isInterrupt ? DANGER_RED : isPerfect ? GOLD_PERFECT : isEarly ? 0x6f675b : pal.hex;
-    const fillAlpha = isInterrupt ? 0.16 + 0.08 * pulse : isPerfect ? 0.14 + 0.06 * pulse : isEarly ? 0.04 : 0.09;
+    const ringColor = isInterrupt
+      ? DANGER_RED
+      : isComboPerfect
+        ? 0x1f8a8c
+        : isPerfect
+          ? GOLD_PERFECT
+          : isEarly
+            ? 0x6f675b
+            : pal.hex;
+    const fillAlpha = isInterrupt
+      ? 0.16 + 0.08 * pulse
+      : isComboPerfect
+        ? 0.14 + 0.07 * pulse
+        : isPerfect
+          ? 0.14 + 0.06 * pulse
+          : isEarly
+            ? 0.04
+            : 0.09;
     const lineAlpha = isInterrupt ? 0.96 : isPerfect ? 0.92 : isEarly ? 0.55 : 0.78;
 
     g.fillStyle(ringColor, fillAlpha);
@@ -1482,6 +1530,18 @@ export class BattleScene extends Phaser.Scene {
       g.moveTo(preview.x, preview.y - 14);
       g.lineTo(preview.x, preview.y + 14);
       g.strokePath();
+    } else if (isComboPerfect) {
+      // Distinct turquoise-gold resonance double reticle when a prior setup ult primes a 连招绝机!
+      g.lineStyle(2.2, GOLD_PERFECT, 0.92);
+      this.strokeArcPoly(g, preview.x, preview.y, preview.radius + 5 + pulse * 5, 0, Math.PI * 2, 36, true);
+      g.lineStyle(2.2, GOLD_PERFECT, 0.95);
+      g.beginPath();
+      g.moveTo(preview.x, preview.y - 11);
+      g.lineTo(preview.x + 11, preview.y);
+      g.lineTo(preview.x, preview.y + 11);
+      g.lineTo(preview.x - 11, preview.y);
+      g.closePath();
+      g.strokePath();
     } else if (isPerfect) {
       g.lineStyle(1.8, pal.hex, 0.72);
       this.strokeArcPoly(g, preview.x, preview.y, preview.radius + 4 + pulse * 4, 0, Math.PI * 2, 36, true);
@@ -1497,16 +1557,26 @@ export class BattleScene extends Phaser.Scene {
 
     const labelText = isInterrupt
       ? `[${previewSlot + 1}] ${def.name} · ⚡ 破招打断! ×${preview.hitCount}`
-      : isPerfect
-        ? `[${previewSlot + 1}] ${def.name} · 破阵绝机 ×${preview.hitCount}`
-        : preview.ultConflict
-          ? `[${previewSlot + 1}] ${def.name} · 灵脉冲突 ×${preview.hitCount}`
-          : isEarly
-            ? `[${previewSlot + 1}] ${def.name} · 过早散阵 ×${preview.hitCount}`
-            : `[${previewSlot + 1}] ${def.name} · 常规 ×${preview.hitCount}`;
+      : isComboPerfect
+        ? `[${previewSlot + 1}] ${def.name} · ✦ 连招绝机 ×${preview.hitCount}`
+        : isPerfect
+          ? `[${previewSlot + 1}] ${def.name} · 破阵绝机 ×${preview.hitCount}`
+          : preview.ultConflict
+            ? `[${previewSlot + 1}] ${def.name} · 灵脉冲突 ×${preview.hitCount}`
+            : isEarly
+              ? `[${previewSlot + 1}] ${def.name} · 过早散阵 ×${preview.hitCount}`
+              : `[${previewSlot + 1}] ${def.name} · 常规 ×${preview.hitCount}`;
 
-    const labelColor = isInterrupt ? '#b81d18' : isPerfect ? '#8c5400' : isEarly ? '#6e6559' : pal.css;
-    const metaKey = `${previewSlot}|${preview.grade}|${preview.willInterruptBoss ? 1 : 0}|${preview.ultConflict ? 1 : 0}`;
+    const labelColor = isInterrupt
+      ? '#b81d18'
+      : isComboPerfect
+        ? '#0e6b6d'
+        : isPerfect
+          ? '#8c5400'
+          : isEarly
+            ? '#6e6559'
+            : pal.css;
+    const metaKey = `${previewSlot}|${preview.grade}|${preview.willInterruptBoss ? 1 : 0}|${isComboPerfect ? 1 : 0}|${preview.ultConflict ? 1 : 0}`;
     const metaChanged = metaKey !== this.lastReticleMetaKey;
     const minReticleUploadGap = snapshot.enemies.length > 60 ? 0.25 : 0.12;
     const canUploadHitDelta =

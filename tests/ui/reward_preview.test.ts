@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { RunelineSim, TICK_RATE, type RewardChoice } from '../../src/sim';
+import { ALL_HERO_IDS, HERO_DEFS, RunelineSim, TICK_RATE, type RewardChoice } from '../../src/sim';
 import {
   computeRewardDeltaChips,
   computeRewardImpact,
+  formatRewardContextPills,
   formatRewardContextStrip,
+  getRewardCardMeta,
+  pickRecommendedRewardIndex,
 } from '../../src/ui/rewardPreview';
 
 describe('M5-2: Post-wave 3-choose-1 2-second readability preview & live impact pills', () => {
@@ -124,5 +127,135 @@ describe('M5-2: Post-wave 3-choose-1 2-second readability preview & live impact 
     expect(emblemCard!.headline).toContain('灼烧伤害 +18%');
     expect(emblemCard!.headline).toContain('余火');
     expect(emblemCard!.headline).toContain('+35%');
+  });
+
+  it('builds 2-second context pills (including Boss warning), double-synergy badges, named hero impacts, and deterministic recommendation', () => {
+    const preBossSim = new RunelineSim(5401, {
+      waveSet: 'm1_full',
+      startWave: 5,
+      starterHeroes: ['jinge', 'linyan'], // jinge(highland), linyan(choke)
+    });
+    const snap = preBossSim.getSnapshot();
+
+    // Context pills highlight upcoming Wave 5 Boss (镇崖石王)
+    const pills = formatRewardContextPills(snap, '◈ 预计墨晶 +75');
+    const bossPill = pills.find((p) => p.tone === 'boss');
+    expect(bossPill).toBeDefined();
+    expect(bossPill!.text).toContain('下波首领');
+    expect(bossPill!.text).toContain('镇崖石王');
+
+    // Named hero impact pills include exact hero names on board
+    const hiChoice: RewardChoice = {
+      index: 0,
+      kind: 'rune',
+      runeId: 'rune_highland_crown',
+      title: '高台瞰岳符',
+      badge: '灵品符文',
+      color: 'gold',
+      headline: '高台英雄 +20%伤 +12%射程',
+      subline: '',
+      willStarUp: null,
+      synergyDeltas: [],
+    };
+    const hiImpact = computeRewardImpact(hiChoice, snap);
+    expect(hiImpact.text).toContain('金戈');
+
+    // Double-synergy hero card upgrades badge to ✦ 双启 and includes tags/role/ultShort
+    const doubleSynHero: RewardChoice = {
+      index: 1,
+      kind: 'hero',
+      heroId: 'bingzhang',
+      title: '冰嶂',
+      badge: '激活 霜(2)',
+      color: 'cyan',
+      headline: '启「凝寒」...',
+      subline: '范围音波减速',
+      willStarUp: null,
+      synergyDeltas: [
+        { tag: '霜', fromCount: 1, toCount: 2, activatesTier: 2, missingForNext: 2 },
+        { tag: '盾', fromCount: 1, toCount: 2, activatesTier: 2, missingForNext: 2 },
+      ],
+    };
+    const meta = getRewardCardMeta(doubleSynHero);
+    expect(meta.isDoubleSynergy).toBe(true);
+    expect(meta.badgeText).toBe('✦ 双启 霜(2)+盾(2)');
+    expect(meta.tags).toEqual(['霜', '盾']);
+    expect(meta.roleLabel).toBe('强控护盾');
+    expect(meta.ultShort).toContain('寒钟镇岳');
+
+    // Full 16-hero summary parity guard against HERO_DEFS & engine mechanics (prevents stat drift on reward cards)
+    for (const heroId of ALL_HERO_IDS) {
+      const hDef = HERO_DEFS[heroId];
+      const m = getRewardCardMeta({
+        index: 0,
+        kind: 'hero',
+        heroId,
+        title: hDef.name,
+        badge: '招募英雄',
+        color: hDef.color,
+        headline: '',
+        subline: hDef.passiveDesc,
+        willStarUp: null,
+        synergyDeltas: [],
+      });
+      expect(m.roleLabel.length).toBeGreaterThanOrEqual(3);
+      expect(m.ultShort).toContain(hDef.ultName);
+      expect(m.tags).toEqual(hDef.tags);
+    }
+    const summaryOf = (heroId: (typeof ALL_HERO_IDS)[number]) =>
+      getRewardCardMeta({
+        index: 0,
+        kind: 'hero',
+        heroId,
+        title: HERO_DEFS[heroId].name,
+        badge: '',
+        color: HERO_DEFS[heroId].color,
+        headline: '',
+        subline: '',
+        willStarUp: null,
+        synergyDeltas: [],
+      }).ultShort;
+    expect(summaryOf('bingzhang')).toContain('1.0s');
+    expect(summaryOf('luodun')).toContain('1点护盾');
+    expect(summaryOf('shuangxing')).toContain('回能4');
+    expect(summaryOf('chiwei')).toContain('返20能');
+    expect(summaryOf('jinsha')).toContain('3.5s');
+    expect(summaryOf('yexing')).not.toContain('暴击');
+
+    // Rune category label
+    const runeMeta = getRewardCardMeta(hiChoice);
+    expect(runeMeta.roleLabel).toBe('地形强化');
+
+    // Recommendation picks double-synergy spike cleanly over rare rune, and returns null on exact ties
+    expect(pickRecommendedRewardIndex([hiChoice, doubleSynHero], snap)).toBe(1);
+    expect(pickRecommendedRewardIndex([hiChoice, { ...hiChoice, index: 1 }], snap)).toBeNull();
+
+    // EnemyState exposes read-only ultSetupTimer after a valid setup ult without changing replay determinism
+    const comboSim = new RunelineSim(5402, {
+      waveSet: 'm1_full',
+      startWave: 4,
+      starterHeroes: ['linyan', 'jinge'],
+      starterRunes: ['rune_wave_charge'],
+    });
+    comboSim.issueCommand({ type: 'start_wave' });
+    let sawSetupMark = false;
+    for (let t = 0; t < TICK_RATE * 30 && !sawSetupMark; t++) {
+      comboSim.step(1);
+      comboSim.drainEvents();
+      const s = comboSim.getSnapshot();
+      const lin = s.slots[0];
+      if (lin && lin.energy >= lin.maxEnergy) {
+        const pl = comboSim.previewUlt(0);
+        if (pl && pl.grade !== 'early' && pl.hitCount >= 3) {
+          comboSim.issueCommand({ type: 'cast_ult', slotIndex: 0 });
+          const post = comboSim.getSnapshot();
+          expect(post.enemies.some((e) => (e.ultSetupTimer ?? 0) > 1.0)).toBe(true);
+          const replayed = RunelineSim.replay(comboSim.exportReplay());
+          expect(replayed.getStateHash()).toBe(comboSim.getStateHash());
+          sawSetupMark = true;
+        }
+      }
+    }
+    expect(sawSetupMark).toBe(true);
   });
 });

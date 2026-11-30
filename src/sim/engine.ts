@@ -5282,6 +5282,7 @@ export class RunelineSim {
       armorBreakTimer: enemy.armorBreakTimer,
       vulnRatio: enemy.vulnRatio,
       vulnTimer: enemy.vulnTimer,
+      ultSetupTimer: enemy.ultSetupTimer,
     };
   }
 

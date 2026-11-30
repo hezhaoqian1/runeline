@@ -1,12 +1,18 @@
 import {
+  ENEMY_DEFS,
   HERO_DEFS,
   RUNE_DEFS,
+  generateEndlessWave,
   getHeroTerrainFit,
   getTerrainBonus,
+  getWaveDef,
   type HeroId,
   type RewardChoice,
+  type RuneId,
   type SimSnapshot,
+  type Tag,
   type TerrainType,
+  type WaveDef,
 } from '../sim';
 
 export interface RewardImpactPill {
@@ -17,6 +23,20 @@ export interface RewardImpactPill {
 export interface RewardDeltaChip {
   readonly label: string;
   readonly kind: 'activated' | 'progress' | 'note';
+}
+
+export interface RewardContextPill {
+  readonly text: string;
+  readonly tone: 'normal' | 'good' | 'warn' | 'boss';
+}
+
+export interface RewardCardMeta {
+  readonly badgeText: string;
+  readonly badgeKind: 'star' | 'syn' | 'normal';
+  readonly isDoubleSynergy: boolean;
+  readonly tags: readonly Tag[];
+  readonly roleLabel: string;
+  readonly ultShort: string;
 }
 
 const BURN_HERO_IDS: ReadonlySet<HeroId> = new Set([
@@ -44,7 +64,82 @@ const KNOCKBACK_HERO_IDS: ReadonlySet<HeroId> = new Set([
   'moyu',
 ]);
 
-function recommendedTerrainLabel(heroId: HeroId): string {
+const HERO_CARD_SUMMARY: Readonly<Record<HeroId, { readonly role: string; readonly ultShort: string }>> = {
+  jinge: { role: '破甲先手', ultShort: '大招「裂石镇岳」· 170无视甲+击退+破甲4.5s（起手）' },
+  chizhu: { role: '溅射灼烧', ultShort: '大招「焚径符阵」· 0.25s示警爆燃145+4s强灼烧' },
+  linyan: { role: '冰控先手', ultShort: '大招「玄冰封途」· 1.3s群冰+3.8s冰印易伤（起手）' },
+  yanzhui: { role: '引爆灼烧', ultShort: '大招「流火贯径」· 125群伤+引爆剩余灼烧' },
+  luodun: { role: '击退护阵', ultShort: '大招「赤岩阻道」· 115群伤+击退+灼烧+1点护盾' },
+  jinsha: { role: '破隐易伤', ultShort: '大招「焚影纸阵」· 135群伤+灼烧+3.5s易伤25%（起手）' },
+  hanfeng: { role: '冰刃破甲', ultShort: '大招「碎冰十斩」· 130群伤(受控+45%)+破甲3.5s（起手）' },
+  bingzhang: { role: '强控护盾', ultShort: '大招「寒钟镇岳」· 1.0s群冰+击退+1点护盾（起手）' },
+  shuangxing: { role: '控场充能', ultShort: '大招「镜霜回潮」· 1.2s群冰+3.2s冰印+友军回能4（起手）' },
+  xingren: { role: '群伤连发', ultShort: '大招「天星箭雨」· 150大范围箭雨，中≥4敌返25能' },
+  yingfeng: { role: '破隐单点', ultShort: '大招「追影七绝」· 195无视甲爆发+易伤20%' },
+  xuanpan: { role: '击退充能', ultShort: '大招「磐鼓齐鸣」· 105群伤+击退+全队回能8+1盾' },
+  moyu: { role: '破甲易伤', ultShort: '大招「幽炉锁煞」· 95群伤+击退+4.0s易伤破甲阵（起手）' },
+  yexing: { role: '暗影易伤', ultShort: '大招「星陨暗潮」· 135群伤+3.5s易伤30%影印（起手）' },
+  shuangzhu: { role: '冰火双控', ultShort: '大招「冰火封途」· 110群伤+1.0s群冰+灼烧+3s冰印（起手）' },
+  chiwei: { role: '溅射破甲', ultShort: '大招「焚岳横扫」· 140破甲3.5s+灼烧，中≥3敌返20能' },
+};
+
+function formatHeroNameList(heroIds: readonly HeroId[]): string {
+  if (heroIds.length === 0) return '';
+  const uniqueNames: string[] = [];
+  for (let i = 0; i < heroIds.length; i++) {
+    const name = HERO_DEFS[heroIds[i]!].name;
+    if (!uniqueNames.includes(name)) uniqueNames.push(name);
+  }
+  if (uniqueNames.length <= 3) return `（${uniqueNames.join('、')}）`;
+  return `（${uniqueNames.slice(0, 2).join('、')}等${uniqueNames.length}人）`;
+}
+
+function getRuneCategoryLabel(runeId: RuneId): string {
+  const def = RUNE_DEFS[runeId];
+  const eff = def.effects;
+  if (eff.bonusTag) return '羁绊纹章';
+  if (
+    runeId === 'rune_tri_terrain' ||
+    eff.highlandDamageBonus ||
+    eff.highlandExtraRange ||
+    eff.chokeExtraAoe ||
+    eff.springExtraEnergy
+  ) {
+    return '地形强化';
+  }
+  if (
+    eff.ultTriHitRefundRatio ||
+    eff.perfectUltExtraMult ||
+    eff.overchargeAmpPer10 ||
+    eff.perfectUltAllyEnergy ||
+    eff.perfectUltShield ||
+    eff.waveStartEnergy ||
+    eff.ultDamageMult
+  ) {
+    return '大招连携';
+  }
+  if (def.category === 'economy' || eff.healBaseHp || eff.grantRerolls || eff.waveStartShield || eff.maxGateShield) {
+    return '续航经济';
+  }
+  return '战力增幅';
+}
+
+function getUpcomingWaveDef(snapshot: SimSnapshot): WaveDef | undefined {
+  if (snapshot.endlessMode && snapshot.wave > snapshot.totalWaves) {
+    return generateEndlessWave(snapshot.wave);
+  }
+  const waveSetId =
+    snapshot.totalWaves > 10
+      ? 'm1_full'
+      : snapshot.totalWaves > 5
+        ? 'm1_trial'
+        : snapshot.totalWaves === 1
+          ? 'stress_400'
+          : 'm0';
+  return getWaveDef(waveSetId, snapshot.wave);
+}
+
+export function recommendedTerrainLabel(heroId: HeroId): string {
   const terrains: readonly TerrainType[] = ['highland', 'choke', 'spring'];
   for (const t of terrains) {
     if (getHeroTerrainFit(heroId, t).fit === 'ideal') {
@@ -87,7 +182,166 @@ export function formatRewardContextStrip(snapshot: SimSnapshot): string {
 }
 
 /**
- * Computes a live 1-line impact pill tailored to the player's current board, terrains, HP, and synergies.
+ * Structured 2-second scannable context pills for the reward modal header,
+ * including upcoming Boss / special-trait wave alert so players make informed counter-picks.
+ */
+export function formatRewardContextPills(
+  snapshot: SimSnapshot,
+  shardText?: string,
+): RewardContextPill[] {
+  const { highland, choke, spring } = countTerrains(snapshot);
+  const pills: RewardContextPill[] = [];
+
+  const lowHp = snapshot.baseHp <= Math.round(snapshot.maxBaseHp * 0.6);
+  const hpText =
+    snapshot.gateShield > 0
+      ? `阵眼 ${snapshot.baseHp}/${snapshot.maxBaseHp} (+${snapshot.gateShield}盾)`
+      : `阵眼 ${snapshot.baseHp}/${snapshot.maxBaseHp}`;
+  pills.push({ text: hpText, tone: lowHp ? 'warn' : 'normal' });
+
+  const benchPart = snapshot.bench.length > 0 ? ` · 备${snapshot.bench.length}/6` : '';
+  pills.push({
+    text: `阵位 ${snapshot.heroes.length}/${snapshot.slots.length}（高${highland} 隘${choke} 泉${spring}${benchPart}）`,
+    tone: 'normal',
+  });
+
+  const activeSyns = snapshot.synergies
+    .filter((s) => s.activeTier > 0)
+    .sort((a, b) => b.activeTier - a.activeTier || b.count - a.count)
+    .map((s) => `${s.tag}(${s.activeTier})`)
+    .join(' ');
+  pills.push({
+    text: activeSyns ? `羁绊 ${activeSyns}` : '暂无激活羁绊',
+    tone: activeSyns ? 'good' : 'normal',
+  });
+
+  // Next-wave Boss or trait preview pill (huge 2-second decision anchor!)
+  const nextWave = getUpcomingWaveDef(snapshot);
+  if (nextWave) {
+    const bossGroup = nextWave.groups.find((g) => ENEMY_DEFS[g.enemyId].isBoss);
+    if (bossGroup) {
+      const bossName = ENEMY_DEFS[bossGroup.enemyId].name;
+      pills.push({ text: `⚠ 下波首领：${bossName}`, tone: 'boss' });
+    } else {
+      const traits: string[] = [];
+      if (nextWave.groups.some((g) => g.enemyId === 'mist_shade')) traits.push('隐身');
+      if (nextWave.groups.some((g) => g.enemyId === 'gale_moth')) traits.push('飞行');
+      if (nextWave.groups.some((g) => g.enemyId === 'lotus_mender')) traits.push('治疗');
+      if (nextWave.groups.some((g) => g.enemyId === 'ward_turtle')) traits.push('护盾');
+      if (traits.length > 0) {
+        pills.push({ text: `下波第${snapshot.wave}波 · 含${traits.slice(0, 2).join('/')}`, tone: 'normal' });
+      }
+    }
+  }
+
+  if (shardText) {
+    pills.push({ text: shardText, tone: 'normal' });
+  }
+
+  return pills;
+}
+
+/**
+ * Produces 2-second identity metadata for a reward card (double-synergy spike badge, hero tags/role/ult, or rune category).
+ */
+export function getRewardCardMeta(choice: RewardChoice): RewardCardMeta {
+  const activated = choice.synergyDeltas.filter((d) => d.activatesTier > 0);
+  const isStarUp = choice.willStarUp !== null;
+  const isDoubleSynergy = !isStarUp && activated.length >= 2;
+
+  let badgeText = choice.badge;
+  let badgeKind: 'star' | 'syn' | 'normal' = isStarUp ? 'star' : activated.length > 0 ? 'syn' : 'normal';
+  if (isDoubleSynergy) {
+    badgeText = `✦ 双启 ${activated.map((d) => `${d.tag}(${d.activatesTier})`).join('+')}`;
+    badgeKind = 'syn';
+  }
+
+  if (choice.kind === 'hero' && choice.heroId) {
+    const def = HERO_DEFS[choice.heroId];
+    const summary = HERO_CARD_SUMMARY[choice.heroId];
+    return {
+      badgeText,
+      badgeKind,
+      isDoubleSynergy,
+      tags: def.tags,
+      roleLabel: summary.role,
+      ultShort: summary.ultShort,
+    };
+  }
+
+  if (choice.kind === 'rune' && choice.runeId) {
+    return {
+      badgeText,
+      badgeKind,
+      isDoubleSynergy,
+      tags: RUNE_DEFS[choice.runeId].effects.bonusTag ? [RUNE_DEFS[choice.runeId].effects.bonusTag!] : [],
+      roleLabel: getRuneCategoryLabel(choice.runeId),
+      ultShort: '',
+    };
+  }
+
+  return {
+    badgeText,
+    badgeKind,
+    isDoubleSynergy,
+    tags: [],
+    roleLabel: '',
+    ultShort: '',
+  };
+}
+
+/**
+ * Picks at most 1 clearly superior recommendation index strictly grounded in board facts
+ * (3★/2★ star-up > double synergy activation > single synergy activation > high-match epic/rare rune).
+ * Returns null if tied at the top or no option has a clear immediate board spike.
+ */
+export function pickRecommendedRewardIndex(
+  choices: readonly RewardChoice[],
+  snapshot: SimSnapshot,
+): number | null {
+  if (choices.length < 2) return null;
+  let bestIdx = -1;
+  let bestScore = 0;
+  let tied = false;
+
+  for (let i = 0; i < choices.length; i++) {
+    const c = choices[i]!;
+    const impact = computeRewardImpact(c, snapshot);
+    const activatedCount = c.synergyDeltas.filter((d) => d.activatesTier > 0).length;
+    const maxActivatedTier = c.synergyDeltas.reduce((m, d) => Math.max(m, d.activatesTier), 0);
+
+    let score = 0;
+    if (c.willStarUp === 3) {
+      score = 120;
+    } else if (c.willStarUp === 2) {
+      score = 100;
+    } else if (activatedCount >= 2) {
+      score = 88 + maxActivatedTier;
+    } else if (activatedCount === 1 && impact.tone !== 'warn') {
+      score = 70 + maxActivatedTier;
+    } else if (c.kind === 'rune' && c.runeId && impact.tone === 'good') {
+      const rarity = RUNE_DEFS[c.runeId].rarity;
+      score = rarity === 'epic' ? 56 : rarity === 'rare' ? 46 : 34;
+    } else if (c.kind === 'hero' && impact.tone === 'good') {
+      score = 32;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestIdx = i;
+      tied = false;
+    } else if (score === bestScore && score > 0) {
+      tied = true;
+    }
+  }
+
+  if (bestIdx < 0 || tied || bestScore < 46) return null;
+  return bestIdx;
+}
+
+/**
+ * Computes a live 1-line impact pill tailored to the player's current board, terrains, HP, and synergies,
+ * naming exact benefiting heroes on board so the player evaluates utility in <2 seconds.
  */
 export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot): RewardImpactPill {
   if (choice.kind === 'hero' && choice.heroId) {
@@ -189,7 +443,7 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       };
     }
 
-    // 3) Terrain-specific runes
+    // 3) Terrain-specific runes with exact hero names
     if (runeId === 'rune_tri_terrain') {
       return {
         text: `当前覆盖：高台 ${highland} / 隘口 ${choke} / 泉眼 ${spring}`,
@@ -197,18 +451,21 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       };
     }
     if (eff.highlandDamageBonus || eff.highlandExtraRange) {
-      return highland > 0
-        ? { text: `当前高台受益：${highland} 名英雄`, tone: 'good' }
+      const ids = snapshot.heroes.filter((h) => h.terrain === 'highland').map((h) => h.id);
+      return ids.length > 0
+        ? { text: `当前高台受益：${ids.length} 名${formatHeroNameList(ids)}`, tone: 'good' }
         : { text: '当前高台 0 名（备战调位即可吃满）', tone: 'warn' };
     }
     if (eff.chokeExtraAoe && !eff.knockbackMult) {
-      return choke > 0
-        ? { text: `当前隘口受益：${choke} 名英雄`, tone: 'good' }
+      const ids = snapshot.heroes.filter((h) => h.terrain === 'choke').map((h) => h.id);
+      return ids.length > 0
+        ? { text: `当前隘口受益：${ids.length} 名${formatHeroNameList(ids)}`, tone: 'good' }
         : { text: '当前隘口 0 名（备战调位即可吃满）', tone: 'warn' };
     }
     if (eff.springExtraEnergy) {
-      return spring > 0
-        ? { text: `当前泉眼受益：${spring} 名 · 全队蓄势上限+10`, tone: 'good' }
+      const ids = snapshot.heroes.filter((h) => h.terrain === 'spring').map((h) => h.id);
+      return ids.length > 0
+        ? { text: `当前泉眼受益：${ids.length} 名${formatHeroNameList(ids)} · 蓄势上限+10`, tone: 'good' }
         : { text: '当前泉眼 0 名（备战可调位）· 全队蓄势+10', tone: 'warn' };
     }
 
@@ -239,35 +496,38 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       };
     }
 
-    // 5) Archetype / mechanic squad match counters
+    // 5) Archetype / mechanic squad match counters with exact hero names
     if (eff.burnDamageMult || eff.extraBurnExplodeRatio) {
-      const burnCount = snapshot.heroes.filter((h) => BURN_HERO_IDS.has(h.id)).length;
-      return burnCount > 0
-        ? { text: `当前灼烧英雄：${burnCount} 名`, tone: 'good' }
+      const ids = snapshot.heroes.filter((h) => BURN_HERO_IDS.has(h.id)).map((h) => h.id);
+      return ids.length > 0
+        ? { text: `当前灼烧英雄：${ids.length} 名${formatHeroNameList(ids)}`, tone: 'good' }
         : { text: '当前灼烧英雄 0 名（需搭配焰将）', tone: 'warn' };
     }
     if (eff.controlDurationMult || eff.vsControlledDamageMult) {
-      const frostCount = snapshot.heroes.filter((h) => FROST_CONTROL_HERO_IDS.has(h.id)).length;
-      return frostCount > 0
-        ? { text: `当前冰控英雄：${frostCount} 名（全队吃受控增伤）`, tone: 'good' }
+      const ids = snapshot.heroes.filter((h) => FROST_CONTROL_HERO_IDS.has(h.id)).map((h) => h.id);
+      return ids.length > 0
+        ? { text: `当前冰控英雄：${ids.length} 名${formatHeroNameList(ids)}（全队吃受控伤）`, tone: 'good' }
         : { text: '当前冰控英雄 0 名（需搭配霜将）', tone: 'warn' };
     }
     if (eff.knockbackMult) {
-      const kbCount = snapshot.heroes.filter((h) => KNOCKBACK_HERO_IDS.has(h.id)).length;
-      return kbCount > 0 || choke > 0
-        ? { text: `当前击退大招：${kbCount} 名 · 隘口 ${choke} 名`, tone: 'good' }
+      const ids = snapshot.heroes.filter((h) => KNOCKBACK_HERO_IDS.has(h.id)).map((h) => h.id);
+      return ids.length > 0 || choke > 0
+        ? {
+            text: `当前击退大招：${ids.length} 名${formatHeroNameList(ids)} · 隘口 ${choke} 名`,
+            tone: 'good',
+          }
         : { text: '当前无击退大招且隘口 0 名', tone: 'warn' };
     }
     if (eff.splashSecondaryBonus) {
-      const splashCount = snapshot.heroes.filter((h) => HERO_DEFS[h.id].splashRadius > 0).length;
-      return splashCount > 0
-        ? { text: `当前溅射普攻：${splashCount} 名 · 全队大招范围+14%`, tone: 'good' }
+      const ids = snapshot.heroes.filter((h) => HERO_DEFS[h.id].splashRadius > 0).map((h) => h.id);
+      return ids.length > 0
+        ? { text: `当前溅射普攻：${ids.length} 名${formatHeroNameList(ids)} · 大招范围+14%`, tone: 'good' }
         : { text: '当前无溅射普攻（仍吃全队大招范围+14%）', tone: 'neutral' };
     }
     if (eff.highStarDamageMult) {
-      const star2Count = snapshot.heroes.filter((h) => h.star >= 2).length;
-      return star2Count > 0
-        ? { text: `当前 2★+ 英雄：${star2Count} 名立即吃满`, tone: 'good' }
+      const ids = snapshot.heroes.filter((h) => h.star >= 2).map((h) => h.id);
+      return ids.length > 0
+        ? { text: `当前 2★+ 英雄：${ids.length} 名${formatHeroNameList(ids)}立即吃满`, tone: 'good' }
         : { text: '当前 2★+ 英雄 0 名（升星后即生效）', tone: 'warn' };
     }
     if (eff.ultTriHitRefundRatio) {

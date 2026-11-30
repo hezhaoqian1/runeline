@@ -648,6 +648,7 @@ export interface EnemyState {
   readonly armorBreakTimer: number;
   readonly vulnRatio: number;
   readonly vulnTimer: number;
+  readonly ultSetupTimer?: number;
 }
 
 export interface ProjectileState {
