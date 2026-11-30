@@ -253,7 +253,7 @@ function formatEndlessAffixNames(affixes: readonly EndlessAffixId[]): string {
     .join(' + ');
 }
 
-function shouldHighlightNextCycleForecast(wave: number): boolean {
+export function shouldHighlightNextCycleForecast(wave: number): boolean {
   return wave >= 31 && (wave % 5 === 4 || wave % 5 === 0);
 }
 
@@ -442,8 +442,10 @@ export function pickRecommendedRewardIndex(
   snapshot: SimSnapshot,
 ): number | null {
   if (choices.length < 2) return null;
+  const isPactOffer = choices.every((c) => c.kind === 'pact');
   let bestIdx = -1;
   let bestScore = 0;
+  let secondBestScore = 0;
   let tied = false;
 
   for (let i = 0; i < choices.length; i++) {
@@ -453,7 +455,38 @@ export function pickRecommendedRewardIndex(
     const maxActivatedTier = c.synergyDeltas.reduce((m, d) => Math.max(m, d.activatesTier), 0);
 
     let score = 0;
-    if (c.willStarUp === 3) {
+    if (c.kind === 'pact' && c.pactId) {
+      const lowHpCritical = snapshot.baseHp <= Math.round(snapshot.maxBaseHp * 0.55);
+      const lowHpWarn = snapshot.baseHp <= Math.round(snapshot.maxBaseHp * 0.7);
+      const hasShieldTide =
+        snapshot.endlessAffixes.includes('shield_tide') ||
+        snapshot.nextEndlessAffixes.includes('shield_tide');
+      const hasSpiritSurge = snapshot.endlessAffixes.includes('spirit_surge');
+      const hasStarSynergy = snapshot.synergies.some((s) => s.tag === '星' && s.activeTier >= 2);
+      const lowRerolls = snapshot.rerolls <= 1;
+
+      switch (c.pactId) {
+        case 'pact_star_ascend':
+          score = c.willStarUp === 3 ? 92 : c.willStarUp === 2 ? 76 : 70;
+          break;
+        case 'pact_tag_imprint':
+          if (maxActivatedTier >= 6) score = 96;
+          else if (maxActivatedTier >= 4) score = 84;
+          else if (maxActivatedTier >= 2) score = 74;
+          else if (c.synergyDeltas.length === 0) score = 68;
+          else score = 60;
+          break;
+        case 'pact_gate_fortify':
+          score = lowHpCritical ? 102 : lowHpWarn ? 82 : 52;
+          break;
+        case 'pact_overdrive_ult':
+          score = hasShieldTide ? 88 : hasSpiritSurge ? 82 : 64;
+          break;
+        case 'pact_spirit_reforge':
+          score = lowRerolls ? 80 : hasStarSynergy ? 74 : 62;
+          break;
+      }
+    } else if (c.willStarUp === 3) {
       score = 120;
     } else if (c.willStarUp === 2) {
       score = 100;
@@ -464,26 +497,24 @@ export function pickRecommendedRewardIndex(
     } else if (c.kind === 'rune' && c.runeId && impact.tone === 'good') {
       const rarity = RUNE_DEFS[c.runeId].rarity;
       score = rarity === 'epic' ? 56 : rarity === 'rare' ? 46 : 34;
-    } else if (c.kind === 'pact' && c.pactId) {
-      if (c.pactId === 'pact_gate_fortify' && snapshot.baseHp <= Math.round(snapshot.maxBaseHp * 0.6)) {
-        score = 68;
-      } else {
-        score = 40;
-      }
     } else if (c.kind === 'hero' && impact.tone === 'good') {
       score = 32;
     }
 
     if (score > bestScore) {
+      secondBestScore = bestScore;
       bestScore = score;
       bestIdx = i;
       tied = false;
     } else if (score === bestScore && score > 0) {
       tied = true;
+    } else if (score > secondBestScore) {
+      secondBestScore = score;
     }
   }
 
   if (bestIdx < 0 || tied || bestScore < 46) return null;
+  if (isPactOffer && bestScore - secondBestScore < 8) return null;
   return bestIdx;
 }
 

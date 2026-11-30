@@ -27,6 +27,16 @@ import {
   type ActiveRunSaveRecord,
 } from './meta/activeRunSave';
 import {
+  KEY_ACTION_LABELS,
+  QUALITY_DEFS,
+  REWARD_KEY_ACTIONS,
+  SLOT_KEY_ACTIONS,
+  SettingsStore,
+  formatKeyCodeLabel,
+  isBindableKeyCode,
+  type KeyAction,
+} from './meta/settings';
+import {
   MetaProgressStore,
   evaluateLiveMilestones,
   getDailyChallengeConfig,
@@ -76,6 +86,7 @@ function isStructuralHudEvent(ev: SimEvent): boolean {
 class RunelineApp {
   private sim: RunelineSim;
   private readonly audio = new ProceduralAudio();
+  private readonly settingsStore = new SettingsStore();
   private readonly onboarding = new OnboardingTracker();
   private readonly meta = new MetaProgressStore();
   private readonly activeRunSave = new ActiveRunSaveStore();
@@ -118,6 +129,15 @@ class RunelineApp {
   private verifiedRunStatuses: Record<string, VerifiedRunBadge> = {};
   private replayVerifyResult: ReplayVerifyResult | null = null;
 
+  private settingsModalOpen = false;
+  private capturingKeyAction: KeyAction | null = null;
+  private settingsStatusMsg = '';
+  private fpsSampleFrames = 0;
+  private fpsSampleMs = 0;
+  private fpsLastRenderMs = 0;
+  private lastMeasuredFps = 60;
+  private lastMeasuredFrameMs = 16.7;
+
   private selectedSlot: number | null = null;
   private selectedBench: number | null = null;
   private hoveredSlot: number | null = null;
@@ -159,16 +179,82 @@ class RunelineApp {
 
     this.hud = new HudController(hudHost, {
       onStartWave: () => this.startWave(),
-      onToggleSpeed: () => {
-        this.audio.unlock();
-        this.speedMultiplier = this.speedMultiplier === 1 ? 2 : 1;
-        this.renderHudNow();
-      },
+      onToggleSpeed: () => this.toggleSpeed(),
       onToggleMute: () => {
-        const nowMuted = this.audio.toggleMute();
-        if (!nowMuted) {
+        const next = this.settingsStore.toggleMute();
+        this.applyAudioSettings();
+        if (!next.muted) {
           this.audio.unlock();
         }
+        this.settingsStatusMsg = next.muted ? '已静音全部音效' : `已取消静音（音量 ${next.sfxVolume}%）`;
+        this.renderHudNow();
+      },
+      onOpenSettings: () => {
+        this.blurActiveElement();
+        this.metaModalOpen = false;
+        this.settingsModalOpen = true;
+        this.capturingKeyAction = null;
+        this.settingsStatusMsg = '';
+        this.renderHudNow();
+      },
+      onCloseSettings: () => this.closeSettingsModal(),
+      onSetVolume: (volume) => {
+        const next = this.settingsStore.setVolume(volume);
+        this.applyAudioSettings();
+        this.settingsStatusMsg = next.muted ? '音量已调至 0%（静音）' : '';
+        this.renderHudNow();
+      },
+      onTestSfx: () => {
+        let cur = this.settingsStore.get();
+        if (cur.muted || cur.sfxVolume === 0) {
+          cur = this.settingsStore.setMuted(false);
+          this.applyAudioSettings();
+        }
+        this.audio.playTestCue();
+        this.settingsStatusMsg = `♪ 已播放试听音效（当前音量 ${cur.sfxVolume}%）`;
+        this.renderHudNow();
+      },
+      onSetQuality: (quality) => {
+        this.settingsStore.setQuality(quality);
+        this.applySceneSettings();
+        this.settingsStatusMsg = `✓ 已切换至「${QUALITY_DEFS[quality].label}」档位`;
+        this.renderHudNow();
+      },
+      onToggleScreenShake: () => {
+        const cur = this.settingsStore.get();
+        const next = this.settingsStore.setScreenShake(!cur.screenShake);
+        this.applySceneSettings();
+        this.settingsStatusMsg = next.screenShake ? '✓ 已开启战斗镜头震动' : '✓ 已关闭战斗镜头震动';
+        this.renderHudNow();
+      },
+      onToggleShowFps: () => {
+        const cur = this.settingsStore.get();
+        const next = this.settingsStore.setShowFps(!cur.showFps);
+        this.hud.updateFps(this.lastMeasuredFps, this.lastMeasuredFrameMs, next.showFps);
+        this.settingsStatusMsg = next.showFps ? '✓ 已开启实时帧率显示 (FPS)' : '已隐藏帧率显示';
+        this.renderHudNow();
+      },
+      onStartRebind: (action) => {
+        if (this.capturingKeyAction === action) {
+          this.capturingKeyAction = null;
+          this.settingsStatusMsg = '已取消改键';
+        } else {
+          this.capturingKeyAction = action;
+          this.settingsStatusMsg = `请按下新按键绑定「${KEY_ACTION_LABELS[action]}」（Esc 取消）`;
+        }
+        this.renderHudNow();
+      },
+      onResetKeybindings: () => {
+        this.settingsStore.resetKeybindings();
+        this.capturingKeyAction = null;
+        this.settingsStatusMsg = '✓ 已恢复全部默认快捷键';
+        this.renderHudNow();
+      },
+      onResetAllSettings: () => {
+        this.settingsStore.resetAll();
+        this.capturingKeyAction = null;
+        this.applySettingsToRuntime();
+        this.settingsStatusMsg = '✓ 已恢复全部默认设置';
         this.renderHudNow();
       },
       onToggleGuide: () => {
@@ -186,8 +272,11 @@ class RunelineApp {
       onToggleDaily: () => this.toggleDailyMode(),
       onStartDaily: () => this.startDailyChallenge(),
       onOpenMeta: (tab, codexSubTab) => {
+        this.blurActiveElement();
         if (tab) this.metaTab = tab;
         if (codexSubTab) this.codexSubTab = codexSubTab;
+        this.settingsModalOpen = false;
+        this.capturingKeyAction = null;
         this.metaModalOpen = true;
         this.todayDailyDate = getDailyChallengeDateKey();
         this.renderHudNow();
@@ -335,12 +424,53 @@ class RunelineApp {
       scene: [this.scene],
     });
 
+    this.applySettingsToRuntime();
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('pagehide', this.handlePageHide);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
     this.renderHudNow();
-    this.lastFrameMs = performance.now();
+    const now = performance.now();
+    this.lastFrameMs = now;
+    this.fpsLastRenderMs = now;
     this.rafId = requestAnimationFrame(this.loop);
+  }
+
+  private applyAudioSettings(): void {
+    const s = this.settingsStore.get();
+    this.audio.setVolume(s.sfxVolume / 100);
+    this.audio.setMuted(s.muted);
+  }
+
+  private applySceneSettings(): void {
+    const s = this.settingsStore.get();
+    this.scene.setRenderSettings(s.quality, s.screenShake);
+  }
+
+  private applySettingsToRuntime(): void {
+    this.applyAudioSettings();
+    this.applySceneSettings();
+    this.hud.updateFps(this.lastMeasuredFps, this.lastMeasuredFrameMs, this.settingsStore.get().showFps);
+  }
+
+  private toggleSpeed(): void {
+    this.audio.unlock();
+    this.speedMultiplier = this.speedMultiplier === 1 ? 2 : 1;
+    this.renderHudNow();
+  }
+
+  private blurActiveElement(): void {
+    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  }
+
+  private closeSettingsModal(): void {
+    this.blurActiveElement();
+    this.settingsModalOpen = false;
+    this.capturingKeyAction = null;
+    this.settingsStatusMsg = '';
+    this.lastFrameMs = performance.now();
+    this.renderHudNow();
   }
 
   private createRunSim(seed: number, mode: RunMode = this.runMode): RunelineSim {
@@ -481,6 +611,8 @@ class RunelineApp {
     this.endReplayStatus = '';
     this.replayVerifyResult = null;
     this.metaModalOpen = false;
+    this.settingsModalOpen = false;
+    this.capturingKeyAction = null;
     this.pendingActiveSave = null;
     this.resumeNotice = '';
     this.lockedDiffNotice = '';
@@ -653,6 +785,7 @@ class RunelineApp {
   }
 
   private closeMetaModal(): void {
+    this.blurActiveElement();
     this.metaModalOpen = false;
     this.metaUnlockNotice = '';
     this.replayVerifyResult = null;
@@ -742,6 +875,44 @@ class RunelineApp {
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
     if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
 
+    if (this.settingsModalOpen) {
+      if (this.capturingKeyAction !== null) {
+        event.preventDefault();
+        if (event.code === 'Escape' || event.key === 'Escape') {
+          this.capturingKeyAction = null;
+          this.settingsStatusMsg = '已取消改键';
+          this.renderHudNow();
+          return;
+        }
+        if (!isBindableKeyCode(event.code)) {
+          this.audio.playInvalid();
+          this.settingsStatusMsg = '该按键暂不支持绑定（请使用字母、数字、空格、回车、方向键或标点键）';
+          this.renderHudNow();
+          return;
+        }
+        const action = this.capturingKeyAction;
+        const res = this.settingsStore.setKeybinding(action, event.code);
+        this.capturingKeyAction = null;
+        if (res.ok) {
+          this.audio.unlock();
+          this.audio.playSwap();
+          const newLabel = formatKeyCodeLabel(event.code);
+          this.settingsStatusMsg = res.swappedWith
+            ? `✓ 已将「${KEY_ACTION_LABELS[action]}」设为 [${newLabel}]（与「${KEY_ACTION_LABELS[res.swappedWith]}」自动互换）`
+            : `✓ 已将「${KEY_ACTION_LABELS[action]}」设为 [${newLabel}]`;
+        } else {
+          this.audio.playInvalid();
+          this.settingsStatusMsg = '改键失败，请重试';
+        }
+        this.renderHudNow();
+        return;
+      }
+      if (event.key === 'Escape') {
+        this.closeSettingsModal();
+      }
+      return;
+    }
+
     if (this.metaModalOpen) {
       if (event.key === 'Escape') {
         this.closeMetaModal();
@@ -749,8 +920,10 @@ class RunelineApp {
       return;
     }
 
+    const kb = this.settingsStore.get().keybindings;
+
     if (this.resumeWavePaused) {
-      if (event.code === 'Space' || event.key === 'Enter') {
+      if (event.code === kb.startWave || event.code === 'Space' || event.key === 'Enter') {
         event.preventDefault();
         this.unpauseResumedWave();
       }
@@ -769,33 +942,53 @@ class RunelineApp {
     }
 
     if (phase === 'reward') {
-      const k = event.key.toLowerCase();
-      if (k === 'q' || k === '1') {
-        this.pickReward(0);
-      } else if (k === 'w' || k === '2') {
-        this.pickReward(1);
-      } else if (k === 'e' || k === '3') {
-        this.pickReward(2);
-      } else if (k === 'r') {
+      for (let i = 0; i < REWARD_KEY_ACTIONS.length; i++) {
+        if (event.code === kb[REWARD_KEY_ACTIONS[i]!]) {
+          event.preventDefault();
+          this.pickReward(i);
+          return;
+        }
+      }
+      if (event.code === kb.rerollReward) {
+        event.preventDefault();
         this.rerollReward();
+        return;
+      }
+      // Keep Digit1..Digit3 quick-pick fallback when not explicitly bound to reroll/another reward slot
+      if (event.key === '1') {
+        this.pickReward(0);
+      } else if (event.key === '2') {
+        this.pickReward(1);
+      } else if (event.key === '3') {
+        this.pickReward(2);
       }
       return;
     }
 
-    if (event.key >= '1' && event.key <= '8') {
-      const slotIndex = Number(event.key) - 1;
-      this.audio.unlock();
-      if (phase === 'wave') {
-        this.tryCastUlt(slotIndex);
-      } else if (phase === 'prep') {
-        this.handlePrepSlotSelect(slotIndex);
+    if (phase !== 'prep' && phase !== 'wave') return;
+
+    for (let i = 0; i < SLOT_KEY_ACTIONS.length; i++) {
+      if (event.code === kb[SLOT_KEY_ACTIONS[i]!]) {
+        event.preventDefault();
+        this.audio.unlock();
+        if (phase === 'wave') {
+          this.tryCastUlt(i);
+        } else if (phase === 'prep') {
+          this.handlePrepSlotSelect(i);
+        }
+        return;
       }
-      return;
     }
 
-    if (event.code === 'Space') {
+    if (event.code === kb.startWave) {
       event.preventDefault();
       this.startWave();
+      return;
+    }
+
+    if (event.code === kb.toggleSpeed) {
+      event.preventDefault();
+      this.toggleSpeed();
       return;
     }
 
@@ -1124,21 +1317,23 @@ class RunelineApp {
   }
 
   private hudOptions(snap: SimSnapshot, ultPreviews: readonly (UltPreview | null)[]) {
+    const settings = this.settingsStore.get();
+    const modalBlocking = this.metaModalOpen || this.settingsModalOpen;
     return {
       selectedSlot: this.selectedSlot,
       selectedBench: this.selectedBench,
       hoveredSlot: this.hoveredSlot,
       speedMultiplier: this.speedMultiplier,
-      muted: this.audio.isMuted(),
+      muted: settings.muted || settings.sfxVolume === 0,
       guideEnabled: this.onboarding.isEnabled(),
-      guideTip: this.metaModalOpen ? null : this.onboarding.getActiveTip(snap, ultPreviews),
+      guideTip: modalBlocking ? null : this.onboarding.getActiveTip(snap, ultPreviews),
       runMode: this.runMode,
       activeRunDailyDate: this.activeRunDailyDate,
       activeHeroPoolCount: this.activeHeroPoolCount,
       activeRunePoolCount: this.activeRunePoolCount,
       activeFeaturedRunes: this.activeFeaturedRunes,
       sessionNewUnlockIds: this.sessionNewUnlockIds,
-      liveUnlockToast: this.metaModalOpen ? '' : this.liveUnlockToast,
+      liveUnlockToast: modalBlocking ? '' : this.liveUnlockToast,
       lockedDifficultyNotice: this.lockedDiffNotice,
       pendingActiveSave: this.pendingActiveSave?.summary ?? null,
       resumeNotice: this.resumeNotice,
@@ -1162,15 +1357,38 @@ class RunelineApp {
         verifiedRunStatuses: this.verifiedRunStatuses,
         replayVerifyResult: this.replayVerifyResult,
       },
+      settingsModal: {
+        open: this.settingsModalOpen,
+        settings,
+        capturingAction: this.capturingKeyAction,
+        statusMessage: this.settingsStatusMsg,
+      },
+      keybindings: settings.keybindings,
       ultPreviews,
     };
   }
 
   private readonly loop = (nowMs: number): void => {
-    const rawDt = Math.min(0.05, Math.max(0, (nowMs - this.lastFrameMs) / 1000));
+    const frameDeltaMs = Math.max(0, nowMs - this.lastFrameMs);
+    const rawDt = Math.min(0.05, frameDeltaMs / 1000);
     this.lastFrameMs = nowMs;
 
-    if (this.metaModalOpen || this.resumeWavePaused) {
+    if (frameDeltaMs > 0 && frameDeltaMs < 1000) {
+      this.fpsSampleFrames += 1;
+      this.fpsSampleMs += frameDeltaMs;
+      if (nowMs - this.fpsLastRenderMs >= 500) {
+        const avgMs = this.fpsSampleMs / Math.max(1, this.fpsSampleFrames);
+        const fps = avgMs > 0 ? 1000 / avgMs : 60;
+        this.lastMeasuredFps = fps;
+        this.lastMeasuredFrameMs = avgMs;
+        this.fpsSampleFrames = 0;
+        this.fpsSampleMs = 0;
+        this.fpsLastRenderMs = nowMs;
+        this.hud.updateFps(fps, avgMs, this.settingsStore.get().showFps);
+      }
+    }
+
+    if (this.metaModalOpen || this.settingsModalOpen || this.resumeWavePaused) {
       this.rafId = requestAnimationFrame(this.loop);
       return;
     }

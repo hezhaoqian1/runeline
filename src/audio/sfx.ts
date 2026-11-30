@@ -9,6 +9,7 @@ const RUNE_BASE_FREQ: Record<RuneColor, number> = {
 export class ProceduralAudio {
   private ctx: AudioContext | null = null;
   private muted = false;
+  private volume = 0.8;
   private lastAttackAt = -1;
   private lastKillAt = -1;
   private lastLeakAt = -1;
@@ -17,9 +18,38 @@ export class ProceduralAudio {
     return this.muted;
   }
 
+  getVolume(): number {
+    return this.volume;
+  }
+
+  setVolume(volumeRatio: number): void {
+    if (!Number.isFinite(volumeRatio)) return;
+    this.volume = Math.max(0, Math.min(1, volumeRatio));
+  }
+
+  setMuted(muted: boolean): void {
+    this.muted = Boolean(muted);
+  }
+
   toggleMute(): boolean {
     this.muted = !this.muted;
     return this.muted;
+  }
+
+  playTestCue(): void {
+    if (this.muted || this.volume <= 0) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const play = (): void => {
+      if (!this.muted && this.volume > 0) {
+        this.playArpeggio([392.0, 523.25, 659.25], 0.055, 0.075);
+      }
+    };
+    if (ctx.state === 'suspended') {
+      void ctx.resume().then(play).catch(() => {});
+    } else {
+      play();
+    }
   }
 
   unlock(): void {
@@ -46,7 +76,7 @@ export class ProceduralAudio {
   }
 
   playEvents(events: readonly SimEvent[]): void {
-    if (this.muted || events.length === 0) return;
+    if (this.muted || this.volume <= 0 || events.length === 0) return;
     const ctx = this.ensureContext();
     if (!ctx || ctx.state !== 'running') return;
 
@@ -163,8 +193,10 @@ export class ProceduralAudio {
   }
 
   private playArpeggio(freqs: readonly number[], stepSec: number, gainPeak: number): void {
+    if (this.muted || this.volume <= 0) return;
     const ctx = this.ensureContext();
     if (!ctx || ctx.state !== 'running') return;
+    const scaledPeak = Math.max(0.0002, gainPeak * this.volume);
     const baseTime = ctx.currentTime;
     for (let i = 0; i < freqs.length; i++) {
       const start = baseTime + i * stepSec;
@@ -173,7 +205,7 @@ export class ProceduralAudio {
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(freqs[i]!, start);
       gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.linearRampToValueAtTime(gainPeak, start + 0.015);
+      gain.gain.linearRampToValueAtTime(scaledPeak, start + 0.015);
       gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.24);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -189,9 +221,10 @@ export class ProceduralAudio {
     type: OscillatorType,
     gainPeak: number,
   ): void {
-    if (this.muted) return;
+    if (this.muted || this.volume <= 0) return;
     const ctx = this.ensureContext();
     if (!ctx || ctx.state !== 'running') return;
+    const scaledPeak = Math.max(0.0002, gainPeak * this.volume);
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -201,7 +234,7 @@ export class ProceduralAudio {
       osc.frequency.exponentialRampToValueAtTime(Math.max(30, endFreq), now + duration);
     }
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(gainPeak, now + Math.min(0.014, duration * 0.3));
+    gain.gain.linearRampToValueAtTime(scaledPeak, now + Math.min(0.014, duration * 0.3));
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
     osc.connect(gain);
     gain.connect(ctx.destination);

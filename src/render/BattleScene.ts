@@ -15,6 +15,7 @@ import {
   type UltPreview,
 } from '../sim';
 import { pickSpotlightUltSlot } from '../ui/tacticalFeedback';
+import type { GraphicsQuality } from '../meta/settings';
 import {
   RUNE_PALETTE,
   enemyTextureKey,
@@ -153,10 +154,35 @@ export class BattleScene extends Phaser.Scene {
   private lastBannerText = '';
   private bannerRemaining = 0;
   private textUploadsThisFrame = 0;
+  private quality: GraphicsQuality = 'high';
+  private screenShakeEnabled = true;
 
   constructor(callbacks: BattleSceneCallbacks) {
     super('battle');
     this.callbacks = callbacks;
+  }
+
+  setRenderSettings(quality: GraphicsQuality, screenShake: boolean): void {
+    this.quality = quality;
+    this.screenShakeEnabled = screenShake;
+    if (quality === 'low') {
+      this.attackFlashes.length = 0;
+      if (this.projectileTrailGraphics) {
+        this.projectileTrailGraphics.clear();
+      }
+      // Keep only priority/danger bursts so low-end switches take effect immediately
+      let w = 0;
+      for (let i = 0; i < this.bursts.length; i++) {
+        const b = this.bursts[i]!;
+        if (b.isPriority || b.isDanger) this.bursts[w++] = b;
+      }
+      this.bursts.length = Math.min(w, 10);
+    }
+  }
+
+  private triggerShake(durationMs: number, intensity: number): void {
+    if (!this.isCreated || !this.screenShakeEnabled) return;
+    this.cameras?.main?.shake(durationMs, intensity, false);
   }
 
   create(): void {
@@ -483,7 +509,9 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private pushBurst(burst: BurstVfx): void {
-    if (this.bursts.length >= MAX_BURSTS) {
+    if (this.quality === 'low' && !burst.isPriority && !burst.isDanger) return;
+    const cap = this.quality === 'low' ? 10 : this.quality === 'medium' ? 20 : MAX_BURSTS;
+    if (this.bursts.length >= cap) {
       if (!burst.isPriority && !burst.isDanger) return;
       // Evict the oldest non-priority burst first; otherwise fall back to oldest entry
       const evictIdx = this.bursts.findIndex((b) => !b.isPriority && !b.isDanger);
@@ -510,17 +538,20 @@ export class BattleScene extends Phaser.Scene {
         break;
       }
     }
-    const highDensity = enemyCount > 120;
-    const ultraDensity = enemyCount > 200;
-    const maxDamageLabels = highDensity ? 2 : 3;
-    const maxUltDamageLabels = hadUltImpactCallout ? 0 : highDensity ? 1 : 2;
-    const maxNonBossKillBursts = enemyCount > 60 ? 6 : MAX_BURSTS;
+    const isLow = this.quality === 'low';
+    const isMed = this.quality === 'medium';
+    const highDensity = enemyCount > 120 || (isMed && enemyCount > 24);
+    const ultraDensity = enemyCount > 200 || isLow;
+    const maxDamageLabels = isLow ? 0 : highDensity ? 2 : 3;
+    const maxUltDamageLabels = isLow || hadUltImpactCallout ? 0 : highDensity ? 1 : 2;
+    const maxAttackFlashes = isLow ? 0 : isMed ? 10 : MAX_ATTACK_FLASHES;
+    const maxNonBossKillBursts = isLow ? 0 : enemyCount > 60 ? 6 : isMed ? 12 : MAX_BURSTS;
     for (let i = 0; i < events.length; i++) {
       const ev = events[i]!;
       switch (ev.type) {
         case 'attack': {
           const color = RUNE_PALETTE[ev.color].hex;
-          if (this.attackFlashes.length < MAX_ATTACK_FLASHES) {
+          if (this.attackFlashes.length < maxAttackFlashes) {
             this.attackFlashes.push({
               fromX: ev.x,
               fromY: ev.y - 10,
@@ -531,17 +562,19 @@ export class BattleScene extends Phaser.Scene {
               duration: 0.24,
             });
           }
-          this.pushBurst({
-            x: ev.x,
-            y: ev.y - 10,
-            maxRadius: 26,
-            color,
-            age: 0,
-            duration: 0.18,
-            isDanger: false,
-            isPriority: false,
-            filled: false,
-          });
+          if (!isLow) {
+            this.pushBurst({
+              x: ev.x,
+              y: ev.y - 10,
+              maxRadius: 26,
+              color,
+              age: 0,
+              duration: 0.18,
+              isDanger: false,
+              isPriority: false,
+              filled: false,
+            });
+          }
           this.heroAttackKick.set(ev.slotIndex, 1.0);
           break;
         }
@@ -586,12 +619,15 @@ export class BattleScene extends Phaser.Scene {
                   : `命中 ${ev.hitCount}`;
             const textColor = isPerfect ? '#b8760b' : isEarly ? '#6e6559' : RUNE_PALETTE[ev.color].css;
             this.spawnFloatingText(ev.x, ev.y - 30, callout, textColor, isPerfect ? 17 : 14, true);
+            if (isPerfect && !ev.ultConflict) {
+              this.triggerShake(90, 0.0026);
+            }
           }
           break;
         }
         case 'damage': {
           const color = RUNE_PALETTE[ev.color].hex;
-          if (ev.source === 'basic') {
+          if (!isLow && ev.source === 'basic') {
             const splash = HERO_DEFS[ev.heroId].splashRadius;
             this.pushBurst({
               x: ev.x,
@@ -692,6 +728,9 @@ export class BattleScene extends Phaser.Scene {
             blocked ? 15 : 18,
             true,
           );
+          if (!blocked) {
+            this.triggerShake(130, 0.0042);
+          }
           break;
         }
         case 'wave_started': {
@@ -781,6 +820,7 @@ export class BattleScene extends Phaser.Scene {
         case 'boss_interrupted': {
           this.showBanner(`⚡ 破招打断 · ${ev.skillName}!`);
           this.spawnFloatingText(ev.x, ev.y - 62, '⚡ 破招打断!', '#b81d18', 20, true);
+          this.triggerShake(125, 0.004);
           this.pushBurst({
             x: ev.x,
             y: ev.y,
@@ -957,59 +997,72 @@ export class BattleScene extends Phaser.Scene {
   private syncProjectiles(snapshot: SimSnapshot, dtSec: number): void {
     const stamp = this.frameStamp;
     const trails = this.projectileTrailGraphics;
+    const drawTrails = this.quality !== 'low';
+    const drawInnerGlow = this.quality === 'high';
     trails.clear();
 
     // Draw crisp calligraphic rune-light attack streaks (in-place compaction)
-    let writeFlash = 0;
-    for (let i = 0; i < this.attackFlashes.length; i++) {
-      const f = this.attackFlashes[i]!;
-      f.age += dtSec;
-      if (f.age >= f.duration) continue;
-      this.attackFlashes[writeFlash++] = f;
-      const t = 1 - f.age / f.duration;
-      const dx = f.toX - f.fromX;
-      const dy = f.toY - f.fromY;
-      if (dx * dx + dy * dy > 1) {
-        const reach = Math.min(1, (f.age / f.duration) * 3.2);
-        const endX = f.fromX + dx * reach;
-        const endY = f.fromY + dy * reach;
-        trails.lineStyle(5.5 * t, f.color, 0.34 * t);
-        trails.beginPath();
-        trails.moveTo(f.fromX, f.fromY);
-        trails.lineTo(endX, endY);
-        trails.strokePath();
-        trails.lineStyle(2.2 * t, 0xfffaf0, 0.82 * t);
-        trails.beginPath();
-        trails.moveTo(f.fromX, f.fromY);
-        trails.lineTo(endX, endY);
-        trails.strokePath();
+    if (drawTrails) {
+      let writeFlash = 0;
+      for (let i = 0; i < this.attackFlashes.length; i++) {
+        const f = this.attackFlashes[i]!;
+        f.age += dtSec;
+        if (f.age >= f.duration) continue;
+        this.attackFlashes[writeFlash++] = f;
+        const t = 1 - f.age / f.duration;
+        const dx = f.toX - f.fromX;
+        const dy = f.toY - f.fromY;
+        if (dx * dx + dy * dy > 1) {
+          const reach = Math.min(1, (f.age / f.duration) * 3.2);
+          const endX = f.fromX + dx * reach;
+          const endY = f.fromY + dy * reach;
+          trails.lineStyle(5.5 * t, f.color, 0.34 * t);
+          trails.beginPath();
+          trails.moveTo(f.fromX, f.fromY);
+          trails.lineTo(endX, endY);
+          trails.strokePath();
+          if (drawInnerGlow) {
+            trails.lineStyle(2.2 * t, 0xfffaf0, 0.82 * t);
+            trails.beginPath();
+            trails.moveTo(f.fromX, f.fromY);
+            trails.lineTo(endX, endY);
+            trails.strokePath();
+          }
+        }
       }
+      this.attackFlashes.length = writeFlash;
+    } else {
+      this.attackFlashes.length = 0;
     }
-    this.attackFlashes.length = writeFlash;
 
     // Pooled projectile sprites + luminous ribbon trails
     for (let i = 0; i < snapshot.projectiles.length; i++) {
       const proj = snapshot.projectiles[i]!;
       const angle = Math.atan2(proj.targetY - proj.y, proj.targetX - proj.x);
-      const cos = Math.cos(angle);
-      const sin = Math.sin(angle);
       let entry = this.projectileMap.get(proj.id);
-      const tailLen = entry ? 38 : 22;
-      const tailX = proj.x - cos * tailLen;
-      const tailY = proj.y - sin * tailLen;
 
-      const colorHex = RUNE_PALETTE[proj.color].hex;
-      trails.lineStyle(6.0, colorHex, 0.3);
-      trails.beginPath();
-      trails.moveTo(tailX, tailY);
-      trails.lineTo(proj.x, proj.y);
-      trails.strokePath();
+      if (drawTrails) {
+        const cos = Math.cos(angle);
+        const sin = Math.sin(angle);
+        const tailLen = entry ? 38 : 22;
+        const tailX = proj.x - cos * tailLen;
+        const tailY = proj.y - sin * tailLen;
 
-      trails.lineStyle(2.4, 0xfffaf0, 0.82);
-      trails.beginPath();
-      trails.moveTo(proj.x - cos * 18, proj.y - sin * 18);
-      trails.lineTo(proj.x, proj.y);
-      trails.strokePath();
+        const colorHex = RUNE_PALETTE[proj.color].hex;
+        trails.lineStyle(drawInnerGlow ? 6.0 : 4.2, colorHex, drawInnerGlow ? 0.3 : 0.48);
+        trails.beginPath();
+        trails.moveTo(tailX, tailY);
+        trails.lineTo(proj.x, proj.y);
+        trails.strokePath();
+
+        if (drawInnerGlow) {
+          trails.lineStyle(2.4, 0xfffaf0, 0.82);
+          trails.beginPath();
+          trails.moveTo(proj.x - cos * 18, proj.y - sin * 18);
+          trails.lineTo(proj.x, proj.y);
+          trails.strokePath();
+        }
+      }
 
       if (!entry) {
         const texKey = projectileTextureKey(proj.color);

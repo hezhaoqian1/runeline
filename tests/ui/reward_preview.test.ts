@@ -359,34 +359,53 @@ describe('M5-2: Post-wave 3-choose-1 2-second readability preview & live impact 
       expect(impact.text.length).toBeGreaterThan(8);
     }
 
-    // Low HP recommends pact_gate_fortify over neutral non-spiking pacts
-    const fortifyChoice: RewardChoice = {
-      index: 0,
+    // Context-aware Endless Pact recommendation adapts dynamically to HP, synergy spikes, cycle affixes, and rerolls
+    const makePactChoice = (
+      index: number,
+      pactId: (typeof ALL_ENDLESS_PACT_IDS)[number],
+      extra?: Partial<RewardChoice>,
+    ): RewardChoice => ({
+      index,
       kind: 'pact',
-      pactId: 'pact_gate_fortify',
-      title: ENDLESS_PACT_DEFS.pact_gate_fortify.name,
+      pactId,
+      title: ENDLESS_PACT_DEFS[pactId].name,
       badge: '无尽奇策',
-      color: 'gold',
-      headline: ENDLESS_PACT_DEFS.pact_gate_fortify.headline,
-      subline: ENDLESS_PACT_DEFS.pact_gate_fortify.subline,
+      color: ENDLESS_PACT_DEFS[pactId].color,
+      headline: ENDLESS_PACT_DEFS[pactId].headline,
+      subline: ENDLESS_PACT_DEFS[pactId].subline,
       willStarUp: null,
       synergyDeltas: [],
+      ...extra,
+    });
+    const fortifyChoice = makePactChoice(0, 'pact_gate_fortify');
+    const reforgeChoice = makePactChoice(1, 'pact_spirit_reforge');
+    const star3Choice = makePactChoice(2, 'pact_star_ascend', { willStarUp: 3 });
+    const overdriveChoice = makePactChoice(1, 'pact_overdrive_ult');
+    const imprintTier6 = makePactChoice(2, 'pact_tag_imprint', {
+      synergyDeltas: [{ tag: '锋', fromCount: 5, toCount: 6, activatesTier: 6, missingForNext: 0 }],
+    });
+
+    // Critical HP (10/20 = 50%): survival pact_gate_fortify wins even over 3★ pact_star_ascend
+    expect(pickRecommendedRewardIndex([fortifyChoice, reforgeChoice, star3Choice], w35Snap)).toBe(0);
+    // Healthy HP + shield_tide active: pact_overdrive_ult (2.2x shatter) beats non-spiking alternatives
+    const fullHpShieldTide: SimSnapshot = {
+      ...w35Snap,
+      baseHp: 20,
+      endlessAffixes: ['shield_tide'],
+      nextEndlessAffixes: ['frost_heart'],
+      rerolls: 4,
     };
-    const reforgeChoice: RewardChoice = {
-      index: 1,
-      kind: 'pact',
-      pactId: 'pact_spirit_reforge',
-      title: ENDLESS_PACT_DEFS.pact_spirit_reforge.name,
-      badge: '无尽奇策',
-      color: 'cyan',
-      headline: ENDLESS_PACT_DEFS.pact_spirit_reforge.headline,
-      subline: ENDLESS_PACT_DEFS.pact_spirit_reforge.subline,
-      willStarUp: null,
-      synergyDeltas: [],
+    expect(pickRecommendedRewardIndex([fortifyChoice, overdriveChoice, makePactChoice(2, 'pact_star_ascend')], fullHpShieldTide)).toBe(1);
+    // Healthy HP + 6-tier synergy activation: pact_tag_imprint beats neutral pacts
+    const fullHpSwift: SimSnapshot = {
+      ...w35Snap,
+      baseHp: 20,
+      endlessAffixes: ['swift_ink'],
+      nextEndlessAffixes: ['frost_heart'],
+      rerolls: 4,
     };
-    expect(pickRecommendedRewardIndex([fortifyChoice, reforgeChoice], w35Snap)).toBe(0);
-    // At full HP with two neutral pacts, returns null (no forced bias)
-    const fullHpSnap: SimSnapshot = { ...w35Snap, baseHp: 20 };
-    expect(pickRecommendedRewardIndex([fortifyChoice, reforgeChoice], fullHpSnap)).toBeNull();
+    expect(pickRecommendedRewardIndex([fortifyChoice, reforgeChoice, imprintTier6], fullHpSwift)).toBe(2);
+    // Close neutral pacts (gap < 8 pts): returns null (no forced bias)
+    expect(pickRecommendedRewardIndex([makePactChoice(0, 'pact_overdrive_ult'), makePactChoice(1, 'pact_spirit_reforge')], fullHpSwift)).toBeNull();
   });
 });

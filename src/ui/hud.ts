@@ -51,6 +51,16 @@ import {
   type RunMode,
 } from '../meta/storage';
 import {
+  REWARD_KEY_ACTIONS,
+  SLOT_KEY_ACTIONS,
+  formatKeyCodeLabel,
+  isValidKeyAction,
+  isValidQuality,
+  type GraphicsQuality,
+  type KeyAction,
+  type KeyBindings,
+} from '../meta/settings';
+import {
   escapeHtml,
   isRuneCodexFilter,
   renderMetaModalBody,
@@ -60,6 +70,10 @@ import {
   type RuneCodexFilter,
 } from './metaModal';
 import {
+  renderSettingsModalBody,
+  type SettingsModalViewState,
+} from './settingsModal';
+import {
   computeDraftCandidatePreview,
   computeRewardDeltaChips,
   computeRewardImpact,
@@ -68,6 +82,7 @@ import {
   getRewardCardMeta,
   pickRecommendedRewardIndex,
   recommendedTerrainLabel,
+  shouldHighlightNextCycleForecast,
 } from './rewardPreview';
 import {
   describeSwapFitBadge,
@@ -80,6 +95,16 @@ export interface HudCallbacks {
   readonly onStartWave: () => void;
   readonly onToggleSpeed: () => void;
   readonly onToggleMute: () => void;
+  readonly onOpenSettings: () => void;
+  readonly onCloseSettings: () => void;
+  readonly onSetVolume: (volume: number) => void;
+  readonly onTestSfx: () => void;
+  readonly onSetQuality: (quality: GraphicsQuality) => void;
+  readonly onToggleScreenShake: () => void;
+  readonly onToggleShowFps: () => void;
+  readonly onStartRebind: (action: KeyAction) => void;
+  readonly onResetKeybindings: () => void;
+  readonly onResetAllSettings: () => void;
   readonly onToggleGuide: () => void;
   readonly onDismissGuide: () => void;
   readonly onToggleDaily: () => void;
@@ -137,6 +162,8 @@ export interface HudViewOptions {
   readonly lastRunOutcome: RecordRunOutcome | null;
   readonly endReplayStatus: string;
   readonly metaModal: MetaModalViewState;
+  readonly settingsModal: SettingsModalViewState;
+  readonly keybindings: KeyBindings;
   readonly ultPreviews: readonly (UltPreview | null)[];
 }
 
@@ -170,13 +197,14 @@ export class HudController {
   private readonly seedEl: HTMLElement;
   private readonly startWaveBtn: HTMLButtonElement;
   private readonly speedBtn: HTMLButtonElement;
-  private readonly muteBtn: HTMLButtonElement;
+  private readonly settingsBtn: HTMLButtonElement;
   private readonly guideBtn: HTMLButtonElement;
   private readonly dailyBtn: HTMLButtonElement;
   private readonly metaBtn: HTMLButtonElement;
   private readonly restartBtn: HTMLButtonElement;
   private readonly prepStripEl: HTMLElement;
   private readonly endlessStripEl: HTMLElement;
+  private readonly fpsPillEl: HTMLElement;
   private readonly guideBannerEl: HTMLElement;
   private readonly guideBadgeEl: HTMLElement;
   private readonly guideTitleEl: HTMLElement;
@@ -237,6 +265,9 @@ export class HudController {
   private readonly metaBodyEl: HTMLElement;
   private readonly metaTabBtns: HTMLButtonElement[] = [];
 
+  private readonly settingsBackdropEl: HTMLElement;
+  private readonly settingsBodyEl: HTMLElement;
+
   private lastTopKey = '';
   private lastGuideKey = '';
   private lastUnlockToastKey = '';
@@ -254,6 +285,8 @@ export class HudController {
   private lastRewardKey = '';
   private lastModalKey = '';
   private lastMetaKey = '';
+  private lastSettingsKey = '';
+  private lastSettingsStructKey = '';
 
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
     this.root = root;
@@ -273,7 +306,7 @@ export class HudController {
           <span class="seed-badge" data-role="seed"></span>
           <button class="hud-btn primary" type="button" data-action="start-wave">开始波次 [空格]</button>
           <button class="hud-btn" type="button" data-action="speed">1×</button>
-          <button class="hud-btn" type="button" data-action="mute">音效</button>
+          <button class="hud-btn" type="button" data-action="open-settings" title="音量、画质与快捷键设置">设置</button>
           <button class="hud-btn" type="button" data-action="guide" title="开启或关闭新手指引">指引</button>
           <button class="hud-btn" type="button" data-action="daily" title="每日固定种子挑战（全图鉴公平池）">每日</button>
           <button class="hud-btn" type="button" data-action="open-meta" title="最高波次、通关阵容、图鉴解锁与回放校验">战绩</button>
@@ -283,6 +316,7 @@ export class HudController {
 
       <div class="endless-affix-strip hud-panel hidden" data-role="endless-affix-strip"></div>
       <div class="prep-strip" data-role="prep-strip"></div>
+      <div class="fps-pill hidden" data-role="fps-pill">60 FPS</div>
       <div class="hud-font-prewarm" aria-hidden="true"><span>✦★⚡⚠✓⇄×0123456789连招破招绝机</span><b>✦★⚡⚠✓⇄×0123456789连招破招绝机</b></div>
 
       <div class="guide-banner hud-panel hidden" data-role="guide-banner">
@@ -354,6 +388,7 @@ export class HudController {
                 <button class="draft-shards-pill" type="button" data-role="draft-shards-pill" data-action="draft-open-shards"></button>
                 <span class="draft-pool-pill" data-role="draft-pool-pill"></span>
                 <button class="hud-btn mini-btn" type="button" data-action="draft-open-unlocks">英雄图鉴</button>
+                <button class="hud-btn mini-btn" type="button" data-action="draft-open-settings" title="音量、画质与快捷键设置">设置</button>
               </div>
               <div class="draft-syn-preview" data-role="draft-preview"></div>
             </div>
@@ -421,6 +456,22 @@ export class HudController {
           <div class="meta-body" data-role="meta-body"></div>
         </div>
       </div>
+
+      <div class="modal-backdrop hidden" data-role="settings-modal">
+        <div class="choice-scroll settings-scroll" data-role="settings-scroll">
+          <div class="choice-header">
+            <div>
+              <h2>游戏设置 · 音量 / 画质 / 按键</h2>
+              <div class="choice-sub">所有选项自动保存至本地，打开设置时战局自动暂停</div>
+            </div>
+            <div class="choice-actions-inline">
+              <button class="hud-btn" type="button" data-action="settings-reset-all">恢复全部默认</button>
+              <button class="hud-btn primary" type="button" data-action="close-settings">完成 [Esc]</button>
+            </div>
+          </div>
+          <div class="settings-body" data-role="settings-body"></div>
+        </div>
+      </div>
     `;
 
     this.tierPillEl = root.querySelector('[data-role="tier-pill"]') as HTMLElement;
@@ -431,13 +482,14 @@ export class HudController {
     this.seedEl = root.querySelector('[data-role="seed"]') as HTMLElement;
     this.startWaveBtn = root.querySelector('[data-action="start-wave"]') as HTMLButtonElement;
     this.speedBtn = root.querySelector('[data-action="speed"]') as HTMLButtonElement;
-    this.muteBtn = root.querySelector('[data-action="mute"]') as HTMLButtonElement;
+    this.settingsBtn = root.querySelector('[data-action="open-settings"]') as HTMLButtonElement;
     this.guideBtn = root.querySelector('[data-action="guide"]') as HTMLButtonElement;
     this.dailyBtn = root.querySelector('[data-action="daily"]') as HTMLButtonElement;
     this.metaBtn = root.querySelector('[data-action="open-meta"]') as HTMLButtonElement;
     this.restartBtn = root.querySelector('[data-action="restart"]') as HTMLButtonElement;
     this.prepStripEl = root.querySelector('[data-role="prep-strip"]') as HTMLElement;
     this.endlessStripEl = root.querySelector('[data-role="endless-affix-strip"]') as HTMLElement;
+    this.fpsPillEl = root.querySelector('[data-role="fps-pill"]') as HTMLElement;
     this.guideBannerEl = root.querySelector('[data-role="guide-banner"]') as HTMLElement;
     this.guideBadgeEl = root.querySelector('[data-role="guide-badge"]') as HTMLElement;
     this.guideTitleEl = root.querySelector('[data-role="guide-title"]') as HTMLElement;
@@ -499,6 +551,9 @@ export class HudController {
     this.metaBodyEl = root.querySelector('[data-role="meta-body"]') as HTMLElement;
     this.metaTabBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-meta-tab]'));
 
+    this.settingsBackdropEl = root.querySelector('[data-role="settings-modal"]') as HTMLElement;
+    this.settingsBodyEl = root.querySelector('[data-role="settings-body"]') as HTMLElement;
+
     const slotsHost = root.querySelector('[data-role="slots"]') as HTMLElement;
     for (let i = 0; i < RUNE_SLOTS.length; i++) {
       const slotDef = RUNE_SLOTS[i]!;
@@ -549,7 +604,68 @@ export class HudController {
 
     this.startWaveBtn.addEventListener('click', callbacks.onStartWave, { signal });
     this.speedBtn.addEventListener('click', callbacks.onToggleSpeed, { signal });
-    this.muteBtn.addEventListener('click', callbacks.onToggleMute, { signal });
+    this.settingsBtn.addEventListener('click', callbacks.onOpenSettings, { signal });
+    (root.querySelector('[data-action="draft-open-settings"]') as HTMLButtonElement).addEventListener(
+      'click',
+      callbacks.onOpenSettings,
+      { signal },
+    );
+    (root.querySelector('[data-action="close-settings"]') as HTMLButtonElement).addEventListener(
+      'click',
+      callbacks.onCloseSettings,
+      { signal },
+    );
+    (root.querySelector('[data-action="settings-reset-all"]') as HTMLButtonElement).addEventListener(
+      'click',
+      callbacks.onResetAllSettings,
+      { signal },
+    );
+    this.settingsBodyEl.addEventListener(
+      'input',
+      (e) => {
+        const target = e.target as HTMLInputElement;
+        if (target.dataset.action === 'settings-volume') {
+          callbacks.onSetVolume(Number(target.value));
+        }
+      },
+      { signal },
+    );
+    this.settingsBodyEl.addEventListener(
+      'click',
+      (e) => {
+        const target = e.target as HTMLElement;
+        const qualityBtn = target.closest<HTMLButtonElement>('[data-set-quality]');
+        if (qualityBtn && isValidQuality(qualityBtn.dataset.setQuality)) {
+          callbacks.onSetQuality(qualityBtn.dataset.setQuality);
+          return;
+        }
+        const rebindBtn = target.closest<HTMLButtonElement>('[data-rebind-action]');
+        if (rebindBtn && isValidKeyAction(rebindBtn.dataset.rebindAction)) {
+          callbacks.onStartRebind(rebindBtn.dataset.rebindAction);
+          return;
+        }
+        const actionBtn = target.closest<HTMLButtonElement>('[data-action]');
+        if (!actionBtn) return;
+        switch (actionBtn.dataset.action) {
+          case 'settings-toggle-mute':
+            callbacks.onToggleMute();
+            break;
+          case 'settings-test-sfx':
+            callbacks.onTestSfx();
+            break;
+          case 'settings-toggle-shake':
+            callbacks.onToggleScreenShake();
+            break;
+          case 'settings-toggle-fps':
+            callbacks.onToggleShowFps();
+            break;
+          case 'settings-reset-keys':
+            callbacks.onResetKeybindings();
+            break;
+        }
+      },
+      { signal },
+    );
     this.guideBtn.addEventListener('click', callbacks.onToggleGuide, { signal });
     this.dailyBtn.addEventListener('click', callbacks.onToggleDaily, { signal });
     this.metaBtn.addEventListener('click', () => callbacks.onOpenMeta(), { signal });
@@ -810,6 +926,14 @@ export class HudController {
     this.root.innerHTML = '';
   }
 
+  updateFps(fps: number, frameMs: number, visible: boolean): void {
+    this.fpsPillEl.classList.toggle('hidden', !visible);
+    if (!visible) return;
+    const roundedFps = Math.max(0, Math.round(fps));
+    this.fpsPillEl.textContent = `${roundedFps} FPS · ${frameMs.toFixed(1)}ms`;
+    this.fpsPillEl.classList.toggle('low-fps', roundedFps > 0 && roundedFps < 45);
+  }
+
   render(snapshot: SimSnapshot, options: HudViewOptions): void {
     this.renderTopBar(snapshot, options);
     this.renderGuideBanner(options.guideTip);
@@ -820,12 +944,19 @@ export class HudController {
     this.renderRunes(snapshot);
     this.renderInspector(snapshot, options.selectedSlot ?? options.hoveredSlot);
     this.renderBench(snapshot, options.selectedBench);
-    this.renderSlots(snapshot, options.selectedSlot, options.selectedBench, options.ultPreviews);
+    this.renderSlots(
+      snapshot,
+      options.selectedSlot,
+      options.selectedBench,
+      options.ultPreviews,
+      options.keybindings,
+    );
     this.renderResumePauseOverlay(snapshot, options);
     this.renderDraftModal(snapshot, options);
     this.renderRewardModal(snapshot, options);
     this.renderEndModal(snapshot, options);
     this.renderMetaModal(options.metaModal);
+    this.renderSettingsModal(options.settingsModal);
   }
 
   private renderTopBar(snapshot: SimSnapshot, options: HudViewOptions): void {
@@ -843,7 +974,9 @@ export class HudController {
                   : p?.grade === 'perfect'
                     ? '★绝机'
                     : '';
-              return `[${h.slotIndex + 1}]${HERO_DEFS[h.id].name}${mark}`;
+                const slotAction = SLOT_KEY_ACTIONS[h.slotIndex] ?? 'slot1';
+                const slotKeyLabel = formatKeyCodeLabel(options.keybindings[slotAction]);
+                return `[${slotKeyLabel}]${HERO_DEFS[h.id].name}${mark}`;
             })
             .join(' ')
         : '';
@@ -901,8 +1034,11 @@ export class HudController {
       snapshot.phase === 'prep' && (options.selectedSlot !== null || options.selectedBench !== null)
         ? String(options.hoveredSlot)
         : '-';
+    const startKeyLabel = formatKeyCodeLabel(options.keybindings.startWave);
+    const speedKeyLabel = formatKeyCodeLabel(options.keybindings.toggleSpeed);
+    const slotKeysSig = SLOT_KEY_ACTIONS.map((a) => options.keybindings[a]).join(',');
     const endlessAffixKey = `${snapshot.endlessAffixes.join(',')}>${snapshot.nextEndlessAffixes.join(',')}`;
-    const topKey = `${snapshot.phase}|${snapshot.mapId}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${endlessAffixKey}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${options.selectedSlot}|${options.selectedBench}|${prepHoverKey}|${prepMismatchCount}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
+    const topKey = `${snapshot.phase}|${snapshot.mapId}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${endlessAffixKey}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${startKeyLabel}|${speedKeyLabel}|${slotKeysSig}|${options.selectedSlot}|${options.selectedBench}|${prepHoverKey}|${prepMismatchCount}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
     if (topKey === this.lastTopKey) return;
     this.lastTopKey = topKey;
 
@@ -958,7 +1094,11 @@ export class HudController {
         : `种子 ${snapshot.seed}`;
     this.seedEl.classList.toggle('daily-seed', options.runMode === 'daily');
     this.speedBtn.textContent = `${options.speedMultiplier}×`;
-    this.muteBtn.textContent = options.muted ? '静音' : '音效';
+    this.speedBtn.title = `切换倍速 [${speedKeyLabel}]`;
+    this.settingsBtn.textContent = options.muted ? '设置·静' : '设置';
+    this.settingsBtn.title = options.muted
+      ? '音量（当前静音）、画质与快捷键设置'
+      : '音量、画质与快捷键设置';
     this.guideBtn.textContent = options.guideEnabled ? '指引开' : '指引关';
     this.dailyBtn.textContent = options.runMode === 'daily' ? '每日中' : '每日';
     this.dailyBtn.classList.toggle('daily-active', options.runMode === 'daily');
@@ -994,7 +1134,7 @@ export class HudController {
       if (validNextEndless.length > 0) {
         const nextStart = cycleRange.endWave + 1;
         const nextEnd = nextStart + 4;
-        const isImminent = snapshot.wave % 5 === 4 || snapshot.wave % 5 === 0;
+        const isImminent = shouldHighlightNextCycleForecast(snapshot.wave);
         const nextNames = validNextEndless
           .map((id) => ENDLESS_AFFIX_DEFS[id].name)
           .join('+');
@@ -1021,8 +1161,8 @@ export class HudController {
     if (snapshot.phase === 'prep') {
       this.startWaveBtn.disabled = false;
       this.startWaveBtn.textContent = snapshot.endlessMode
-        ? `开始无尽第 ${snapshot.wave} 波 [空格]`
-        : `开始第 ${snapshot.wave} 波 [空格]`;
+        ? `开始无尽第 ${snapshot.wave} 波 [${startKeyLabel}]`
+        : `开始第 ${snapshot.wave} 波 [${startKeyLabel}]`;
       const ascTag = ascShardMult > 1 ? ` · ${diffDef.name}×${ascShardMult}` : '';
       const shardHint = snapshot.endlessMode
         ? `无尽额外墨晶 +${estShards}${ascTag}`
@@ -1054,9 +1194,11 @@ export class HudController {
         // Boss bar or sky guide banner occupies the top sky strip above the road; avoid overlap
         this.prepStripEl.style.display = 'none';
       } else {
+        const defaultSlots = SLOT_KEY_ACTIONS.every((a, idx) => options.keybindings[a] === `Digit${idx + 1}`);
+        const slotKeysText = defaultSlots ? '[1~8]' : '对应符位键';
         this.prepStripEl.textContent = readySummary
-          ? `大招就绪：${readySummary} · 瞄准「破阵绝机」按 [1~8] 施放`
-          : '英雄自动迎敌中 · 攒满能量后看准聚怪/连招按 [1~8] 触发破阵绝机';
+          ? `大招就绪：${readySummary} · 瞄准「破阵绝机」按对应大招键施放`
+          : `英雄自动迎敌中 · 攒满能量后看准聚怪/连招按 ${slotKeysText} 触发破阵绝机`;
         this.prepStripEl.style.display = 'block';
       }
     } else {
@@ -1212,21 +1354,21 @@ export class HudController {
     if (key === this.lastRuneKey) return;
     this.lastRuneKey = key;
 
-    this.runeCountEl.textContent =
-      snapshot.endlessPacts.length > 0
-        ? `${snapshot.runes.length} + ${snapshot.endlessPacts.length}策`
-        : String(snapshot.runes.length);
-
-    if (snapshot.runes.length === 0 && snapshot.endlessPacts.length === 0) {
-      this.runeTrayEl.innerHTML = '<div class="rune-empty">过波后三选一获取组合符文</div>';
-      return;
-    }
-
     const pactCounts = new Map<EndlessPactId, number>();
+    let validPactTotal = 0;
     for (let i = 0; i < snapshot.endlessPacts.length; i++) {
       const pid = snapshot.endlessPacts[i]!;
       if (!isValidEndlessPactId(pid)) continue;
       pactCounts.set(pid, (pactCounts.get(pid) ?? 0) + 1);
+      validPactTotal += 1;
+    }
+
+    this.runeCountEl.textContent =
+      validPactTotal > 0 ? `${snapshot.runes.length} + ${validPactTotal}策` : String(snapshot.runes.length);
+
+    if (snapshot.runes.length === 0 && validPactTotal === 0) {
+      this.runeTrayEl.innerHTML = '<div class="rune-empty">过波后三选一获取组合符文</div>';
+      return;
     }
     const pactsHtml = [...pactCounts.entries()]
       .map(([pid, count]) => {
@@ -1340,6 +1482,7 @@ export class HudController {
     selectedSlot: number | null,
     selectedBench: number | null,
     ultPreviews: readonly (UltPreview | null)[],
+    keybindings: KeyBindings,
   ): void {
     const mapSlots = getMapDef(snapshot.mapId).slots;
     const isPrepPhase = snapshot.phase === 'prep';
@@ -1353,6 +1496,8 @@ export class HudController {
 
     for (let i = 0; i < mapSlots.length; i++) {
       const slotDef = mapSlots[i]!;
+      const slotAction = SLOT_KEY_ACTIONS[i];
+      const slotKeyLabel = slotAction ? formatKeyCodeLabel(keybindings[slotAction]) : String(slotDef.hotkey);
       const hero = snapshot.slots[i];
       const refs = this.slotCards[i]!;
       const isSelected = selectedSlot === i;
@@ -1364,11 +1509,11 @@ export class HudController {
       const swapKey = swapBadge ? `${swapBadge.tone}:${swapBadge.label}` : 'none';
 
       if (!hero) {
-        const emptyKey = `empty|${snapshot.mapId}|${isSelected ? 1 : 0}|${snapshot.phase}|${swapKey}`;
+        const emptyKey = `empty|${snapshot.mapId}|${slotKeyLabel}|${isSelected ? 1 : 0}|${snapshot.phase}|${swapKey}`;
         if (emptyKey === refs.lastRenderKey) continue;
         refs.lastRenderKey = emptyKey;
 
-        refs.hotkeyEl.textContent = String(slotDef.hotkey);
+        refs.hotkeyEl.textContent = slotKeyLabel;
         refs.terrainEl.className = `terrain-chip terrain-${slotDef.terrain}`;
         refs.terrainEl.textContent = slotDef.label;
         const swapCls = swapBadge ? ` swap-target-${swapBadge.tone}` : '';
@@ -1409,10 +1554,11 @@ export class HudController {
           ? `${preview.grade}:${preview.ultConflict ? 1 : 0}:${isComboPerfect ? 1 : 0}:${preview.hitCount}`
           : 'none';
 
-      const slotKey = `${snapshot.mapId}|${snapshot.phase}|${snapshot.difficulty}|${hero.id}|${hero.star}|${isSelected ? 1 : 0}|${swapKey}|${pct}|${ocExtra}|${isReady ? 1 : 0}|${resonanceActive ? 1 : 0}|${willInterrupt ? 1 : 0}|${gradeKey}`;
+      const slotKey = `${snapshot.mapId}|${slotKeyLabel}|${snapshot.phase}|${snapshot.difficulty}|${hero.id}|${hero.star}|${isSelected ? 1 : 0}|${swapKey}|${pct}|${ocExtra}|${isReady ? 1 : 0}|${resonanceActive ? 1 : 0}|${willInterrupt ? 1 : 0}|${gradeKey}`;
       if (slotKey === refs.lastRenderKey) continue;
       refs.lastRenderKey = slotKey;
 
+      refs.hotkeyEl.textContent = slotKeyLabel;
       refs.terrainEl.className = `terrain-chip terrain-${slotDef.terrain}`;
       refs.terrainEl.textContent = slotDef.label;
 
@@ -1526,8 +1672,9 @@ export class HudController {
 
   private renderResumePauseOverlay(snapshot: SimSnapshot, options: HudViewOptions): void {
     const show = options.resumeWavePaused && snapshot.phase === 'wave';
+    const startKeyLabel = formatKeyCodeLabel(options.keybindings.startWave);
     const key = show
-      ? `on|${snapshot.mapId}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${snapshot.baseHp}/${snapshot.maxBaseHp}|${snapshot.enemies.length}`
+      ? `on|${snapshot.mapId}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${snapshot.baseHp}/${snapshot.maxBaseHp}|${snapshot.enemies.length}|${startKeyLabel}`
       : 'off';
     if (key === this.lastResumePauseKey) return;
     this.lastResumePauseKey = key;
@@ -1540,7 +1687,13 @@ export class HudController {
       ? `无尽第 ${snapshot.wave} 波`
       : `第 ${snapshot.wave} / ${snapshot.totalWaves} 波`;
     this.resumePauseTitleEl.textContent = `⏸ 已恢复 ${mapName} · ${waveTitle} 战中存档`;
-    this.resumePauseSubEl.textContent = `阵眼 ${snapshot.baseHp}/${snapshot.maxBaseHp} · 场上山魅 ${snapshot.enemies.length} · 确认局势后按 [空格] 或点击继续战斗`;
+    this.resumePauseSubEl.textContent = `阵眼 ${snapshot.baseHp}/${snapshot.maxBaseHp} · 场上山魅 ${snapshot.enemies.length} · 确认局势后按 [${startKeyLabel}] 或点击继续战斗`;
+    const continueBtn = this.resumePauseEl.querySelector<HTMLButtonElement>(
+      '[data-action="continue-resumed-wave"]',
+    );
+    if (continueBtn) {
+      continueBtn.textContent = `▶ 继续战斗 [${startKeyLabel}]`;
+    }
   }
 
   private renderDraftModal(snapshot: SimSnapshot, options: HudViewOptions): void {
@@ -1868,8 +2021,11 @@ export class HudController {
     const ownedShards = options.metaModal.metaData.inkShards;
     const perfRewardBonus = computePerfectUltShardBonus(snapshot.stats.perfectUlts, false);
     const ascRewardMult = getAscensionShardMult(snapshot.difficulty);
+    const rewardKeys = REWARD_KEY_ACTIONS.map((a) => formatKeyCodeLabel(options.keybindings[a]));
+    const rewardKeysStr = rewardKeys.join(' / ');
+    const rerollKeyLabel = formatKeyCodeLabel(options.keybindings.rerollReward);
     const endlessAffixRewardKey = `${snapshot.endlessAffixes.join(',')}>${snapshot.nextEndlessAffixes.join(',')}`;
-    const key = `${snapshot.mapId}|${snapshot.difficulty}|${snapshot.wave}|${snapshot.endlessMode ? 1 : 0}|${endlessAffixRewardKey}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.rerolls}|${snapshot.bench.length}|${heroStateKey}|${options.runMode}|${runePoolCount}|${estRewardShards}:${perfRewardBonus}|${ownedShards}|${spotlightRunes.join(',')}|${newUnlockKey}|${snapshot.rewardChoices.map((c) => `${c.kind}:${c.heroId ?? c.runeId ?? c.pactId ?? ''}:${c.badge}`).join('|')}`;
+    const key = `${snapshot.mapId}|${snapshot.difficulty}|${snapshot.wave}|${snapshot.endlessMode ? 1 : 0}|${endlessAffixRewardKey}|${rewardKeysStr}|${rerollKeyLabel}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.rerolls}|${snapshot.bench.length}|${heroStateKey}|${options.runMode}|${runePoolCount}|${estRewardShards}:${perfRewardBonus}|${ownedShards}|${spotlightRunes.join(',')}|${newUnlockKey}|${snapshot.rewardChoices.map((c) => `${c.kind}:${c.heroId ?? c.runeId ?? c.pactId ?? ''}:${c.badge}`).join('|')}`;
     if (key === this.lastRewardKey) return;
     this.lastRewardKey = key;
 
@@ -1879,10 +2035,10 @@ export class HudController {
 
     const rewardTier = getDifficultyDef(snapshot.difficulty).tierLabel;
     this.rewardSubEl.textContent = isPactModal
-      ? `${rewardTier} · 斩破第 ${snapshot.wave - 1} 波无尽首领 · 高阶奇策三选一 · 点击或按 [Q / W / E] 选取`
+      ? `${rewardTier} · 斩破第 ${snapshot.wave - 1} 波无尽首领 · 高阶奇策三选一 · 点击或按 [${rewardKeysStr}] 选取`
       : snapshot.endlessMode
-        ? `${rewardTier} · 第 ${snapshot.wave - 1} 波已克（无尽余潮）· 2秒速览收益 · 点击或按 [Q / W / E] 三选一`
-        : `${rewardTier} · 第 ${snapshot.wave - 1} 波已克 · 2秒速览收益 · 点击或按 [Q / W / E] 三选一`;
+        ? `${rewardTier} · 第 ${snapshot.wave - 1} 波已克（无尽余潮）· 2秒速览收益 · 点击或按 [${rewardKeysStr}] 三选一`
+        : `${rewardTier} · 第 ${snapshot.wave - 1} 波已克 · 2秒速览收益 · 点击或按 [${rewardKeysStr}] 三选一`;
     const shardSuffix = snapshot.endlessMode
       ? ` · 无尽加赏墨晶 +${estRewardShards}`
       : ` · 预计墨晶 +${estRewardShards}（余额 ${ownedShards}）`;
@@ -1900,14 +2056,14 @@ export class HudController {
     this.rewardContextEl.title = shardDetailTitle;
     this.rewardRunesCodexBtn.textContent = `本局符文池 (${runePoolCount}/40)`;
     this.rewardRerollBtn.disabled = snapshot.rerolls <= 0;
-    this.rewardRerollBtn.textContent = `重随（剩 ${snapshot.rerolls} 次）[R]`;
+    this.rewardRerollBtn.textContent = `重随（剩 ${snapshot.rerolls} 次）[${rerollKeyLabel}]`;
 
     const recommendedIdx = pickRecommendedRewardIndex(snapshot.rewardChoices, snapshot);
     const RUNE_DETAIL_KEYWORDS = /联动|上限|取高值|冷却|非首领|非召唤|最多|≤|每波|重随|保底|自动|叠加|仅对|满能/;
 
     this.rewardCardsEl.innerHTML = snapshot.rewardChoices
       .map((c, idx) => {
-        const keyHint = REWARD_HOTKEYS[idx] ?? String(idx + 1);
+        const keyHint = rewardKeys[idx] ?? REWARD_HOTKEYS[idx] ?? String(idx + 1);
         const isStarUp = c.willStarUp !== null;
         const activatesSyn = c.synergyDeltas.some((d) => d.activatesTier > 0);
         const meta = getRewardCardMeta(c);
@@ -1962,9 +2118,10 @@ export class HudController {
           detailHtml = `<div class="choice-desc">${escapeHtml(c.subline)}</div>`;
         }
 
+        const escapedKeyHint = escapeHtml(keyHint);
         return `<button class="reward-card color-${c.color}${rarityCls}${isPact ? ' pact-card' : ''}${highlightCls}${isNew ? ' new-unlock-card' : ''}" type="button" data-reward-idx="${idx}" data-new-unlock="${isNew ? '1' : '0'}" data-recommended="${isRecommended ? '1' : '0'}"${c.pactId ? ` data-pact-id="${escapeHtml(c.pactId)}"` : ''}>
           <div class="choice-top-row">
-            <span class="hotkey-chip">${keyHint}</span>
+            <span class="hotkey-chip">${escapedKeyHint}</span>
             <span class="choice-top-badges">
               ${isRecommended ? '<span class="reward-rec-badge">推荐</span>' : ''}
               ${isNew ? '<span class="new-unlock-badge">新解锁</span>' : ''}
@@ -1979,7 +2136,7 @@ export class HudController {
           ${impactHtml}
           ${deltaChips ? `<div class="reward-deltas">${deltaChips}</div>` : ''}
           ${detailHtml}
-          <div class="reward-foot">按 [${keyHint}] 或点击选择</div>
+          <div class="reward-foot">按 [${escapedKeyHint}] 或点击选择</div>
         </button>`;
       })
       .join('');
@@ -2181,5 +2338,42 @@ export class HudController {
       const nextTextarea = this.metaBodyEl.querySelector<HTMLTextAreaElement>('[data-role="replay-input"]');
       if (nextTextarea) nextTextarea.value = prevTextarea;
     }
+  }
+
+  private renderSettingsModal(state: SettingsModalViewState): void {
+    this.settingsBackdropEl.classList.toggle('hidden', !state.open);
+    if (!state.open) {
+      this.lastSettingsKey = '';
+      this.lastSettingsStructKey = '';
+      return;
+    }
+    const s = state.settings;
+    const kbKey = Object.values(s.keybindings).join(',');
+    const structKey = `${s.quality}|${s.screenShake ? 1 : 0}|${s.showFps ? 1 : 0}|${kbKey}|${state.capturingAction ?? ''}`;
+    const key = `${s.sfxVolume}|${s.muted ? 1 : 0}|${structKey}|${state.statusMessage}`;
+    if (key === this.lastSettingsKey) return;
+    this.lastSettingsKey = key;
+
+    // Preserve range slider pointer drag & keyboard focus when only audio / status values changed
+    if (structKey === this.lastSettingsStructKey) {
+      const rangeEl = this.settingsBodyEl.querySelector<HTMLInputElement>('[data-action="settings-volume"]');
+      const valEl = this.settingsBodyEl.querySelector<HTMLElement>('[data-role="settings-vol-val"]');
+      const muteBtn = this.settingsBodyEl.querySelector<HTMLButtonElement>('[data-action="settings-toggle-mute"]');
+      const statusEl = this.settingsBodyEl.querySelector<HTMLElement>('[data-role="settings-status"]');
+      if (rangeEl && valEl && muteBtn && statusEl) {
+        const effectiveVolume = s.muted ? 0 : s.sfxVolume;
+        const volStr = String(s.sfxVolume);
+        if (rangeEl.value !== volStr) rangeEl.value = volStr;
+        valEl.textContent = `${effectiveVolume}%${s.muted ? '（静音）' : ''}`;
+        muteBtn.textContent = s.muted ? '取消静音' : '静音';
+        muteBtn.classList.toggle('primary', s.muted);
+        statusEl.textContent = state.statusMessage;
+        statusEl.classList.toggle('hidden', state.statusMessage.length === 0);
+        return;
+      }
+    }
+
+    this.lastSettingsStructKey = structKey;
+    this.settingsBodyEl.innerHTML = renderSettingsModalBody(state);
   }
 }
