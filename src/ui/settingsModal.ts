@@ -7,6 +7,7 @@ import {
   type GraphicsQuality,
   type KeyAction,
 } from '../meta/settings';
+import { formatPwaStatusBadge, type PwaViewState } from '../meta/pwa';
 import { escapeHtml } from './metaModal';
 
 export interface SettingsModalViewState {
@@ -14,6 +15,7 @@ export interface SettingsModalViewState {
   readonly settings: GameSettings;
   readonly capturingAction: KeyAction | null;
   readonly statusMessage: string;
+  readonly pwa?: PwaViewState;
 }
 
 const QUALITY_ORDER: readonly GraphicsQuality[] = ['high', 'medium', 'low'];
@@ -70,7 +72,7 @@ export function renderSettingsModalBody(state: SettingsModalViewState): string {
           <button class="hud-btn mini-btn" type="button" data-action="settings-test-sfx">试听</button>
         </div>
 
-        <div class="settings-section-head" style="margin-top: 10px;">
+        <div class="settings-section-head spaced">
           <h3>画质与性能</h3>
           <span class="settings-val-badge">${escapeHtml(QUALITY_DEFS[settings.quality].label)}</span>
         </div>
@@ -85,6 +87,7 @@ export function renderSettingsModalBody(state: SettingsModalViewState): string {
             帧率显示 (FPS)：${settings.showFps ? '开' : '关'}
           </button>
         </div>
+        ${renderPwaSectionHtml(state.pwa)}
       </section>
 
       <section class="settings-section">
@@ -99,4 +102,23 @@ export function renderSettingsModalBody(state: SettingsModalViewState): string {
       </section>
     </div>
   `;
+}
+
+function renderPwaSectionHtml(pwa?: PwaViewState): string {
+  if (!pwa) return '';
+  const badge = formatPwaStatusBadge(pwa);
+  const actionHtml = pwa.isInstalled
+    ? '<span class="settings-pwa-hint">✓ 已安装为桌面应用，可独立窗口启动</span>'
+    : pwa.canInstall
+      ? '<button class="hud-btn primary mini-btn" type="button" data-action="settings-install-pwa">安装到桌面</button>'
+      : '<span class="settings-pwa-hint">支持在 Edge / Chrome 地址栏右侧一键安装到桌面</span>';
+
+  return `
+        <div class="settings-section-head spaced">
+          <h3>桌面应用与离线游玩</h3>
+          <span class="settings-val-badge settings-pwa-badge${badge.ready ? ' ready' : ''}" data-role="settings-pwa-badge">${escapeHtml(badge.label)}</span>
+        </div>
+        <div class="settings-pwa-row" data-role="settings-pwa-row">
+          ${actionHtml}
+        </div>`;
 }

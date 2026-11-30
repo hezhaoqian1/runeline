@@ -107,6 +107,7 @@ export interface HudCallbacks {
   readonly onStartRebind: (action: KeyAction) => void;
   readonly onResetKeybindings: () => void;
   readonly onResetAllSettings: () => void;
+  readonly onInstallPwa: () => void;
   readonly onToggleGuide: () => void;
   readonly onDismissGuide: () => void;
   readonly onToggleDaily: () => void;
@@ -723,6 +724,9 @@ export class HudController {
             break;
           case 'settings-reset-keys':
             callbacks.onResetKeybindings();
+            break;
+          case 'settings-install-pwa':
+            callbacks.onInstallPwa();
             break;
         }
       },
@@ -2529,7 +2533,10 @@ export class HudController {
     }
     const s = state.settings;
     const kbKey = Object.values(s.keybindings).join(',');
-    const structKey = `${s.quality}|${s.screenShake ? 1 : 0}|${s.showFps ? 1 : 0}|${kbKey}|${state.capturingAction ?? ''}`;
+    const pwaKey = state.pwa
+      ? `${state.pwa.offlineStatus}:${state.pwa.isOffline ? 1 : 0}:${state.pwa.canInstall ? 1 : 0}:${state.pwa.isInstalled ? 1 : 0}`
+      : 'none';
+    const structKey = `${s.quality}|${s.screenShake ? 1 : 0}|${s.showFps ? 1 : 0}|${kbKey}|${state.capturingAction ?? ''}|${pwaKey}`;
     const key = `${s.sfxVolume}|${s.muted ? 1 : 0}|${structKey}|${state.statusMessage}`;
     if (key === this.lastSettingsKey) return;
     this.lastSettingsKey = key;

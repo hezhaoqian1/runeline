@@ -26,6 +26,7 @@ import {
   shouldSaveActiveRun,
   type ActiveRunSaveRecord,
 } from './meta/activeRunSave';
+import { PwaController } from './meta/pwa';
 import {
   KEY_ACTION_LABELS,
   QUALITY_DEFS,
@@ -94,7 +95,9 @@ class RunelineApp {
   private readonly activeRunSave = new ActiveRunSaveStore();
   private readonly scene: BattleScene;
   private readonly hud: HudController;
+  private readonly pwa: PwaController;
   private readonly game: Phaser.Game;
+  private destroyed = false;
 
   private readonly isBench400 =
     typeof window !== 'undefined' &&
@@ -265,6 +268,19 @@ class RunelineApp {
         this.applySettingsToRuntime();
         this.settingsStatusMsg = '✓ 已恢复全部默认设置';
         this.renderHudNow();
+      },
+      onInstallPwa: () => {
+        this.audio.unlock();
+        void this.pwa.promptInstall().then((outcome) => {
+          if (this.destroyed) return;
+          if (outcome === 'accepted') {
+            this.audio.playSwap();
+            this.settingsStatusMsg = '✓ 已安装为桌面应用！可从桌面或开始菜单直接离线启动';
+          } else if (outcome === 'dismissed') {
+            this.settingsStatusMsg = '已取消安装（稍后仍可随时在设置或地址栏安装）';
+          }
+          this.renderHudNow();
+        });
       },
       onToggleGuide: () => {
         if (this.onboarding.isEnabled()) {
@@ -440,6 +456,12 @@ class RunelineApp {
         this.lowFpsMonitor.dismiss();
         this.syncLowFpsBanner();
       },
+    });
+
+    this.pwa = new PwaController(() => {
+      if (!this.destroyed && this.settingsModalOpen) {
+        this.renderHudNow();
+      }
     });
 
     this.game = new Phaser.Game({
@@ -1442,6 +1464,7 @@ class RunelineApp {
         settings,
         capturingAction: this.capturingKeyAction,
         statusMessage: this.settingsStatusMsg,
+        pwa: this.pwa.getState(),
       },
       keybindings: settings.keybindings,
       ultPreviews,
@@ -1611,11 +1634,13 @@ class RunelineApp {
   };
 
   destroy(): void {
+    this.destroyed = true;
     this.persistActiveRunNow();
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('pagehide', this.handlePageHide);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    this.pwa.destroy();
     this.hud.destroy();
     this.audio.destroy();
     this.game.destroy(true);

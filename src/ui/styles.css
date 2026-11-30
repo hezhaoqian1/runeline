@@ -2913,6 +2913,10 @@ body {
   gap: 8px;
 }
 
+.settings-section-head.spaced {
+  margin-top: 8px;
+}
+
 .settings-section-head h3 {
   margin: 0;
   font-size: 0.94em;
@@ -3002,6 +3006,25 @@ body {
   flex-wrap: wrap;
   gap: 7px;
   margin-top: 2px;
+}
+
+.settings-pwa-badge.ready {
+  background: rgba(31, 138, 140, 0.16);
+  border-color: var(--rune-cyan);
+  color: #125859;
+}
+
+.settings-pwa-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.settings-pwa-hint {
+  font-size: 0.74em;
+  color: var(--ink-muted);
+  line-height: 1.35;
 }
 
 .settings-keybind-hint {
