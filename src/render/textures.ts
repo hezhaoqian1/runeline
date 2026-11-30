@@ -111,8 +111,8 @@ export function ensureStaticMapTexture(scene: Phaser.Scene, mapId: MapId): strin
     }
 
     // 3. Elevated stone terraces (rounded rectangles)
-    ctx.fillStyle = 'rgba(231, 221, 201, 0.9)';
-    ctx.strokeStyle = 'rgba(155, 143, 122, 0.45)';
+    ctx.fillStyle = mapId === 'star_summit' ? 'rgba(235, 229, 214, 0.92)' : 'rgba(231, 221, 201, 0.9)';
+    ctx.strokeStyle = mapId === 'star_summit' ? 'rgba(128, 146, 152, 0.55)' : 'rgba(155, 143, 122, 0.45)';
     ctx.lineWidth = 1.4;
     for (let i = 0; i < mapDef.terraceRects.length; i++) {
       const r = mapDef.terraceRects[i]!;
@@ -191,11 +191,12 @@ export function ensureStaticMapTexture(scene: Phaser.Scene, mapId: MapId): strin
     const entry = waypoints[0]!;
     const second = waypoints[1] ?? entry;
     const verticalEntry = Math.abs(second.y - entry.y) > Math.abs(second.x - entry.x);
+    const goingUp = verticalEntry && second.y < entry.y;
     ctx.fillStyle = 'rgba(39, 36, 34, 0.92)';
     ctx.strokeStyle = '#6e6454';
     ctx.lineWidth = 2;
     if (verticalEntry) {
-      traceRoundedRect(ctx, entry.x - 30, entry.y - 24, 60, 28, 6);
+      traceRoundedRect(ctx, entry.x - 30, goingUp ? entry.y - 4 : entry.y - 24, 60, 28, 6);
     } else {
       traceRoundedRect(ctx, entry.x - 24, entry.y - 30, 28, 60, 6);
     }
@@ -210,7 +211,7 @@ export function ensureStaticMapTexture(scene: Phaser.Scene, mapId: MapId): strin
     ctx.fillText(
       '入山关',
       verticalEntry ? entry.x : entry.x - 10,
-      verticalEntry ? entry.y - 38 : entry.y - 42,
+      goingUp ? entry.y + 38 : verticalEntry ? entry.y - 38 : entry.y - 42,
     );
 
     // 8. Exit gate seal & labels

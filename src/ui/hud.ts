@@ -1298,7 +1298,8 @@ export class HudController {
       const mapPills = ALL_MAP_IDS.map((id) => {
         const m = MAP_DEFS[id];
         const active = snapshot.mapId === id ? ' active' : '';
-        return `<button class="rune-filter-pill${active}" type="button" data-select-map="${id}">${m.name} · ${m.tagline}</button>`;
+        const compactTerrain = m.tagline.split(' · ')[1]?.replace(/\s*\/\s*/g, '/') ?? m.tagline;
+        return `<button class="rune-filter-pill${active}" type="button" data-select-map="${id}" title="${escapeHtml(`${m.name} · ${m.tagline}`)}">${m.name} · ${compactTerrain}</button>`;
       }).join('');
       const diffPills = ALL_DIFFICULTY_IDS.map((id) => {
         const d = DIFFICULTY_DEFS[id];

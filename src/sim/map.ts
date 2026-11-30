@@ -117,12 +117,48 @@ const YOUJIAN_SLOTS: readonly RuneSlotDef[] = [
   { index: 7, hotkey: 8, x: 808, y: 425, terrain: 'highland', label: '高台' },
 ];
 
+const STAR_SUMMIT_WAYPOINTS: readonly Vec2[] = [
+  { x: 85, y: 495 },
+  { x: 85, y: 165 },
+  { x: 115, y: 135 },
+  { x: 305, y: 135 },
+  { x: 335, y: 165 },
+  { x: 335, y: 485 },
+  { x: 365, y: 515 },
+  { x: 555, y: 515 },
+  { x: 585, y: 485 },
+  { x: 585, y: 165 },
+  { x: 615, y: 135 },
+  { x: 910, y: 135 },
+  { x: 940, y: 165 },
+  { x: 940, y: 295 },
+  { x: 910, y: 325 },
+  { x: 805, y: 325 },
+  { x: 775, y: 355 },
+  { x: 775, y: 485 },
+  { x: 805, y: 515 },
+  { x: 995, y: 515 },
+];
+
+const STAR_SUMMIT_SLOTS: readonly RuneSlotDef[] = [
+  { index: 0, hotkey: 1, x: 210, y: 415, terrain: 'highland', label: '高台' },
+  { index: 1, hotkey: 2, x: 210, y: 235, terrain: 'spring', label: '泉眼' },
+  { index: 2, hotkey: 3, x: 460, y: 235, terrain: 'highland', label: '高台' },
+  { index: 3, hotkey: 4, x: 460, y: 415, terrain: 'choke', label: '隘口' },
+  { index: 4, hotkey: 5, x: 700, y: 230, terrain: 'choke', label: '隘口' },
+  { index: 5, hotkey: 6, x: 830, y: 230, terrain: 'highland', label: '高台' },
+  { index: 6, hotkey: 7, x: 680, y: 420, terrain: 'spring', label: '泉眼' },
+  { index: 7, hotkey: 8, x: 880, y: 420, terrain: 'highland', label: '高台' },
+];
+
 const QINGYA_BUILT = buildSegments(QINGYA_WAYPOINTS);
 const YOUJIAN_BUILT = buildSegments(YOUJIAN_WAYPOINTS);
+const STAR_SUMMIT_BUILT = buildSegments(STAR_SUMMIT_WAYPOINTS);
 
 const MAP_SEGMENTS: Readonly<Record<MapId, readonly PathSegment[]>> = {
   qingya_trail: QINGYA_BUILT.segments,
   youjian_ravine: YOUJIAN_BUILT.segments,
+  star_summit: STAR_SUMMIT_BUILT.segments,
 };
 
 export const MAP_DEFS: Readonly<Record<MapId, MapDef>> = {
@@ -154,9 +190,25 @@ export const MAP_DEFS: Readonly<Record<MapId, MapDef>> = {
     ],
     sealPos: { x: 1030, y: 120 },
   },
+  star_summit: {
+    id: 'star_summit',
+    name: '望星雪岭',
+    tagline: '双峰星脊 · 4高台 / 2隘口 / 2泉眼',
+    waypoints: STAR_SUMMIT_WAYPOINTS,
+    totalLength: STAR_SUMMIT_BUILT.totalLength,
+    slots: STAR_SUMMIT_SLOTS,
+    terraceRects: [
+      { x: 152, y: 188, w: 116, h: 278 },
+      { x: 402, y: 188, w: 116, h: 278 },
+      { x: 642, y: 186, w: 244, h: 88 },
+      { x: 632, y: 374, w: 96, h: 94 },
+      { x: 826, y: 374, w: 112, h: 94 },
+    ],
+    sealPos: { x: 992, y: 205 },
+  },
 };
 
-export const ALL_MAP_IDS: readonly MapId[] = ['qingya_trail', 'youjian_ravine'];
+export const ALL_MAP_IDS: readonly MapId[] = ['qingya_trail', 'youjian_ravine', 'star_summit'];
 
 export function isValidMapId(val: unknown): val is MapId {
   return typeof val === 'string' && Object.prototype.hasOwnProperty.call(MAP_DEFS, val);
