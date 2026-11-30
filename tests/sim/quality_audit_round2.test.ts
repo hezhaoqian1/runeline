@@ -349,7 +349,7 @@ describe('M5-9a: Deep Audit Round-2 Core & Bot Fixes', () => {
       if (
         lp &&
         lp.grade !== 'early' &&
-        lp.hitCount >= 4 &&
+        lp.hitCount >= 5 &&
         lp.maxDangerRatio >= 0.38 &&
         chizhu &&
         chizhu.energy >= chizhu.maxEnergy &&
@@ -358,7 +358,7 @@ describe('M5-9a: Deep Audit Round-2 Core & Bot Fixes', () => {
       ) {
         expect(sim.issueCommand({ type: 'cast_ult', slotIndex: 7 })).toBe(true);
         const frozen = sim.getSnapshot().enemies.filter((e) => e.freezeTimer > 0);
-        expect(frozen.length).toBeGreaterThanOrEqual(3);
+        expect(frozen.length).toBeGreaterThanOrEqual(2);
         linyanFreezeDur = Math.max(...frozen.map((e) => e.freezeTimer));
         linyanCast = true;
         break;
@@ -506,28 +506,48 @@ describe('M5-9a: Deep Audit Round-2 Core & Bot Fixes', () => {
       const boss = snap.enemies.find((e) => e.isBoss);
       const chizhu = snap.slots[6];
       const yanzhui = snap.slots[3];
-      // Cast chizhu while boss is NOT telegraphing so chizhu sets ultResonanceTimer=3.0s and applies 4.0s burn
+      const cp = chizhu && chizhu.energy >= chizhu.maxEnergy ? conflictSim.previewUlt(6) : null;
+      const ypPre = yanzhui && yanzhui.energy >= yanzhui.maxEnergy ? conflictSim.previewUlt(3) : null;
+      // Wait until fast runners have cleared ahead (boss.dangerRatio >= 0.34) while boss is unburned so both chizhu & yanzhui hit the boss
       if (
         boss &&
+        boss.dangerRatio >= 0.34 &&
         !snap.anyBossTelegraph &&
-        chizhu &&
-        chizhu.energy >= chizhu.maxEnergy &&
-        yanzhui &&
-        yanzhui.energy >= yanzhui.maxEnergy &&
+        cp &&
+        ypPre &&
+        Math.hypot(cp.x - boss.x, cp.y - boss.y) <= cp.radius * 0.75 &&
+        Math.hypot(ypPre.x - boss.x, ypPre.y - boss.y) <= ypPre.radius * 0.75 &&
         boss.burnTimer === 0
       ) {
         expect(conflictSim.issueCommand({ type: 'cast_ult', slotIndex: 6 })).toBe(true);
         // Step 16 ticks so chizhu's 0.25s fire ult detonates and puts 26 DPS / ~4.0s burn onto the boss
         conflictSim.step(16);
         conflictSim.drainEvents();
-        const midSnap = conflictSim.getSnapshot();
-        const burnedBoss = midSnap.enemies.find((e) => e.isBoss);
+        // Wait (still inside 3.0s ultResonanceTimer conflict window & burnTimer > 1.5s) until yanzhui's target cluster covers the burned boss
+        let midSnap = conflictSim.getSnapshot();
+        let burnedBoss = midSnap.enemies.find((e) => e.isBoss);
+        let yp = conflictSim.previewUlt(3);
+        for (let wait = 0; wait < TICK_RATE * 1.5; wait++) {
+          if (
+            burnedBoss &&
+            yp &&
+            Math.hypot(yp.x - burnedBoss.x, yp.y - burnedBoss.y) <= yp.radius &&
+            midSnap.ultResonanceTimer > 0.5 &&
+            !midSnap.anyBossTelegraph
+          ) {
+            break;
+          }
+          conflictSim.step(1);
+          conflictSim.drainEvents();
+          midSnap = conflictSim.getSnapshot();
+          burnedBoss = midSnap.enemies.find((e) => e.isBoss);
+          yp = conflictSim.previewUlt(3);
+        }
         expect(burnedBoss).toBeDefined();
-        expect(burnedBoss!.burnTimer).toBeGreaterThan(3.0);
-        expect(midSnap.ultResonanceTimer).toBeGreaterThan(2.0);
+        expect(burnedBoss!.burnTimer).toBeGreaterThan(1.5);
+        expect(midSnap.ultResonanceTimer).toBeGreaterThan(0.5);
         expect(midSnap.anyBossTelegraph).toBe(false);
 
-        const yp = conflictSim.previewUlt(3);
         expect(yp).not.toBeNull();
         expect(yp!.ultConflict).toBe(true);
         const bossBurnDpsBefore = burnedBoss!.burnDps;

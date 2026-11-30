@@ -1545,6 +1545,40 @@ body {
   margin-left: 4px;
 }
 
+.draft-affix-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(242, 232, 211, 0.78);
+  border: 1px solid rgba(173, 138, 76, 0.48);
+}
+
+.affix-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 0.76em;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: help;
+}
+
+.affix-chip.tier2 {
+  background: rgba(200, 138, 28, 0.16);
+  border: 1px solid rgba(200, 138, 28, 0.56);
+  color: #6f4200;
+}
+
+.affix-chip.tier3 {
+  background: rgba(168, 56, 36, 0.14);
+  border: 1px solid rgba(168, 56, 36, 0.52);
+  color: #7c2415;
+}
+
 .rune-filter-pill.diff-pill-ink_tribulation.active {
   background: var(--rune-gold);
   border-color: var(--rune-gold);

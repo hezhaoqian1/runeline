@@ -434,6 +434,20 @@ export type MapId = 'qingya_trail' | 'youjian_ravine' | 'star_summit';
 
 export type DifficultyId = 'normal' | 'ink_tribulation' | 'abyss_seal';
 
+export type AscensionAffixId =
+  | 'shielded_vanguard'
+  | 'frost_resilience'
+  | 'veiled_raiders'
+  | 'deathward_pulse';
+
+export interface AscensionAffixDef {
+  readonly id: AscensionAffixId;
+  readonly name: string;
+  readonly shortTag: string;
+  readonly counterHint: string;
+  readonly desc: string;
+}
+
 export interface RunelineSimOptions {
   readonly starterHeroes?: readonly HeroId[];
   readonly starterRunes?: readonly RuneId[];
@@ -583,6 +597,15 @@ export type SimEvent =
       readonly skillName: string;
     }
   | {
+      readonly type: 'deathward_pulse';
+      readonly tick: number;
+      readonly enemyId: number;
+      readonly x: number;
+      readonly y: number;
+      readonly radius: number;
+      readonly shieldedCount: number;
+    }
+  | {
       readonly type: 'game_over';
       readonly tick: number;
       readonly victory: boolean;
@@ -649,6 +672,9 @@ export interface EnemyState {
   readonly vulnRatio: number;
   readonly vulnTimer: number;
   readonly ultSetupTimer?: number;
+  readonly ccResist?: number;
+  readonly veiledTimer?: number;
+  readonly hasDeathward?: boolean;
 }
 
 export interface ProjectileState {

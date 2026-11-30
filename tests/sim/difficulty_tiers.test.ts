@@ -88,7 +88,8 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
       name: '墨劫',
       unlockRequiresTier: 'normal',
       unlockShortHint: '通1层解锁',
-      enemyHpMult: 1.15,
+      affixes: ['shielded_vanguard', 'frost_resilience'],
+      enemyHpMult: 1.08,
       enemyArmorBonus: 4,
       bossTelegraphMult: 0.8,
       bossSkillGateShock: 1,
@@ -98,6 +99,9 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
       perfectUltBonusMult: 0.1,
       earlyUltDamageMult: 0.78,
       baseHp: 17,
+      vanguardShieldRatio: 0.18,
+      ccResistFloor: 0.18,
+      repeatFreezeWindowSec: 6.0,
     });
     expect(DIFFICULTY_DEFS.abyss_seal).toMatchObject({
       id: 'abyss_seal',
@@ -106,8 +110,9 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
       name: '绝境',
       unlockRequiresTier: 'ink_tribulation',
       unlockShortHint: '通2层解锁',
-      enemyHpMult: 1.24,
-      enemyArmorBonus: 7,
+      affixes: ['shielded_vanguard', 'frost_resilience', 'veiled_raiders', 'deathward_pulse'],
+      enemyHpMult: 1.14,
+      enemyArmorBonus: 6,
       bossTelegraphMult: 0.65,
       bossSkillGateShock: 2,
       ultResonanceWindowSec: 3.0,
@@ -116,6 +121,12 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
       perfectUltBonusMult: 0.15,
       earlyUltDamageMult: 0.55,
       baseHp: 14,
+      vanguardShieldRatio: 0.2,
+      ccResistFloor: 0.24,
+      repeatFreezeWindowSec: 6.0,
+      veiledStealthSec: 3.2,
+      bossSkillVeilSec: 2.5,
+      deathwardShieldRatio: 0.1,
     });
 
     for (const id of ALL_DIFFICULTY_IDS) {
@@ -1100,7 +1111,8 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
               enableDraft: false,
               enableRewards: false,
             });
-            for (let w = 0; w < 5; w++) {
+            const waveGoal = difficulty === 'ink_tribulation' ? 7 : 5;
+            for (let w = 0; w < waveGoal; w++) {
               if (sim.getSnapshot().phase !== 'prep') break;
               expect(sim.issueCommand({ type: 'start_wave' })).toBe(true);
               for (let t = 0; t < TICK_RATE * 140 && sim.getSnapshot().phase === 'wave'; t++) {
@@ -1115,7 +1127,7 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
               }
             }
             const end = sim.getSnapshot();
-            if (end.phase !== 'defeat' && end.wave >= 6) clears += 1;
+            if (end.phase !== 'defeat' && end.wave >= waveGoal + 1) clears += 1;
             hpSum += end.baseHp;
             leakSum += end.stats.enemiesLeaked;
             perfRateSum += end.stats.ultCasts > 0 ? end.stats.perfectUlts / end.stats.ultCasts : 0;
@@ -1140,4 +1152,227 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
     },
     25_000,
   );
+
+  it('M8-1: enforces Shielded Vanguard, Frost Resilience (with repeat-freeze DR), Veiled Raiders + universal AoE reveal, and status-sealable Deathward Pulse', () => {
+    // 1) Shielded Vanguard & Frost Resilience on Tier 2 / Tier 3 vs Tier 1
+    const s1 = new RunelineSim(8101, { difficulty: 'normal', waveSet: 'm1_full', starterHeroes: ['jinge'] });
+    const s2 = new RunelineSim(8101, { difficulty: 'ink_tribulation', waveSet: 'm1_full', starterHeroes: ['jinge'] });
+    const s3 = new RunelineSim(8101, { difficulty: 'abyss_seal', waveSet: 'm1_full', starterHeroes: ['jinge'] });
+    for (const sim of [s1, s2, s3]) {
+      sim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 7 });
+      sim.issueCommand({ type: 'start_wave' });
+      sim.step(Math.round(TICK_RATE * 7.6));
+    }
+    const r1 = s1.getSnapshot().enemies.find((e) => e.type === 'ink_runner')!;
+    const r2 = s2.getSnapshot().enemies.find((e) => e.type === 'ink_runner')!;
+    const r3 = s3.getSnapshot().enemies.find((e) => e.type === 'ink_runner')!;
+    expect(r1.ccResist).toBe(0);
+    expect(r2.ccResist).toBeCloseTo(0.18, 4);
+    expect(r3.ccResist).toBeCloseTo(0.24, 4);
+
+    const b1 = s1.getSnapshot().enemies.find((e) => e.type === 'stone_brute')!;
+    const b2 = s2.getSnapshot().enemies.find((e) => e.type === 'stone_brute')!;
+    const b3 = s3.getSnapshot().enemies.find((e) => e.type === 'stone_brute')!;
+    expect(b1.maxShield).toBe(0);
+    expect(b2.maxShield).toBe(Math.round(b2.maxHp * 0.18));
+    expect(b3.maxShield).toBe(Math.round(b3.maxHp * 0.2));
+    expect(b3.hasDeathward).toBe(true);
+    expect(b2.hasDeathward).toBe(false);
+
+    // 2) Repeat-freeze diminishing returns within 6s on Tier 2 (second freeze duration is halved)
+    const frSim = new RunelineSim(8102, {
+      difficulty: 'ink_tribulation',
+      waveSet: 'm1_full',
+      startWave: 5, // High-HP Wave 5 brutes/boss survive both ults cleanly
+      starterHeroes: ['linyan', 'bingzhang'],
+      starterRunes: ['rune_wave_charge', 'rune_spring_surge'],
+    });
+    frSim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 2 }); // spring
+    frSim.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 5 }); // spring
+    frSim.issueCommand({ type: 'start_wave' });
+    // Charge ults until both ready and a high-HP stone_brute/boss is inside both ult clusters
+    for (let t = 0; t < TICK_RATE * 30; t++) {
+      frSim.step(1);
+      frSim.drainEvents();
+      const snap = frSim.getSnapshot();
+      const s2h = snap.slots[2];
+      const s5h = snap.slots[5];
+      if (s2h && s5h && s2h.energy >= s2h.maxEnergy && s5h.energy >= s5h.maxEnergy && snap.enemies.some((e) => e.hp > 200)) {
+        break;
+      }
+    }
+    const firstCastOk = frSim.issueCommand({ type: 'cast_ult', slotIndex: 2 });
+    expect(firstCastOk).toBe(true);
+    const frozenAfter1 = frSim.getSnapshot().enemies.find((e) => e.freezeTimer > 0 && e.hp > 150);
+    expect(frozenAfter1).toBeDefined();
+    const targetId = frozenAfter1!.id;
+    const firstDur = frozenAfter1!.freezeTimer;
+    // Wait until freeze expires (< 2s, still well inside 6s repeat-freeze window)
+    for (let t = 0; t < TICK_RATE * 2; t++) {
+      frSim.step(1);
+      frSim.drainEvents();
+      const cur = frSim.getSnapshot().enemies.find((e) => e.id === targetId);
+      if (!cur || cur.freezeTimer <= 0) break;
+    }
+    const secondCastOk = frSim.issueCommand({ type: 'cast_ult', slotIndex: 5 });
+    expect(secondCastOk).toBe(true);
+    const frozenAfter2 = frSim.getSnapshot().enemies.find((e) => e.id === targetId);
+    expect(frozenAfter2).toBeDefined();
+    expect(frozenAfter2!.freezeTimer).toBeGreaterThan(0);
+    expect(frozenAfter2!.freezeTimer).toBeLessThan(firstDur * 0.65);
+
+    // 3) Veiled Raiders (Abyss Tier 3) + Universal AoE Reveal by non-detector splash hero (chizhu)
+    const veilSim = new RunelineSim(8103, {
+      difficulty: 'abyss_seal',
+      waveSet: 'm1_full',
+      startWave: 15, // Wave 15 has ember_mite, elite_warden, and scroll_summoner alongside visible gale_moth
+      starterHeroes: ['chizhu'], // non-detector splash hero
+    });
+    veilSim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 1 });
+    veilSim.issueCommand({ type: 'start_wave' });
+    let sawVeiledEnemy = false;
+    let sawAoERevealedVeiled = false;
+    for (let t = 0; t < TICK_RATE * 25; t++) {
+      veilSim.step(1);
+      veilSim.drainEvents();
+      const enemies = veilSim.getSnapshot().enemies;
+      for (const e of enemies) {
+        if ((e.veiledTimer ?? 0) > 0 && e.isStealth) sawVeiledEnemy = true;
+        if ((e.veiledTimer ?? 0) > 0 && !e.isStealth && e.revealedTimer > 0) sawAoERevealedVeiled = true;
+      }
+      if (sawVeiledEnemy && sawAoERevealedVeiled) break;
+    }
+    expect(sawVeiledEnemy).toBe(true);
+    expect(sawAoERevealedVeiled).toBe(true);
+
+    // 4) Deathward Pulse on Abyss Tier 3: unmarked kill pulses shield to allies; burn/vuln-marked kill seals Deathward!
+    const unmarkedSim = new RunelineSim(8104, {
+      difficulty: 'abyss_seal',
+      waveSet: 'm0',
+      starterHeroes: ['jinge', 'jinge', 'jinge', 'xingren', 'xingren', 'xingren'], // pure non-status basic killers
+    });
+    const markedSim = new RunelineSim(8104, {
+      difficulty: 'abyss_seal',
+      waveSet: 'm0',
+      starterHeroes: ['chizhu', 'chizhu', 'chizhu', 'moyu', 'moyu', 'moyu'], // burn + vuln status markers
+    });
+    unmarkedSim.issueCommand({ type: 'start_wave' });
+    markedSim.issueCommand({ type: 'start_wave' });
+    let unmarkedPulses = 0;
+    let markedPulses = 0;
+    for (let t = 0; t < TICK_RATE * 45; t++) {
+      if (unmarkedSim.getSnapshot().phase === 'wave') {
+        unmarkedSim.step(1);
+        for (const ev of unmarkedSim.drainEvents()) {
+          if (ev.type === 'deathward_pulse') unmarkedPulses += 1;
+        }
+      }
+      if (markedSim.getSnapshot().phase === 'wave') {
+        markedSim.step(1);
+        for (const ev of markedSim.drainEvents()) {
+          if (ev.type === 'deathward_pulse') markedPulses += 1;
+        }
+      }
+    }
+    expect(unmarkedPulses).toBeGreaterThan(0);
+    expect(markedPulses).toBe(0);
+
+    // 5) Shield shatter discipline on Tier 2 (破阵绝机 2.0× vs 灵脉冲突 1.0×) + Boss skill veiling on Tier 3
+    const shatterConflict = new RunelineSim(8105, {
+      difficulty: 'ink_tribulation',
+      waveSet: 'm1_full',
+      startWave: 5,
+      starterHeroes: ['xingren', 'jinge'],
+      starterRunes: ['rune_wave_charge', 'rune_spring_surge'],
+    });
+    const shatterPerf = new RunelineSim(8105, {
+      difficulty: 'ink_tribulation',
+      waveSet: 'm1_full',
+      startWave: 5,
+      starterHeroes: ['linyan'],
+      starterRunes: ['rune_wave_charge', 'rune_spring_surge'],
+    });
+    shatterConflict.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 6 });
+    shatterConflict.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 7 });
+    shatterConflict.issueCommand({ type: 'start_wave' });
+    shatterPerf.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 7 });
+    shatterPerf.issueCommand({ type: 'start_wave' });
+
+    let conflictShatterRatio = 0;
+    let perfShatterRatio = 0;
+    for (let t = 0; t < TICK_RATE * 35; t++) {
+      shatterConflict.step(1);
+      shatterConflict.drainEvents();
+      const snap = shatterConflict.getSnapshot();
+      const x = snap.slots[6];
+      const j = snap.slots[7];
+      const boss = snap.enemies.find((e) => e.isBoss && e.shield > 200);
+      if (boss && !snap.anyBossTelegraph && x && x.energy >= x.maxEnergy && j && j.energy >= j.maxEnergy) {
+        shatterConflict.issueCommand({ type: 'cast_ult', slotIndex: 6 }); // sets 2.0s ultResonanceTimer
+        shatterConflict.drainEvents();
+        const bossMid = shatterConflict.getSnapshot().enemies.find((e) => e.id === boss.id);
+        const pv = shatterConflict.previewUlt(7);
+        if (bossMid && bossMid.shield > 180 && pv && pv.ultConflict && Math.hypot(pv.x - bossMid.x, pv.y - bossMid.y) <= pv.radius) {
+          const shBefore = bossMid.shield;
+          shatterConflict.issueCommand({ type: 'cast_ult', slotIndex: 7 });
+          const dmgEv = shatterConflict
+            .drainEvents()
+            .find((e): e is Extract<typeof e, { type: 'damage' }> => e.type === 'damage' && e.enemyId === boss.id && e.source === 'ult');
+          const bossAfter = shatterConflict.getSnapshot().enemies.find((e) => e.id === boss.id)!;
+          if (dmgEv && shBefore > bossAfter.shield) {
+            conflictShatterRatio = (shBefore - bossAfter.shield) / dmgEv.amount;
+          }
+          break;
+        }
+      }
+    }
+    for (let t = 0; t < TICK_RATE * 35; t++) {
+      shatterPerf.step(1);
+      shatterPerf.drainEvents();
+      const snap = shatterPerf.getSnapshot();
+      const j = snap.slots[7];
+      const boss = snap.enemies.find((e) => e.isBoss && e.shield > 300);
+      const pv = j && j.energy >= j.maxEnergy ? shatterPerf.previewUlt(7) : null;
+      if (boss && pv && pv.grade === 'perfect' && Math.hypot(pv.x - boss.x, pv.y - boss.y) <= pv.radius) {
+        const shBefore = boss.shield;
+        shatterPerf.issueCommand({ type: 'cast_ult', slotIndex: 7 });
+        const dmgEv = shatterPerf
+          .drainEvents()
+          .find((e): e is Extract<typeof e, { type: 'damage' }> => e.type === 'damage' && e.enemyId === boss.id && e.source === 'ult');
+        const bossAfter = shatterPerf.getSnapshot().enemies.find((e) => e.id === boss.id)!;
+        if (dmgEv && shBefore > bossAfter.shield) {
+          perfShatterRatio = (shBefore - bossAfter.shield) / dmgEv.amount;
+        }
+        break;
+      }
+    }
+    expect(conflictShatterRatio).toBeCloseTo(1.0, 2);
+    expect(perfShatterRatio).toBeCloseTo(2.0, 2);
+
+    // Boss uninterrupted skill on Tier 3 veils nearby non-boss allies
+    const bossVeilSim = new RunelineSim(8106, {
+      difficulty: 'abyss_seal',
+      waveSet: 'm1_full',
+      startWave: 5,
+      starterHeroes: ['luodun'],
+    });
+    bossVeilSim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 7 });
+    bossVeilSim.issueCommand({ type: 'start_wave' });
+    let sawBossSkillVeil = false;
+    for (let t = 0; t < TICK_RATE * 25; t++) {
+      bossVeilSim.step(1);
+      const evs = bossVeilSim.drainEvents();
+      if (evs.some((e) => e.type === 'boss_skill')) {
+        const allies = bossVeilSim.getSnapshot().enemies.filter((e) => !e.isBoss && (e.veiledTimer ?? 0) > 0);
+        if (allies.length > 0) sawBossSkillVeil = true;
+        break;
+      }
+    }
+    expect(sawBossSkillVeil).toBe(true);
+
+    // 6) Bit-exact replay integrity with all M8-1 affixes active
+    const vr = RunelineSim.verifyReplay(unmarkedSim.exportReplay(), unmarkedSim.getStateHash());
+    expect(vr.ok).toBe(true);
+    expect(vr.hashMatched).toBe(true);
+  });
 });

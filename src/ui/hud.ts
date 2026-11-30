@@ -1,6 +1,7 @@
 import {
   ALL_DIFFICULTY_IDS,
   ALL_MAP_IDS,
+  ASCENSION_AFFIX_DEFS,
   DIFFICULTY_DEFS,
   ENEMY_DEFS,
   HERO_DEFS,
@@ -927,7 +928,16 @@ export class HudController {
 
     this.tierPillEl.textContent = `${mapName} · ${diffDef.tierLabel}`;
     this.tierPillEl.className = `stat-pill tier-pill tier-${diffDef.id}`;
-    this.tierPillEl.title = `当前山道：${mapName} · 飞升 ${diffDef.tier}/3 · ${diffDef.shortDesc}`;
+    const affixTooltip =
+      diffDef.affixes.length > 0
+        ? `\n词缀：\n${diffDef.affixes
+            .map((id) => {
+              const a = ASCENSION_AFFIX_DEFS[id];
+              return `• ${a.name}：${a.desc}（对策：${a.counterHint}）`;
+            })
+            .join('\n')}`
+        : '';
+    this.tierPillEl.title = `当前山道：${mapName} · 飞升 ${diffDef.tier}/3 · ${diffDef.shortDesc}${affixTooltip}`;
     this.seedEl.textContent =
       options.runMode === 'daily'
         ? `每日 ${options.activeRunDailyDate.slice(5)} · #${snapshot.seed}`
@@ -1616,7 +1626,27 @@ export class HudController {
           : `🔒 未解锁：${d.unlockConditionDesc}\n词缀：${d.shortDesc}`;
         return `<button class="rune-filter-pill diff-pill-${id}${active}${lockedCls}${newDiffCls}" type="button" data-select-difficulty="${id}" data-locked="${unlocked ? '0' : '1'}" data-new-unlock="${isNewDiff ? '1' : '0'}" title="${escapeHtml(pillTitle)}">${pillText}</button>`;
       }).join('');
-      const curDiffDesc = getDifficultyDef(snapshot.difficulty).shortDesc;
+      const curDiff = getDifficultyDef(snapshot.difficulty);
+      const hpBonusPct = Math.round((curDiff.enemyHpMult - 1) * 100);
+      const statHead =
+        hpBonusPct > 0
+          ? `敌血+${hpBonusPct}%/甲+${curDiff.enemyArmorBonus}`
+          : `不堆血/甲+${curDiff.enemyArmorBonus}`;
+      const curDiffCompactSummary =
+        curDiff.tier === 1
+          ? curDiff.shortDesc
+          : `${statHead} · ${curDiff.baseHp}命 · ${curDiff.ultResonanceWindowSec}s震荡 · 未断震盾${curDiff.bossSkillGateShock}/伤1命 · 失位-${Math.round((1 - curDiff.mismatchedTerrainDamageMult) * 100)}%`;
+      const affixStripHtml =
+        curDiff.affixes.length > 0
+          ? `<div class="draft-affix-row" data-role="draft-affix-row"><span class="draft-map-label">本层词缀：</span>${curDiff.affixes
+              .map((aid) => {
+                const a = ASCENSION_AFFIX_DEFS[aid];
+                const isTier3Only = aid === 'veiled_raiders' || aid === 'deathward_pulse';
+                const cls = isTier3Only ? 'affix-chip tier3' : 'affix-chip tier2';
+                return `<span class="${cls}" data-affix-id="${aid}" title="${escapeHtml(`${a.name}：${a.desc}\n克制建议：${a.counterHint}`)}">${escapeHtml(a.shortTag)}</span>`;
+              })
+              .join('')}</div>`
+          : '';
       const nextGoal = getNextAscensionGoal(metaData);
       const nextTierStripHtml = options.lockedDifficultyNotice
         ? `<div class="draft-next-tier-strip warn">${escapeHtml(options.lockedDifficultyNotice)}</div>`
@@ -1647,7 +1677,8 @@ export class HudController {
           : '';
       this.draftMapBarEl.innerHTML = `
         <div class="draft-setup-row"><span class="draft-map-label">择道布阵：</span>${mapPills}${dailyLaunchHtml}</div>
-        <div class="draft-setup-row"><span class="draft-map-label">飞升层级：</span>${diffPills}<span class="draft-diff-desc">${curDiffDesc}</span></div>
+        <div class="draft-setup-row"><span class="draft-map-label">飞升层级：</span>${diffPills}<span class="draft-diff-desc">${escapeHtml(curDiffCompactSummary)}</span></div>
+        ${affixStripHtml}
         ${nextTierStripHtml}
         ${spotlightStripHtml}
       `;

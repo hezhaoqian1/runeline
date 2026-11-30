@@ -143,6 +143,7 @@ export class BattleScene extends Phaser.Scene {
   private lastBasicDmgLabelTime = -1;
   private lastCritDmgLabelTime = -1;
   private lastLeakTextTime = -1;
+  private lastDeathwardTextTime = -1;
   private reticleLabel!: Phaser.GameObjects.Text;
   private lastReticleText = '';
   private lastReticleColor = '';
@@ -175,6 +176,7 @@ export class BattleScene extends Phaser.Scene {
     this.lastBasicDmgLabelTime = -1;
     this.lastCritDmgLabelTime = -1;
     this.lastLeakTextTime = -1;
+    this.lastDeathwardTextTime = -1;
     this.lastReticleText = '';
     this.lastReticleColor = '';
     this.lastReticleMetaKey = '';
@@ -280,6 +282,7 @@ export class BattleScene extends Phaser.Scene {
       this.lastBasicDmgLabelTime = -1;
       this.lastCritDmgLabelTime = -1;
       this.lastLeakTextTime = -1;
+      this.lastDeathwardTextTime = -1;
       this.lastReticleText = '';
       this.lastReticleColor = '';
       this.lastReticleMetaKey = '';
@@ -331,6 +334,7 @@ export class BattleScene extends Phaser.Scene {
     this.lastBasicDmgLabelTime = -1;
     this.lastCritDmgLabelTime = -1;
     this.lastLeakTextTime = -1;
+    this.lastDeathwardTextTime = -1;
     this.lastReticleMetaKey = '';
     this.lastReticleUploadTime = -1;
     for (let i = 0; i < this.floatingLabels.length; i++) {
@@ -799,6 +803,27 @@ export class BattleScene extends Phaser.Scene {
             isPriority: true,
             filled: true,
           });
+          break;
+        }
+        case 'deathward_pulse': {
+          this.pushBurst({
+            x: ev.x,
+            y: ev.y,
+            maxRadius: ev.radius,
+            color: 0x1f8a8c,
+            age: 0,
+            duration: 0.42,
+            isDanger: false,
+            isPriority: false,
+            filled: false,
+          });
+          if (
+            this.lastDeathwardTextTime < 0 ||
+            this.pulseTime - this.lastDeathwardTextTime >= 0.22
+          ) {
+            this.lastDeathwardTextTime = this.pulseTime;
+            this.spawnFloatingText(ev.x, ev.y - 26, `亡语传盾 ×${ev.shieldedCount}`, '#126466', 14, true);
+          }
           break;
         }
         case 'game_over': {

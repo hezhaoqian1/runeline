@@ -140,11 +140,39 @@ function hasOwnKey(obj: object, key: unknown): boolean {
 const BOSS_TELEGRAPH_SEC = 1.2;
 const BOSS_INTERRUPT_STUN_SEC = 1.0;
 const ULT_REVEAL_SEC = 3.0;
+const AOE_REVEAL_SEC = 1.6;
+const BOSS_VEIL_RADIUS = 160;
+const MAX_EFFECTIVE_CC_RESIST = 0.85;
 const STEALTH_PASSIVE_DAMAGE_MULT = 0.55;
 const EMBER_HASTE_SEC = 2.5;
 const EMBER_HASTE_BONUS = 0.35;
 const EMBER_DRAIN_RANGE = 160;
 const EMBER_DRAIN_ENERGY = 8;
+
+const VANGUARD_SHIELD_ENEMIES: ReadonlySet<EnemyId> = new Set([
+  'stone_brute',
+  'scroll_summoner',
+  'lotus_mender',
+  'elite_warden',
+]);
+const VEILED_FIRST_ENEMIES: ReadonlySet<EnemyId> = new Set([
+  'scroll_summoner',
+  'lotus_mender',
+  'ember_mite',
+]);
+const STATUS_ULT_HERO_IDS: ReadonlySet<HeroId> = new Set([
+  'chizhu',
+  'linyan',
+  'luodun',
+  'jinsha',
+  'bingzhang',
+  'shuangxing',
+  'yingfeng',
+  'moyu',
+  'yexing',
+  'shuangzhu',
+  'chiwei',
+]);
 
 interface HeroInternal {
   instanceId: number;
@@ -199,10 +227,13 @@ interface EnemyInternal {
   radius: number;
   isFlying: boolean;
   stealthActive: boolean;
+  veiledStealthTimer: number;
   revealedTimer: number;
   isElite: boolean;
   isBoss: boolean;
   isSummon: boolean;
+  spawnedWithShield: boolean;
+  deathwardReceived: boolean;
   ccResist: number;
   kbResist: number;
   hasteTimer: number;
@@ -222,6 +253,7 @@ interface EnemyInternal {
   slowRatio: number;
   slowTimer: number;
   freezeTimer: number;
+  repeatFreezeWindowTimer: number;
   brittleCooldown: number;
   knockbackResistTimer: number;
   knockbackStacks: number;
@@ -418,6 +450,7 @@ export class RunelineSim {
 
   private spawnQueue: SpawnEntry[] = [];
   private spawnCursor = 0;
+  private readonly waveVeiledFirstSeen = new Set<EnemyId>();
 
   private nextHeroInstanceId = 1;
   private nextEnemyId = 1;
@@ -425,6 +458,8 @@ export class RunelineSim {
   private nextZoneId = 1;
   private currentWaveRegularHpScale = 1;
   private ultGateShieldGainedThisCast = 0;
+  private activeUltShieldShatterMult = 1.5;
+  private activeUltCanSetup = false;
   private suppressDamageEvents = false;
   private suppressedDamageAccum = 0;
   private suppressedDamageFirstEnemyId = -1;
@@ -1067,6 +1102,13 @@ export class RunelineSim {
     if (this.difficultyDef.id !== DEFAULT_DIFFICULTY_ID) {
       h = mixFnvStr(h, this.difficultyDef.id);
     }
+    if (this.waveVeiledFirstSeen.size > 0) {
+      h = mixFnvInt(h, 0x5646534e);
+      const sortedSeen = [...this.waveVeiledFirstSeen].sort();
+      for (let i = 0; i < sortedSeen.length; i++) {
+        h = mixFnvStr(h, sortedSeen[i]!);
+      }
+    }
     h = mixFnvStr(h, this.options.waveSet ?? 'm0');
     h = mixFnvInt(h, this.baseHp);
     h = mixFnvInt(h, this.gateShield);
@@ -1196,7 +1238,14 @@ export class RunelineSim {
         h = mixFnvFloat(h, e.speed);
       }
       h = mixFnvInt(h, e.stealthActive ? 1 : 0);
+      if (e.veiledStealthTimer > 0) {
+        h = mixFnvInt(h, 0x5645494c);
+        h = mixFnvFloat(h, e.veiledStealthTimer);
+      }
       h = mixFnvFloat(h, e.revealedTimer);
+      if (e.deathwardReceived) {
+        h = mixFnvInt(h, 0x44575244);
+      }
       h = mixFnvFloat(h, e.hasteTimer);
       h = mixFnvFloat(h, e.summonTimer);
       h = mixFnvInt(h, e.summonedCount);
@@ -1214,6 +1263,10 @@ export class RunelineSim {
       h = mixFnvFloat(h, e.slowRatio);
       h = mixFnvFloat(h, e.slowTimer);
       h = mixFnvFloat(h, e.freezeTimer);
+      if (e.repeatFreezeWindowTimer > 0) {
+        h = mixFnvInt(h, 0x46525a57);
+        h = mixFnvFloat(h, e.repeatFreezeWindowTimer);
+      }
       h = mixFnvFloat(h, e.brittleCooldown);
       h = mixFnvFloat(h, e.knockbackResistTimer);
       h = mixFnvInt(h, e.knockbackStacks);
@@ -1929,6 +1982,7 @@ export class RunelineSim {
     this.currentWaveRegularHpScale = regularHpScale > 0 ? regularHpScale : 1;
     this.spawnQueue = queue;
     this.spawnCursor = 0;
+    this.waveVeiledFirstSeen.clear();
     this.waveTime = 0;
     this.phase = 'wave';
 
@@ -2591,6 +2645,17 @@ export class RunelineSim {
 
     // Snapshot count so split-on-death spawns (e.g. ink_slime -> ink_runner) aren't hit by the same ult
     const initialEnemyCount = this.enemies.length;
+    const prevShieldShatterMult = this.activeUltShieldShatterMult;
+    const prevUltCanSetup = this.activeUltCanSetup;
+    this.activeUltCanSetup = canSetup;
+    this.activeUltShieldShatterMult =
+      this.difficultyDef.vanguardShieldRatio > 0
+        ? evalRes.grade === 'perfect' && !evalRes.ultConflict
+          ? 2.0
+          : evalRes.grade === 'early' || evalRes.ultConflict
+            ? 1.0
+            : 1.5
+        : 1.5;
     const aggregateEvents = initialEnemyCount > 48;
     if (aggregateEvents) {
       this.suppressDamageEvents = true;
@@ -2608,9 +2673,7 @@ export class RunelineSim {
         enemy.ultSetupTimer = 0;
       }
       // Manual ults reveal stealthed enemies and interrupt red-telegraphed boss skills!
-      if (enemy.stealthActive) {
-        enemy.revealedTimer = Math.max(enemy.revealedTimer, ULT_REVEAL_SEC);
-      }
+      this.revealStealthOnHit(enemy, ULT_REVEAL_SEC);
       if (enemy.bossTelegraphTimer > 0) {
         this.interruptBossTelegraph(enemy, hero.id);
       }
@@ -2822,6 +2885,8 @@ export class RunelineSim {
       }
     }
     } finally {
+      this.activeUltShieldShatterMult = prevShieldShatterMult;
+      this.activeUltCanSetup = prevUltCanSetup;
       if (aggregateEvents) {
         this.suppressDamageEvents = false;
         if (this.suppressedDamageAccum > 0 && this.suppressedDamageFirstEnemyId >= 0) {
@@ -2970,15 +3035,27 @@ export class RunelineSim {
     });
   }
 
+  private revealStealthOnHit(enemy: EnemyInternal, durationSec: number): void {
+    if (enemy.stealthActive || enemy.veiledStealthTimer > 0) {
+      enemy.revealedTimer = Math.max(enemy.revealedTimer, durationSec);
+    }
+  }
+
   private applyFreeze(
     enemy: EnemyInternal,
     duration: number,
     ignoreResist = false,
     isUltSetup = false,
   ): void {
-    const eff = ignoreResist ? duration : duration * (1 - enemy.ccResist);
+    let eff = ignoreResist ? duration : duration * (1 - enemy.ccResist);
+    if (!ignoreResist && this.difficultyDef.repeatFreezeWindowSec > 0 && enemy.repeatFreezeWindowTimer > 0) {
+      eff *= 0.5;
+    }
     if (eff > 0) {
       enemy.freezeTimer = Math.max(enemy.freezeTimer, eff);
+      if (!ignoreResist && this.difficultyDef.repeatFreezeWindowSec > 0) {
+        enemy.repeatFreezeWindowTimer = this.difficultyDef.repeatFreezeWindowSec;
+      }
       if (isUltSetup) {
         enemy.ultSetupTimer = Math.max(enemy.ultSetupTimer, eff);
       }
@@ -3123,11 +3200,38 @@ export class RunelineSim {
         ? def.maxHp * hpScale
         : def.maxHp * hpScale * this.difficultyDef.enemyHpMult;
     const maxHp = Math.max(1, Math.round(rawHp));
-    const maxShield = def.shieldRatio ? Math.round(maxHp * def.shieldRatio) : 0;
+    let shieldRatio = def.shieldRatio ?? 0;
+    if (
+      !isSummon &&
+      this.difficultyDef.vanguardShieldRatio > 0 &&
+      (def.isBoss || def.isElite || VANGUARD_SHIELD_ENEMIES.has(enemyId))
+    ) {
+      shieldRatio = Math.min(
+        this.difficultyDef.vanguardShieldCap,
+        shieldRatio + this.difficultyDef.vanguardShieldRatio,
+      );
+    }
+    const maxShield = shieldRatio > 0 ? Math.round(maxHp * shieldRatio) : 0;
     const baseArmor =
       this.difficultyDef.enemyArmorBonus > 0
         ? def.armor + this.difficultyDef.enemyArmorBonus
         : def.armor;
+    let ccResist = def.ccResist ?? 0;
+    if (this.difficultyDef.ccResistFloor > 0) {
+      ccResist =
+        ccResist > 0
+          ? Math.min(MAX_EFFECTIVE_CC_RESIST, ccResist + this.difficultyDef.ccResistExtraForResistant)
+          : this.difficultyDef.ccResistFloor;
+    }
+    let veiledStealthTimer = 0;
+    if (!isSummon && !def.isBoss && this.difficultyDef.veiledStealthSec > 0) {
+      if (def.isElite) {
+        veiledStealthTimer = this.difficultyDef.veiledStealthSec;
+      } else if (VEILED_FIRST_ENEMIES.has(enemyId) && !this.waveVeiledFirstSeen.has(enemyId)) {
+        this.waveVeiledFirstSeen.add(enemyId);
+        veiledStealthTimer = this.difficultyDef.veiledStealthSec;
+      }
+    }
     const enemy: EnemyInternal = {
       id: this.nextEnemyId++,
       type: enemyId,
@@ -3148,11 +3252,14 @@ export class RunelineSim {
       radius: def.radius,
       isFlying: Boolean(def.isFlying),
       stealthActive: Boolean(def.isStealth),
+      veiledStealthTimer,
       revealedTimer: 0,
       isElite: Boolean(def.isElite),
       isBoss: Boolean(def.isBoss),
       isSummon,
-      ccResist: def.ccResist ?? 0,
+      spawnedWithShield: maxShield > 0 && !isSummon,
+      deathwardReceived: false,
+      ccResist,
       kbResist: def.kbResist ?? 0,
       hasteTimer: 0,
       summonTimer: def.summonInterval ? def.summonInterval * 0.65 : 0,
@@ -3171,6 +3278,7 @@ export class RunelineSim {
       slowRatio: 0,
       slowTimer: 0,
       freezeTimer: 0,
+      repeatFreezeWindowTimer: 0,
       brittleCooldown: 0,
       knockbackResistTimer: 0,
       knockbackStacks: 0,
@@ -3258,6 +3366,7 @@ export class RunelineSim {
         const enemy = this.enemies[j]!;
         if (enemy.hp <= 0 || enemy.leaked || enemy.isFlying) continue;
         if (distSq(enemy.x, enemy.y, zone.x, zone.y) <= rSq) {
+          this.revealStealthOnHit(enemy, AOE_REVEAL_SEC);
           const auraSetsCombo = Boolean(zone.canSetup);
           if (zone.kind === 'frost_seal') {
             const linger = LINYAN_ULT_LINGER_SEC * ctrlMult * (1 - enemy.ccResist);
@@ -3328,6 +3437,17 @@ export class RunelineSim {
 
     const consumesSetupCombo = evalRes.effectiveComboCount >= 2 && !evalRes.ultConflict;
     const initialEnemyCount = this.enemies.length;
+    const prevShieldShatterMult = this.activeUltShieldShatterMult;
+    const prevUltCanSetup = this.activeUltCanSetup;
+    this.activeUltCanSetup = canSetup;
+    this.activeUltShieldShatterMult =
+      this.difficultyDef.vanguardShieldRatio > 0
+        ? evalRes.grade === 'perfect' && !evalRes.ultConflict
+          ? 2.0
+          : evalRes.grade === 'early' || evalRes.ultConflict
+            ? 1.0
+            : 1.5
+        : 1.5;
     const aggregateEvents = initialEnemyCount > 48;
     if (aggregateEvents) {
       this.suppressDamageEvents = true;
@@ -3344,9 +3464,7 @@ export class RunelineSim {
           if (consumesSetupCombo && enemy.ultSetupTimer > 0) {
             enemy.ultSetupTimer = 0;
           }
-          if (enemy.stealthActive) {
-            enemy.revealedTimer = Math.max(enemy.revealedTimer, ULT_REVEAL_SEC);
-          }
+          this.revealStealthOnHit(enemy, ULT_REVEAL_SEC);
           if (enemy.bossTelegraphTimer > 0) {
             this.interruptBossTelegraph(enemy, zone.heroId);
           }
@@ -3365,6 +3483,8 @@ export class RunelineSim {
         }
       }
     } finally {
+      this.activeUltShieldShatterMult = prevShieldShatterMult;
+      this.activeUltCanSetup = prevUltCanSetup;
       if (aggregateEvents) {
         this.suppressDamageEvents = false;
         if (this.suppressedDamageAccum > 0 && this.suppressedDamageFirstEnemyId >= 0) {
@@ -3522,7 +3642,7 @@ export class RunelineSim {
           enemy.burnEventTicks = 0;
         }
         if (diedFromBurn) {
-          this.onEnemyKilled(enemy, tickBurnHeroId, tickBurnHeroInstanceId, true);
+          this.onEnemyKilled(enemy, tickBurnHeroId, tickBurnHeroInstanceId, true, true);
           continue;
         }
       }
@@ -3587,6 +3707,10 @@ export class RunelineSim {
       if (enemy.freezeTimer > 0) {
         enemy.freezeTimer = Math.max(0, enemy.freezeTimer - DT);
         if (enemy.freezeTimer <= EPS) enemy.freezeTimer = 0;
+      }
+      if (enemy.repeatFreezeWindowTimer > 0) {
+        enemy.repeatFreezeWindowTimer = Math.max(0, enemy.repeatFreezeWindowTimer - DT);
+        if (enemy.repeatFreezeWindowTimer <= EPS) enemy.repeatFreezeWindowTimer = 0;
       }
       if (enemy.brittleCooldown > 0) {
         enemy.brittleCooldown = Math.max(0, enemy.brittleCooldown - DT);
@@ -3673,6 +3797,10 @@ export class RunelineSim {
         }
       }
 
+      if (enemy.veiledStealthTimer > 0) {
+        enemy.veiledStealthTimer = Math.max(0, enemy.veiledStealthTimer - DT);
+        if (enemy.veiledStealthTimer <= EPS) enemy.veiledStealthTimer = 0;
+      }
       if (enemy.revealedTimer > 0) {
         enemy.revealedTimer = Math.max(0, enemy.revealedTimer - DT);
         if (enemy.revealedTimer <= EPS) enemy.revealedTimer = 0;
@@ -3863,6 +3991,17 @@ export class RunelineSim {
       }
     }
 
+    if (this.difficultyDef.bossSkillVeilSec > 0) {
+      const rSq = BOSS_VEIL_RADIUS * BOSS_VEIL_RADIUS;
+      for (let i = 0; i < this.enemies.length; i++) {
+        const ally = this.enemies[i]!;
+        if (ally.id === boss.id || ally.isBoss || ally.hp <= 0 || ally.leaked) continue;
+        if (distSq(boss.x, boss.y, ally.x, ally.y) <= rSq) {
+          ally.veiledStealthTimer = Math.max(ally.veiledStealthTimer, this.difficultyDef.bossSkillVeilSec);
+        }
+      }
+    }
+
     this.events.push({
       type: 'boss_skill',
       tick: this.tick,
@@ -4030,6 +4169,10 @@ export class RunelineSim {
             );
           }
           if (enemy.hp > 0) {
+            // Splash projectile fallback primary also counts as AoE for universal stealth reveal
+            if (isPrimary) {
+              this.revealStealthOnHit(enemy, AOE_REVEAL_SEC);
+            }
             this.applyHeroBasicOnHitEffects(proj, enemy, ctrlMult, isFullPrimary);
           }
         }
@@ -4496,6 +4639,12 @@ export class RunelineSim {
     minCritMult = 0,
   ): { dealt: number; isCrit: boolean } {
     const wasBurning = enemy.burnTimer > 0;
+    const deathwardSealed =
+      wasBurning ||
+      enemy.freezeTimer > 0 ||
+      enemy.vulnTimer > 0 ||
+      (source === 'ult' &&
+        (STATUS_ULT_HERO_IDS.has(heroId) || (heroId === 'yanzhui' && this.activeUltCanSetup)));
     const isDirectHit = source !== 'burn' && source !== 'synergy';
     const result = this.applyDamageCore(
       enemy,
@@ -4512,6 +4661,13 @@ export class RunelineSim {
       source === 'synergy',
     );
     if (result.finalDamage <= 0) return { dealt: 0, isCrit: false };
+
+    // Universal AoE reveal: any splash/cleave/ult damage breaks stealth briefly so non-Shadow builds always have counterplay
+    if (source === 'ult') {
+      this.revealStealthOnHit(enemy, ULT_REVEAL_SEC);
+    } else if (source === 'splash') {
+      this.revealStealthOnHit(enemy, AOE_REVEAL_SEC);
+    }
 
     if (this.suppressDamageEvents) {
       this.suppressedDamageAccum += result.finalDamage;
@@ -4537,7 +4693,7 @@ export class RunelineSim {
     }
 
     if (result.killed) {
-      this.onEnemyKilled(enemy, heroId, heroInstanceId, wasBurning);
+      this.onEnemyKilled(enemy, heroId, heroInstanceId, wasBurning, deathwardSealed);
     }
 
     return { dealt: result.dealt, isCrit: result.isCrit };
@@ -4675,9 +4831,9 @@ export class RunelineSim {
 
     let dealt = 0;
     let remainingDmg = finalDamage;
-    // Enemy barrier shield absorbs damage before HP; manual ults deal 1.5x shatter damage to shields!
+    // Enemy barrier shield absorbs damage before HP; manual ults deal 1.5x shatter damage (2.0x on Ascension 破阵绝机, 1.0x on early/conflict!)
     if (enemy.shield > 0 && remainingDmg > 0) {
-      const shieldFactor = isUltSource ? 1.5 : 1.0;
+      const shieldFactor = isUltSource ? this.activeUltShieldShatterMult : 1.0;
       const effectiveShieldDmg = remainingDmg * shieldFactor;
       if (effectiveShieldDmg <= enemy.shield) {
         enemy.shield -= effectiveShieldDmg;
@@ -4735,6 +4891,7 @@ export class RunelineSim {
     killerHeroId: HeroId,
     killerInstanceId: number,
     wasBurning: boolean,
+    deathwardSealed = false,
   ): void {
     this.events.push({
       type: 'enemy_killed',
@@ -4745,6 +4902,53 @@ export class RunelineSim {
       y: enemy.y,
       killerHeroId,
     });
+
+    // Ascension 3 Deathward Pulse (亡语传盾): unmarked elites & natively-shielded foes pass a 10% barrier to up to 3 allies
+    if (
+      !deathwardSealed &&
+      !enemy.isSummon &&
+      this.difficultyDef.deathwardShieldRatio > 0 &&
+      (enemy.isElite || enemy.spawnedWithShield)
+    ) {
+      const rSq = this.difficultyDef.deathwardRadius * this.difficultyDef.deathwardRadius;
+      const candidates: { ally: EnemyInternal; dSq: number }[] = [];
+      for (let i = 0; i < this.enemies.length; i++) {
+        const other = this.enemies[i]!;
+        if (other.id === enemy.id || other.hp <= 0 || other.leaked || other.deathwardReceived) continue;
+        const dSq = distSq(enemy.x, enemy.y, other.x, other.y);
+        if (dSq <= rSq) {
+          candidates.push({ ally: other, dSq });
+        }
+      }
+      if (candidates.length > 0) {
+        candidates.sort((a, b) => a.dSq - b.dSq || a.ally.id - b.ally.id);
+        const limit = Math.min(this.difficultyDef.deathwardMaxTargets, candidates.length);
+        let shieldedCount = 0;
+        for (let i = 0; i < limit; i++) {
+          const ally = candidates[i]!.ally;
+          const addShield = Math.max(1, Math.round(ally.maxHp * this.difficultyDef.deathwardShieldRatio));
+          const cap = Math.round(ally.maxHp * 0.65);
+          const nextShield = Math.min(Math.max(ally.maxShield, cap), ally.shield + addShield);
+          if (nextShield > ally.shield) {
+            ally.shield = nextShield;
+            ally.maxShield = Math.max(ally.maxShield, ally.shield);
+            ally.deathwardReceived = true;
+            shieldedCount += 1;
+          }
+        }
+        if (shieldedCount > 0) {
+          this.events.push({
+            type: 'deathward_pulse',
+            tick: this.tick,
+            enemyId: enemy.id,
+            x: enemy.x,
+            y: enemy.y,
+            radius: this.difficultyDef.deathwardRadius,
+            shieldedCount,
+          });
+        }
+      }
+    }
 
     // Splitter (裂墨魁): spawns splitCount agile ink_runners on death
     const killedDef = ENEMY_DEFS[enemy.type];
@@ -4870,11 +5074,12 @@ export class RunelineSim {
                   true,
                 );
                 if (res.finalDamage > 0) {
+                  this.revealStealthOnHit(other, AOE_REVEAL_SEC);
                   explosionTotalDmg += res.finalDamage;
                   if (firstVictimId < 0) firstVictimId = other.id;
                 }
                 if (res.killed) {
-                  this.onEnemyKilled(other, item.killerHeroId, item.killerInstanceId, otherWasBurning);
+                  this.onEnemyKilled(other, item.killerHeroId, item.killerInstanceId, otherWasBurning, true);
                 } else if (other.hp > 0) {
                   this.applyBurn(
                     other,
@@ -5052,7 +5257,7 @@ export class RunelineSim {
   }
 
   private isEnemyStealthed(enemy: EnemyInternal): boolean {
-    return enemy.stealthActive && enemy.revealedTimer <= 0;
+    return (enemy.stealthActive || enemy.veiledStealthTimer > 0) && enemy.revealedTimer <= 0;
   }
 
   private canHeroTargetEnemy(hero: HeroInternal, enemy: EnemyInternal): boolean {
@@ -5315,6 +5520,12 @@ export class RunelineSim {
       vulnRatio: enemy.vulnRatio,
       vulnTimer: enemy.vulnTimer,
       ultSetupTimer: enemy.ultSetupTimer,
+      ccResist: enemy.ccResist,
+      veiledTimer: enemy.veiledStealthTimer,
+      hasDeathward:
+        this.difficultyDef.deathwardShieldRatio > 0 &&
+        !enemy.isSummon &&
+        (enemy.isElite || enemy.spawnedWithShield),
     };
   }
 

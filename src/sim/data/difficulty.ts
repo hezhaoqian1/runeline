@@ -1,4 +1,35 @@
-import type { DifficultyId } from '../types';
+import type { AscensionAffixDef, AscensionAffixId, DifficultyId } from '../types';
+
+export const ASCENSION_AFFIX_DEFS: Readonly<Record<AscensionAffixId, AscensionAffixDef>> = {
+  shielded_vanguard: {
+    id: 'shielded_vanguard',
+    name: '墨盾护体',
+    shortTag: '墨盾护体 · 绝机2×碎盾',
+    counterHint: '补星/锋高频破盾，破阵绝机享 2.0× 碎盾伤',
+    desc: '精英、重甲、招魂/医魅与首领入场获 +18%~20% 最大生命墨盾（上限 50%~55%）；持盾期阻断普攻控场与影(6)斩杀，手动大招 1.5× / 破阵绝机 2.0× 碎盾伤',
+  },
+  frost_resilience: {
+    id: 'frost_resilience',
+    name: '寒韧抗控',
+    shortTag: '寒韧抗控 · 防永冻',
+    counterHint: '霜系宜混搭焰/锋/盾，勿纯冰慢磨',
+    desc: '敌军具基础控场韧性（2层≥18% / 3层≥24%，首领上限 85%），且 6 秒内重复冰封时长减半（首领破招打断不受影响）',
+  },
+  veiled_raiders: {
+    id: 'veiled_raiders',
+    name: '暗雾潜行',
+    shortTag: '暗雾潜行 · 群伤/反隐破隐',
+    counterHint: '影(2)/反隐站前排最稳；任意溅射/群伤/大招皆可显形 1.6~3s',
+    desc: '每波首只招魂/医魅/爆炭魅与全部非首领精英入场潜行 3.2s，首领未断技给周身续隐 2.5s；任意范围伤害/大招命中可使其显形 1.6~3s',
+  },
+  deathward_pulse: {
+    id: 'deathward_pulse',
+    name: '亡语传盾',
+    shortTag: '亡语传盾 · 挂状态封盾',
+    counterHint: '先挂灼烧/冰封/易伤再击杀即可封印亡语',
+    desc: '精英或初始带盾山魅阵亡时，若未处于灼烧/冰封/易伤且非状态大招斩杀，为 110px 内至多 3 友军传 10% 墨盾（单怪限受 1 次）',
+  },
+};
 
 export interface DifficultyDef {
   readonly id: DifficultyId;
@@ -9,6 +40,7 @@ export interface DifficultyDef {
   readonly unlockRequiresTier: DifficultyId | null;
   readonly unlockShortHint: string;
   readonly unlockConditionDesc: string;
+  readonly affixes: readonly AscensionAffixId[];
   readonly enemyHpMult: number;
   readonly enemyArmorBonus: number;
   readonly bossTelegraphMult: number;
@@ -19,6 +51,16 @@ export interface DifficultyDef {
   readonly perfectUltBonusMult: number;
   readonly earlyUltDamageMult: number;
   readonly baseHp: number;
+  readonly vanguardShieldRatio: number;
+  readonly vanguardShieldCap: number;
+  readonly ccResistFloor: number;
+  readonly ccResistExtraForResistant: number;
+  readonly repeatFreezeWindowSec: number;
+  readonly veiledStealthSec: number;
+  readonly bossSkillVeilSec: number;
+  readonly deathwardShieldRatio: number;
+  readonly deathwardRadius: number;
+  readonly deathwardMaxTargets: number;
 }
 
 export const DEFAULT_DIFFICULTY_ID: DifficultyId = 'normal';
@@ -39,6 +81,7 @@ export const DIFFICULTY_DEFS: Readonly<Record<DifficultyId, DifficultyDef>> = {
     unlockRequiresTier: null,
     unlockShortHint: '初始开放',
     unlockConditionDesc: '初始开放，通关任意山道第 30 波即可解锁下一层',
+    affixes: [],
     enemyHpMult: 1.0,
     enemyArmorBonus: 0,
     bossTelegraphMult: 1.0,
@@ -49,17 +92,28 @@ export const DIFFICULTY_DEFS: Readonly<Record<DifficultyId, DifficultyDef>> = {
     perfectUltBonusMult: 0,
     earlyUltDamageMult: 1.0,
     baseHp: 20,
+    vanguardShieldRatio: 0,
+    vanguardShieldCap: 0,
+    ccResistFloor: 0,
+    ccResistExtraForResistant: 0,
+    repeatFreezeWindowSec: 0,
+    veiledStealthSec: 0,
+    bossSkillVeilSec: 0,
+    deathwardShieldRatio: 0,
+    deathwardRadius: 0,
+    deathwardMaxTargets: 0,
   },
   ink_tribulation: {
     id: 'ink_tribulation',
     tier: 2,
     tierLabel: '2层·墨劫',
     name: '墨劫',
-    shortDesc: '敌血+15%/甲+4 · 17命 · 2秒灵脉震荡 · 未断震盾1/伤1命 · 失位-12%伤',
+    shortDesc: '敌血+8%/甲+4 · 17命 · 墨盾护体 · 寒韧抗控 · 2秒震荡 · 未断震盾1/伤1命 · 失位-12%',
     unlockRequiresTier: 'normal',
     unlockShortHint: '通1层解锁',
     unlockConditionDesc: '通关任意山道「1层·寻常」第 30 波解锁',
-    enemyHpMult: 1.15,
+    affixes: ['shielded_vanguard', 'frost_resilience'],
+    enemyHpMult: 1.08,
     enemyArmorBonus: 4,
     bossTelegraphMult: 0.8,
     bossSkillGateShock: 1,
@@ -69,18 +123,29 @@ export const DIFFICULTY_DEFS: Readonly<Record<DifficultyId, DifficultyDef>> = {
     perfectUltBonusMult: 0.1,
     earlyUltDamageMult: 0.78,
     baseHp: 17,
+    vanguardShieldRatio: 0.18,
+    vanguardShieldCap: 0.5,
+    ccResistFloor: 0.18,
+    ccResistExtraForResistant: 0.05,
+    repeatFreezeWindowSec: 6.0,
+    veiledStealthSec: 0,
+    bossSkillVeilSec: 0,
+    deathwardShieldRatio: 0,
+    deathwardRadius: 0,
+    deathwardMaxTargets: 0,
   },
   abyss_seal: {
     id: 'abyss_seal',
     tier: 3,
     tierLabel: '3层·绝境',
     name: '绝境',
-    shortDesc: '敌血+24%/甲+7 · 14命 · 3秒灵脉震荡 · 未断震盾2/伤1命 · 失位-20%伤',
+    shortDesc: '敌血+14%/甲+6 · 14命 · 墨盾+寒韧+暗雾潜行+亡语传盾 · 3秒震荡 · 未断震盾2/伤1命 · 失位-20%',
     unlockRequiresTier: 'ink_tribulation',
     unlockShortHint: '通2层解锁',
     unlockConditionDesc: '通关任意山道「2层·墨劫」第 30 波解锁',
-    enemyHpMult: 1.24,
-    enemyArmorBonus: 7,
+    affixes: ['shielded_vanguard', 'frost_resilience', 'veiled_raiders', 'deathward_pulse'],
+    enemyHpMult: 1.14,
+    enemyArmorBonus: 6,
     bossTelegraphMult: 0.65,
     bossSkillGateShock: 2,
     ultResonanceWindowSec: 3.0,
@@ -89,6 +154,16 @@ export const DIFFICULTY_DEFS: Readonly<Record<DifficultyId, DifficultyDef>> = {
     perfectUltBonusMult: 0.15,
     earlyUltDamageMult: 0.55,
     baseHp: 14,
+    vanguardShieldRatio: 0.2,
+    vanguardShieldCap: 0.55,
+    ccResistFloor: 0.24,
+    ccResistExtraForResistant: 0.07,
+    repeatFreezeWindowSec: 6.0,
+    veiledStealthSec: 3.2,
+    bossSkillVeilSec: 2.5,
+    deathwardShieldRatio: 0.1,
+    deathwardRadius: 110,
+    deathwardMaxTargets: 3,
   },
 };
 
