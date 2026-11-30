@@ -282,6 +282,27 @@ export function scoreRewardChoice(
     if (snapshot.heroes.length < 5) score += 10;
     return score;
   }
+  if (choice.kind === 'pact' && choice.pactId) {
+    switch (choice.pactId) {
+      case 'pact_star_ascend':
+        return choice.willStarUp === 3 ? 62 : choice.willStarUp === 2 ? 52 : 44;
+      case 'pact_tag_imprint': {
+        let score = 40;
+        for (const d of choice.synergyDeltas) {
+          if (d.activatesTier > 0) {
+            score += (archetype.primaryTags.includes(d.tag) ? 20 : 12) + (d.activatesTier >= 6 ? 12 : 4);
+          }
+        }
+        return score;
+      }
+      case 'pact_overdrive_ult':
+        return 48;
+      case 'pact_gate_fortify':
+        return snapshot.baseHp <= Math.round(snapshot.maxBaseHp * 0.65) ? 56 : 34;
+      case 'pact_spirit_reforge':
+        return 42;
+    }
+  }
   return 0;
 }
 

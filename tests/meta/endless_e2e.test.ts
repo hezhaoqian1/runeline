@@ -20,6 +20,7 @@ import {
   decideAndCastUlt,
   performDraft,
   performRewardPick,
+  scoreRewardChoice,
 } from '../../src/headless/bots';
 import {
   META_STORAGE_KEY,
@@ -857,4 +858,98 @@ describe('M4-1: Post-30 Endless Mode (无尽余潮) determinism, replay, and met
     expect(overVerified.ok).toBe(true);
     expect(overVerified.hashMatched).toBe(true);
   }, 60_000);
+
+  it('M8-2b: persists bestEndlessByDifficulty (with legacy backfill), renders per-tier Endless badges, and scores Endless Pacts in bots', () => {
+    const storage = new MemoryStorage();
+    // Legacy v1 save without bestEndlessByDifficulty -> backfills normal tier from bestEndlessWave
+    storage.setItem(
+      META_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        totalRuns: 2,
+        victories: 1,
+        bestWave: 30,
+        bestEndlessWave: 34,
+        bestVictoryHp: 18,
+        totalKills: 500,
+        totalPerfectUlts: 30,
+        inkShards: 120,
+        unlockAllOverride: false,
+        unlockedMilestones: ['first_victory'],
+        clearedDifficulties: ['qingya_trail:normal'],
+        recentRuns: [],
+        dailyRecords: {},
+      }),
+    );
+    const store = new MetaProgressStore(storage);
+    expect(store.getData().bestEndlessWave).toBe(34);
+    expect(store.getData().bestEndlessByDifficulty.normal).toBe(34);
+
+    // Record a Tier-2 (ink_tribulation) Endless run reaching Wave 37 -> tracks per-tier cleanly!
+    const tier2Sim = new RunelineSim(8209, {
+      waveSet: 'm1_full',
+      difficulty: 'ink_tribulation',
+      starterHeroes: ['jinge', 'linyan'],
+    });
+    const fakeW37Snap = {
+      ...tier2Sim.getSnapshot(),
+      phase: 'defeat' as const,
+      endlessMode: true,
+      wave: 37,
+    };
+    const outcome = store.recordCompletedRun({
+      mode: 'standard',
+      snapshot: fakeW37Snap,
+      stateHash: tier2Sim.getStateHash(),
+      replay: tier2Sim.exportReplay(),
+      nowMs: 1_760_000_000_000,
+    });
+    expect(outcome.isNewBestEndlessWave).toBe(true);
+
+    const reloaded = new MetaProgressStore(storage);
+    expect(reloaded.getData().bestEndlessWave).toBe(37);
+    expect(reloaded.getData().bestEndlessByDifficulty.normal).toBe(34);
+    expect(reloaded.getData().bestEndlessByDifficulty.ink_tribulation).toBe(37);
+
+    const modalHtml = renderMetaModalBody({
+      open: true,
+      activeTab: 'records',
+      codexSubTab: 'heroes',
+      runeFilter: 'all',
+      runMode: 'standard',
+      todayDailyDate: '2026-11-30',
+      dailySeed: getDailyChallengeSeed('2026-11-30'),
+      metaData: reloaded.getData(),
+      unlockedHeroCount: reloaded.getUnlockedHeroes().length,
+      unlockedRuneCount: reloaded.getUnlockedRunes().length,
+      activeHeroPoolCount: 16,
+      activeRunePoolCount: 40,
+      verifiedRunStatuses: {},
+      replayVerifyResult: null,
+    });
+    expect(modalHtml).toContain('无尽W34');
+    expect(modalHtml).toContain('无尽W37');
+
+    // Headless bot scoreRewardChoice returns meaningful positive scores for all 5 Endless Pacts
+    const botSnap = tier2Sim.getSnapshot();
+    for (const pactId of ALL_ENDLESS_PACT_IDS) {
+      const s = scoreRewardChoice(
+        {
+          index: 0,
+          kind: 'pact',
+          pactId,
+          title: ENDLESS_PACT_DEFS[pactId].name,
+          badge: '无尽奇策',
+          color: ENDLESS_PACT_DEFS[pactId].color,
+          headline: ENDLESS_PACT_DEFS[pactId].headline,
+          subline: ENDLESS_PACT_DEFS[pactId].subline,
+          willStarUp: pactId === 'pact_star_ascend' ? 3 : null,
+          synergyDeltas: [],
+        },
+        BUILD_ARCHETYPES.frost_shatter,
+        botSnap,
+      );
+      expect(s).toBeGreaterThan(20);
+    }
+  });
 });

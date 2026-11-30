@@ -1,13 +1,17 @@
 import {
+  ENDLESS_AFFIX_DEFS,
   ENEMY_DEFS,
   HERO_DEFS,
   RUNE_DEFS,
   SYNERGY_DEFS,
   generateEndlessWave,
+  getEndlessCycleRange,
   getHeroTerrainFit,
   getMapDef,
   getTerrainBonus,
   getWaveDef,
+  isValidEndlessAffixId,
+  type EndlessAffixId,
   type HeroId,
   type MapId,
   type RewardChoice,
@@ -242,6 +246,17 @@ function countTerrains(snapshot: SimSnapshot): { highland: number; choke: number
   return { highland, choke, spring };
 }
 
+function formatEndlessAffixNames(affixes: readonly EndlessAffixId[]): string {
+  return affixes
+    .filter((id) => isValidEndlessAffixId(id))
+    .map((id) => ENDLESS_AFFIX_DEFS[id].name)
+    .join(' + ');
+}
+
+function shouldHighlightNextCycleForecast(wave: number): boolean {
+  return wave >= 31 && (wave % 5 === 4 || wave % 5 === 0);
+}
+
 /**
  * Compact 1-line squad/HP/terrain context bar displayed at the top of the 3-choose-1 modal
  * so the player never has to peek behind the overlay to evaluate terrain/HP/synergy runes.
@@ -258,7 +273,18 @@ export function formatRewardContextStrip(snapshot: SimSnapshot): string {
     .map((s) => `${s.tag}(${s.activeTier})`)
     .join(' ');
   const synText = activeSyns ? `已激活 ${activeSyns}` : '暂未激活羁绊';
-  return `${hpText} · 上阵 ${snapshot.heroes.length}/${snapshot.slots.length}（高台${highland}/隘口${choke}/泉眼${spring}）· 备战 ${snapshot.bench.length}/6 · ${synText}`;
+  let endlessSuffix = '';
+  const activeAffixText = formatEndlessAffixNames(snapshot.endlessAffixes);
+  if (snapshot.endlessMode && activeAffixText) {
+    const range = getEndlessCycleRange(snapshot.wave);
+    endlessSuffix += ` · 天象W${range.startWave}-${range.endWave}：${activeAffixText}`;
+    const nextAffixText = formatEndlessAffixNames(snapshot.nextEndlessAffixes);
+    if (shouldHighlightNextCycleForecast(snapshot.wave) && nextAffixText) {
+      const nextStart = range.endWave + 1;
+      endlessSuffix += ` · 下轮W${nextStart}预告：${nextAffixText}`;
+    }
+  }
+  return `${hpText} · 上阵 ${snapshot.heroes.length}/${snapshot.slots.length}（高台${highland}/隘口${choke}/泉眼${spring}）· 备战 ${snapshot.bench.length}/6 · ${synText}${endlessSuffix}`;
 }
 
 /**
@@ -314,6 +340,25 @@ export function formatRewardContextPills(
     }
   }
 
+  const validActiveAffixes = snapshot.endlessAffixes.filter((id) => isValidEndlessAffixId(id));
+  if (snapshot.endlessMode && validActiveAffixes.length > 0) {
+    const range = getEndlessCycleRange(snapshot.wave);
+    const kindLabel = validActiveAffixes.length >= 2 ? '双天象' : '天象';
+    pills.push({
+      text: `${kindLabel} W${range.startWave}-${range.endWave}：${formatEndlessAffixNames(validActiveAffixes)}`,
+      tone: 'warn',
+    });
+    const validNextAffixes = snapshot.nextEndlessAffixes.filter((id) => isValidEndlessAffixId(id));
+    if (shouldHighlightNextCycleForecast(snapshot.wave) && validNextAffixes.length > 0) {
+      const nextStart = range.endWave + 1;
+      const nextKind = validNextAffixes.length >= 2 ? '双天象' : '天象';
+      pills.push({
+        text: `预告 W${nextStart}${nextKind}：${formatEndlessAffixNames(validNextAffixes)}`,
+        tone: 'boss',
+      });
+    }
+  }
+
   if (shardText) {
     pills.push({ text: shardText, tone: 'normal' });
   }
@@ -360,6 +405,23 @@ export function getRewardCardMeta(choice: RewardChoice): RewardCardMeta {
     };
   }
 
+  if (choice.kind === 'pact' && choice.pactId) {
+    const pactBadge =
+      isStarUp
+        ? `★ 奇策 · 升${choice.willStarUp}星`
+        : activated.length > 0
+          ? `✦ 奇策 · 启${activated[0]!.tag}(${activated[0]!.activatesTier})`
+          : '无尽奇策';
+    return {
+      badgeText: pactBadge,
+      badgeKind,
+      isDoubleSynergy,
+      tags: choice.synergyDeltas.map((d) => d.tag),
+      roleLabel: '首领奇策',
+      ultShort: '',
+    };
+  }
+
   return {
     badgeText,
     badgeKind,
@@ -402,6 +464,12 @@ export function pickRecommendedRewardIndex(
     } else if (c.kind === 'rune' && c.runeId && impact.tone === 'good') {
       const rarity = RUNE_DEFS[c.runeId].rarity;
       score = rarity === 'epic' ? 56 : rarity === 'rare' ? 46 : 34;
+    } else if (c.kind === 'pact' && c.pactId) {
+      if (c.pactId === 'pact_gate_fortify' && snapshot.baseHp <= Math.round(snapshot.maxBaseHp * 0.6)) {
+        score = 68;
+      } else {
+        score = 40;
+      }
     } else if (c.kind === 'hero' && impact.tone === 'good') {
       score = 32;
     }
@@ -621,6 +689,42 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       text: `全队 ${teamCount} 名英雄立即生效`,
       tone: 'good',
     };
+  }
+
+  if (choice.kind === 'pact' && choice.pactId) {
+    switch (choice.pactId) {
+      case 'pact_star_ascend':
+        return choice.willStarUp !== null
+          ? { text: `立刻提升主力至 ${choice.willStarUp}★ · 代价：敌军移速永久 +6%`, tone: 'good' }
+          : { text: '全员已 3★ · 转为全队伤 +22%（代价：敌速永久 +6%）', tone: 'good' };
+      case 'pact_tag_imprint': {
+        const delta = choice.synergyDeltas[0];
+        if (!delta) {
+          return { text: '六脉已满 6 阶 · 转为全队伤 +15%（无副作用）', tone: 'good' };
+        }
+        return delta.activatesTier > 0
+          ? { text: `立即激活 ${delta.tag}(${delta.activatesTier}) 阶羁绊 · 无副作用`, tone: 'good' }
+          : { text: `「${delta.tag}」计数 ${delta.fromCount}→${delta.toCount}（差${delta.missingForNext}进下阶 · 无副作用）`, tone: 'good' };
+      }
+      case 'pact_overdrive_ult':
+        return { text: '破阵绝机再 +35% & 2.2×碎盾 · 代价：散阵再 ×0.75', tone: 'good' };
+      case 'pact_gate_fortify': {
+        const afterHp = Math.min(snapshot.maxBaseHp, snapshot.baseHp + 5);
+        const hpStr =
+          afterHp > snapshot.baseHp
+            ? `阵眼 ${snapshot.baseHp}→${afterHp}/${snapshot.maxBaseHp}`
+            : '阵眼已满血';
+        return {
+          text: `${hpStr} · 每波起始护盾 +2 / 上限 +4`,
+          tone: afterHp > snapshot.baseHp ? 'good' : 'neutral',
+        };
+      }
+      case 'pact_spirit_reforge':
+        return {
+          text: `重随 ${snapshot.rerolls}→${snapshot.rerolls + 3} · 全队回能永久 +15%`,
+          tone: 'good',
+        };
+    }
   }
 
   return { text: '', tone: 'neutral' };

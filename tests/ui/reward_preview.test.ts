@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { ALL_HERO_IDS, HERO_DEFS, RunelineSim, TICK_RATE, type RewardChoice } from '../../src/sim';
+import {
+  ALL_ENDLESS_PACT_IDS,
+  ALL_HERO_IDS,
+  ENDLESS_AFFIX_DEFS,
+  ENDLESS_PACT_DEFS,
+  HERO_DEFS,
+  RunelineSim,
+  TICK_RATE,
+  type RewardChoice,
+  type SimSnapshot,
+} from '../../src/sim';
 import {
   computeDraftCandidatePreview,
   computeRewardDeltaChips,
@@ -288,5 +298,95 @@ describe('M5-2: Post-wave 3-choose-1 2-second readability preview & live impact 
     const pPicked = computeDraftCandidatePreview('hanfeng', ['hanfeng'], 'star_summit');
     expect(pPicked.activatesTags).toEqual([]);
     expect(pPicked.synergyPillText).toBe('');
+  });
+
+  it('M8-2b: renders Endless cycle affixes, 1-wave-ahead next-cycle forecast pills, and all 5 Endless Pact cards', () => {
+    const baseSim = new RunelineSim(8202, {
+      waveSet: 'm1_full',
+      starterHeroes: ['jinge', 'linyan'],
+    });
+    const baseSnap = baseSim.getSnapshot();
+
+    // Wave 35 (final wave before W36 rotation): shows BOTH active W31-35 affix AND urgent W36 forecast!
+    const w35Snap: SimSnapshot = {
+      ...baseSnap,
+      wave: 35,
+      endlessMode: true,
+      endlessAffixes: ['shield_tide'],
+      nextEndlessAffixes: ['frost_heart'],
+      baseHp: 10,
+      maxBaseHp: 20,
+      rerolls: 2,
+    };
+    const w35Strip = formatRewardContextStrip(w35Snap);
+    expect(w35Strip).toContain(`天象W31-35：${ENDLESS_AFFIX_DEFS.shield_tide.name}`);
+    expect(w35Strip).toContain(`下轮W36预告：${ENDLESS_AFFIX_DEFS.frost_heart.name}`);
+    const w35Pills = formatRewardContextPills(w35Snap);
+    expect(w35Pills.some((p) => p.tone === 'warn' && p.text.includes('W31-35') && p.text.includes('玄盾潮'))).toBe(true);
+    expect(w35Pills.some((p) => p.tone === 'boss' && p.text.includes('预告 W36') && p.text.includes('冰心抗脉'))).toBe(true);
+
+    // Wave 40 (before W41 dual-affix rotation): forecast explicitly marks 双天象!
+    const w40Snap: SimSnapshot = {
+      ...w35Snap,
+      wave: 40,
+      endlessAffixes: ['frost_heart'],
+      nextEndlessAffixes: ['shield_tide', 'shroud_mist'],
+    };
+    const w40Pills = formatRewardContextPills(w40Snap);
+    expect(w40Pills.some((p) => p.tone === 'boss' && p.text.includes('W41双天象') && p.text.includes('玄盾潮 + 暗雾弥山'))).toBe(true);
+
+    // All 5 Endless Pact cards produce clean metadata & concrete live impact pills
+    for (const pactId of ALL_ENDLESS_PACT_IDS) {
+      const def = ENDLESS_PACT_DEFS[pactId];
+      const choice: RewardChoice = {
+        index: 0,
+        kind: 'pact',
+        pactId,
+        title: def.name,
+        badge: '无尽奇策',
+        color: def.color,
+        headline: def.headline,
+        subline: def.subline,
+        willStarUp: pactId === 'pact_star_ascend' ? 3 : null,
+        synergyDeltas:
+          pactId === 'pact_tag_imprint'
+            ? [{ tag: '锋', fromCount: 3, toCount: 4, activatesTier: 4, missingForNext: 2 }]
+            : [],
+      };
+      const meta = getRewardCardMeta(choice);
+      expect(meta.roleLabel).toBe('首领奇策');
+      const impact = computeRewardImpact(choice, w35Snap);
+      expect(impact.text.length).toBeGreaterThan(8);
+    }
+
+    // Low HP recommends pact_gate_fortify over neutral non-spiking pacts
+    const fortifyChoice: RewardChoice = {
+      index: 0,
+      kind: 'pact',
+      pactId: 'pact_gate_fortify',
+      title: ENDLESS_PACT_DEFS.pact_gate_fortify.name,
+      badge: '无尽奇策',
+      color: 'gold',
+      headline: ENDLESS_PACT_DEFS.pact_gate_fortify.headline,
+      subline: ENDLESS_PACT_DEFS.pact_gate_fortify.subline,
+      willStarUp: null,
+      synergyDeltas: [],
+    };
+    const reforgeChoice: RewardChoice = {
+      index: 1,
+      kind: 'pact',
+      pactId: 'pact_spirit_reforge',
+      title: ENDLESS_PACT_DEFS.pact_spirit_reforge.name,
+      badge: '无尽奇策',
+      color: 'cyan',
+      headline: ENDLESS_PACT_DEFS.pact_spirit_reforge.headline,
+      subline: ENDLESS_PACT_DEFS.pact_spirit_reforge.subline,
+      willStarUp: null,
+      synergyDeltas: [],
+    };
+    expect(pickRecommendedRewardIndex([fortifyChoice, reforgeChoice], w35Snap)).toBe(0);
+    // At full HP with two neutral pacts, returns null (no forced bias)
+    const fullHpSnap: SimSnapshot = { ...w35Snap, baseHp: 20 };
+    expect(pickRecommendedRewardIndex([fortifyChoice, reforgeChoice], fullHpSnap)).toBeNull();
   });
 });

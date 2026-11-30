@@ -3,6 +3,8 @@ import {
   ALL_MAP_IDS,
   ASCENSION_AFFIX_DEFS,
   DIFFICULTY_DEFS,
+  ENDLESS_AFFIX_DEFS,
+  ENDLESS_PACT_DEFS,
   ENEMY_DEFS,
   HERO_DEFS,
   MAP_DEFS,
@@ -10,13 +12,17 @@ import {
   RUNE_SLOTS,
   SYNERGY_DEFS,
   getDifficultyDef,
+  getEndlessCycleRange,
   getHeroTerrainFit,
   getMapDef,
   getTerrainBonus,
   getWaveDef,
   isValidDifficultyId,
+  isValidEndlessAffixId,
+  isValidEndlessPactId,
   isValidMapId,
   type DifficultyId,
+  type EndlessPactId,
   type HeroId,
   type MapId,
   type RuneId,
@@ -170,6 +176,7 @@ export class HudController {
   private readonly metaBtn: HTMLButtonElement;
   private readonly restartBtn: HTMLButtonElement;
   private readonly prepStripEl: HTMLElement;
+  private readonly endlessStripEl: HTMLElement;
   private readonly guideBannerEl: HTMLElement;
   private readonly guideBadgeEl: HTMLElement;
   private readonly guideTitleEl: HTMLElement;
@@ -207,6 +214,8 @@ export class HudController {
   private readonly resumePauseSubEl: HTMLElement;
 
   private readonly rewardBackdropEl: HTMLElement;
+  private readonly rewardScrollEl: HTMLElement;
+  private readonly rewardTitleEl: HTMLElement;
   private readonly rewardSubEl: HTMLElement;
   private readonly rewardContextEl: HTMLElement;
   private readonly rewardCardsEl: HTMLElement;
@@ -272,6 +281,7 @@ export class HudController {
         </div>
       </div>
 
+      <div class="endless-affix-strip hud-panel hidden" data-role="endless-affix-strip"></div>
       <div class="prep-strip" data-role="prep-strip"></div>
       <div class="hud-font-prewarm" aria-hidden="true"><span>✦★⚡⚠✓⇄×0123456789连招破招绝机</span><b>✦★⚡⚠✓⇄×0123456789连招破招绝机</b></div>
 
@@ -355,10 +365,10 @@ export class HudController {
       </div>
 
       <div class="modal-backdrop hidden" data-role="reward-modal">
-        <div class="choice-scroll reward-scroll">
+        <div class="choice-scroll reward-scroll" data-role="reward-scroll">
           <div class="choice-header">
             <div>
-              <h2>破敌赏符 · 三选一</h2>
+              <h2 data-role="reward-title">破敌赏符 · 三选一</h2>
               <div class="choice-sub" data-role="reward-sub">两秒看清构筑变化 · 点击或按 [Q / W / E] 选取</div>
             </div>
             <div class="choice-actions-inline">
@@ -427,6 +437,7 @@ export class HudController {
     this.metaBtn = root.querySelector('[data-action="open-meta"]') as HTMLButtonElement;
     this.restartBtn = root.querySelector('[data-action="restart"]') as HTMLButtonElement;
     this.prepStripEl = root.querySelector('[data-role="prep-strip"]') as HTMLElement;
+    this.endlessStripEl = root.querySelector('[data-role="endless-affix-strip"]') as HTMLElement;
     this.guideBannerEl = root.querySelector('[data-role="guide-banner"]') as HTMLElement;
     this.guideBadgeEl = root.querySelector('[data-role="guide-badge"]') as HTMLElement;
     this.guideTitleEl = root.querySelector('[data-role="guide-title"]') as HTMLElement;
@@ -463,6 +474,8 @@ export class HudController {
     this.resumePauseSubEl = root.querySelector('[data-role="resume-pause-sub"]') as HTMLElement;
 
     this.rewardBackdropEl = root.querySelector('[data-role="reward-modal"]') as HTMLElement;
+    this.rewardScrollEl = root.querySelector('[data-role="reward-scroll"]') as HTMLElement;
+    this.rewardTitleEl = root.querySelector('[data-role="reward-title"]') as HTMLElement;
     this.rewardSubEl = root.querySelector('[data-role="reward-sub"]') as HTMLElement;
     this.rewardContextEl = root.querySelector('[data-role="reward-context"]') as HTMLElement;
     this.rewardCardsEl = root.querySelector('[data-role="reward-cards"]') as HTMLElement;
@@ -888,7 +901,8 @@ export class HudController {
       snapshot.phase === 'prep' && (options.selectedSlot !== null || options.selectedBench !== null)
         ? String(options.hoveredSlot)
         : '-';
-    const topKey = `${snapshot.phase}|${snapshot.mapId}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${options.selectedSlot}|${options.selectedBench}|${prepHoverKey}|${prepMismatchCount}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
+    const endlessAffixKey = `${snapshot.endlessAffixes.join(',')}>${snapshot.nextEndlessAffixes.join(',')}`;
+    const topKey = `${snapshot.phase}|${snapshot.mapId}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${endlessAffixKey}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${options.selectedSlot}|${options.selectedBench}|${prepHoverKey}|${prepMismatchCount}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
     if (topKey === this.lastTopKey) return;
     this.lastTopKey = topKey;
 
@@ -956,6 +970,53 @@ export class HudController {
     this.restartBtn.title = hasPendingPoolRestart
       ? '已解锁新英雄或新符文 · 点击重开即可在开局点将与首波三选一看到'
       : '同种子重开本局';
+
+    const validActiveEndless = snapshot.endlessAffixes.filter((id) => isValidEndlessAffixId(id));
+    const showEndlessStrip =
+      snapshot.endlessMode && validActiveEndless.length > 0 && !skyGuideActive;
+    this.endlessStripEl.classList.toggle('hidden', !showEndlessStrip);
+    this.endlessStripEl.classList.toggle('boss-compact', showEndlessStrip && hasActiveBoss);
+    this.prepStripEl.classList.toggle('below-endless', showEndlessStrip);
+    if (showEndlessStrip) {
+      const cycleRange = getEndlessCycleRange(snapshot.wave);
+      const isDual = validActiveEndless.length >= 2;
+      const compactActive = hasActiveBoss || isDual;
+      const activeChipsHtml = validActiveEndless
+        .map((id) => {
+          const def = ENDLESS_AFFIX_DEFS[id];
+          const label = compactActive ? def.name : def.shortTag;
+          const tip = `本轮天象（W${cycleRange.startWave}–W${cycleRange.endWave}）· ${def.name}\n${def.desc}\n对策：${def.counterHint}`;
+          return `<span class="endless-affix-chip active" data-endless-affix="${escapeHtml(id)}" title="${escapeHtml(tip)}">${escapeHtml(label)}</span>`;
+        })
+        .join('');
+      let nextForecastHtml = '';
+      const validNextEndless = snapshot.nextEndlessAffixes.filter((id) => isValidEndlessAffixId(id));
+      if (validNextEndless.length > 0) {
+        const nextStart = cycleRange.endWave + 1;
+        const nextEnd = nextStart + 4;
+        const isImminent = snapshot.wave % 5 === 4 || snapshot.wave % 5 === 0;
+        const nextNames = validNextEndless
+          .map((id) => ENDLESS_AFFIX_DEFS[id].name)
+          .join('+');
+        const nextDualTag = validNextEndless.length >= 2 ? '双天象' : '';
+        const nextLabel = hasActiveBoss
+          ? `${isImminent ? '▶ ' : ''}W${nextStart}：${nextNames}`
+          : isImminent
+            ? `▶ 提前预告 W${nextStart}${nextDualTag}：${nextNames}`
+            : `下轮 W${nextStart}${nextDualTag}：${nextNames}`;
+        const nextTip = `下轮天象预告（W${nextStart}–W${nextEnd} · 可提前留备战席/换阵容）：\n${validNextEndless
+          .map((id) => {
+            const def = ENDLESS_AFFIX_DEFS[id];
+            return `• ${def.name}：${def.desc}（对策：${def.counterHint}）`;
+          })
+          .join('\n')}`;
+        nextForecastHtml = `<span class="endless-affix-chip ${isImminent ? 'next-urgent' : 'next-preview'}" data-role="endless-next-forecast" title="${escapeHtml(nextTip)}">${escapeHtml(nextLabel)}</span>`;
+      }
+      const cycleBadge = hasActiveBoss
+        ? `W${cycleRange.startWave}-${cycleRange.endWave}`
+        : `W${cycleRange.startWave}-${cycleRange.endWave}${isDual ? '双天象' : '天象'}`;
+      this.endlessStripEl.innerHTML = `<span class="endless-cycle-label">${cycleBadge}</span>${activeChipsHtml}${nextForecastHtml}`;
+    }
 
     if (snapshot.phase === 'prep') {
       this.startWaveBtn.disabled = false;
@@ -1147,23 +1208,41 @@ export class HudController {
   }
 
   private renderRunes(snapshot: SimSnapshot): void {
-    const key = `${snapshot.runes.length}:${snapshot.runes.join(',')}`;
+    const key = `${snapshot.runes.length}:${snapshot.runes.join(',')}|${snapshot.endlessPacts.join(',')}`;
     if (key === this.lastRuneKey) return;
     this.lastRuneKey = key;
 
-    this.runeCountEl.textContent = String(snapshot.runes.length);
+    this.runeCountEl.textContent =
+      snapshot.endlessPacts.length > 0
+        ? `${snapshot.runes.length} + ${snapshot.endlessPacts.length}策`
+        : String(snapshot.runes.length);
 
-    if (snapshot.runes.length === 0) {
+    if (snapshot.runes.length === 0 && snapshot.endlessPacts.length === 0) {
       this.runeTrayEl.innerHTML = '<div class="rune-empty">过波后三选一获取组合符文</div>';
       return;
     }
 
-    this.runeTrayEl.innerHTML = snapshot.runes
-      .map((id) => {
-        const r = RUNE_DEFS[id];
-        return `<span class="rune-chip rarity-${r.rarity}" title="${r.name}：${r.shortEffect}\n${r.desc}">${r.name}</span>`;
+    const pactCounts = new Map<EndlessPactId, number>();
+    for (let i = 0; i < snapshot.endlessPacts.length; i++) {
+      const pid = snapshot.endlessPacts[i]!;
+      if (!isValidEndlessPactId(pid)) continue;
+      pactCounts.set(pid, (pactCounts.get(pid) ?? 0) + 1);
+    }
+    const pactsHtml = [...pactCounts.entries()]
+      .map(([pid, count]) => {
+        const p = ENDLESS_PACT_DEFS[pid];
+        const qty = count > 1 ? ` ×${count}` : '';
+        return `<span class="rune-chip pact-chip" title="${escapeHtml(`无尽奇策 · ${p.name}${qty}\n${p.headline}\n${p.subline}`)}">奇策·${escapeHtml(p.name)}${qty}</span>`;
       })
       .join('');
+
+    const runesHtml = snapshot.runes
+      .map((id) => {
+        const r = RUNE_DEFS[id];
+        return `<span class="rune-chip rarity-${r.rarity}" title="${escapeHtml(`${r.name}：${r.shortEffect}\n${r.desc}`)}">${escapeHtml(r.name)}</span>`;
+      })
+      .join('');
+    this.runeTrayEl.innerHTML = `${pactsHtml}${runesHtml}`;
   }
 
   private renderInspector(snapshot: SimSnapshot, focusSlot: number | null): void {
@@ -1789,14 +1868,21 @@ export class HudController {
     const ownedShards = options.metaModal.metaData.inkShards;
     const perfRewardBonus = computePerfectUltShardBonus(snapshot.stats.perfectUlts, false);
     const ascRewardMult = getAscensionShardMult(snapshot.difficulty);
-    const key = `${snapshot.mapId}|${snapshot.difficulty}|${snapshot.wave}|${snapshot.endlessMode ? 1 : 0}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.rerolls}|${snapshot.bench.length}|${heroStateKey}|${options.runMode}|${runePoolCount}|${estRewardShards}:${perfRewardBonus}|${ownedShards}|${spotlightRunes.join(',')}|${newUnlockKey}|${snapshot.rewardChoices.map((c) => `${c.kind}:${c.heroId ?? c.runeId}:${c.badge}`).join('|')}`;
+    const endlessAffixRewardKey = `${snapshot.endlessAffixes.join(',')}>${snapshot.nextEndlessAffixes.join(',')}`;
+    const key = `${snapshot.mapId}|${snapshot.difficulty}|${snapshot.wave}|${snapshot.endlessMode ? 1 : 0}|${endlessAffixRewardKey}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.rerolls}|${snapshot.bench.length}|${heroStateKey}|${options.runMode}|${runePoolCount}|${estRewardShards}:${perfRewardBonus}|${ownedShards}|${spotlightRunes.join(',')}|${newUnlockKey}|${snapshot.rewardChoices.map((c) => `${c.kind}:${c.heroId ?? c.runeId ?? c.pactId ?? ''}:${c.badge}`).join('|')}`;
     if (key === this.lastRewardKey) return;
     this.lastRewardKey = key;
 
+    const isPactModal = snapshot.rewardChoices.some((c) => c.kind === 'pact');
+    this.rewardScrollEl.classList.toggle('pact-modal', isPactModal);
+    this.rewardTitleEl.textContent = isPactModal ? '无尽奇策 · 三选一' : '破敌赏符 · 三选一';
+
     const rewardTier = getDifficultyDef(snapshot.difficulty).tierLabel;
-    this.rewardSubEl.textContent = snapshot.endlessMode
-      ? `${rewardTier} · 第 ${snapshot.wave - 1} 波已克（无尽余潮）· 2秒速览收益 · 点击或按 [Q / W / E] 三选一`
-      : `${rewardTier} · 第 ${snapshot.wave - 1} 波已克 · 2秒速览收益 · 点击或按 [Q / W / E] 三选一`;
+    this.rewardSubEl.textContent = isPactModal
+      ? `${rewardTier} · 斩破第 ${snapshot.wave - 1} 波无尽首领 · 高阶奇策三选一 · 点击或按 [Q / W / E] 选取`
+      : snapshot.endlessMode
+        ? `${rewardTier} · 第 ${snapshot.wave - 1} 波已克（无尽余潮）· 2秒速览收益 · 点击或按 [Q / W / E] 三选一`
+        : `${rewardTier} · 第 ${snapshot.wave - 1} 波已克 · 2秒速览收益 · 点击或按 [Q / W / E] 三选一`;
     const shardSuffix = snapshot.endlessMode
       ? ` · 无尽加赏墨晶 +${estRewardShards}`
       : ` · 预计墨晶 +${estRewardShards}（余额 ${ownedShards}）`;
@@ -1860,8 +1946,9 @@ export class HudController {
         const tagChipsHtml = meta.tags
           .map((t) => `<span class="reward-tag-chip">${escapeHtml(t)}</span>`)
           .join('');
+        const isPact = c.kind === 'pact';
         const roleChipHtml = meta.roleLabel
-          ? `<span class="reward-role-chip${c.kind === 'rune' ? ' is-rune' : ''}">${escapeHtml(meta.roleLabel)}</span>`
+          ? `<span class="reward-role-chip${c.kind === 'rune' ? ' is-rune' : isPact ? ' is-pact' : ''}">${escapeHtml(meta.roleLabel)}</span>`
           : '';
 
         let detailHtml = '';
@@ -1869,11 +1956,13 @@ export class HudController {
           detailHtml = `<div class="reward-ult-line">${escapeHtml(meta.ultShort)}</div><div class="choice-desc">被动：${escapeHtml(c.subline)}</div>`;
         } else if (c.kind === 'rune' && c.subline && RUNE_DETAIL_KEYWORDS.test(c.subline)) {
           detailHtml = `<div class="choice-desc rune-note">${escapeHtml(c.subline)}</div>`;
+        } else if (isPact && c.subline) {
+          detailHtml = `<div class="choice-desc pact-tradeoff">${escapeHtml(c.subline)}</div>`;
         } else if (c.kind !== 'rune' && c.subline) {
           detailHtml = `<div class="choice-desc">${escapeHtml(c.subline)}</div>`;
         }
 
-        return `<button class="reward-card color-${c.color}${rarityCls}${highlightCls}${isNew ? ' new-unlock-card' : ''}" type="button" data-reward-idx="${idx}" data-new-unlock="${isNew ? '1' : '0'}" data-recommended="${isRecommended ? '1' : '0'}">
+        return `<button class="reward-card color-${c.color}${rarityCls}${isPact ? ' pact-card' : ''}${highlightCls}${isNew ? ' new-unlock-card' : ''}" type="button" data-reward-idx="${idx}" data-new-unlock="${isNew ? '1' : '0'}" data-recommended="${isRecommended ? '1' : '0'}"${c.pactId ? ` data-pact-id="${escapeHtml(c.pactId)}"` : ''}>
           <div class="choice-top-row">
             <span class="hotkey-chip">${keyHint}</span>
             <span class="choice-top-badges">
@@ -1931,7 +2020,7 @@ export class HudController {
     const unlockKey = outcome
       ? `${outcome.isNewBestWave ? 1 : 0}:${outcome.isNewBestEndlessWave ? 1 : 0}:${outcome.isNewDailyBest ? 1 : 0}:${outcome.newlyUnlockedDifficulty ?? ''}:${outcome.inkShardsEarned}:${outcome.newlyUnlockedMilestones.map((m) => m.id).join(',')}`
       : 'none';
-    const key = `${snapshot.phase}:${snapshot.endlessMode ? 1 : 0}:${snapshot.mapId}:${snapshot.difficulty}:${snapshot.seed}:${snapshot.wave}:${snapshot.baseHp}:${snapshot.stats.ultCasts}:${snapshot.stats.enemiesKilled}:${options.runMode}:${options.activeRunDailyDate}:${endMeta.inkShards}:${queuedHeroNames.join(',')}:${queuedRuneNames.join(',')}:${queuedDiffLabels.join(',')}:${unlockKey}:${nextAscensionGoal?.nextTier ?? ''}:${nextAscensionGoal?.progressText ?? ''}:${options.endReplayStatus}`;
+    const key = `${snapshot.phase}:${snapshot.endlessMode ? 1 : 0}:${snapshot.nextEndlessAffixes.join(',')}:${snapshot.mapId}:${snapshot.difficulty}:${snapshot.seed}:${snapshot.wave}:${snapshot.baseHp}:${snapshot.stats.ultCasts}:${snapshot.stats.enemiesKilled}:${options.runMode}:${options.activeRunDailyDate}:${endMeta.inkShards}:${queuedHeroNames.join(',')}:${queuedRuneNames.join(',')}:${queuedDiffLabels.join(',')}:${unlockKey}:${nextAscensionGoal?.nextTier ?? ''}:${nextAscensionGoal?.progressText ?? ''}:${options.endReplayStatus}`;
     if (key === this.lastModalKey) return;
     this.lastModalKey = key;
 
@@ -1941,6 +2030,22 @@ export class HudController {
       options.runMode === 'standard' &&
       snapshot.totalWaves === 30;
     this.enterEndlessBtn.classList.toggle('hidden', !canEnterEndless);
+    const validNextForVictory = snapshot.nextEndlessAffixes.filter((id) => isValidEndlessAffixId(id));
+    if (canEnterEndless && validNextForVictory.length > 0) {
+      const nextNames = validNextForVictory
+        .map((id) => ENDLESS_AFFIX_DEFS[id].name)
+        .join('+');
+      this.enterEndlessBtn.textContent = `续战无尽 · W31 ${nextNames}`;
+      this.enterEndlessBtn.title = validNextForVictory
+        .map((id) => {
+          const a = ENDLESS_AFFIX_DEFS[id];
+          return `W31–35 天象「${a.name}」：${a.desc}（对策：${a.counterHint}）`;
+        })
+        .join('\n');
+    } else {
+      this.enterEndlessBtn.textContent = '续战无尽（第 31+ 波）';
+      this.enterEndlessBtn.title = '';
+    }
     this.replaySameBtn.textContent =
       options.runMode === 'daily' ? '再战今日同种子' : '同种子重战';
     this.replayNewBtn.textContent =
@@ -2007,6 +2112,13 @@ export class HudController {
         `下一层飞升「${nextAscensionGoal.tierLabel}」：${nextAscensionGoal.conditionDesc}（${nextAscensionGoal.progressText}）`,
       );
     }
+    if (canEnterEndless && validNextForVictory.length > 0) {
+      const previewParts = validNextForVictory.map((id) => {
+        const a = ENDLESS_AFFIX_DEFS[id];
+        return `${a.shortTag}（${a.counterHint}）`;
+      });
+      badges.push(`✦ 续战无尽 W31–35 预告天象：${previewParts.join(' · ')}`);
+    }
     this.modalUnlocksEl.classList.toggle('hidden', badges.length === 0);
     this.modalUnlocksEl.innerHTML = badges
       .map((b) => `<div class="unlock-toast">${escapeHtml(b)}</div>`)
@@ -2049,7 +2161,8 @@ export class HudController {
       : 'none';
     const todayRec = state.metaData.dailyRecords[state.todayDailyDate];
     const dailyRecKey = `${Object.keys(state.metaData.dailyRecords).length}:${todayRec?.victory ? 1 : 0}:${todayRec?.waveReached ?? -1}:${todayRec?.baseHp ?? -1}:${formatTimeUntilNextDailyReset()}`;
-    const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.bestEndlessWave}:${state.metaData.totalPerfectUlts}:${state.metaData.inkShards}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.activeHeroPoolCount}/${state.activeRunePoolCount}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.manualUnlockedHeroes.join(',')}:${state.metaData.pendingSpotlightHeroes.join(',')}:${state.metaData.manualUnlockedRunes.join(',')}:${state.metaData.pendingSpotlightRunes.join(',')}:${state.metaData.clearedDifficulties.join(',')}:${state.metaData.recentRuns.length}:${state.metaData.recentRuns[0]?.id ?? ''}:${dailyRecKey}:${state.unlockFeedback ?? ''}`;
+    const tierEndlessKey = ALL_DIFFICULTY_IDS.map((d) => `${d}:${state.metaData.bestEndlessByDifficulty?.[d] ?? 0}`).join(',');
+    const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.bestEndlessWave}:${tierEndlessKey}:${state.metaData.totalPerfectUlts}:${state.metaData.inkShards}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.activeHeroPoolCount}/${state.activeRunePoolCount}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.manualUnlockedHeroes.join(',')}:${state.metaData.pendingSpotlightHeroes.join(',')}:${state.metaData.manualUnlockedRunes.join(',')}:${state.metaData.pendingSpotlightRunes.join(',')}:${state.metaData.clearedDifficulties.join(',')}:${state.metaData.recentRuns.length}:${state.metaData.recentRuns[0]?.id ?? ''}:${dailyRecKey}:${state.unlockFeedback ?? ''}`;
     const key = `${state.activeTab}|${state.codexSubTab}|${state.runeFilter}|${state.runMode}|${state.todayDailyDate}|${dKey}|${vKey}|${rKey}`;
     if (key === this.lastMetaKey) return;
     this.lastMetaKey = key;

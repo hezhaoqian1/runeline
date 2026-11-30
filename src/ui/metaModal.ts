@@ -198,7 +198,9 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
           : unlocked
             ? '已解锁'
             : `🔒 ${d.unlockShortHint}`;
-      return `<span class="ladder-step ${cls}" title="${escapeHtml(d.unlockConditionDesc)} · ${escapeHtml(d.shortDesc)}"><b>${d.tierLabel}</b> · ${stateLabel}</span>`;
+      const tierEndless = metaData.bestEndlessByDifficulty?.[dId] ?? 0;
+      const endlessSuffix = tierEndless > 30 ? ` · 无尽W${tierEndless}` : '';
+      return `<span class="ladder-step ${cls}" title="${escapeHtml(d.unlockConditionDesc)} · ${escapeHtml(d.shortDesc)}${tierEndless > 30 ? ` · 无尽最高第 ${tierEndless} 波` : ''}"><b>${d.tierLabel}</b> · ${stateLabel}${endlessSuffix}</span>`;
     }).join('<span class="ladder-arrow">→</span>');
     const nextGoal = getNextAscensionGoal(metaData);
     const hasNaturalAllUnlocked = hasClearedDifficultyTier(metaData, 'ink_tribulation');

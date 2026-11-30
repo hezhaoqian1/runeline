@@ -108,6 +108,7 @@ export interface MetaProgressData {
   readonly victories: number;
   readonly bestWave: number;
   readonly bestEndlessWave: number;
+  readonly bestEndlessByDifficulty: Readonly<Partial<Record<DifficultyId, number>>>;
   readonly bestVictoryHp: number;
   readonly totalKills: number;
   readonly totalPerfectUlts: number;
@@ -939,6 +940,7 @@ function defaultMetaData(): MetaProgressData {
     victories: 0,
     bestWave: 0,
     bestEndlessWave: 0,
+    bestEndlessByDifficulty: {},
     bestVictoryHp: 0,
     totalKills: 0,
     totalPerfectUlts: 0,
@@ -1248,6 +1250,15 @@ export class MetaProgressStore {
       isEndlessRun && waveReached > snap.totalWaves
         ? Math.max(prevBestEndlessWave, waveReached)
         : prevBestEndlessWave;
+    const nextBestEndlessByDifficulty: Partial<Record<DifficultyId, number>> = {
+      ...this.data.bestEndlessByDifficulty,
+    };
+    if (isEndlessRun && waveReached > snap.totalWaves) {
+      const prevTierBest = nextBestEndlessByDifficulty[snap.difficulty] ?? 0;
+      if (waveReached > prevTierBest) {
+        nextBestEndlessByDifficulty[snap.difficulty] = waveReached;
+      }
+    }
     const deltaKills = base
       ? Math.max(0, snap.stats.enemiesKilled - base.enemiesKilled)
       : snap.stats.enemiesKilled;
@@ -1376,6 +1387,7 @@ export class MetaProgressStore {
       victories: nextVictories,
       bestWave: nextBestWave,
       bestEndlessWave: nextBestEndlessWave,
+      bestEndlessByDifficulty: nextBestEndlessByDifficulty,
       bestVictoryHp: nextBestVictoryHp,
       totalKills: this.data.totalKills + deltaKills,
       totalPerfectUlts: nextTotalPerfectUlts,
@@ -1529,6 +1541,42 @@ export class MetaProgressStore {
         : [];
 
       const rawBestEndless = safeNonNegInt(parsed.bestEndlessWave);
+      const bestEndlessMap: Partial<Record<DifficultyId, number>> = Object.create(null);
+      const hasExplicitTierEndless =
+        Boolean(parsed.bestEndlessByDifficulty) &&
+        typeof parsed.bestEndlessByDifficulty === 'object' &&
+        !Array.isArray(parsed.bestEndlessByDifficulty);
+      if (hasExplicitTierEndless) {
+        for (const [k, v] of Object.entries(parsed.bestEndlessByDifficulty as Record<string, unknown>)) {
+          if (!isValidDifficultyId(k)) continue;
+          const n = safeNonNegInt(v);
+          if (n > 30) bestEndlessMap[k] = n;
+        }
+      } else {
+        // Legacy v1 save backfill from recentRuns + bestEndlessWave
+        for (const run of recentRuns) {
+          if (run.endless && run.waveReached > 30) {
+            const tier = run.difficulty ?? DEFAULT_DIFFICULTY_ID;
+            bestEndlessMap[tier] = Math.max(bestEndlessMap[tier] ?? 0, run.waveReached);
+          }
+        }
+        if (rawBestEndless > 30) {
+          const maxTierVal = Math.max(0, ...Object.values(bestEndlessMap).map((v) => v ?? 0));
+          if (rawBestEndless > maxTierVal) {
+            bestEndlessMap[DEFAULT_DIFFICULTY_ID] = Math.max(
+              bestEndlessMap[DEFAULT_DIFFICULTY_ID] ?? 0,
+              rawBestEndless,
+            );
+          }
+        }
+      }
+      const bestEndlessByDifficulty: Readonly<Partial<Record<DifficultyId, number>>> = {
+        ...bestEndlessMap,
+      };
+      const bestEndlessWave = Math.max(
+        rawBestEndless > 30 ? rawBestEndless : 0,
+        ...Object.values(bestEndlessByDifficulty).map((v) => v ?? 0),
+      );
       const bestWave = safeNonNegInt(parsed.bestWave);
       const totalPerfectUlts = safeNonNegInt(parsed.totalPerfectUlts);
       const hasExplicitShards =
@@ -1544,7 +1592,8 @@ export class MetaProgressStore {
         totalRuns: safeNonNegInt(parsed.totalRuns),
         victories,
         bestWave,
-        bestEndlessWave: rawBestEndless > 30 ? rawBestEndless : 0,
+        bestEndlessWave,
+        bestEndlessByDifficulty,
         bestVictoryHp: safeNonNegInt(parsed.bestVictoryHp),
         totalKills: safeNonNegInt(parsed.totalKills),
         totalPerfectUlts,

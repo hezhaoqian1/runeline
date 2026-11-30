@@ -282,6 +282,81 @@ body {
   contain: layout style;
 }
 
+.prep-strip.below-endless {
+  top: 90px;
+}
+
+/* M8-2b: Endless 5-Wave Cycle Affix & Next-Cycle Early Forecast Strip */
+.endless-affix-strip {
+  position: absolute;
+  top: 58px;
+  left: 14px;
+  max-width: calc(100% - 244px);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 5px;
+  background: rgba(251, 245, 232, 0.94);
+  border: 1.5px solid #b88224;
+  box-shadow: 0 2px 8px rgba(96, 62, 16, 0.16);
+  white-space: nowrap;
+  overflow: hidden;
+  z-index: 8;
+  contain: layout style;
+}
+
+.endless-affix-strip.hidden {
+  display: none;
+}
+
+.endless-affix-strip.boss-compact {
+  left: auto;
+  right: 230px;
+  max-width: calc(100% - 822px);
+  gap: 4px;
+  padding: 3px 7px;
+}
+
+.endless-cycle-label {
+  font-size: 0.78em;
+  font-weight: 800;
+  color: #7c4906;
+  letter-spacing: 0.3px;
+  flex-shrink: 0;
+}
+
+.endless-affix-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 4px;
+  font-size: 0.8em;
+  font-weight: 700;
+  cursor: help;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.endless-affix-chip.active {
+  background: rgba(197, 66, 44, 0.13);
+  border: 1px solid rgba(197, 66, 44, 0.52);
+  color: #8b2615;
+}
+
+.endless-affix-chip.next-preview {
+  background: rgba(231, 221, 200, 0.75);
+  border: 1px dashed rgba(141, 128, 106, 0.72);
+  color: #5a4f40;
+}
+
+.endless-affix-chip.next-urgent {
+  background: linear-gradient(135deg, rgba(246, 212, 117, 0.42), rgba(217, 102, 42, 0.18));
+  border: 1.5px solid #c55422;
+  color: #8c2f0c;
+  box-shadow: 0 0 8px rgba(197, 84, 34, 0.22);
+}
+
 /* Ascension Ult Resonance Shock Countdown Pill (amber-ochre, docked cleanly above 1~8 ult bar) */
 .resonance-pill {
   position: absolute;
@@ -714,6 +789,12 @@ body {
   border-color: var(--rune-gold);
   background: rgba(246, 212, 117, 0.25);
   color: #875200;
+}
+
+.rune-chip.pact-chip {
+  border-color: #b5451d;
+  background: linear-gradient(135deg, rgba(246, 212, 117, 0.34), rgba(197, 66, 44, 0.15));
+  color: #7d250e;
 }
 
 /* Inspector */
@@ -2686,4 +2767,41 @@ body {
   border-color: var(--rune-gold);
   background: linear-gradient(180deg, #fffbf0, #f7ecd2);
   box-shadow: 0 0 0 2px rgba(200, 138, 28, 0.25), 0 6px 16px rgba(181, 129, 34, 0.18);
+}
+
+/* M8-2b: Endless Boss 3-Choose-1 Pact Modal & Cards */
+.reward-scroll.pact-modal {
+  border-color: #b5451d;
+  box-shadow: 0 16px 42px rgba(96, 36, 16, 0.34), 0 0 0 2px rgba(200, 138, 28, 0.36);
+}
+
+.reward-scroll.pact-modal h2 {
+  color: #8a2912;
+}
+
+.reward-card.pact-card {
+  background: linear-gradient(180deg, #fffaf0, #f5e6c8);
+  border-color: #c2801f;
+  box-shadow: 0 3px 12px rgba(138, 72, 18, 0.14);
+}
+
+.reward-card.pact-card:hover {
+  border-color: #b5451d;
+  box-shadow: 0 8px 22px rgba(145, 52, 22, 0.24);
+}
+
+.reward-role-chip.is-pact {
+  background: rgba(197, 66, 44, 0.14);
+  border-color: rgba(197, 66, 44, 0.45);
+  color: #8a2712;
+}
+
+.choice-desc.pact-tradeoff {
+  font-size: 0.8em;
+  color: #6b4628;
+  background: rgba(200, 138, 28, 0.1);
+  border-left: 3px solid #c2801f;
+  padding: 4px 7px;
+  border-radius: 3px;
+  line-height: 1.38;
 }
