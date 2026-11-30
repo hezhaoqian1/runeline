@@ -24,7 +24,22 @@ body {
   overflow: hidden;
   background: #dfd5c1;
   color: var(--ink);
-  font-family: 'Noto Serif SC', 'Songti SC', 'Microsoft YaHei', serif;
+  font-family: 'Noto Serif SC', 'Songti SC', 'Microsoft YaHei', 'Segoe UI Symbol', serif;
+}
+
+.hud-font-prewarm {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  contain: layout style;
 }
 
 #app {
@@ -83,6 +98,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  contain: layout style;
 }
 
 .brand-group {
@@ -263,6 +279,7 @@ body {
   color: #3f382e;
   background: rgba(248, 242, 229, 0.88);
   border: 1px dashed #8d806a;
+  contain: layout style;
 }
 
 /* Ascension Ult Resonance Shock Countdown Pill (amber-ochre, docked cleanly above 1~8 ult bar) */
@@ -456,6 +473,7 @@ body {
   border-color: #7c3b28;
   pointer-events: none;
   z-index: 8;
+  contain: layout style;
 }
 
 .boss-bar.hidden {
@@ -532,6 +550,7 @@ body {
   flex-direction: column;
   gap: 6px;
   overflow-y: auto;
+  contain: layout style;
 }
 
 .synergy-box,
@@ -800,6 +819,7 @@ body {
   grid-template-columns: repeat(8, 1fr);
   gap: 7px;
   pointer-events: none;
+  contain: layout style;
 }
 
 .slot-card {
@@ -816,6 +836,7 @@ body {
   text-align: left;
   color: var(--ink);
   font-family: inherit;
+  contain: layout style;
   transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease;
 }
 
@@ -989,9 +1010,12 @@ body {
 }
 
 .energy-fill {
+  width: 100%;
   height: 100%;
   border-radius: 4px;
-  transition: width 0.08s linear;
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 0.08s linear;
 }
 
 .energy-fill.cyan {
@@ -1010,9 +1034,12 @@ body {
   position: absolute;
   left: 0;
   top: 0;
+  width: 100%;
   height: 100%;
   background: linear-gradient(90deg, rgba(255, 241, 179, 0.85), rgba(240, 199, 98, 0.95));
-  transition: width 0.08s linear;
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 0.08s linear;
 }
 
 .slot-foot {

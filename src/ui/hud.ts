@@ -247,6 +247,7 @@ export class HudController {
       </div>
 
       <div class="prep-strip" data-role="prep-strip"></div>
+      <div class="hud-font-prewarm" aria-hidden="true"><span>✦★⚡⚠✓⇄×0123456789连招破招绝机</span><b>✦★⚡⚠✓⇄×0123456789连招破招绝机</b></div>
 
       <div class="guide-banner hud-panel hidden" data-role="guide-banner">
         <span class="guide-badge" data-role="guide-badge"></span>
@@ -1267,8 +1268,8 @@ export class HudController {
       refs.ultEl.textContent = def.ultName;
       refs.energyTrackEl.style.display = '';
       refs.energyFillEl.className = `energy-fill ${def.color}`;
-      refs.energyFillEl.style.width = `${pct}%`;
-      refs.overchargeFillEl.style.width = `${ocPct}%`;
+      refs.energyFillEl.style.transform = `scaleX(${pct / 100})`;
+      refs.overchargeFillEl.style.transform = `scaleX(${ocPct / 100})`;
 
       if (isPrep && swapBadge) {
         refs.statusEl.className = `prep-fit-badge ${swapBadge.tone}`;

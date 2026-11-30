@@ -51,24 +51,34 @@ export class ProceduralAudio {
     if (!ctx || ctx.state !== 'running') return;
 
     const now = ctx.currentTime;
+    let hasUltImpact = false;
+    for (let i = 0; i < events.length; i++) {
+      if (events[i]!.type === 'ult_impact') {
+        hasUltImpact = true;
+        break;
+      }
+    }
     for (let i = 0; i < events.length; i++) {
       const ev = events[i]!;
       switch (ev.type) {
         case 'attack':
-          if (now - this.lastAttackAt >= 0.085) {
+          if (!hasUltImpact && now - this.lastAttackAt >= 0.085) {
             this.lastAttackAt = now;
             const base = RUNE_BASE_FREQ[ev.color];
             this.tone(base, base * 0.72, 0.055, 'triangle', 0.035);
           }
           break;
         case 'ult_cast':
-          this.playUltCast(ev.color);
+          // Instant ults emit ult_cast + ult_impact in the same tick; play cast cue standalone only for delayed fire ults
+          if (!hasUltImpact) {
+            this.playUltCast(ev.color);
+          }
           break;
         case 'ult_impact':
           this.playUltImpact(ev.color, ev.timingGrade);
           break;
         case 'enemy_killed':
-          if (now - this.lastKillAt >= 0.07) {
+          if (!hasUltImpact && now - this.lastKillAt >= 0.07) {
             this.lastKillAt = now;
             this.tone(240, 140, 0.07, 'sine', 0.04);
           }
@@ -134,9 +144,9 @@ export class ProceduralAudio {
   private playUltImpact(color: RuneColor, grade: UltTimingGrade): void {
     const base = RUNE_BASE_FREQ[color];
     if (grade === 'perfect') {
-      // Crisp resonant bell chime + heavy impact for 破阵绝机
+      // Crisp resonant bell chime + heavy impact for 破阵绝机 (4 nodes total instead of 8 on instant cast+impact)
       this.tone(base * 0.5, 86, 0.3, 'sawtooth', 0.105);
-      this.playArpeggio([base, base * 1.25, base * 1.5, base * 2.0], 0.032, 0.075);
+      this.playArpeggio([base, base * 1.5, base * 2.0], 0.036, 0.08);
     } else if (grade === 'early') {
       // Muffled dull thud for 过早散阵
       this.tone(base * 0.36, 62, 0.18, 'sine', 0.065);

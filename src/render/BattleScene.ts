@@ -149,7 +149,9 @@ export class BattleScene extends Phaser.Scene {
   private lastReticleMetaKey = '';
   private lastReticleUploadTime = -1;
   private bannerText!: Phaser.GameObjects.Text;
+  private lastBannerText = '';
   private bannerRemaining = 0;
+  private textUploadsThisFrame = 0;
 
   constructor(callbacks: BattleSceneCallbacks) {
     super('battle');
@@ -180,7 +182,7 @@ export class BattleScene extends Phaser.Scene {
     for (let i = 0; i < MAX_FLOATING_LABELS; i++) {
       const text = this.add
         .text(0, 0, '', {
-          fontFamily: '"Noto Serif SC", "Microsoft YaHei", sans-serif',
+          fontFamily: '"Noto Serif SC", "Microsoft YaHei", "Segoe UI Symbol", sans-serif',
           fontSize: '14px',
           fontStyle: 'bold',
           color: '#25211e',
@@ -222,7 +224,7 @@ export class BattleScene extends Phaser.Scene {
 
     this.reticleLabel = this.add
       .text(0, 0, '', {
-        fontFamily: '"Noto Serif SC", "Microsoft YaHei", sans-serif',
+        fontFamily: '"Noto Serif SC", "Microsoft YaHei", "Segoe UI Symbol", sans-serif',
         fontSize: '13px',
         fontStyle: 'bold',
         color: '#25211e',
@@ -235,7 +237,7 @@ export class BattleScene extends Phaser.Scene {
 
     this.bannerText = this.add
       .text(785, 78, '', {
-        fontFamily: '"Noto Serif SC", "Songti SC", "Microsoft YaHei", serif',
+        fontFamily: '"Noto Serif SC", "Songti SC", "Microsoft YaHei", "Segoe UI Symbol", serif',
         fontSize: '19px',
         fontStyle: 'bold',
         color: '#25211e',
@@ -245,6 +247,18 @@ export class BattleScene extends Phaser.Scene {
       .setOrigin(0.5, 0.5)
       .setDepth(60)
       .setAlpha(0);
+
+    // Pre-warm CJK + tactical symbol canvas font fallback & backing textures once at scene init so the first ult never stalls DirectWrite/WebGL
+    this.reticleLabel.setText('✦★⚡符');
+    this.lastReticleText = '✦★⚡符';
+    this.bannerText.setText('⚡符');
+    this.lastBannerText = '⚡符';
+
+    // Pre-allocate high-density status & burst pools at fixed depths so first AoE ult triggers 0 DisplayList allocations/sorts
+    this.prewarmImagePool(this.burstSpritePool, MAX_BURSTS, 'vfx_ring', 37);
+    this.prewarmImagePool(this.dangerRingPool, 48, 'vfx_danger_ring', 40);
+    this.prewarmImagePool(this.armorBreakRingPool, 96, 'vfx_armor_break_ring', 41);
+    this.prewarmImagePool(this.vulnTriPool, 96, 'vfx_vuln_tri', 44);
 
     this.input.on(
       'pointerdown',
@@ -270,7 +284,9 @@ export class BattleScene extends Phaser.Scene {
       this.lastReticleColor = '';
       this.lastReticleMetaKey = '';
       this.lastReticleUploadTime = -1;
+      this.lastBannerText = '';
       this.bannerRemaining = 0;
+      this.textUploadsThisFrame = 0;
       this.heroSprites.clear();
       this.heroAttackKick.clear();
       this.enemyMap.clear();
@@ -371,6 +387,7 @@ export class BattleScene extends Phaser.Scene {
     }
 
     this.frameStamp += 1;
+    this.textUploadsThisFrame = 0;
     this.consumeEvents(events, snapshot.enemies.length);
     this.syncHeroes(snapshot, dtSec);
     this.syncEnemies(snapshot);
@@ -480,10 +497,20 @@ export class BattleScene extends Phaser.Scene {
     let ultDamageLabelsThisCall = 0;
     let critLabelsThisCall = 0;
     let basicLabelsThisCall = 0;
+    let killBurstsThisCall = 0;
+    let hadUltImpactCallout = false;
+    for (let i = 0; i < events.length; i++) {
+      const ev = events[i]!;
+      if (ev.type === 'ult_impact' && ev.hitCount > 0) {
+        hadUltImpactCallout = true;
+        break;
+      }
+    }
     const highDensity = enemyCount > 120;
     const ultraDensity = enemyCount > 200;
     const maxDamageLabels = highDensity ? 2 : 3;
-    const maxUltDamageLabels = highDensity ? 1 : 2;
+    const maxUltDamageLabels = hadUltImpactCallout ? 0 : highDensity ? 1 : 2;
+    const maxNonBossKillBursts = enemyCount > 60 ? 6 : MAX_BURSTS;
     for (let i = 0; i < events.length; i++) {
       const ev = events[i]!;
       switch (ev.type) {
@@ -616,6 +643,10 @@ export class BattleScene extends Phaser.Scene {
         }
         case 'enemy_killed': {
           const kDef = ENEMY_DEFS[ev.enemyType];
+          if (!kDef.isBoss) {
+            if (killBurstsThisCall >= maxNonBossKillBursts) break;
+            killBurstsThisCall += 1;
+          }
           this.pushBurst({
             x: ev.x,
             y: ev.y,
@@ -1582,10 +1613,18 @@ export class BattleScene extends Phaser.Scene {
     const canUploadHitDelta =
       this.lastReticleUploadTime < 0 ||
       this.pulseTime - this.lastReticleUploadTime >= minReticleUploadGap;
-    if (
+    const needsReticleUpload =
       (labelText !== this.lastReticleText || labelColor !== this.lastReticleColor) &&
-      (metaChanged || canUploadHitDelta)
-    ) {
+      (metaChanged || canUploadHitDelta);
+    if (needsReticleUpload) {
+      // Stagger non-interrupt reticle text rasterization by 1 rAF (~8-16ms) when an ult banner + impact callout already uploaded textures this frame
+      if (this.textUploadsThisFrame >= 2 && !isInterrupt) {
+        if (metaChanged && this.reticleLabel.visible) {
+          this.reticleLabel.setVisible(false);
+        }
+        return;
+      }
+      this.textUploadsThisFrame += 1;
       this.lastReticleMetaKey = metaKey;
       this.lastReticleUploadTime = this.pulseTime;
       if (labelColor !== this.lastReticleColor) {
@@ -1660,6 +1699,17 @@ export class BattleScene extends Phaser.Scene {
     g.fillStyle(color, alpha);
     for (let i = 0; i < buf.length; i += 4) {
       g.fillRect(buf[i]!, buf[i + 1]!, buf[i + 2]!, buf[i + 3]!);
+    }
+  }
+
+  private prewarmImagePool(
+    pool: Phaser.GameObjects.Image[],
+    count: number,
+    textureKey: string,
+    depth: number,
+  ): void {
+    for (let i = pool.length; i < count; i++) {
+      pool[i] = this.add.image(0, 0, textureKey).setDepth(depth).setVisible(false);
     }
   }
 
@@ -1753,6 +1803,7 @@ export class BattleScene extends Phaser.Scene {
       } else {
         slot.text.updateText();
       }
+      this.textUploadsThisFrame += 1;
     } else {
       if (colorChanged) {
         slot.text.style.color = color;
@@ -1761,8 +1812,10 @@ export class BattleScene extends Phaser.Scene {
       if (textChanged) {
         slot.text.setText(label);
         slot.lastLabel = label;
+        this.textUploadsThisFrame += 1;
       } else if (colorChanged) {
         slot.text.updateText();
+        this.textUploadsThisFrame += 1;
       }
     }
     slot.text.setPosition(x + offsetX, y + offsetY).setAlpha(1).setVisible(true);
@@ -1785,7 +1838,11 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private showBanner(message: string): void {
-    this.bannerText.setText(message);
+    if (message !== this.lastBannerText) {
+      this.bannerText.setText(message);
+      this.lastBannerText = message;
+      this.textUploadsThisFrame += 1;
+    }
     this.bannerText.setAlpha(1);
     this.bannerRemaining = 1.65;
   }

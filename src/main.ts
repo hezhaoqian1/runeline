@@ -43,21 +43,24 @@ const DEFAULT_SEED = 20261128;
 const MAX_CATCHUP_STEPS_1X = 2;
 const MAX_CATCHUP_STEPS_2X = 3;
 
-function isUltPreviewTriggerEvent(ev: SimEvent): boolean {
+function isUrgentUltPreviewTriggerEvent(ev: SimEvent): boolean {
   return (
     ev.type === 'wave_started' ||
     ev.type === 'wave_cleared' ||
     ev.type === 'game_over' ||
-    ev.type === 'ult_cast' ||
-    ev.type === 'ult_impact' ||
     ev.type === 'boss_skill' ||
     ev.type === 'boss_interrupted'
   );
 }
 
+function isSoftUltPreviewTriggerEvent(ev: SimEvent): boolean {
+  return ev.type === 'ult_cast' || ev.type === 'ult_impact';
+}
+
 function isStructuralHudEvent(ev: SimEvent): boolean {
   return (
-    isUltPreviewTriggerEvent(ev) ||
+    isUrgentUltPreviewTriggerEvent(ev) ||
+    isSoftUltPreviewTriggerEvent(ev) ||
     ev.type === 'enemy_leaked' ||
     ev.type === 'hero_starred_up' ||
     ev.type === 'rune_acquired'
@@ -110,10 +113,14 @@ class RunelineApp {
   private speedMultiplier: 1 | 2 = 1;
   private accumulator = 0;
   private lastFrameMs = 0;
+  private static readonly EMPTY_EVENTS: readonly SimEvent[] = [];
+
   private hudDirtyCounter = 0;
   private ultPreviewDirtyCounter = 0;
   private lastUltPreviews: (UltPreview | null)[] = new Array(RUNE_SLOTS.length).fill(null);
   private lastNonWaveSnap: SimSnapshot | null = null;
+  private lastWaveSnap: SimSnapshot | null = null;
+  private forceWaveRefresh = false;
   private rafId = 0;
 
   constructor(mount: HTMLElement) {
@@ -842,12 +849,21 @@ class RunelineApp {
   private tryCastUlt(slotIndex: number): void {
     const ok = this.sim.issueCommand({ type: 'cast_ult', slotIndex });
     if (ok) {
+      if (slotIndex >= 0 && slotIndex < this.lastUltPreviews.length) {
+        this.lastUltPreviews[slotIndex] = null;
+      }
       if (this.sim.getPhase() !== 'wave') {
         this.flushEventsAndRender(0);
       } else {
-        // Coalesce active-wave render into the next rAF to prevent synchronous double snapshot/text-upload spikes
+        // Coalesce active-wave render into the next rAF to prevent synchronous double snapshot/text-upload spikes;
+        // on dense swarms (>60 enemies) without an active Boss telegraph, stagger preview recompute by 1 sim tick (~16ms)
+        this.forceWaveRefresh = true;
         this.hudDirtyCounter = 4;
-        this.ultPreviewDirtyCounter = 4;
+        const denseNonBoss =
+          this.lastWaveSnap !== null &&
+          this.lastWaveSnap.enemies.length > 60 &&
+          !this.lastWaveSnap.anyBossTelegraph;
+        this.ultPreviewDirtyCounter = denseNonBoss ? 3 : 4;
       }
     } else {
       this.audio.playInvalid();
@@ -884,6 +900,8 @@ class RunelineApp {
     this.accumulator = 0;
     this.hudDirtyCounter = 0;
     this.ultPreviewDirtyCounter = 0;
+    this.lastWaveSnap = null;
+    this.forceWaveRefresh = false;
     this.lastFrameMs = performance.now();
     this.scene.resetEffects();
     this.scene.setSelection(null, this.hoveredSlot);
@@ -906,6 +924,8 @@ class RunelineApp {
     const events = this.sim.drainEvents();
     const snap = this.sim.getSnapshot();
     this.lastNonWaveSnap = snap.phase === 'wave' ? null : snap;
+    this.lastWaveSnap = snap.phase === 'wave' ? snap : null;
+    this.forceWaveRefresh = false;
     this.maybeRecordFinishedRun(snap);
     this.checkLiveMilestoneToast(snap);
     this.onboarding.syncFromSnapshot(snap, events);
@@ -926,6 +946,7 @@ class RunelineApp {
   private renderHudNow(): void {
     const snap = this.sim.getSnapshot();
     this.lastNonWaveSnap = snap.phase === 'wave' ? null : snap;
+    this.lastWaveSnap = snap.phase === 'wave' ? snap : null;
     this.maybeRecordFinishedRun(snap);
     this.checkLiveMilestoneToast(snap);
     this.onboarding.syncFromSnapshot(snap);
@@ -995,8 +1016,10 @@ class RunelineApp {
     // Only advance simulation ticks during active combat waves; still sync Phaser scene so prep hover rings & wave-clear banners animate smoothly!
     if (this.sim.getPhase() !== 'wave') {
       this.accumulator = 0;
+      this.lastWaveSnap = null;
+      this.forceWaveRefresh = false;
       const preSnap = this.lastNonWaveSnap ?? (this.lastNonWaveSnap = this.sim.getSnapshot());
-      this.scene.syncState(preSnap, [], rawDt);
+      this.scene.syncState(preSnap, RunelineApp.EMPTY_EVENTS, rawDt);
       this.rafId = requestAnimationFrame(this.loop);
       return;
     }
@@ -1016,15 +1039,25 @@ class RunelineApp {
       this.accumulator = 0;
     }
 
+    // On high-refresh displays (e.g. 120Hz), skip cloning 400+ enemy snapshots when 0 sim ticks ran and no manual command is pending
+    if (steps === 0 && !this.forceWaveRefresh && this.lastWaveSnap !== null) {
+      this.scene.syncState(this.lastWaveSnap, RunelineApp.EMPTY_EVENTS, rawDt, this.lastUltPreviews);
+      this.rafId = requestAnimationFrame(this.loop);
+      return;
+    }
+    this.forceWaveRefresh = false;
+
     const events: SimEvent[] = this.sim.drainEvents();
     const snap = this.sim.getSnapshot();
     this.lastNonWaveSnap = snap.phase === 'wave' ? null : snap;
+    this.lastWaveSnap = snap.phase === 'wave' ? snap : null;
     this.maybeRecordFinishedRun(snap);
     this.checkLiveMilestoneToast(snap);
     this.onboarding.syncFromSnapshot(snap, events);
 
     let hasStructural = false;
-    let hasUltPreviewTrigger = false;
+    let hasUrgentUltPreviewTrigger = false;
+    let hasSoftUltPreviewTrigger = false;
     for (let i = 0; i < events.length; i++) {
       const ev = events[i]!;
       if (ev.type === 'wave_cleared' || ev.type === 'game_over') {
@@ -1035,20 +1068,34 @@ class RunelineApp {
       if (isStructuralHudEvent(ev)) {
         hasStructural = true;
       }
-      if (isUltPreviewTriggerEvent(ev)) {
-        hasUltPreviewTrigger = true;
+      if (isUrgentUltPreviewTriggerEvent(ev)) {
+        hasUrgentUltPreviewTrigger = true;
+      } else if (isSoftUltPreviewTriggerEvent(ev)) {
+        hasSoftUltPreviewTrigger = true;
       }
     }
 
-    this.hudDirtyCounter += 1;
-    this.ultPreviewDirtyCounter += 1;
+    // Pace HUD and cluster ult previews by sim ticks (~15Hz) rather than display refresh rate
+    const tickAdvance = Math.max(1, steps);
+    this.hudDirtyCounter += tickAdvance;
+    this.ultPreviewDirtyCounter += tickAdvance;
     const periodicHudTick = this.hudDirtyCounter >= 4;
     const periodicUltTick = this.ultPreviewDirtyCounter >= 4;
     const refreshHudNow = hasStructural || periodicHudTick;
-    // Keep O(N^2) cluster ult previews on an independent 15Hz cadence (+ ult/wave/boss events) so mass enemy_leaked storms neither force 60Hz O(N^2) spikes nor starve preview updates
-    if (
+    const deferDenseUltPreview =
+      hasSoftUltPreviewTrigger &&
+      !hasUrgentUltPreviewTrigger &&
+      !snap.anyBossTelegraph &&
+      snap.phase === 'wave' &&
+      snap.enemies.length > 60 &&
+      this.lastUltPreviews.length === snap.slots.length;
+    if (deferDenseUltPreview) {
+      // Stagger dense-swarm preview scan to the next sim tick (~16ms) so it never stacks onto the ult cast/impact burst frame
+      this.ultPreviewDirtyCounter = 3;
+    } else if (
       periodicUltTick ||
-      hasUltPreviewTrigger ||
+      hasUrgentUltPreviewTrigger ||
+      hasSoftUltPreviewTrigger ||
       this.lastUltPreviews.length !== snap.slots.length ||
       snap.phase !== 'wave'
     ) {
