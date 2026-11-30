@@ -27,9 +27,12 @@ import {
   MAX_CAMPAIGN_PERFECT_ULT_SHARDS,
   computePerfectUltShardBonus,
   estimateRunInkShards,
+  formatTimeUntilNextDailyReset,
   getAscensionShardMult,
   getCheapestLockedHeroCost,
   getCheapestLockedRuneCost,
+  getDailyChallengeConfig,
+  getDailyChallengeStats,
   getNextAscensionGoal,
   isDifficultyUnlocked,
   type RecordRunOutcome,
@@ -177,6 +180,8 @@ export class HudController {
   private readonly slotCards: SlotCardRefs[] = [];
 
   private readonly draftBackdropEl: HTMLElement;
+  private readonly draftScrollEl: HTMLElement;
+  private readonly draftTitleEl: HTMLElement;
   private readonly draftProgressEl: HTMLElement;
   private readonly draftPoolPillEl: HTMLElement;
   private readonly draftShardsPillEl: HTMLButtonElement;
@@ -199,6 +204,8 @@ export class HudController {
   private readonly modalHeroesEl: HTMLElement;
   private readonly modalReplayStatusEl: HTMLElement;
   private readonly enterEndlessBtn: HTMLButtonElement;
+  private readonly replaySameBtn: HTMLButtonElement;
+  private readonly replayNewBtn: HTMLButtonElement;
 
   private readonly metaBackdropEl: HTMLElement;
   private readonly metaBodyEl: HTMLElement;
@@ -299,10 +306,10 @@ export class HudController {
       <div class="hud-bottom" data-role="slots"></div>
 
       <div class="modal-backdrop hidden" data-role="draft-modal">
-        <div class="choice-scroll draft-scroll">
+        <div class="choice-scroll draft-scroll" data-role="draft-scroll">
           <div class="choice-header">
             <div>
-              <h2>开局点将 · 五选三</h2>
+              <h2 data-role="draft-title">开局点将 · 五选三</h2>
               <div class="choice-sub" data-role="draft-progress">请选择 3 名首发英雄（可按 1~5 键快速点选）</div>
             </div>
             <div class="draft-header-right">
@@ -413,6 +420,8 @@ export class HudController {
     this.benchBarEl = root.querySelector('[data-role="bench"]') as HTMLElement;
 
     this.draftBackdropEl = root.querySelector('[data-role="draft-modal"]') as HTMLElement;
+    this.draftScrollEl = root.querySelector('[data-role="draft-scroll"]') as HTMLElement;
+    this.draftTitleEl = root.querySelector('[data-role="draft-title"]') as HTMLElement;
     this.draftProgressEl = root.querySelector('[data-role="draft-progress"]') as HTMLElement;
     this.draftPoolPillEl = root.querySelector('[data-role="draft-pool-pill"]') as HTMLElement;
     this.draftShardsPillEl = root.querySelector('[data-role="draft-shards-pill"]') as HTMLButtonElement;
@@ -437,6 +446,8 @@ export class HudController {
     this.modalHeroesEl = root.querySelector('[data-role="modal-heroes"]') as HTMLElement;
     this.modalReplayStatusEl = root.querySelector('[data-role="modal-replay-status"]') as HTMLElement;
     this.enterEndlessBtn = root.querySelector('[data-action="enter-endless"]') as HTMLButtonElement;
+    this.replaySameBtn = root.querySelector('[data-action="replay-same"]') as HTMLButtonElement;
+    this.replayNewBtn = root.querySelector('[data-action="replay-new"]') as HTMLButtonElement;
 
     this.metaBackdropEl = root.querySelector('[data-role="meta-modal"]') as HTMLElement;
     this.metaBodyEl = root.querySelector('[data-role="meta-body"]') as HTMLElement;
@@ -557,16 +568,8 @@ export class HudController {
     );
     this.restartBtn.addEventListener('click', () => callbacks.onRestart(false), { signal });
     this.enterEndlessBtn.addEventListener('click', callbacks.onEnterEndless, { signal });
-    (root.querySelector('[data-action="replay-same"]') as HTMLButtonElement).addEventListener(
-      'click',
-      () => callbacks.onRestart(false),
-      { signal },
-    );
-    (root.querySelector('[data-action="replay-new"]') as HTMLButtonElement).addEventListener(
-      'click',
-      () => callbacks.onRestart(true),
-      { signal },
-    );
+    this.replaySameBtn.addEventListener('click', () => callbacks.onRestart(false), { signal });
+    this.replayNewBtn.addEventListener('click', () => callbacks.onRestart(true), { signal });
     this.rewardRerollBtn.addEventListener('click', callbacks.onRerollReward, { signal });
     (root.querySelector('[data-action="skip-reward"]') as HTMLButtonElement).addEventListener(
       'click',
@@ -579,6 +582,14 @@ export class HudController {
       'click',
       (e) => {
         const target = e.target as HTMLElement;
+        if (target.closest<HTMLButtonElement>('[data-action="draft-start-daily"]')) {
+          this.callbacks.onStartDaily();
+          return;
+        }
+        if (target.closest<HTMLButtonElement>('[data-action="draft-back-standard"]')) {
+          this.callbacks.onToggleDaily();
+          return;
+        }
         const mapBtn = target.closest<HTMLButtonElement>('[data-select-map]');
         if (mapBtn && isValidMapId(mapBtn.dataset.selectMap)) {
           this.callbacks.onSelectMap(mapBtn.dataset.selectMap);
@@ -1360,14 +1371,56 @@ export class HudController {
     const clearedKey = metaData.clearedDifficulties.join(',');
     const cheapestLockedCost = getCheapestLockedHeroCost(metaData);
     const cheapestLockedRuneCost = getCheapestLockedRuneCost(metaData);
-    const key = `${snapshot.mapId}|${snapshot.difficulty}|${clearedKey}|${metaData.unlockAllOverride ? 1 : 0}|${metaData.bestWave}|${metaData.victories}|${metaData.inkShards}|${cheapestLockedCost ?? 'none'}|${cheapestLockedRuneCost ?? 'none'}|${metaData.pendingSpotlightHeroes.join(',')}|${spotlightRunesInPool.join(',')}|${spotlightDiffs.join(',')}|${options.lockedDifficultyNotice}|${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${poolCount}|${options.activeRunePoolCount}|${newUnlockKey}`;
+    const todayDate = options.metaModal.todayDailyDate;
+    const todayDailyCfg = getDailyChallengeConfig(todayDate);
+    const dailyStats = getDailyChallengeStats(metaData, todayDate);
+    const activeDailyRec = metaData.dailyRecords[options.activeRunDailyDate] ?? null;
+    const resetCountdown = formatTimeUntilNextDailyReset();
+    const dailyKey = `${options.activeRunDailyDate}:${todayDate}:${dailyStats.totalDaysPlayed}:${dailyStats.currentStreak}:${dailyStats.todayRecord?.victory ? 1 : 0}:${dailyStats.todayRecord?.waveReached ?? -1}:${activeDailyRec?.victory ? 1 : 0}:${activeDailyRec?.waveReached ?? -1}:${resetCountdown}`;
+    const key = `${snapshot.mapId}|${snapshot.difficulty}|${clearedKey}|${metaData.unlockAllOverride ? 1 : 0}|${metaData.bestWave}|${metaData.victories}|${metaData.inkShards}|${cheapestLockedCost ?? 'none'}|${cheapestLockedRuneCost ?? 'none'}|${metaData.pendingSpotlightHeroes.join(',')}|${spotlightRunesInPool.join(',')}|${spotlightDiffs.join(',')}|${options.lockedDifficultyNotice}|${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${dailyKey}|${poolCount}|${options.activeRunePoolCount}|${newUnlockKey}`;
     if (key === this.lastDraftKey) return;
     this.lastDraftKey = key;
 
-    if (options.runMode === 'daily') {
+    const isDaily = options.runMode === 'daily';
+    this.draftScrollEl.classList.toggle('daily-mode', isDaily);
+
+    if (isDaily) {
       const m = getMapDef(snapshot.mapId);
-      this.draftMapBarEl.innerHTML = `<div class="draft-setup-row"><span class="draft-map-label">每日固定：<b>${m.name}</b> · ${DIFFICULTY_DEFS.normal.tierLabel}（20命 · 全图鉴公平池）</span></div>`;
+      const compactTerrain = m.tagline.split(' · ')[1]?.replace(/\s*\/\s*/g, '/') ?? m.tagline;
+      this.draftTitleEl.innerHTML = `每日挑战 <span class="daily-title-seal">${escapeHtml(options.activeRunDailyDate)}</span>`;
+      const bestText = activeDailyRec
+        ? activeDailyRec.victory
+          ? `今日最佳：已通关 ✓ · 阵眼 ${activeDailyRec.baseHp} · 绝机 ${activeDailyRec.perfectUlts}`
+          : `今日最佳：第 ${activeDailyRec.waveReached}/${activeDailyRec.totalWaves} 波 · 绝机 ${activeDailyRec.perfectUlts}`
+        : '今日尚未出战 · 同日同种子同开局，全 16 英雄 / 40 符文公平池';
+      const streakPrefix =
+        dailyStats.currentStreak > 0 ? `连战 ${dailyStats.currentStreak} 天 · ` : '';
+      this.draftMapBarEl.innerHTML = `
+        <div class="draft-daily-brief" data-role="draft-daily-brief">
+          <div class="draft-setup-row">
+            <button class="rune-filter-pill" type="button" data-action="draft-back-standard">← 标准模式</button>
+            <span class="daily-mode-pill">✦ 每日挑战 · 固定开局</span>
+            <span class="daily-rule-chip seed">固定种子 #${snapshot.seed}</span>
+            <span class="daily-rule-chip map">今日山道：${m.name} · ${compactTerrain}</span>
+            <span class="daily-rule-chip">${DIFFICULTY_DEFS.normal.tierLabel} · 20命</span>
+          </div>
+          <div class="draft-daily-status-strip">
+            <span>${escapeHtml(bestText)}</span>
+            <span class="daily-reset-meta">${escapeHtml(`${streakPrefix}距明日换题 ${resetCountdown}`)}</span>
+          </div>
+        </div>
+      `;
     } else {
+      this.draftTitleEl.textContent = '开局点将 · 五选三';
+      const todayMapShort = MAP_DEFS[todayDailyCfg.mapId].name.slice(0, 2);
+      const todayRec = dailyStats.todayRecord;
+      const dailyPillText = todayRec?.victory
+        ? `✦ 每日挑战 · ${todayDate.slice(5)} ${todayMapShort} ✓`
+        : todayRec
+          ? `✦ 每日挑战 · ${todayDate.slice(5)} ${todayMapShort} W${todayRec.waveReached}`
+          : `✦ 每日挑战 · ${todayDate.slice(5)} ${todayMapShort}`;
+      const dailyPillTitle = `今日每日挑战（${todayDate} · 固定种子 #${todayDailyCfg.seed} · ${MAP_DEFS[todayDailyCfg.mapId].name} · 全 16 英雄 / 40 符文公平池）\n距明日换题 ${resetCountdown}`;
+      const dailyLaunchHtml = `<button class="draft-daily-launch-pill${todayRec?.victory ? ' cleared' : ''}" type="button" data-action="draft-start-daily" title="${escapeHtml(dailyPillTitle)}">${escapeHtml(dailyPillText)}</button>`;
       const mapPills = ALL_MAP_IDS.map((id) => {
         const m = MAP_DEFS[id];
         const active = snapshot.mapId === id ? ' active' : '';
@@ -1421,7 +1474,7 @@ export class HudController {
           ? `<div class="draft-spotlight-strip" data-role="draft-spotlight-strip">✦ ${spotlightParts.join(' ｜ ')}</div>`
           : '';
       this.draftMapBarEl.innerHTML = `
-        <div class="draft-setup-row"><span class="draft-map-label">择道布阵：</span>${mapPills}</div>
+        <div class="draft-setup-row"><span class="draft-map-label">择道布阵：</span>${mapPills}${dailyLaunchHtml}</div>
         <div class="draft-setup-row"><span class="draft-map-label">飞升层级：</span>${diffPills}<span class="draft-diff-desc">${curDiffDesc}</span></div>
         ${nextTierStripHtml}
         ${spotlightStripHtml}
@@ -1431,8 +1484,8 @@ export class HudController {
     const remaining = Math.max(0, draft.picksNeeded - draft.picked.length);
     this.draftProgressEl.textContent = `已选 ${draft.picked.length} / ${draft.picksNeeded} 名（还需选 ${remaining} 名 · 点击卡片或按 [1~5] 点将）`;
     this.draftPoolPillEl.textContent =
-      options.runMode === 'daily'
-        ? '每日公平池：16/16 英雄'
+      isDaily
+        ? '每日公平池：16将 / 40符'
         : `本局英雄池：${poolCount}/16 · 符文 ${options.activeRunePoolCount}/40`;
     const canUnlockHero =
       !metaData.unlockAllOverride &&
@@ -1685,6 +1738,10 @@ export class HudController {
       options.runMode === 'standard' &&
       snapshot.totalWaves === 30;
     this.enterEndlessBtn.classList.toggle('hidden', !canEnterEndless);
+    this.replaySameBtn.textContent =
+      options.runMode === 'daily' ? '再战今日同种子' : '同种子重战';
+    this.replayNewBtn.textContent =
+      options.runMode === 'daily' ? '返回标准模式' : '换种子开局';
 
     const diffLabel = `${getDifficultyDef(snapshot.difficulty).tierLabel} · `;
     const modeLabel =
@@ -1787,7 +1844,9 @@ export class HudController {
     const rKey = state.replayVerifyResult
       ? `${state.replayVerifyResult.ok ? 1 : 0}:${state.replayVerifyResult.isStandardRules ? 1 : 0}:${state.replayVerifyResult.stateHash}:${state.replayVerifyResult.error ?? ''}`
       : 'none';
-    const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.bestEndlessWave}:${state.metaData.totalPerfectUlts}:${state.metaData.inkShards}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.activeHeroPoolCount}/${state.activeRunePoolCount}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.manualUnlockedHeroes.join(',')}:${state.metaData.pendingSpotlightHeroes.join(',')}:${state.metaData.manualUnlockedRunes.join(',')}:${state.metaData.pendingSpotlightRunes.join(',')}:${state.metaData.clearedDifficulties.join(',')}:${state.metaData.recentRuns.length}:${state.metaData.recentRuns[0]?.id ?? ''}:${state.unlockFeedback ?? ''}`;
+    const todayRec = state.metaData.dailyRecords[state.todayDailyDate];
+    const dailyRecKey = `${Object.keys(state.metaData.dailyRecords).length}:${todayRec?.victory ? 1 : 0}:${todayRec?.waveReached ?? -1}:${todayRec?.baseHp ?? -1}:${formatTimeUntilNextDailyReset()}`;
+    const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.bestEndlessWave}:${state.metaData.totalPerfectUlts}:${state.metaData.inkShards}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.activeHeroPoolCount}/${state.activeRunePoolCount}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.manualUnlockedHeroes.join(',')}:${state.metaData.pendingSpotlightHeroes.join(',')}:${state.metaData.manualUnlockedRunes.join(',')}:${state.metaData.pendingSpotlightRunes.join(',')}:${state.metaData.clearedDifficulties.join(',')}:${state.metaData.recentRuns.length}:${state.metaData.recentRuns[0]?.id ?? ''}:${dailyRecKey}:${state.unlockFeedback ?? ''}`;
     const key = `${state.activeTab}|${state.codexSubTab}|${state.runeFilter}|${state.runMode}|${state.todayDailyDate}|${dKey}|${vKey}|${rKey}`;
     if (key === this.lastMetaKey) return;
     this.lastMetaKey = key;

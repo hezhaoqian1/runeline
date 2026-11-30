@@ -1,5 +1,6 @@
 import {
   ALL_HERO_IDS,
+  ALL_MAP_IDS,
   ALL_RUNE_IDS,
   ALL_TAGS,
   DEFAULT_DIFFICULTY_ID,
@@ -76,6 +77,7 @@ export interface RunRecord {
 export interface DailyBestRecord {
   readonly dateKey: string;
   readonly seed: number;
+  readonly mapId?: MapId;
   readonly victory: boolean;
   readonly waveReached: number;
   readonly totalWaves: number;
@@ -83,6 +85,21 @@ export interface DailyBestRecord {
   readonly perfectUlts: number;
   readonly stateHash: string;
   readonly updatedAt: number;
+}
+
+export interface DailyChallengeConfig {
+  readonly dateKey: string;
+  readonly seed: number;
+  readonly mapId: MapId;
+  readonly difficulty: DifficultyId;
+}
+
+export interface DailyChallengeStats {
+  readonly totalDaysPlayed: number;
+  readonly totalDaysCleared: number;
+  readonly currentStreak: number;
+  readonly todayRecord: DailyBestRecord | null;
+  readonly recentRecords: readonly DailyBestRecord[];
 }
 
 export interface MetaProgressData {
@@ -635,6 +652,72 @@ export function getDailyChallengeSeed(dateKey: string): number {
   return 100_000_000 + positive;
 }
 
+export function getDailyChallengeMapId(dateKey: string): MapId {
+  if (DATE_KEY_PATTERN.test(dateKey)) {
+    const [yStr, mStr, dStr] = dateKey.split('-');
+    const dayNumber = Math.floor(
+      Date.UTC(Number(yStr), Number(mStr) - 1, Number(dStr)) / 86_400_000,
+    );
+    const idx = ((dayNumber % ALL_MAP_IDS.length) + ALL_MAP_IDS.length) % ALL_MAP_IDS.length;
+    return ALL_MAP_IDS[idx]!;
+  }
+  const seed = getDailyChallengeSeed(dateKey);
+  return ALL_MAP_IDS[seed % ALL_MAP_IDS.length]!;
+}
+
+export function getDailyChallengeConfig(dateKey: string): DailyChallengeConfig {
+  return {
+    dateKey,
+    seed: getDailyChallengeSeed(dateKey),
+    mapId: getDailyChallengeMapId(dateKey),
+    difficulty: DEFAULT_DIFFICULTY_ID,
+  };
+}
+
+function shiftDateKey(dateKey: string, deltaDays: number): string {
+  const [yStr, mStr, dStr] = dateKey.split('-');
+  const dt = new Date(Date.UTC(Number(yStr), Number(mStr) - 1, Number(dStr) + deltaDays));
+  const y = dt.getUTCFullYear();
+  const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function getDailyChallengeStats(
+  data: MetaProgressData,
+  todayDateKey: string,
+): DailyChallengeStats {
+  const entries = Object.values(data.dailyRecords)
+    .filter((rec) => DATE_KEY_PATTERN.test(rec.dateKey))
+    .sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+  const todayRecord = hasOwn(data.dailyRecords, todayDateKey)
+    ? (data.dailyRecords[todayDateKey] ?? null)
+    : null;
+  let currentStreak = 0;
+  if (DATE_KEY_PATTERN.test(todayDateKey)) {
+    let cursor = todayRecord ? todayDateKey : shiftDateKey(todayDateKey, -1);
+    while (hasOwn(data.dailyRecords, cursor) && data.dailyRecords[cursor]) {
+      currentStreak += 1;
+      cursor = shiftDateKey(cursor, -1);
+    }
+  }
+  return {
+    totalDaysPlayed: entries.length,
+    totalDaysCleared: entries.filter((r) => r.victory).length,
+    currentStreak,
+    todayRecord,
+    recentRecords: entries.slice(0, 7),
+  };
+}
+
+export function formatTimeUntilNextDailyReset(now = new Date()): string {
+  const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0);
+  const remMinutes = Math.max(1, Math.ceil((nextMidnight.getTime() - now.getTime()) / 60_000));
+  const hours = Math.floor(remMinutes / 60);
+  const minutes = remMinutes % 60;
+  return `${String(hours).padStart(2, '0')}时${String(minutes).padStart(2, '0')}分`;
+}
+
 export function serializeReplayBundle(replay: SimReplay, stateHash: string): string {
   const bundle: ReplayBundle = {
     version: 1,
@@ -818,6 +901,7 @@ function isValidDailyRecord(key: string, v: unknown): v is DailyBestRecord {
     typeof d.seed === 'number' &&
     Number.isFinite(d.seed) &&
     d.seed === getDailyChallengeSeed(key) &&
+    (d.mapId === undefined || isValidMapId(d.mapId)) &&
     typeof d.victory === 'boolean' &&
     typeof d.waveReached === 'number' &&
     Number.isFinite(d.waveReached) &&
@@ -1244,6 +1328,7 @@ export class MetaProgressStore {
       const candidate: DailyBestRecord = {
         dateKey: input.dailyDate,
         seed: snap.seed,
+        mapId: snap.mapId,
         victory: campaignVictory,
         waveReached: campaignWave,
         totalWaves: snap.totalWaves,
@@ -1410,6 +1495,7 @@ export class MetaProgressStore {
             dailyRecords[k] = {
               dateKey: v.dateKey,
               seed: v.seed,
+              ...(v.mapId ? { mapId: v.mapId } : {}),
               victory: v.victory,
               waveReached: v.waveReached,
               totalWaves: v.totalWaves,

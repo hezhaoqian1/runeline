@@ -21,11 +21,15 @@ import {
   STARTER_UNLOCKED_RUNES,
   computePerfectUltShardBonus,
   estimateRunInkShards,
+  formatTimeUntilNextDailyReset,
   getAscensionShardMult,
   getCheapestLockedHeroCost,
   getCheapestLockedRuneCost,
+  getDailyChallengeConfig,
   getDailyChallengeDateKey,
+  getDailyChallengeMapId,
   getDailyChallengeSeed,
+  getDailyChallengeStats,
   getHeroUnlockCost,
   getRuneUnlockCost,
   getNextAscensionGoal,
@@ -1045,5 +1049,131 @@ describe('M3: Meta persistence, progressive unlocks, daily challenge, and replay
     );
     const cleaned = new MetaProgressStore(dirty);
     expect(cleaned.getData().pendingSpotlightDifficulties).toEqual(['ink_tribulation']);
+  });
+
+  it('M7-1: rotates daily maps deterministically, guarantees identical opening/rewards for same date, and computes daily streaks & dashboard HTML', () => {
+    // 1. Consecutive 3 days deterministically cover all 3 mountain maps without repeating adjacent days
+    const m1 = getDailyChallengeMapId('2026-11-30');
+    const m2 = getDailyChallengeMapId('2026-12-01');
+    const m3 = getDailyChallengeMapId('2026-12-02');
+    const m4 = getDailyChallengeMapId('2026-12-03');
+    expect(new Set([m1, m2, m3]).size).toBe(3);
+    expect(m4).toBe(m1);
+
+    // 2. Two independent Daily sims on the same date produce bit-exact identical 5-choose-3 candidates, map, Wave 1 combat, and reward offers
+    const cfg = getDailyChallengeConfig('2026-12-01');
+    expect(cfg.seed).toBe(getDailyChallengeSeed('2026-12-01'));
+    expect(cfg.mapId).toBe(m2);
+    expect(cfg.difficulty).toBe('normal');
+
+    const simA = new RunelineSim(cfg.seed, {
+      enableDraft: true,
+      enableRewards: true,
+      waveSet: 'm1_full',
+      mapId: cfg.mapId,
+    });
+    const simB = new RunelineSim(cfg.seed, {
+      enableDraft: true,
+      enableRewards: true,
+      waveSet: 'm1_full',
+      mapId: cfg.mapId,
+    });
+    const candA = simA.getSnapshot().draft!.candidates;
+    const candB = simB.getSnapshot().draft!.candidates;
+    expect(candA).toHaveLength(5);
+    expect(candA).toEqual(candB);
+
+    for (const h of candA.slice(0, 3)) {
+      expect(simA.issueCommand({ type: 'pick_draft_hero', heroId: h })).toBe(true);
+      expect(simB.issueCommand({ type: 'pick_draft_hero', heroId: h })).toBe(true);
+    }
+    expect(simA.issueCommand({ type: 'start_wave' })).toBe(true);
+    expect(simB.issueCommand({ type: 'start_wave' })).toBe(true);
+    for (let i = 0; i < TICK_RATE * 65 && simA.getSnapshot().phase === 'wave'; i++) {
+      simA.step(1);
+      simB.step(1);
+    }
+    expect(simA.getSnapshot().phase).toBe('reward');
+    expect(simA.getSnapshot().rewardChoices).toEqual(simB.getSnapshot().rewardChoices);
+    expect(simA.getStateHash()).toBe(simB.getStateHash());
+
+    // Different day produces different fixed seed & opening
+    const nextCfg = getDailyChallengeConfig('2026-12-02');
+    expect(nextCfg.seed).not.toBe(cfg.seed);
+    expect(nextCfg.mapId).not.toBe(cfg.mapId);
+
+    // 3. Streak & recent daily history calculation + MetaModal daily dashboard rendering
+    const storage = new MemoryStorage();
+    const store = new MetaProgressStore(storage);
+    for (const [dKey, victory, wave] of [
+      ['2026-11-28', false, 14],
+      ['2026-11-29', true, 30],
+      ['2026-11-30', false, 22],
+    ] as const) {
+      const c = getDailyChallengeConfig(dKey);
+      const s = new RunelineSim(c.seed, {
+        waveSet: 'm1_full',
+        mapId: c.mapId,
+        startWave: wave,
+        starterHeroes: ['jinge', 'chizhu', 'linyan'],
+      });
+      const snap = {
+        ...s.getSnapshot(),
+        phase: victory ? ('victory' as const) : ('defeat' as const),
+        wave,
+        baseHp: victory ? 18 : 0,
+      };
+      store.recordCompletedRun({
+        mode: 'daily',
+        dailyDate: dKey,
+        snapshot: snap,
+        stateHash: s.getStateHash(),
+        replay: s.exportReplay(),
+      });
+    }
+
+    const statsSameDay = getDailyChallengeStats(store.getData(), '2026-11-30');
+    expect(statsSameDay.totalDaysPlayed).toBe(3);
+    expect(statsSameDay.totalDaysCleared).toBe(1);
+    expect(statsSameDay.currentStreak).toBe(3);
+    expect(statsSameDay.todayRecord?.waveReached).toBe(22);
+    expect(statsSameDay.todayRecord?.mapId).toBe(getDailyChallengeMapId('2026-11-30'));
+    expect(statsSameDay.recentRecords.map((r) => r.dateKey)).toEqual([
+      '2026-11-30',
+      '2026-11-29',
+      '2026-11-28',
+    ]);
+
+    // Carried streak on next morning (2026-12-01 before playing today) stays 3; skips a day (2026-12-02) resets to 0
+    expect(getDailyChallengeStats(store.getData(), '2026-12-01').currentStreak).toBe(3);
+    expect(getDailyChallengeStats(store.getData(), '2026-12-02').currentStreak).toBe(0);
+
+    // Midnight countdown helper
+    expect(formatTimeUntilNextDailyReset(new Date(2026, 10, 30, 18, 0, 0))).toBe('06时00分');
+    expect(formatTimeUntilNextDailyReset(new Date(2026, 10, 30, 23, 59, 30))).toBe('00时01分');
+
+    // MetaModal records view shows daily map, fixed seed, streak, and recent daily chips
+    const view: MetaModalViewState = {
+      open: true,
+      activeTab: 'records',
+      codexSubTab: 'heroes',
+      runeFilter: 'all',
+      runMode: 'daily',
+      todayDailyDate: '2026-11-30',
+      dailySeed: getDailyChallengeSeed('2026-11-30'),
+      metaData: store.getData(),
+      unlockedHeroCount: store.getUnlockedHeroes().length,
+      unlockedRuneCount: store.getUnlockedRunes().length,
+      activeHeroPoolCount: 16,
+      activeRunePoolCount: 40,
+      verifiedRunStatuses: {},
+      replayVerifyResult: null,
+    };
+    const html = renderMetaModalBody(view);
+    expect(html).toContain(`种子 #${getDailyChallengeSeed('2026-11-30')}`);
+    expect(html).toContain('累计挑战 3 天 · 通关 1 天 · 连战 3 天');
+    expect(html).toContain('meta-daily-history');
+    expect(html).toContain('11-29');
+    expect(html).toContain('通关✓');
   });
 });

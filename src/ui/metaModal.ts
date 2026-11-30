@@ -12,6 +12,10 @@ import {
 } from '../sim';
 import {
   META_MILESTONES,
+  formatTimeUntilNextDailyReset,
+  getDailyChallengeConfig,
+  getDailyChallengeMapId,
+  getDailyChallengeStats,
   getHeroCodexEntries,
   getNextAscensionGoal,
   getRuneCodexEntries,
@@ -98,9 +102,31 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
   const dailyBest = metaData.dailyRecords[todayDailyDate] ?? null;
 
   if (activeTab === 'records') {
+    const dailyCfg = getDailyChallengeConfig(todayDailyDate);
+    const dailyMap = MAP_DEFS[dailyCfg.mapId];
+    const dailyCompactTerrain =
+      dailyMap.tagline.split(' · ')[1]?.replace(/\s*\/\s*/g, '/') ?? dailyMap.tagline;
+    const dailyStats = getDailyChallengeStats(metaData, todayDailyDate);
+    const resetCountdown = formatTimeUntilNextDailyReset();
     const dailySummary = dailyBest
-      ? `${dailyBest.victory ? '已通关' : `第 ${dailyBest.waveReached} 波`} · 阵眼 ${dailyBest.baseHp} · 绝机 ${dailyBest.perfectUlts}`
-      : '今日尚未挑战（全 16 英雄 / 40 符文公平固定种子）';
+      ? `今日最佳：${dailyBest.victory ? '已通关 ✓' : `第 ${dailyBest.waveReached}/${dailyBest.totalWaves} 波`} · 阵眼 ${dailyBest.baseHp} · 绝机 ${dailyBest.perfectUlts}`
+      : '今日尚未出战 · 同日同种子同开局（全 16 英雄 / 40 符文公平池）';
+    const dailyMetaStats =
+      dailyStats.totalDaysPlayed > 0
+        ? `累计挑战 ${dailyStats.totalDaysPlayed} 天 · 通关 ${dailyStats.totalDaysCleared} 天${dailyStats.currentStreak > 0 ? ` · 连战 ${dailyStats.currentStreak} 天` : ''}`
+        : '每日 00:00 轮换固定种子与三山道地图';
+    const dailyHistoryHtml =
+      dailyStats.recentRecords.length > 0
+        ? `<div class="meta-daily-history" data-role="meta-daily-history"><span class="draft-map-label">近期每日：</span>${dailyStats.recentRecords
+            .map((rec) => {
+              const recMapId = rec.mapId ?? getDailyChallengeMapId(rec.dateKey);
+              const recMapShort = MAP_DEFS[recMapId].name.slice(0, 2);
+              const badgeCls = rec.victory ? 'win' : 'wave';
+              const resLabel = rec.victory ? '通关✓' : `W${rec.waveReached}`;
+              return `<span class="meta-daily-chip ${badgeCls}" title="${escapeHtml(`${rec.dateKey} · ${MAP_DEFS[recMapId].name} · 种子 ${rec.seed} · 绝机 ${rec.perfectUlts}`)}">${escapeHtml(rec.dateKey.slice(5))} ${recMapShort} · ${resLabel}</span>`;
+            })
+            .join('')}</div>`
+        : '';
 
     const runsHtml =
       metaData.recentRuns.length === 0
@@ -204,10 +230,17 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
       ${ascensionLadderHtml}
       ${medalsHtml}
 
-      <div class="meta-daily-card">
-        <div>
-          <div class="meta-daily-title">每日固定种子挑战 · ${escapeHtml(todayDailyDate)}（种子 ${dailySeed}）</div>
+      <div class="meta-daily-card" data-role="meta-daily-card">
+        <div class="meta-daily-main">
+          <div class="meta-daily-head">
+            <span class="meta-daily-title">每日固定种子挑战 · ${escapeHtml(todayDailyDate)}</span>
+            <span class="daily-rule-chip seed">种子 #${dailySeed}</span>
+            <span class="daily-rule-chip map">${dailyMap.name} · ${dailyCompactTerrain}</span>
+            <span class="daily-reset-pill">距明日换题 ${escapeHtml(resetCountdown)}</span>
+          </div>
           <div class="meta-daily-sub">${escapeHtml(dailySummary)}</div>
+          <div class="meta-daily-meta">${escapeHtml(dailyMetaStats)}</div>
+          ${dailyHistoryHtml}
         </div>
         <button class="hud-btn primary" type="button" data-action="start-daily">
           ${runMode === 'daily' ? '重战今日挑战' : '开启今日挑战'}

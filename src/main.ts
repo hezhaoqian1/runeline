@@ -24,6 +24,7 @@ import { ProceduralAudio } from './audio/sfx';
 import {
   MetaProgressStore,
   evaluateLiveMilestones,
+  getDailyChallengeConfig,
   getDailyChallengeDateKey,
   getDailyChallengeSeed,
   isDifficultyUnlocked,
@@ -347,6 +348,7 @@ class RunelineApp {
       });
     }
     if (mode === 'daily') {
+      const dailyCfg = getDailyChallengeConfig(this.activeRunDailyDate);
       this.activeHeroPoolCount = 16;
       this.activeRunePoolCount = 40;
       this.activeFeaturedRunes = [];
@@ -354,6 +356,7 @@ class RunelineApp {
         enableDraft: true,
         enableRewards: true,
         waveSet: 'm1_full',
+        ...(dailyCfg.mapId !== DEFAULT_MAP_ID ? { mapId: dailyCfg.mapId } : {}),
       });
     }
     const unlockedHeroes = this.meta.getUnlockedHeroes();
