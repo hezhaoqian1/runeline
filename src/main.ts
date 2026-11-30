@@ -132,6 +132,8 @@ class RunelineApp {
   private settingsModalOpen = false;
   private capturingKeyAction: KeyAction | null = null;
   private settingsStatusMsg = '';
+  private welcomeOpen = false;
+  private firstRunGuidedDraft = false;
   private fpsSampleFrames = 0;
   private fpsSampleMs = 0;
   private fpsLastRenderMs = 0;
@@ -166,6 +168,9 @@ class RunelineApp {
     const hudHost = mount.querySelector('.hud-layer') as HTMLElement;
 
     this.pendingActiveSave = this.isBench400 ? null : this.activeRunSave.load();
+    const isFreshSave = !this.isBench400 && !this.pendingActiveSave && this.meta.getData().totalRuns === 0;
+    this.welcomeOpen = isFreshSave && !this.onboarding.isWelcomeSeen();
+    this.firstRunGuidedDraft = isFreshSave && this.onboarding.isEnabled();
     this.sim = this.createRunSim(DEFAULT_SEED);
 
     this.scene = new BattleScene({
@@ -260,6 +265,7 @@ class RunelineApp {
       onToggleGuide: () => {
         if (this.onboarding.isEnabled()) {
           this.onboarding.dismiss();
+          this.firstRunGuidedDraft = false;
         } else {
           this.onboarding.resetAndShow();
         }
@@ -267,6 +273,7 @@ class RunelineApp {
       },
       onDismissGuide: () => {
         this.onboarding.dismiss();
+        this.firstRunGuidedDraft = false;
         this.renderHudNow();
       },
       onToggleDaily: () => this.toggleDailyMode(),
@@ -409,6 +416,14 @@ class RunelineApp {
       onResumeActiveRun: () => this.resumeActiveRun(),
       onDiscardActiveRun: () => this.discardActiveRun(),
       onContinueResumedWave: () => this.unpauseResumedWave(),
+      onWelcomeStartGuided: () => this.dismissWelcome(true),
+      onWelcomeStartFull: () => this.dismissWelcome(false),
+      onExpandDraftSetup: () => {
+        this.audio.unlock();
+        this.audio.playSwap();
+        this.firstRunGuidedDraft = false;
+        this.renderHudNow();
+      },
     });
 
     this.game = new Phaser.Game({
@@ -462,6 +477,17 @@ class RunelineApp {
     if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
+  }
+
+  private dismissWelcome(guidedDraft: boolean): void {
+    this.blurActiveElement();
+    this.audio.unlock();
+    this.audio.playSwap();
+    this.onboarding.markWelcomeSeen();
+    this.welcomeOpen = false;
+    this.firstRunGuidedDraft = guidedDraft;
+    this.lastFrameMs = performance.now();
+    this.renderHudNow();
   }
 
   private closeSettingsModal(): void {
@@ -612,6 +638,7 @@ class RunelineApp {
     this.replayVerifyResult = null;
     this.metaModalOpen = false;
     this.settingsModalOpen = false;
+    this.welcomeOpen = false;
     this.capturingKeyAction = null;
     this.pendingActiveSave = null;
     this.resumeNotice = '';
@@ -689,6 +716,7 @@ class RunelineApp {
   private toggleDailyMode(): void {
     this.audio.unlock();
     this.metaModalOpen = false;
+    this.welcomeOpen = false;
     this.recordProgressBeforeAbandon();
     this.todayDailyDate = getDailyChallengeDateKey();
     if (this.runMode === 'daily') {
@@ -702,6 +730,7 @@ class RunelineApp {
   private startDailyChallenge(): void {
     this.audio.unlock();
     this.metaModalOpen = false;
+    this.welcomeOpen = false;
     this.recordProgressBeforeAbandon();
     this.todayDailyDate = getDailyChallengeDateKey();
     this.activeRunDailyDate = this.todayDailyDate;
@@ -921,6 +950,22 @@ class RunelineApp {
     }
 
     const kb = this.settingsStore.get().keybindings;
+
+    if (this.welcomeOpen) {
+      if ((event.key === 'Enter' || event.code === 'Space') && event.target instanceof HTMLButtonElement) {
+        return;
+      }
+      if (
+        event.code === kb.startWave ||
+        event.code === 'Space' ||
+        event.key === 'Enter' ||
+        event.key === 'Escape'
+      ) {
+        event.preventDefault();
+        this.dismissWelcome(true);
+      }
+      return;
+    }
 
     if (this.resumeWavePaused) {
       if (event.code === kb.startWave || event.code === 'Space' || event.key === 'Enter') {
@@ -1318,7 +1363,11 @@ class RunelineApp {
 
   private hudOptions(snap: SimSnapshot, ultPreviews: readonly (UltPreview | null)[]) {
     const settings = this.settingsStore.get();
-    const modalBlocking = this.metaModalOpen || this.settingsModalOpen;
+    const modalBlocking = this.metaModalOpen || this.settingsModalOpen || this.welcomeOpen;
+    const hidePrepTipForSwap =
+      snap.phase === 'prep' &&
+      snap.wave === 2 &&
+      (this.selectedSlot !== null || this.selectedBench !== null);
     return {
       selectedSlot: this.selectedSlot,
       selectedBench: this.selectedBench,
@@ -1326,7 +1375,12 @@ class RunelineApp {
       speedMultiplier: this.speedMultiplier,
       muted: settings.muted || settings.sfxVolume === 0,
       guideEnabled: this.onboarding.isEnabled(),
-      guideTip: modalBlocking ? null : this.onboarding.getActiveTip(snap, ultPreviews),
+      guideTip:
+        modalBlocking || hidePrepTipForSwap
+          ? null
+          : this.onboarding.getActiveTip(snap, ultPreviews, settings.keybindings),
+      welcomeOpen: this.welcomeOpen,
+      firstRunGuidedDraft: this.firstRunGuidedDraft,
       runMode: this.runMode,
       activeRunDailyDate: this.activeRunDailyDate,
       activeHeroPoolCount: this.activeHeroPoolCount,
@@ -1388,7 +1442,7 @@ class RunelineApp {
       }
     }
 
-    if (this.metaModalOpen || this.settingsModalOpen || this.resumeWavePaused) {
+    if (this.metaModalOpen || this.settingsModalOpen || this.welcomeOpen || this.resumeWavePaused) {
       this.rafId = requestAnimationFrame(this.loop);
       return;
     }

@@ -2,6 +2,8 @@ import {
   ALL_DIFFICULTY_IDS,
   ALL_MAP_IDS,
   ASCENSION_AFFIX_DEFS,
+  DEFAULT_DIFFICULTY_ID,
+  DEFAULT_MAP_ID,
   DIFFICULTY_DEFS,
   ENDLESS_AFFIX_DEFS,
   ENDLESS_PACT_DEFS,
@@ -29,7 +31,7 @@ import {
   type SimSnapshot,
   type UltPreview,
 } from '../sim';
-import type { GuideTip } from './onboarding';
+import { pickRecommendedDraftHero, type GuideTip } from './onboarding';
 import {
   formatActiveRunPhaseLabel,
   formatSavedTimestamp,
@@ -138,6 +140,9 @@ export interface HudCallbacks {
   readonly onResumeActiveRun: () => void;
   readonly onDiscardActiveRun: () => void;
   readonly onContinueResumedWave: () => void;
+  readonly onWelcomeStartGuided: () => void;
+  readonly onWelcomeStartFull: () => void;
+  readonly onExpandDraftSetup: () => void;
 }
 
 export interface HudViewOptions {
@@ -148,6 +153,8 @@ export interface HudViewOptions {
   readonly muted: boolean;
   readonly guideEnabled: boolean;
   readonly guideTip: GuideTip | null;
+  readonly welcomeOpen: boolean;
+  readonly firstRunGuidedDraft: boolean;
   readonly runMode: RunMode;
   readonly activeRunDailyDate: string;
   readonly activeHeroPoolCount: number;
@@ -209,6 +216,7 @@ export class HudController {
   private readonly guideBadgeEl: HTMLElement;
   private readonly guideTitleEl: HTMLElement;
   private readonly guideTextEl: HTMLElement;
+  private readonly guideActionBtn: HTMLButtonElement;
   private readonly liveUnlockToastEl: HTMLElement;
   private readonly bossBarEl: HTMLElement;
   private readonly bossNameEl: HTMLElement;
@@ -226,12 +234,16 @@ export class HudController {
   private readonly benchBarEl: HTMLElement;
   private readonly slotCards: SlotCardRefs[] = [];
 
+  private readonly welcomeBackdropEl: HTMLElement;
+  private readonly welcomeStartBtn: HTMLButtonElement;
+
   private readonly draftBackdropEl: HTMLElement;
   private readonly draftScrollEl: HTMLElement;
   private readonly draftTitleEl: HTMLElement;
   private readonly draftProgressEl: HTMLElement;
   private readonly draftPoolPillEl: HTMLElement;
   private readonly draftShardsPillEl: HTMLButtonElement;
+  private readonly draftUnlocksBtn: HTMLButtonElement;
   private readonly draftMapBarEl: HTMLElement;
   private readonly draftResumeEl: HTMLElement;
   private readonly draftCardsEl: HTMLElement;
@@ -279,6 +291,7 @@ export class HudController {
   private inspectorStatsEl: HTMLElement | null = null;
   private lastInspectorStatsText = '';
   private lastBenchKey = '';
+  private lastWelcomeKey = '';
   private lastDraftKey = '';
   private discardConfirmSaveAt: number | null = null;
   private lastResumePauseKey = '';
@@ -287,6 +300,7 @@ export class HudController {
   private lastMetaKey = '';
   private lastSettingsKey = '';
   private lastSettingsStructKey = '';
+  private isSettingsCapturing = false;
 
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
     this.root = root;
@@ -325,6 +339,7 @@ export class HudController {
           <strong class="guide-title" data-role="guide-title"></strong>
           <span class="guide-text" data-role="guide-text"></span>
         </div>
+        <button class="hud-btn primary mini-btn guide-action-btn hidden" type="button" data-action="guide-primary-action"></button>
         <button class="hud-btn mini-btn guide-dismiss" type="button" data-action="dismiss-guide">跳过指引</button>
       </div>
 
@@ -373,6 +388,37 @@ export class HudController {
           <div class="resume-pause-title" data-role="resume-pause-title">⏸ 已恢复战中存档</div>
           <div class="resume-pause-sub" data-role="resume-pause-sub"></div>
           <button class="hud-btn primary" type="button" data-action="continue-resumed-wave">▶ 继续战斗 [空格]</button>
+        </div>
+      </div>
+
+      <div class="modal-backdrop hidden" data-role="welcome-modal">
+        <div class="choice-scroll welcome-scroll" data-role="welcome-scroll">
+          <div class="welcome-head">
+            <span class="brand-seal welcome-seal">符阵一线</span>
+            <div class="welcome-title-group">
+              <h2>欢迎来到青崖山径 · 首局指南</h2>
+              <div class="choice-sub">水墨国风单线符阵塔防 · 三步上手，五分钟打通第一关</div>
+            </div>
+            <button class="hud-btn mini-btn" type="button" data-action="welcome-open-settings" title="调整音量、画质与快捷键">设置</button>
+          </div>
+          <div class="welcome-steps-grid">
+            <div class="welcome-step-card">
+              <div class="welcome-step-num">① 开局点将 · 凑齐羁绊</div>
+              <p>从 5 位英雄里挑选 <b>3 位首发</b>。优先选带<b>相同标签</b>（如双锋、双焰）的英雄立刻点亮 2 阶羁绊；同名集齐 3 个自动升星。</p>
+            </div>
+            <div class="welcome-step-card">
+              <div class="welcome-step-num">② 三地形摆位 · 随时换</div>
+              <p>每波开战前点击英雄可互换符位：<b>高台</b>加射程并防空、<b>隘口</b>加范围伤、<b>泉眼</b>加回能，跟着绿标「绝配」放即可。</p>
+            </div>
+            <div class="welcome-step-card">
+              <div class="welcome-step-num">③ 自动迎敌 · 手控绝机</div>
+              <p>英雄自动普攻蓄能，满 100% 别急乱放——等聚怪或首领红警出现<b>「★破阵绝机」</b>再按大招键，享受爆发增伤与返能！</p>
+            </div>
+          </div>
+          <div class="welcome-footer">
+            <button class="hud-btn primary welcome-cta" type="button" data-action="welcome-start-guided">开始首局教学 [空格]</button>
+            <button class="hud-btn" type="button" data-action="welcome-start-full">老玩家 · 自选山道与难度</button>
+          </div>
         </div>
       </div>
 
@@ -494,6 +540,7 @@ export class HudController {
     this.guideBadgeEl = root.querySelector('[data-role="guide-badge"]') as HTMLElement;
     this.guideTitleEl = root.querySelector('[data-role="guide-title"]') as HTMLElement;
     this.guideTextEl = root.querySelector('[data-role="guide-text"]') as HTMLElement;
+    this.guideActionBtn = root.querySelector('[data-action="guide-primary-action"]') as HTMLButtonElement;
     this.liveUnlockToastEl = root.querySelector('[data-role="live-unlock-toast"]') as HTMLElement;
     this.bossBarEl = root.querySelector('[data-role="boss-bar"]') as HTMLElement;
     this.bossNameEl = root.querySelector('[data-role="boss-name"]') as HTMLElement;
@@ -510,12 +557,16 @@ export class HudController {
     this.inspectorEl = root.querySelector('[data-role="inspector"]') as HTMLElement;
     this.benchBarEl = root.querySelector('[data-role="bench"]') as HTMLElement;
 
+    this.welcomeBackdropEl = root.querySelector('[data-role="welcome-modal"]') as HTMLElement;
+    this.welcomeStartBtn = root.querySelector('[data-action="welcome-start-guided"]') as HTMLButtonElement;
+
     this.draftBackdropEl = root.querySelector('[data-role="draft-modal"]') as HTMLElement;
     this.draftScrollEl = root.querySelector('[data-role="draft-scroll"]') as HTMLElement;
     this.draftTitleEl = root.querySelector('[data-role="draft-title"]') as HTMLElement;
     this.draftProgressEl = root.querySelector('[data-role="draft-progress"]') as HTMLElement;
     this.draftPoolPillEl = root.querySelector('[data-role="draft-pool-pill"]') as HTMLElement;
     this.draftShardsPillEl = root.querySelector('[data-role="draft-shards-pill"]') as HTMLButtonElement;
+    this.draftUnlocksBtn = root.querySelector('[data-action="draft-open-unlocks"]') as HTMLButtonElement;
     this.draftResumeEl = root.querySelector('[data-role="draft-resume"]') as HTMLElement;
     this.draftMapBarEl = root.querySelector('[data-role="draft-map-bar"]') as HTMLElement;
     this.draftCardsEl = root.querySelector('[data-role="draft-cards"]') as HTMLElement;
@@ -723,6 +774,7 @@ export class HudController {
       () => callbacks.onOpenMeta('unlocks', 'runes'),
       { signal },
     );
+    this.guideActionBtn.addEventListener('click', callbacks.onStartWave, { signal });
     (root.querySelector('[data-action="dismiss-guide"]') as HTMLButtonElement).addEventListener(
       'click',
       callbacks.onDismissGuide,
@@ -736,6 +788,45 @@ export class HudController {
     (root.querySelector('[data-action="skip-reward"]') as HTMLButtonElement).addEventListener(
       'click',
       callbacks.onSkipReward,
+      { signal },
+    );
+
+    this.welcomeBackdropEl.addEventListener(
+      'click',
+      (e) => {
+        if (e.target === this.welcomeBackdropEl) {
+          callbacks.onWelcomeStartGuided();
+        }
+      },
+      { signal },
+    );
+    this.metaBackdropEl.addEventListener(
+      'click',
+      (e) => {
+        if (e.target === this.metaBackdropEl) {
+          callbacks.onCloseMeta();
+        }
+      },
+      { signal },
+    );
+    this.settingsBackdropEl.addEventListener(
+      'click',
+      (e) => {
+        if (e.target === this.settingsBackdropEl && !this.isSettingsCapturing) {
+          callbacks.onCloseSettings();
+        }
+      },
+      { signal },
+    );
+    this.welcomeStartBtn.addEventListener('click', callbacks.onWelcomeStartGuided, { signal });
+    (root.querySelector('[data-action="welcome-start-full"]') as HTMLButtonElement).addEventListener(
+      'click',
+      callbacks.onWelcomeStartFull,
+      { signal },
+    );
+    (root.querySelector('[data-action="welcome-open-settings"]') as HTMLButtonElement).addEventListener(
+      'click',
+      callbacks.onOpenSettings,
       { signal },
     );
 
@@ -792,6 +883,10 @@ export class HudController {
         }
         if (target.closest<HTMLButtonElement>('[data-action="draft-back-standard"]')) {
           this.callbacks.onToggleDaily();
+          return;
+        }
+        if (target.closest<HTMLButtonElement>('[data-action="draft-expand-setup"]')) {
+          this.callbacks.onExpandDraftSetup();
           return;
         }
         const mapBtn = target.closest<HTMLButtonElement>('[data-select-map]');
@@ -952,6 +1047,7 @@ export class HudController {
       options.keybindings,
     );
     this.renderResumePauseOverlay(snapshot, options);
+    this.renderWelcomeModal(snapshot, options);
     this.renderDraftModal(snapshot, options);
     this.renderRewardModal(snapshot, options);
     this.renderEndModal(snapshot, options);
@@ -1038,7 +1134,7 @@ export class HudController {
     const speedKeyLabel = formatKeyCodeLabel(options.keybindings.toggleSpeed);
     const slotKeysSig = SLOT_KEY_ACTIONS.map((a) => options.keybindings[a]).join(',');
     const endlessAffixKey = `${snapshot.endlessAffixes.join(',')}>${snapshot.nextEndlessAffixes.join(',')}`;
-    const topKey = `${snapshot.phase}|${snapshot.mapId}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${endlessAffixKey}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${startKeyLabel}|${speedKeyLabel}|${slotKeysSig}|${options.selectedSlot}|${options.selectedBench}|${prepHoverKey}|${prepMismatchCount}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
+    const topKey = `${snapshot.phase}|${snapshot.mapId}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${endlessAffixKey}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.welcomeOpen ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${startKeyLabel}|${speedKeyLabel}|${slotKeysSig}|${options.selectedSlot}|${options.selectedBench}|${prepHoverKey}|${prepMismatchCount}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
     if (topKey === this.lastTopKey) return;
     this.lastTopKey = topKey;
 
@@ -1158,6 +1254,10 @@ export class HudController {
       this.endlessStripEl.innerHTML = `<span class="endless-cycle-label">${cycleBadge}</span>${activeChipsHtml}${nextForecastHtml}`;
     }
 
+    this.startWaveBtn.classList.toggle(
+      'cta-pulse',
+      snapshot.phase === 'prep' && snapshot.wave === 1 && options.guideEnabled && !options.welcomeOpen,
+    );
     if (snapshot.phase === 'prep') {
       this.startWaveBtn.disabled = false;
       this.startWaveBtn.textContent = snapshot.endlessMode
@@ -1216,7 +1316,10 @@ export class HudController {
   }
 
   private renderGuideBanner(tip: GuideTip | null): void {
-    const key = tip ? `${tip.id}|${tip.tone}|${tip.placement}|${tip.title}|${tip.message}` : 'none';
+    const actionLabel = tip?.primaryAction?.label ?? '';
+    const key = tip
+      ? `${tip.id}|${tip.tone}|${tip.placement}|${tip.title}|${tip.message}|${actionLabel}`
+      : 'none';
     if (key === this.lastGuideKey) return;
     this.lastGuideKey = key;
 
@@ -1229,6 +1332,10 @@ export class HudController {
     this.guideBadgeEl.textContent = `指引 ${tip.stepNumber}/${tip.totalSteps}`;
     this.guideTitleEl.textContent = tip.title;
     this.guideTextEl.textContent = tip.message;
+    this.guideActionBtn.classList.toggle('hidden', actionLabel.length === 0);
+    if (actionLabel.length > 0) {
+      this.guideActionBtn.textContent = actionLabel;
+    }
   }
 
   private renderLiveUnlockToast(message: string): void {
@@ -1696,8 +1803,20 @@ export class HudController {
     }
   }
 
+  private renderWelcomeModal(snapshot: SimSnapshot, options: HudViewOptions): void {
+    const show = options.welcomeOpen && snapshot.phase === 'draft' && !options.settingsModal.open && !options.metaModal.open;
+    const startKeyLabel = formatKeyCodeLabel(options.keybindings.startWave);
+    const key = show ? `on|${startKeyLabel}` : 'off';
+    if (key === this.lastWelcomeKey) return;
+    this.lastWelcomeKey = key;
+
+    this.welcomeBackdropEl.classList.toggle('hidden', !show);
+    if (!show) return;
+    this.welcomeStartBtn.textContent = `开始首局教学 [${startKeyLabel}]`;
+  }
+
   private renderDraftModal(snapshot: SimSnapshot, options: HudViewOptions): void {
-    const isDraft = snapshot.phase === 'draft' && snapshot.draft !== null;
+    const isDraft = !options.welcomeOpen && snapshot.phase === 'draft' && snapshot.draft !== null;
     this.draftBackdropEl.classList.toggle('hidden', !isDraft);
     if (!isDraft || !snapshot.draft) {
       this.lastDraftKey = '';
@@ -1747,7 +1866,14 @@ export class HudController {
     const resumeKey = saveSum
       ? `${saveSum.mode}:${saveSum.dailyDate ?? ''}:${saveSum.mapId}:${saveSum.difficulty}:${saveSum.wave}:${saveSum.endlessMode ? 1 : 0}:${saveSum.phase}:${saveSum.baseHp}:${saveSum.heroCount}:${saveSum.runeCount}:${saveSum.savedAt}:${confirmingDiscard ? 1 : 0}`
       : `none:${options.resumeNotice}`;
-    const key = `${snapshot.mapId}|${snapshot.difficulty}|${clearedKey}|${metaData.unlockAllOverride ? 1 : 0}|${metaData.bestWave}|${metaData.victories}|${metaData.inkShards}|${cheapestLockedCost ?? 'none'}|${cheapestLockedRuneCost ?? 'none'}|${metaData.pendingSpotlightHeroes.join(',')}|${spotlightRunesInPool.join(',')}|${spotlightDiffs.join(',')}|${options.lockedDifficultyNotice}|${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${dailyKey}|${resumeKey}|${poolCount}|${options.activeRunePoolCount}|${newUnlockKey}`;
+    const isGuidedDraft =
+      options.runMode === 'standard' &&
+      options.firstRunGuidedDraft &&
+      metaData.totalRuns === 0 &&
+      saveSum === null &&
+      snapshot.mapId === DEFAULT_MAP_ID &&
+      snapshot.difficulty === DEFAULT_DIFFICULTY_ID;
+    const key = `${snapshot.mapId}|${snapshot.difficulty}|${clearedKey}|${metaData.unlockAllOverride ? 1 : 0}|${metaData.bestWave}|${metaData.victories}|${metaData.inkShards}|${cheapestLockedCost ?? 'none'}|${cheapestLockedRuneCost ?? 'none'}|${metaData.pendingSpotlightHeroes.join(',')}|${spotlightRunesInPool.join(',')}|${spotlightDiffs.join(',')}|${options.lockedDifficultyNotice}|${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${dailyKey}|${resumeKey}|${poolCount}|${options.activeRunePoolCount}|${newUnlockKey}|${isGuidedDraft ? 1 : 0}`;
     if (key === this.lastDraftKey) return;
     this.lastDraftKey = key;
 
@@ -1822,6 +1948,14 @@ export class HudController {
             <span>${escapeHtml(bestText)}</span>
             <span class="daily-reset-meta">${escapeHtml(`${streakPrefix}距明日换题 ${resetCountdown}`)}</span>
           </div>
+        </div>
+      `;
+    } else if (isGuidedDraft) {
+      this.draftTitleEl.textContent = '首局点将 · 五选三';
+      this.draftMapBarEl.innerHTML = `
+        <div class="draft-guided-strip" data-role="draft-guided-strip">
+          <span>✦ <b>新手友好开局</b> · 青崖山径（1层·寻常 · 20命 · 无难度词缀）· 跟着「首局推荐」或「启2阶」选满 3 人即刻开战</span>
+          <button class="rune-filter-pill" type="button" data-action="draft-expand-setup">展开山道 / 难度 / 每日</button>
         </div>
       `;
     } else {
@@ -1917,7 +2051,16 @@ export class HudController {
     }
 
     const remaining = Math.max(0, draft.picksNeeded - draft.picked.length);
-    this.draftProgressEl.textContent = `已选 ${draft.picked.length} / ${draft.picksNeeded} 名（还需选 ${remaining} 名 · 点击卡片或按 [1~5] 点将）`;
+    if (isGuidedDraft) {
+      this.draftProgressEl.textContent =
+        draft.picked.length === 0
+          ? '第 1 / 3 步：点击任意英雄或按 [1~5] 点将（带「首局推荐」的最容易凑出开局羁绊）'
+          : draft.picked.length === 1
+            ? '第 2 / 3 步：再选 1 名英雄（优先选标有「启 2 阶」的卡片，立刻激活羁绊增益！）'
+            : '第 3 / 3 步：选最后 1 名首发英雄，点完立即进入青崖战场准备首波';
+    } else {
+      this.draftProgressEl.textContent = `已选 ${draft.picked.length} / ${draft.picksNeeded} 名（还需选 ${remaining} 名 · 点击卡片或按 [1~5] 点将）`;
+    }
     this.draftPoolPillEl.textContent =
       isDaily
         ? '每日公平池：16将 / 40符'
@@ -1936,7 +2079,9 @@ export class HudController {
       : canUnlockRune
         ? `墨晶 ${metaData.inkShards} · 可解锁新符`
         : `墨晶 ${metaData.inkShards}`;
-    this.draftShardsPillEl.classList.toggle('can-unlock', canUnlockNow);
+    this.draftShardsPillEl.classList.toggle('hidden', isGuidedDraft);
+    this.draftUnlocksBtn.classList.toggle('hidden', isGuidedDraft);
+    this.draftShardsPillEl.classList.toggle('can-unlock', !isGuidedDraft && canUnlockNow);
     this.draftShardsPillEl.dataset.targetSubtab =
       (!canUnlockHero && canUnlockRune) ||
       (cheapestLockedCost === null && cheapestLockedRuneCost !== null)
@@ -1960,22 +2105,29 @@ export class HudController {
     this.draftPreviewEl.innerHTML =
       activeSynChips || '<span class="draft-syn-hint">凑齐 2 同标签激活羁绊 · 建议含 1 名「起手」英雄打连招绝机</span>';
 
+    const guidedRecommendedHero = isGuidedDraft
+      ? pickRecommendedDraftHero(draft.candidates, draft.picked, snapshot.mapId)
+      : null;
+
     this.draftCardsEl.innerHTML = draft.candidates
       .map((heroId, idx) => {
         const def = HERO_DEFS[heroId];
         const picked = draft.picked.includes(heroId);
         const isNew =
           options.sessionNewUnlockIds.has(heroId) || spotlightInDraft.includes(heroId);
+        const isGuidedRec = !picked && guidedRecommendedHero === heroId;
         const preview = computeDraftCandidatePreview(heroId, draft.picked, snapshot.mapId);
         const synGlowCls = !picked && preview.activatesTags.length > 0 ? ' draft-syn-glow' : '';
+        const recCls = isGuidedRec ? ' draft-rec-card' : '';
         const synPillHtml =
           !picked && preview.synergyPillText
             ? `<div class="draft-card-syn-badge${preview.isDoubleSynergy ? ' double-syn' : ''}">${escapeHtml(preview.synergyPillText)}</div>`
             : '';
-        return `<button class="draft-card color-${def.color}${picked ? ' picked' : ''}${synGlowCls}${isNew ? ' new-unlock-card' : ''}" type="button" data-draft-hero="${heroId}" data-new-unlock="${isNew ? '1' : '0'}" data-draft-syn="${preview.activatesTags.length}" ${picked ? 'disabled' : ''}>
+        return `<button class="draft-card color-${def.color}${picked ? ' picked' : ''}${synGlowCls}${recCls}${isNew ? ' new-unlock-card' : ''}" type="button" data-draft-hero="${heroId}" data-new-unlock="${isNew ? '1' : '0'}" data-draft-syn="${preview.activatesTags.length}" data-guided-rec="${isGuidedRec ? '1' : '0'}" ${picked ? 'disabled' : ''}>
           <div class="choice-top-row">
             <span class="hotkey-chip">${idx + 1}</span>
             <span class="choice-top-badges">
+              ${isGuidedRec ? '<span class="draft-rec-badge">首局推荐</span>' : ''}
               ${isNew ? '<span class="new-unlock-badge">新解锁</span>' : ''}
               <span class="terrain-chip terrain-${preview.recTerrain}">宜${preview.recTerrainLabel}·图×${preview.mapTerrainSlots}</span>
             </span>
@@ -2341,6 +2493,7 @@ export class HudController {
   }
 
   private renderSettingsModal(state: SettingsModalViewState): void {
+    this.isSettingsCapturing = state.open && state.capturingAction !== null;
     this.settingsBackdropEl.classList.toggle('hidden', !state.open);
     if (!state.open) {
       this.lastSettingsKey = '';
