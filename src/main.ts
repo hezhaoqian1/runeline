@@ -22,6 +22,11 @@ import {
 } from './sim';
 import { ProceduralAudio } from './audio/sfx';
 import {
+  ActiveRunSaveStore,
+  shouldSaveActiveRun,
+  type ActiveRunSaveRecord,
+} from './meta/activeRunSave';
+import {
   MetaProgressStore,
   evaluateLiveMilestones,
   getDailyChallengeConfig,
@@ -73,6 +78,7 @@ class RunelineApp {
   private readonly audio = new ProceduralAudio();
   private readonly onboarding = new OnboardingTracker();
   private readonly meta = new MetaProgressStore();
+  private readonly activeRunSave = new ActiveRunSaveStore();
   private readonly scene: BattleScene;
   private readonly hud: HudController;
   private readonly game: Phaser.Game;
@@ -100,6 +106,10 @@ class RunelineApp {
   private liveUnlockToastTimer = 0;
   private lockedDiffNotice = '';
   private metaUnlockNotice = '';
+  private pendingActiveSave: ActiveRunSaveRecord | null = null;
+  private resumeNotice = '';
+  private resumeWavePaused = false;
+  private activeSaveWaveTimer = 0;
 
   private metaModalOpen = false;
   private metaTab: MetaTab = 'records';
@@ -135,6 +145,7 @@ class RunelineApp {
     const canvasHost = mount.querySelector('.canvas-host') as HTMLElement;
     const hudHost = mount.querySelector('.hud-layer') as HTMLElement;
 
+    this.pendingActiveSave = this.isBench400 ? null : this.activeRunSave.load();
     this.sim = this.createRunSim(DEFAULT_SEED);
 
     this.scene = new BattleScene({
@@ -242,6 +253,7 @@ class RunelineApp {
           snap.draft &&
           (snap.draft.picked.length === 0 || !isDifficultyUnlocked(this.meta.getData(), snap.difficulty))
         ) {
+          this.clearSavedRunIfProgressed(snap);
           this.startFreshRun(this.sim.seed, 'standard');
         } else {
           this.renderHudNow();
@@ -305,6 +317,9 @@ class RunelineApp {
       onSkipReward: () => this.skipReward(),
       onBenchClick: (benchIndex) => this.handleBenchClick(benchIndex),
       onMoveToBench: (slotIndex) => this.moveToBench(slotIndex),
+      onResumeActiveRun: () => this.resumeActiveRun(),
+      onDiscardActiveRun: () => this.discardActiveRun(),
+      onContinueResumedWave: () => this.unpauseResumedWave(),
     });
 
     this.game = new Phaser.Game({
@@ -321,6 +336,8 @@ class RunelineApp {
     });
 
     window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('pagehide', this.handlePageHide);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
     this.renderHudNow();
     this.lastFrameMs = performance.now();
     this.rafId = requestAnimationFrame(this.loop);
@@ -381,6 +398,132 @@ class RunelineApp {
     });
   }
 
+  private readonly handlePageHide = (): void => {
+    this.persistActiveRunNow();
+  };
+
+  private readonly handleVisibilityChange = (): void => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      this.persistActiveRunNow();
+    }
+  };
+
+  private clearSavedRunIfProgressed(snap?: SimSnapshot, commandCount?: number): void {
+    if (this.isBench400) return;
+    const curSnap = snap ?? this.sim.getSnapshot();
+    const cmds = commandCount ?? this.sim.exportReplay().commands.length;
+    if (shouldSaveActiveRun(curSnap, cmds)) {
+      this.activeRunSave.clear();
+      this.pendingActiveSave = null;
+    }
+  }
+
+  private persistActiveRunNow(snap?: SimSnapshot): void {
+    this.activeSaveWaveTimer = 0;
+    if (this.isBench400) return;
+    const curSnap = snap ?? this.sim.getSnapshot();
+    const replay = this.sim.exportReplay();
+    if (!shouldSaveActiveRun(curSnap, replay.commands.length)) {
+      return;
+    }
+    const saved = this.activeRunSave.save({
+      mode: this.runMode,
+      ...(this.runMode === 'daily' ? { dailyDate: this.activeRunDailyDate } : {}),
+      snapshot: curSnap,
+      stateHash: this.sim.getStateHash(),
+      replay,
+      ...(this.endlessContinuationBase ? { endlessContinuationBase: this.endlessContinuationBase } : {}),
+    });
+    if (saved) {
+      this.pendingActiveSave = null;
+      this.resumeNotice = '';
+    }
+  }
+
+  private resumeActiveRun(): void {
+    this.audio.unlock();
+    const record = this.pendingActiveSave;
+    if (!record) return;
+
+    const restored = this.activeRunSave.restore(record);
+    if (!restored.ok) {
+      this.activeRunSave.clear();
+      this.pendingActiveSave = null;
+      this.resumeNotice = `旧存档校验失败已自动清理（${restored.error}）`;
+      this.audio.playInvalid();
+      this.renderHudNow();
+      return;
+    }
+
+    const snap = restored.sim.getSnapshot();
+    this.sim = restored.sim;
+    this.runMode = record.mode;
+    this.todayDailyDate = getDailyChallengeDateKey();
+    this.activeRunDailyDate = record.dailyDate ?? this.todayDailyDate;
+    if (record.mode === 'standard') {
+      this.selectedMapId = snap.mapId;
+      if (isDifficultyUnlocked(this.meta.getData(), snap.difficulty)) {
+        this.selectedDifficulty = snap.difficulty;
+      }
+    }
+    const opt = record.replay.options;
+    this.activeHeroPoolCount =
+      record.mode === 'daily' ? 16 : (opt?.unlockedHeroes?.length ?? 16);
+    this.activeRunePoolCount =
+      record.mode === 'daily' ? 40 : (opt?.unlockedRunes?.length ?? 40);
+    this.activeFeaturedRunes =
+      record.mode === 'daily' ? [] : (opt?.featuredRunes ? [...opt.featuredRunes] : []);
+    this.endlessContinuationBase = record.endlessContinuationBase
+      ? { ...record.endlessContinuationBase }
+      : null;
+    this.runRecorded = false;
+    this.lastRunOutcome = null;
+    this.endReplayStatus = '';
+    this.replayVerifyResult = null;
+    this.metaModalOpen = false;
+    this.pendingActiveSave = null;
+    this.resumeNotice = '';
+    this.lockedDiffNotice = '';
+    this.metaUnlockNotice = '';
+    this.liveUnlockToast = '';
+    this.liveUnlockToastTimer = 0;
+    this.announcedLiveMilestones = new Set(
+      evaluateLiveMilestones(this.meta.getData(), snap).map((m) => m.id),
+    );
+    this.selectedSlot = null;
+    this.selectedBench = null;
+    this.accumulator = 0;
+    this.hudDirtyCounter = 0;
+    this.ultPreviewDirtyCounter = 0;
+    this.activeSaveWaveTimer = 0;
+    this.lastWaveSnap = snap.phase === 'wave' ? snap : null;
+    this.forceWaveRefresh = false;
+    this.resumeWavePaused = snap.phase === 'wave';
+    this.lastFrameMs = performance.now();
+    this.scene.resetEffects();
+    this.scene.setSelection(null, this.hoveredSlot);
+    this.audio.playSwap();
+    this.flushEventsAndRender(0);
+  }
+
+  private discardActiveRun(): void {
+    this.audio.unlock();
+    this.activeRunSave.clear();
+    this.pendingActiveSave = null;
+    this.resumeNotice = '';
+    this.audio.playSwap();
+    this.renderHudNow();
+  }
+
+  private unpauseResumedWave(): void {
+    if (!this.resumeWavePaused) return;
+    this.audio.unlock();
+    this.resumeWavePaused = false;
+    this.accumulator = 0;
+    this.lastFrameMs = performance.now();
+    this.renderHudNow();
+  }
+
   private recordProgressBeforeAbandon(): void {
     if (this.runRecorded || this.isBench400) return;
     const snap = this.sim.getSnapshot();
@@ -388,6 +531,9 @@ class RunelineApp {
       this.maybeRecordFinishedRun(snap);
       return;
     }
+    const replay = this.sim.exportReplay();
+    // If player is abandoning a real progressed run (not peeking on untouched Draft), clear its active save
+    this.clearSavedRunIfProgressed(snap, replay.commands.length);
     // Preserve earned milestones (e.g. clearing Wave 5 boss or 10 perfect ults) if player restarts mid-run!
     if (snap.wave >= 2 || snap.stats.ultCasts > 0) {
       this.runRecorded = true;
@@ -397,7 +543,7 @@ class RunelineApp {
         ...(this.endlessContinuationBase ? { continuationBase: this.endlessContinuationBase } : {}),
         snapshot: { ...snap, phase: 'defeat', baseHp: 0 },
         stateHash: this.sim.getStateHash(),
-        replay: this.sim.exportReplay(),
+        replay,
       });
       this.recordSessionNewUnlocks(outcome);
     }
@@ -457,6 +603,8 @@ class RunelineApp {
     if (this.runRecorded || this.isBench400) return;
     if (snap.phase !== 'victory' && snap.phase !== 'defeat') return;
     this.runRecorded = true;
+    this.activeRunSave.clear();
+    this.pendingActiveSave = null;
     this.lastRunOutcome = this.meta.recordCompletedRun({
       mode: this.runMode,
       ...(this.runMode === 'daily' ? { dailyDate: this.activeRunDailyDate } : {}),
@@ -474,6 +622,7 @@ class RunelineApp {
     if (this.selectedMapId === mapId) return;
     const snap = this.sim.getSnapshot();
     if (snap.phase !== 'draft') return;
+    this.clearSavedRunIfProgressed(snap);
     this.selectedMapId = mapId;
     this.audio.playSwap();
     this.startFreshRun(this.sim.seed, 'standard');
@@ -497,6 +646,7 @@ class RunelineApp {
       this.renderHudNow();
       return;
     }
+    this.clearSavedRunIfProgressed(snap);
     this.selectedDifficulty = difficulty;
     this.audio.playSwap();
     this.startFreshRun(this.sim.seed, 'standard');
@@ -595,6 +745,14 @@ class RunelineApp {
     if (this.metaModalOpen) {
       if (event.key === 'Escape') {
         this.closeMetaModal();
+      }
+      return;
+    }
+
+    if (this.resumeWavePaused) {
+      if (event.code === 'Space' || event.key === 'Enter') {
+        event.preventDefault();
+        this.unpauseResumedWave();
       }
       return;
     }
@@ -749,6 +907,7 @@ class RunelineApp {
   }
 
   private handleCanvasSlotClick(slotIndex: number): void {
+    if (this.resumeWavePaused) return;
     this.audio.unlock();
     if (slotIndex < 0 || slotIndex >= RUNE_SLOTS.length) {
       this.selectedSlot = null;
@@ -777,6 +936,7 @@ class RunelineApp {
   }
 
   private handleSlotButtonClick(slotIndex: number): void {
+    if (this.resumeWavePaused) return;
     this.audio.unlock();
     const snap = this.sim.getSnapshot();
     if (snap.phase === 'prep') {
@@ -898,6 +1058,9 @@ class RunelineApp {
     this.liveUnlockToastTimer = 0;
     this.lockedDiffNotice = '';
     this.metaUnlockNotice = '';
+    this.resumeNotice = '';
+    this.resumeWavePaused = false;
+    this.activeSaveWaveTimer = 0;
     this.selectedSlot = null;
     this.selectedBench = null;
     this.accumulator = 0;
@@ -944,6 +1107,7 @@ class RunelineApp {
     this.audio.playEvents(events);
     this.scene.syncState(snap, events, dtSec, ultPreviews);
     this.hud.render(snap, this.hudOptions(snap, ultPreviews));
+    this.persistActiveRunNow(snap);
   }
 
   private renderHudNow(): void {
@@ -976,6 +1140,9 @@ class RunelineApp {
       sessionNewUnlockIds: this.sessionNewUnlockIds,
       liveUnlockToast: this.metaModalOpen ? '' : this.liveUnlockToast,
       lockedDifficultyNotice: this.lockedDiffNotice,
+      pendingActiveSave: this.pendingActiveSave?.summary ?? null,
+      resumeNotice: this.resumeNotice,
+      resumeWavePaused: this.resumeWavePaused,
       lastRunOutcome: this.lastRunOutcome,
       endReplayStatus: this.endReplayStatus,
       metaModal: {
@@ -1003,7 +1170,7 @@ class RunelineApp {
     const rawDt = Math.min(0.05, Math.max(0, (nowMs - this.lastFrameMs) / 1000));
     this.lastFrameMs = nowMs;
 
-    if (this.metaModalOpen) {
+    if (this.metaModalOpen || this.resumeWavePaused) {
       this.rafId = requestAnimationFrame(this.loop);
       return;
     }
@@ -1059,11 +1226,13 @@ class RunelineApp {
     this.onboarding.syncFromSnapshot(snap, events);
 
     let hasStructural = false;
+    let hasWaveCleared = false;
     let hasUrgentUltPreviewTrigger = false;
     let hasSoftUltPreviewTrigger = false;
     for (let i = 0; i < events.length; i++) {
       const ev = events[i]!;
       if (ev.type === 'wave_cleared' || ev.type === 'game_over') {
+        if (ev.type === 'wave_cleared') hasWaveCleared = true;
         this.selectedSlot = null;
         this.selectedBench = null;
         this.scene.setSelection(null, this.hoveredSlot);
@@ -1116,12 +1285,25 @@ class RunelineApp {
       this.hud.render(snap, this.hudOptions(snap, ultPreviews));
     }
 
+    if (snap.phase === 'wave') {
+      this.activeSaveWaveTimer += steps * DT;
+      if (this.activeSaveWaveTimer >= 5.0) {
+        this.activeSaveWaveTimer = 0;
+        this.persistActiveRunNow(snap);
+      }
+    } else if (hasWaveCleared) {
+      this.persistActiveRunNow(snap);
+    }
+
     this.rafId = requestAnimationFrame(this.loop);
   };
 
   destroy(): void {
+    this.persistActiveRunNow();
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('pagehide', this.handlePageHide);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     this.hud.destroy();
     this.audio.destroy();
     this.game.destroy(true);

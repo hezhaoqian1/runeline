@@ -838,6 +838,132 @@ export class RunelineSim {
     };
   }
 
+  private static validateReplayPayload(replay: SimReplay): string | null {
+    if (
+      !replay ||
+      typeof replay !== 'object' ||
+      typeof replay.seed !== 'number' ||
+      !Number.isFinite(replay.seed) ||
+      !Number.isInteger(replay.totalTicks) ||
+      replay.totalTicks < 0 ||
+      !Array.isArray(replay.commands)
+    ) {
+      return '回放数据结构不完整';
+    }
+    if (replay.totalTicks > MAX_VERIFY_REPLAY_TICKS) {
+      return `回放时长超限（最大允许 ${MAX_VERIFY_REPLAY_TICKS} ticks）`;
+    }
+    if (replay.commands.length > MAX_VERIFY_REPLAY_COMMANDS) {
+      return `回放命令数超限（最大允许 ${MAX_VERIFY_REPLAY_COMMANDS} 条）`;
+    }
+    if (replay.options !== undefined) {
+      if (!replay.options || typeof replay.options !== 'object' || Array.isArray(replay.options)) {
+        return '回放配置 options 字段格式无效';
+      }
+      const opt = replay.options;
+      if (
+        (opt.unlockedHeroes !== undefined && !Array.isArray(opt.unlockedHeroes)) ||
+        (opt.unlockedRunes !== undefined && !Array.isArray(opt.unlockedRunes)) ||
+        (opt.starterHeroes !== undefined &&
+          (!Array.isArray(opt.starterHeroes) ||
+            !opt.starterHeroes.every((id) => hasOwnKey(HERO_DEFS, id)))) ||
+        (opt.starterRunes !== undefined &&
+          (!Array.isArray(opt.starterRunes) ||
+            !opt.starterRunes.every((id) => hasOwnKey(RUNE_DEFS, id)))) ||
+        (opt.mapId !== undefined && !isValidMapId(opt.mapId)) ||
+        (opt.difficulty !== undefined && !isValidDifficultyId(opt.difficulty))
+      ) {
+        return '回放配置中含非法英雄、符文、山道或难度标识';
+      }
+      if (opt.featuredHeroes !== undefined) {
+        if (
+          !Array.isArray(opt.featuredHeroes) ||
+          opt.featuredHeroes.length === 0 ||
+          opt.featuredHeroes.length > DRAFT_POOL_SIZE ||
+          !opt.featuredHeroes.every((id) => hasOwnKey(HERO_DEFS, id)) ||
+          new Set(opt.featuredHeroes).size !== opt.featuredHeroes.length
+        ) {
+          return '回放配置中含非法或重复的置顶英雄列表';
+        }
+        if (Array.isArray(opt.unlockedHeroes)) {
+          const validPool = [
+            ...new Set(opt.unlockedHeroes.filter((id) => hasOwnKey(HERO_DEFS, id))),
+          ];
+          if (validPool.length >= DRAFT_POOL_SIZE) {
+            const poolSet = new Set<HeroId>(validPool);
+            if (!opt.featuredHeroes.every((id) => poolSet.has(id))) {
+              return '回放配置中含未解锁的置顶英雄';
+            }
+          }
+        }
+      }
+      if (opt.featuredRunes !== undefined) {
+        if (
+          !Array.isArray(opt.featuredRunes) ||
+          opt.featuredRunes.length === 0 ||
+          opt.featuredRunes.length > MAX_FEATURED_RUNES ||
+          !opt.featuredRunes.every((id) => hasOwnKey(RUNE_DEFS, id)) ||
+          new Set(opt.featuredRunes).size !== opt.featuredRunes.length
+        ) {
+          return '回放配置中含非法或重复的置顶符文列表';
+        }
+        if (Array.isArray(opt.unlockedRunes)) {
+          const validRunePool = [
+            ...new Set(opt.unlockedRunes.filter((id) => hasOwnKey(RUNE_DEFS, id))),
+          ];
+          if (validRunePool.length > 0) {
+            const runeSet = new Set<RuneId>(validRunePool);
+            if (!opt.featuredRunes.every((id) => runeSet.has(id))) {
+              return '回放配置中含未解锁的置顶符文';
+            }
+          }
+        }
+      }
+    }
+    for (let i = 0; i < replay.commands.length; i++) {
+      const entry = replay.commands[i];
+      if (
+        !entry ||
+        typeof entry !== 'object' ||
+        !Number.isInteger(entry.tick) ||
+        entry.tick < 0 ||
+        entry.tick > replay.totalTicks ||
+        !entry.command ||
+        typeof entry.command !== 'object' ||
+        typeof entry.command.type !== 'string'
+      ) {
+        return `第 ${i + 1} 条回放命令格式无效`;
+      }
+    }
+    return null;
+  }
+
+  static restoreFromReplay(
+    replay: SimReplay,
+    expectedHash: string,
+  ):
+    | { readonly ok: true; readonly sim: RunelineSim; readonly stateHash: string }
+    | { readonly ok: false; readonly error: string } {
+    try {
+      const validationErr = RunelineSim.validateReplayPayload(replay);
+      if (validationErr) return { ok: false, error: validationErr };
+      if (typeof expectedHash !== 'string' || expectedHash.length === 0) {
+        return { ok: false, error: '存档校验哈希缺失' };
+      }
+      const sim = RunelineSim.replay(replay);
+      const stateHash = sim.getStateHash();
+      if (stateHash !== expectedHash) {
+        return {
+          ok: false,
+          error: `存档校验哈希不匹配（期望 ${expectedHash}，实得 ${stateHash}）`,
+        };
+      }
+      return { ok: true, sim, stateHash };
+    } catch {
+      return { ok: false, error: '存档恢复异常（数据格式不合法）' };
+    }
+  }
+
   static verifyReplay(replay: SimReplay, expectedHash?: string): ReplayVerifyResult {
     const fail = (error: string): ReplayVerifyResult => ({
       ok: false,
@@ -852,102 +978,8 @@ export class RunelineSim {
       error,
     });
     try {
-      if (
-        !replay ||
-        typeof replay !== 'object' ||
-        typeof replay.seed !== 'number' ||
-        !Number.isFinite(replay.seed) ||
-        !Number.isInteger(replay.totalTicks) ||
-        replay.totalTicks < 0 ||
-        !Array.isArray(replay.commands)
-      ) {
-        return fail('回放数据结构不完整');
-      }
-      if (replay.totalTicks > MAX_VERIFY_REPLAY_TICKS) {
-        return fail(`回放时长超限（最大允许 ${MAX_VERIFY_REPLAY_TICKS} ticks）`);
-      }
-      if (replay.commands.length > MAX_VERIFY_REPLAY_COMMANDS) {
-        return fail(`回放命令数超限（最大允许 ${MAX_VERIFY_REPLAY_COMMANDS} 条）`);
-      }
-      if (replay.options !== undefined) {
-        if (!replay.options || typeof replay.options !== 'object' || Array.isArray(replay.options)) {
-          return fail('回放配置 options 字段格式无效');
-        }
-        const opt = replay.options;
-        if (
-          (opt.unlockedHeroes !== undefined && !Array.isArray(opt.unlockedHeroes)) ||
-          (opt.unlockedRunes !== undefined && !Array.isArray(opt.unlockedRunes)) ||
-          (opt.starterHeroes !== undefined &&
-            (!Array.isArray(opt.starterHeroes) ||
-              !opt.starterHeroes.every((id) => hasOwnKey(HERO_DEFS, id)))) ||
-          (opt.starterRunes !== undefined &&
-            (!Array.isArray(opt.starterRunes) ||
-              !opt.starterRunes.every((id) => hasOwnKey(RUNE_DEFS, id)))) ||
-          (opt.mapId !== undefined && !isValidMapId(opt.mapId)) ||
-          (opt.difficulty !== undefined && !isValidDifficultyId(opt.difficulty))
-        ) {
-          return fail('回放配置中含非法英雄、符文、山道或难度标识');
-        }
-        if (opt.featuredHeroes !== undefined) {
-          if (
-            !Array.isArray(opt.featuredHeroes) ||
-            opt.featuredHeroes.length === 0 ||
-            opt.featuredHeroes.length > DRAFT_POOL_SIZE ||
-            !opt.featuredHeroes.every((id) => hasOwnKey(HERO_DEFS, id)) ||
-            new Set(opt.featuredHeroes).size !== opt.featuredHeroes.length
-          ) {
-            return fail('回放配置中含非法或重复的置顶英雄列表');
-          }
-          if (Array.isArray(opt.unlockedHeroes)) {
-            const validPool = [
-              ...new Set(opt.unlockedHeroes.filter((id) => hasOwnKey(HERO_DEFS, id))),
-            ];
-            if (validPool.length >= DRAFT_POOL_SIZE) {
-              const poolSet = new Set<HeroId>(validPool);
-              if (!opt.featuredHeroes.every((id) => poolSet.has(id))) {
-                return fail('回放配置中含未解锁的置顶英雄');
-              }
-            }
-          }
-        }
-        if (opt.featuredRunes !== undefined) {
-          if (
-            !Array.isArray(opt.featuredRunes) ||
-            opt.featuredRunes.length === 0 ||
-            opt.featuredRunes.length > MAX_FEATURED_RUNES ||
-            !opt.featuredRunes.every((id) => hasOwnKey(RUNE_DEFS, id)) ||
-            new Set(opt.featuredRunes).size !== opt.featuredRunes.length
-          ) {
-            return fail('回放配置中含非法或重复的置顶符文列表');
-          }
-          if (Array.isArray(opt.unlockedRunes)) {
-            const validRunePool = [
-              ...new Set(opt.unlockedRunes.filter((id) => hasOwnKey(RUNE_DEFS, id))),
-            ];
-            if (validRunePool.length > 0) {
-              const runeSet = new Set<RuneId>(validRunePool);
-              if (!opt.featuredRunes.every((id) => runeSet.has(id))) {
-                return fail('回放配置中含未解锁的置顶符文');
-              }
-            }
-          }
-        }
-      }
-      for (let i = 0; i < replay.commands.length; i++) {
-        const entry = replay.commands[i];
-        if (
-          !entry ||
-          typeof entry !== 'object' ||
-          !Number.isInteger(entry.tick) ||
-          entry.tick < 0 ||
-          entry.tick > replay.totalTicks ||
-          !entry.command ||
-          typeof entry.command !== 'object' ||
-          typeof entry.command.type !== 'string'
-        ) {
-          return fail(`第 ${i + 1} 条回放命令格式无效`);
-        }
-      }
+      const validationErr = RunelineSim.validateReplayPayload(replay);
+      if (validationErr) return fail(validationErr);
 
       const sim = RunelineSim.replay(replay);
       const stateHash = sim.getStateHash();

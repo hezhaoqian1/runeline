@@ -24,6 +24,11 @@ import {
 } from '../sim';
 import type { GuideTip } from './onboarding';
 import {
+  formatActiveRunPhaseLabel,
+  formatSavedTimestamp,
+  type ActiveRunSaveSummary,
+} from '../meta/activeRunSave';
+import {
   MAX_CAMPAIGN_PERFECT_ULT_SHARDS,
   computePerfectUltShardBonus,
   estimateRunInkShards,
@@ -98,6 +103,9 @@ export interface HudCallbacks {
   readonly onSkipReward: () => void;
   readonly onBenchClick: (benchIndex: number) => void;
   readonly onMoveToBench: (slotIndex: number) => void;
+  readonly onResumeActiveRun: () => void;
+  readonly onDiscardActiveRun: () => void;
+  readonly onContinueResumedWave: () => void;
 }
 
 export interface HudViewOptions {
@@ -116,6 +124,9 @@ export interface HudViewOptions {
   readonly sessionNewUnlockIds: ReadonlySet<string>;
   readonly liveUnlockToast: string;
   readonly lockedDifficultyNotice: string;
+  readonly pendingActiveSave: ActiveRunSaveSummary | null;
+  readonly resumeNotice: string;
+  readonly resumeWavePaused: boolean;
   readonly lastRunOutcome: RecordRunOutcome | null;
   readonly endReplayStatus: string;
   readonly metaModal: MetaModalViewState;
@@ -186,8 +197,13 @@ export class HudController {
   private readonly draftPoolPillEl: HTMLElement;
   private readonly draftShardsPillEl: HTMLButtonElement;
   private readonly draftMapBarEl: HTMLElement;
+  private readonly draftResumeEl: HTMLElement;
   private readonly draftCardsEl: HTMLElement;
   private readonly draftPreviewEl: HTMLElement;
+
+  private readonly resumePauseEl: HTMLElement;
+  private readonly resumePauseTitleEl: HTMLElement;
+  private readonly resumePauseSubEl: HTMLElement;
 
   private readonly rewardBackdropEl: HTMLElement;
   private readonly rewardSubEl: HTMLElement;
@@ -223,6 +239,7 @@ export class HudController {
   private lastInspectorStatsText = '';
   private lastBenchKey = '';
   private lastDraftKey = '';
+  private lastResumePauseKey = '';
   private lastRewardKey = '';
   private lastModalKey = '';
   private lastMetaKey = '';
@@ -305,6 +322,14 @@ export class HudController {
       <div class="bench-bar hud-panel hidden" data-role="bench"></div>
       <div class="hud-bottom" data-role="slots"></div>
 
+      <div class="resume-pause-overlay hidden" data-role="resume-pause-overlay">
+        <div class="resume-pause-card hud-panel">
+          <div class="resume-pause-title" data-role="resume-pause-title">⏸ 已恢复战中存档</div>
+          <div class="resume-pause-sub" data-role="resume-pause-sub"></div>
+          <button class="hud-btn primary" type="button" data-action="continue-resumed-wave">▶ 继续战斗 [空格]</button>
+        </div>
+      </div>
+
       <div class="modal-backdrop hidden" data-role="draft-modal">
         <div class="choice-scroll draft-scroll" data-role="draft-scroll">
           <div class="choice-header">
@@ -321,6 +346,7 @@ export class HudController {
               <div class="draft-syn-preview" data-role="draft-preview"></div>
             </div>
           </div>
+          <div class="draft-resume-slot hidden" data-role="draft-resume"></div>
           <div class="draft-map-bar" data-role="draft-map-bar"></div>
           <div class="draft-grid" data-role="draft-cards"></div>
         </div>
@@ -425,9 +451,14 @@ export class HudController {
     this.draftProgressEl = root.querySelector('[data-role="draft-progress"]') as HTMLElement;
     this.draftPoolPillEl = root.querySelector('[data-role="draft-pool-pill"]') as HTMLElement;
     this.draftShardsPillEl = root.querySelector('[data-role="draft-shards-pill"]') as HTMLButtonElement;
+    this.draftResumeEl = root.querySelector('[data-role="draft-resume"]') as HTMLElement;
     this.draftMapBarEl = root.querySelector('[data-role="draft-map-bar"]') as HTMLElement;
     this.draftCardsEl = root.querySelector('[data-role="draft-cards"]') as HTMLElement;
     this.draftPreviewEl = root.querySelector('[data-role="draft-preview"]') as HTMLElement;
+
+    this.resumePauseEl = root.querySelector('[data-role="resume-pause-overlay"]') as HTMLElement;
+    this.resumePauseTitleEl = root.querySelector('[data-role="resume-pause-title"]') as HTMLElement;
+    this.resumePauseSubEl = root.querySelector('[data-role="resume-pause-sub"]') as HTMLElement;
 
     this.rewardBackdropEl = root.querySelector('[data-role="reward-modal"]') as HTMLElement;
     this.rewardSubEl = root.querySelector('[data-role="reward-sub"]') as HTMLElement;
@@ -574,6 +605,26 @@ export class HudController {
     (root.querySelector('[data-action="skip-reward"]') as HTMLButtonElement).addEventListener(
       'click',
       callbacks.onSkipReward,
+      { signal },
+    );
+
+    (root.querySelector('[data-action="continue-resumed-wave"]') as HTMLButtonElement).addEventListener(
+      'click',
+      callbacks.onContinueResumedWave,
+      { signal },
+    );
+    this.draftResumeEl.addEventListener(
+      'click',
+      (e) => {
+        const target = e.target as HTMLElement;
+        if (target.closest<HTMLButtonElement>('[data-action="resume-active-run"]')) {
+          this.callbacks.onResumeActiveRun();
+          return;
+        }
+        if (target.closest<HTMLButtonElement>('[data-action="discard-active-run"]')) {
+          this.callbacks.onDiscardActiveRun();
+        }
+      },
       { signal },
     );
 
@@ -733,6 +784,7 @@ export class HudController {
     this.renderInspector(snapshot, options.selectedSlot ?? options.hoveredSlot);
     this.renderBench(snapshot, options.selectedBench);
     this.renderSlots(snapshot, options.selectedSlot, options.selectedBench, options.ultPreviews);
+    this.renderResumePauseOverlay(snapshot, options);
     this.renderDraftModal(snapshot, options);
     this.renderRewardModal(snapshot, options);
     this.renderEndModal(snapshot, options);
@@ -1335,6 +1387,24 @@ export class HudController {
     }
   }
 
+  private renderResumePauseOverlay(snapshot: SimSnapshot, options: HudViewOptions): void {
+    const show = options.resumeWavePaused && snapshot.phase === 'wave';
+    const key = show
+      ? `on|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${snapshot.baseHp}/${snapshot.maxBaseHp}|${snapshot.enemies.length}`
+      : 'off';
+    if (key === this.lastResumePauseKey) return;
+    this.lastResumePauseKey = key;
+
+    this.resumePauseEl.classList.toggle('hidden', !show);
+    if (!show) return;
+
+    const waveTitle = snapshot.endlessMode
+      ? `无尽第 ${snapshot.wave} 波`
+      : `第 ${snapshot.wave} / ${snapshot.totalWaves} 波`;
+    this.resumePauseTitleEl.textContent = `⏸ 已恢复 ${waveTitle} 战中存档`;
+    this.resumePauseSubEl.textContent = `阵眼 ${snapshot.baseHp}/${snapshot.maxBaseHp} · 场上山魅 ${snapshot.enemies.length} · 确认局势后按 [空格] 或点击继续战斗`;
+  }
+
   private renderDraftModal(snapshot: SimSnapshot, options: HudViewOptions): void {
     const isDraft = snapshot.phase === 'draft' && snapshot.draft !== null;
     this.draftBackdropEl.classList.toggle('hidden', !isDraft);
@@ -1377,9 +1447,58 @@ export class HudController {
     const activeDailyRec = metaData.dailyRecords[options.activeRunDailyDate] ?? null;
     const resetCountdown = formatTimeUntilNextDailyReset();
     const dailyKey = `${options.activeRunDailyDate}:${todayDate}:${dailyStats.totalDaysPlayed}:${dailyStats.currentStreak}:${dailyStats.todayRecord?.victory ? 1 : 0}:${dailyStats.todayRecord?.waveReached ?? -1}:${activeDailyRec?.victory ? 1 : 0}:${activeDailyRec?.waveReached ?? -1}:${resetCountdown}`;
-    const key = `${snapshot.mapId}|${snapshot.difficulty}|${clearedKey}|${metaData.unlockAllOverride ? 1 : 0}|${metaData.bestWave}|${metaData.victories}|${metaData.inkShards}|${cheapestLockedCost ?? 'none'}|${cheapestLockedRuneCost ?? 'none'}|${metaData.pendingSpotlightHeroes.join(',')}|${spotlightRunesInPool.join(',')}|${spotlightDiffs.join(',')}|${options.lockedDifficultyNotice}|${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${dailyKey}|${poolCount}|${options.activeRunePoolCount}|${newUnlockKey}`;
+    const saveSum = options.pendingActiveSave;
+    const resumeKey = saveSum
+      ? `${saveSum.mode}:${saveSum.dailyDate ?? ''}:${saveSum.mapId}:${saveSum.difficulty}:${saveSum.wave}:${saveSum.phase}:${saveSum.baseHp}:${saveSum.heroCount}:${saveSum.runeCount}:${saveSum.savedAt}`
+      : `none:${options.resumeNotice}`;
+    const key = `${snapshot.mapId}|${snapshot.difficulty}|${clearedKey}|${metaData.unlockAllOverride ? 1 : 0}|${metaData.bestWave}|${metaData.victories}|${metaData.inkShards}|${cheapestLockedCost ?? 'none'}|${cheapestLockedRuneCost ?? 'none'}|${metaData.pendingSpotlightHeroes.join(',')}|${spotlightRunesInPool.join(',')}|${spotlightDiffs.join(',')}|${options.lockedDifficultyNotice}|${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${dailyKey}|${resumeKey}|${poolCount}|${options.activeRunePoolCount}|${newUnlockKey}`;
     if (key === this.lastDraftKey) return;
     this.lastDraftKey = key;
+
+    if (saveSum) {
+      const saveMapName = MAP_DEFS[saveSum.mapId].name;
+      const saveDiffLabel = DIFFICULTY_DEFS[saveSum.difficulty].tierLabel;
+      const waveLabel = saveSum.endlessMode
+        ? `无尽第 ${saveSum.wave} 波`
+        : `第 ${saveSum.wave}/${saveSum.totalWaves} 波`;
+      const phaseLabel = formatActiveRunPhaseLabel(saveSum);
+      const modeBadge =
+        saveSum.mode === 'daily'
+          ? `每日 ${saveSum.dailyDate ?? ''}${saveSum.dailyDate && saveSum.dailyDate !== todayDate ? ' · 已跨日' : ''}`
+          : '标准对局';
+      const heroNames =
+        saveSum.heroes.length > 0
+          ? saveSum.heroes
+              .slice(0, 5)
+              .map((h) => `${HERO_DEFS[h.id].name}${h.star > 1 ? '★'.repeat(h.star) : ''}`)
+              .join(' / ') + (saveSum.heroes.length > 5 ? ` 等${saveSum.heroes.length}将` : '')
+          : '待点将';
+      const savedTime = formatSavedTimestamp(saveSum.savedAt);
+      this.draftResumeEl.classList.remove('hidden');
+      this.draftResumeEl.innerHTML = `
+        <div class="draft-resume-banner" data-role="draft-resume-banner">
+          <div class="draft-resume-main">
+            <div class="draft-resume-head">
+              <span class="resume-seal">断点续打</span>
+              <span class="daily-rule-chip${saveSum.mode === 'daily' ? ' seed' : ''}">${escapeHtml(modeBadge)}</span>
+              <span class="daily-rule-chip map">${escapeHtml(saveMapName)} · ${escapeHtml(saveDiffLabel)}</span>
+              <span class="daily-rule-chip">${escapeHtml(`${waveLabel} · ${phaseLabel}`)}</span>
+            </div>
+            <div class="draft-resume-sub">阵眼 ${saveSum.baseHp}/${saveSum.maxBaseHp} · ${escapeHtml(heroNames)} · 符文 ${saveSum.runeCount} 块 · 存自 ${escapeHtml(savedTime)}</div>
+          </div>
+          <div class="draft-resume-actions">
+            <button class="hud-btn primary" type="button" data-action="resume-active-run">继续上次对局</button>
+            <button class="hud-btn mini-btn" type="button" data-action="discard-active-run">放弃存档</button>
+          </div>
+        </div>
+      `;
+    } else if (options.resumeNotice) {
+      this.draftResumeEl.classList.remove('hidden');
+      this.draftResumeEl.innerHTML = `<div class="draft-next-tier-strip warn" data-role="draft-resume-notice">${escapeHtml(options.resumeNotice)}</div>`;
+    } else {
+      this.draftResumeEl.classList.add('hidden');
+      this.draftResumeEl.innerHTML = '';
+    }
 
     const isDaily = options.runMode === 'daily';
     this.draftScrollEl.classList.toggle('daily-mode', isDaily);
