@@ -7,4 +7,5 @@ export * from './data/runes';
 export * from './data/enemies';
 export * from './data/waves';
 export * from './data/difficulty';
+export * from './data/endless';
 export * from './engine';

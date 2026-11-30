@@ -4,6 +4,13 @@ import {
   isValidDifficultyId,
   type DifficultyDef,
 } from './data/difficulty';
+import {
+  ALL_ENDLESS_PACT_IDS,
+  ENDLESS_PACT_DEFS,
+  getEndlessCycleAffixes,
+  getNextEndlessCyclePreview,
+  isValidEndlessPactId,
+} from './data/endless';
 import { ENEMY_DEFS } from './data/enemies';
 import {
   ALL_HERO_IDS,
@@ -33,6 +40,8 @@ import {
   TICK_RATE,
   type ActiveZoneState,
   type DamageSource,
+  type EndlessAffixId,
+  type EndlessPactId,
   type EnemyId,
   type EnemyState,
   type GamePhase,
@@ -410,6 +419,18 @@ export class RunelineSim {
   private readonly waves: readonly WaveDef[];
   private readonly totalWaves: number;
   private endlessMode = false;
+  private activeEndlessAffixes: readonly EndlessAffixId[] = [];
+  private cachedNextEndlessAffixes: readonly EndlessAffixId[] = [];
+  private readonly endlessPactHistory: EndlessPactId[] = [];
+  private endlessGlobalDamageMult = 1;
+  private endlessEnemySpeedMult = 1;
+  private endlessPerfectUltBonus = 0;
+  private endlessEarlyUltPenaltyMult = 1;
+  private endlessUltShatterMin = 0;
+  private endlessGateShieldCapBonus = 0;
+  private endlessWaveStartShieldBonus = 0;
+  private endlessEnergyRateBonus = 0;
+  private endlessSymbiosisTimer = 0;
   private waveTime = 0;
   private baseHp: number;
   private readonly maxBaseHp: number;
@@ -584,6 +605,16 @@ export class RunelineSim {
     }
 
     this.recomputeSynergies();
+    this.syncEndlessAffixCache();
+  }
+
+  private syncEndlessAffixCache(): void {
+    this.activeEndlessAffixes =
+      this.endlessMode && this.wave >= 31 ? getEndlessCycleAffixes(this.seed, this.wave) : [];
+    this.cachedNextEndlessAffixes =
+      this.endlessMode || (this.options.waveSet === 'm1_full' && this.wave >= this.totalWaves)
+        ? getNextEndlessCyclePreview(this.seed, this.wave).affixes
+        : [];
   }
 
   private applyRuneInternal(runeId: RuneId, emitEvent: boolean): boolean {
@@ -781,6 +812,9 @@ export class RunelineSim {
       wave: this.wave,
       totalWaves: this.totalWaves,
       endlessMode: this.endlessMode,
+      endlessAffixes: [...this.activeEndlessAffixes],
+      nextEndlessAffixes: [...this.cachedNextEndlessAffixes],
+      endlessPacts: [...this.endlessPactHistory],
       waveTime: this.waveTime,
       pendingSpawns: Math.max(0, this.spawnQueue.length - this.spawnCursor),
       baseHp: this.baseHp,
@@ -1094,7 +1128,24 @@ export class RunelineSim {
     h = mixFnvInt(h, this.wave);
     h = mixFnvInt(h, this.totalWaves);
     if (this.endlessMode) {
-      h = mixFnvInt(h, 1);
+      h = mixFnvInt(h, 0x454e444c);
+      h = mixFnvInt(h, this.activeEndlessAffixes.length);
+      for (let i = 0; i < this.activeEndlessAffixes.length; i++) {
+        h = mixFnvStr(h, this.activeEndlessAffixes[i]!);
+      }
+      h = mixFnvInt(h, this.endlessPactHistory.length);
+      for (let i = 0; i < this.endlessPactHistory.length; i++) {
+        h = mixFnvStr(h, this.endlessPactHistory[i]!);
+      }
+      h = mixFnvFloat(h, this.endlessGlobalDamageMult);
+      h = mixFnvFloat(h, this.endlessEnemySpeedMult);
+      h = mixFnvFloat(h, this.endlessPerfectUltBonus);
+      h = mixFnvFloat(h, this.endlessEarlyUltPenaltyMult);
+      h = mixFnvFloat(h, this.endlessUltShatterMin);
+      h = mixFnvInt(h, this.endlessGateShieldCapBonus);
+      h = mixFnvInt(h, this.endlessWaveStartShieldBonus);
+      h = mixFnvFloat(h, this.endlessEnergyRateBonus);
+      h = mixFnvFloat(h, this.endlessSymbiosisTimer);
     }
     if (this.mapDef.id !== DEFAULT_MAP_ID) {
       h = mixFnvStr(h, this.mapDef.id);
@@ -1184,7 +1235,7 @@ export class RunelineSim {
     for (let i = 0; i < this.rewardChoices.length; i++) {
       const c = this.rewardChoices[i]!;
       h = mixFnvStr(h, c.kind);
-      h = mixFnvStr(h, c.runeId ?? c.heroId ?? '');
+      h = mixFnvStr(h, c.runeId ?? c.heroId ?? c.pactId ?? '');
     }
 
     h = mixFnvInt(h, this.slots.length);
@@ -1667,6 +1718,8 @@ export class RunelineSim {
       if (res.mergedTo === null && res.slotIndex === null && res.benchIndex === null) {
         return false;
       }
+    } else if (choice.kind === 'pact' && choice.pactId) {
+      if (!this.applyEndlessPact(choice.pactId)) return false;
     } else {
       return false;
     }
@@ -1684,13 +1737,15 @@ export class RunelineSim {
     if (this.phase !== 'reward' || this.rerolls <= 0) return false;
     const prevHeroes = new Set<HeroId>();
     const prevRunes = new Set<RuneId>();
+    const prevPacts = new Set<EndlessPactId>();
     for (let i = 0; i < this.rewardChoices.length; i++) {
       const c = this.rewardChoices[i]!;
       if (c.heroId) prevHeroes.add(c.heroId);
       if (c.runeId) prevRunes.add(c.runeId);
+      if (c.pactId) prevPacts.add(c.pactId);
     }
     this.rerolls -= 1;
-    this.generateRewardChoices(prevHeroes, prevRunes);
+    this.generateRewardChoices(prevHeroes, prevRunes, prevPacts);
     this.commandLog.push({
       tick: this.tick,
       command: { type: 'reroll_reward' },
@@ -1717,10 +1772,182 @@ export class RunelineSim {
     );
   }
 
+  private hasEndlessAffix(id: EndlessAffixId): boolean {
+    return this.activeEndlessAffixes.includes(id);
+  }
+
+  private pickBestImprintTag(): Tag | null {
+    let bestTag: Tag | null = null;
+    let bestMissing = Infinity;
+    let bestCount = -1;
+    for (let i = 0; i < ALL_TAGS.length; i++) {
+      const tag = ALL_TAGS[i]!;
+      const st = this.cachedSynergies.find((s) => s.tag === tag);
+      const count = st?.count ?? 0;
+      const nextTier = st?.nextTier ?? null;
+      if (nextTier === null) continue;
+      const missing = Math.max(1, nextTier - count);
+      // Prefer active tags (count > 0) closest to their next tier; tie-break by highest count then ALL_TAGS order
+      const effMissing = count > 0 ? missing : missing + 10;
+      if (effMissing < bestMissing || (effMissing === bestMissing && count > bestCount)) {
+        bestMissing = effMissing;
+        bestCount = count;
+        bestTag = tag;
+      }
+    }
+    return bestTag;
+  }
+
+  private pickBestStarAscendHero(): HeroInternal | null {
+    let best: HeroInternal | null = null;
+    for (let i = 0; i < this.slots.length; i++) {
+      const h = this.slots[i];
+      if (!h || h.star >= 3) continue;
+      if (
+        !best ||
+        h.totalDamage > best.totalDamage ||
+        (h.totalDamage === best.totalDamage && h.star > best.star) ||
+        (h.totalDamage === best.totalDamage && h.star === best.star && h.slotIndex < best.slotIndex)
+      ) {
+        best = h;
+      }
+    }
+    return best;
+  }
+
+  private buildEndlessPactChoice(index: number, pactId: EndlessPactId): RewardChoice {
+    const def = ENDLESS_PACT_DEFS[pactId];
+    let headline = def.headline;
+    let willStarUp: HeroStar | null = null;
+    const synergyDeltas: SynergyDeltaPreview[] = [];
+
+    if (pactId === 'pact_star_ascend') {
+      const target = this.pickBestStarAscendHero();
+      if (target) {
+        const directStar = (target.star + 1) as HeroStar;
+        const cascadesTo3 = target.star === 1 && this.countHeroCopies(target.id, 2) >= 2;
+        willStarUp = cascadesTo3 ? 3 : directStar;
+        headline = cascadesTo3
+          ? `${HERO_DEFS[target.id].name} 1★ → 2★ 并合星 3★`
+          : `${HERO_DEFS[target.id].name} 立刻 ${target.star}★ → ${directStar}★`;
+      } else {
+        headline = '全员满星转化：全队伤害永久 +22%';
+      }
+    } else if (pactId === 'pact_tag_imprint') {
+      const tag = this.pickBestImprintTag();
+      if (tag === null) {
+        headline = '六脉皆满转化：全队伤害永久 +15%';
+      } else {
+        const status = this.cachedSynergies.find((s) => s.tag === tag);
+        const fromCount = status?.count ?? 0;
+        const toCount = fromCount + 1;
+        const fromTier: 0 | 2 | 4 | 6 = status?.activeTier ?? 0;
+        const toTier: 0 | 2 | 4 | 6 = toCount >= 6 ? 6 : toCount >= 4 ? 4 : toCount >= 2 ? 2 : 0;
+        const activatesTier: 0 | 2 | 4 | 6 = toTier > fromTier ? toTier : 0;
+        const nextTarget = toCount >= 6 ? 6 : toCount >= 4 ? 6 : toCount >= 2 ? 4 : 2;
+        synergyDeltas.push({
+          tag,
+          fromCount,
+          toCount,
+          activatesTier,
+          missingForNext: Math.max(0, nextTarget - toCount),
+        });
+        headline =
+          activatesTier > 0
+            ? `「${tag}」标签 +1 · 立刻激活 ${tag}(${activatesTier})「${SYNERGY_DEFS[tag].tiers.find((t) => t.tier === activatesTier)?.label ?? ''}」`
+            : `「${tag}」标签永久 +1（${fromCount} → ${toCount}）`;
+      }
+    }
+
+    return {
+      index,
+      kind: 'pact',
+      pactId,
+      title: def.name,
+      badge: '无尽奇策',
+      color: def.color,
+      headline,
+      subline: def.subline,
+      willStarUp,
+      synergyDeltas,
+    };
+  }
+
+  private applyEndlessPact(pactId: EndlessPactId): boolean {
+    if (!isValidEndlessPactId(pactId)) return false;
+    this.endlessPactHistory.push(pactId);
+    switch (pactId) {
+      case 'pact_star_ascend': {
+        const target = this.pickBestStarAscendHero();
+        if (target) {
+          target.star = (target.star + 1) as HeroStar;
+          this.events.push({
+            type: 'hero_starred_up',
+            tick: this.tick,
+            heroId: target.id,
+            newStar: target.star,
+            slotIndex: target.slotIndex,
+          });
+          const merged = this.resolveStarMerges(target.id);
+          if (merged.mergedTo !== null) {
+            this.recomputeSynergies();
+          }
+        } else {
+          this.endlessGlobalDamageMult = Number((this.endlessGlobalDamageMult * 1.22).toFixed(4));
+        }
+        this.endlessEnemySpeedMult = Number((this.endlessEnemySpeedMult * 1.06).toFixed(4));
+        break;
+      }
+      case 'pact_tag_imprint': {
+        const tag = this.pickBestImprintTag();
+        if (tag !== null) {
+          this.bonusTagCounts[tag] += 1;
+          this.recomputeSynergies();
+        } else {
+          this.endlessGlobalDamageMult = Number((this.endlessGlobalDamageMult * 1.15).toFixed(4));
+        }
+        break;
+      }
+      case 'pact_overdrive_ult': {
+        this.endlessPerfectUltBonus = Number((this.endlessPerfectUltBonus + 0.35).toFixed(4));
+        this.endlessEarlyUltPenaltyMult = Number((this.endlessEarlyUltPenaltyMult * 0.75).toFixed(4));
+        this.endlessUltShatterMin = Math.max(this.endlessUltShatterMin, 2.2);
+        break;
+      }
+      case 'pact_gate_fortify': {
+        this.baseHp = Math.min(this.maxBaseHp, this.baseHp + 5);
+        this.endlessWaveStartShieldBonus += 2;
+        this.endlessGateShieldCapBonus += 4;
+        break;
+      }
+      case 'pact_spirit_reforge': {
+        this.rerolls += 3;
+        this.endlessEnergyRateBonus = Number((this.endlessEnergyRateBonus + 0.15).toFixed(4));
+        break;
+      }
+    }
+    return true;
+  }
+
   private generateRewardChoices(
     deprioritizeHeroes?: ReadonlySet<HeroId>,
     deprioritizeRunes?: ReadonlySet<RuneId>,
+    deprioritizePacts?: ReadonlySet<EndlessPactId>,
   ): void {
+    // Endless Boss clear (Waves 35, 40, 45...): offer 3 distinct Endless Pacts (无尽奇策)
+    if (this.endlessMode && this.wave >= 36 && (this.wave - 1) % 5 === 0) {
+      let shuffledPacts = this.rewardRng.shuffle(ALL_ENDLESS_PACT_IDS);
+      if (deprioritizePacts && deprioritizePacts.size > 0) {
+        shuffledPacts = [...shuffledPacts].sort(
+          (a, b) => (deprioritizePacts.has(a) ? 1 : 0) - (deprioritizePacts.has(b) ? 1 : 0),
+        );
+      }
+      this.rewardChoices = shuffledPacts
+        .slice(0, 3)
+        .map((pactId, idx) => this.buildEndlessPactChoice(idx, pactId));
+      return;
+    }
+
     const choices: RewardChoice[] = [];
     const availableRunes = this.runePool.filter((id) => !this.ownedRunes.includes(id));
     let shuffledRunes = this.rewardRng.shuffle(availableRunes);
@@ -1930,6 +2157,7 @@ export class RunelineSim {
     }
     this.endlessMode = true;
     this.wave += 1;
+    this.syncEndlessAffixCache();
     this.waveTime = 0;
 
     for (let i = 0; i < this.slots.length; i++) {
@@ -1959,22 +2187,35 @@ export class RunelineSim {
     const waveDef = this.getCurrentWaveDef();
     if (!waveDef) return false;
 
+    this.syncEndlessAffixCache();
+    const surgeActive = this.hasEndlessAffix('spirit_surge');
     const queue: SpawnEntry[] = [];
     let order = 0;
     let regularHpScale = 0;
+    let totalQueued = 0;
     for (let g = 0; g < waveDef.groups.length; g++) {
       const group = waveDef.groups[g]!;
-      if (!ENEMY_DEFS[group.enemyId].isBoss) {
+      const isBossGroup = Boolean(ENEMY_DEFS[group.enemyId].isBoss);
+      if (!isBossGroup) {
         regularHpScale = Math.max(regularHpScale, group.hpScale);
       }
-      for (let i = 0; i < group.count; i++) {
+      const remainingCap = Math.max(0, 260 - totalQueued);
+      const boostedCount = group.count > 0 ? Math.max(1, Math.round(group.count * 1.25)) : 0;
+      const groupCount =
+        surgeActive && !isBossGroup ? Math.min(remainingCap, boostedCount) : group.count;
+      const groupInterval =
+        surgeActive && !isBossGroup && groupCount > group.count && groupCount > 0
+          ? (group.interval * group.count) / groupCount
+          : group.interval;
+      for (let i = 0; i < groupCount; i++) {
         queue.push({
-          spawnTime: group.startTime + i * group.interval,
+          spawnTime: group.startTime + i * groupInterval,
           enemyId: group.enemyId,
           hpScale: group.hpScale,
           speedScale: group.speedScale ?? 1,
           order: order++,
         });
+        totalQueued += 1;
       }
     }
     queue.sort((a, b) => a.spawnTime - b.spawnTime || a.order - b.order);
@@ -1983,6 +2224,7 @@ export class RunelineSim {
     this.spawnQueue = queue;
     this.spawnCursor = 0;
     this.waveVeiledFirstSeen.clear();
+    this.endlessSymbiosisTimer = this.hasEndlessAffix('lotus_symbiosis') ? 6.0 : 0;
     this.waveTime = 0;
     this.phase = 'wave';
 
@@ -1990,7 +2232,10 @@ export class RunelineSim {
     this.ultResonanceTimer = 0;
     this.ultResonanceComboUsed = false;
     this.normalComboPayoffCooldown = 0;
-    this.gateShield = this.cachedBonuses.waveStartShield + this.cachedRuneBonuses.waveStartShield;
+    this.gateShield =
+      this.cachedBonuses.waveStartShield +
+      this.cachedRuneBonuses.waveStartShield +
+      this.endlessWaveStartShieldBonus;
 
     const waveStartEnergy = this.cachedRuneBonuses.waveStartEnergy;
     for (let i = 0; i < this.slots.length; i++) {
@@ -2148,7 +2393,10 @@ export class RunelineSim {
   }
 
   private grantUltTeamUtility(heroInstanceId: number, allowShield = true, allowAllyEnergy = true): void {
-    const shieldCap = this.cachedBonuses.maxGateShield + this.cachedRuneBonuses.maxGateShield;
+    const shieldCap =
+      this.cachedBonuses.maxGateShield +
+      this.cachedRuneBonuses.maxGateShield +
+      this.endlessGateShieldCapBonus;
     if (allowShield && this.cachedBonuses.ultGateShieldGain > 0 && shieldCap > 0 && this.gateShield < shieldCap) {
       const remainingBudget = Math.max(0, 2 - this.ultGateShieldGainedThisCast);
       const grant = Math.min(this.cachedBonuses.ultGateShieldGain, remainingBudget, shieldCap - this.gateShield);
@@ -2260,7 +2508,10 @@ export class RunelineSim {
   }
 
   private addGateShield(amount: number): void {
-    const cap = Math.max(4, this.cachedBonuses.maxGateShield) + this.cachedRuneBonuses.maxGateShield;
+    const cap =
+      Math.max(4, this.cachedBonuses.maxGateShield) +
+      this.cachedRuneBonuses.maxGateShield +
+      this.endlessGateShieldCapBonus;
     if (this.gateShield < cap) {
       this.gateShield = Math.min(cap, this.gateShield + amount);
     }
@@ -2414,10 +2665,14 @@ export class RunelineSim {
       }
     }
 
-    const earlyDamageMult =
+    const baseEarlyMult =
       this.difficultyDef.earlyUltDamageMult === 1
         ? ULT_EARLY_DAMAGE_MULT
         : ULT_EARLY_DAMAGE_MULT * this.difficultyDef.earlyUltDamageMult;
+    const earlyDamageMult =
+      this.endlessEarlyUltPenaltyMult === 1
+        ? baseEarlyMult
+        : baseEarlyMult * this.endlessEarlyUltPenaltyMult;
 
     // Ascension Resonance Shock (灵脉震荡): blindly overlapping non-combo, non-interrupt ults inside the
     // shock window triggers 灵脉冲突 (steep damage cut & 0 refund); at most 1 combo follow-up (>=2) per
@@ -2457,7 +2712,8 @@ export class RunelineSim {
     }
 
     if (grade === 'perfect') {
-      const basePerfectMult = ULT_PERFECT_DAMAGE_MULT + this.cachedRuneBonuses.perfectUltExtraMult;
+      const basePerfectMult =
+        ULT_PERFECT_DAMAGE_MULT + this.cachedRuneBonuses.perfectUltExtraMult + this.endlessPerfectUltBonus;
       const damageMult =
         this.difficultyDef.perfectUltBonusMult === 0
           ? basePerfectMult
@@ -2648,7 +2904,7 @@ export class RunelineSim {
     const prevShieldShatterMult = this.activeUltShieldShatterMult;
     const prevUltCanSetup = this.activeUltCanSetup;
     this.activeUltCanSetup = canSetup;
-    this.activeUltShieldShatterMult =
+    const baseShatterMult =
       this.difficultyDef.vanguardShieldRatio > 0
         ? evalRes.grade === 'perfect' && !evalRes.ultConflict
           ? 2.0
@@ -2656,6 +2912,10 @@ export class RunelineSim {
             ? 1.0
             : 1.5
         : 1.5;
+    this.activeUltShieldShatterMult =
+      canSetup && this.endlessUltShatterMin > baseShatterMult
+        ? this.endlessUltShatterMin
+        : baseShatterMult;
     const aggregateEvents = initialEnemyCount > 48;
     if (aggregateEvents) {
       this.suppressDamageEvents = true;
@@ -3195,10 +3455,13 @@ export class RunelineSim {
     const totalLen = this.mapDef.totalLength;
     const progress = Math.max(0, Math.min(totalLen - 12, initialProgress));
     const start = sampleMapPath(this.mapDef.id, progress);
-    const rawHp =
+    let rawHp =
       this.difficultyDef.enemyHpMult === 1
         ? def.maxHp * hpScale
         : def.maxHp * hpScale * this.difficultyDef.enemyHpMult;
+    if (this.hasEndlessAffix('swift_ink')) {
+      rawHp *= 0.9;
+    }
     const maxHp = Math.max(1, Math.round(rawHp));
     let shieldRatio = def.shieldRatio ?? 0;
     if (
@@ -3210,6 +3473,10 @@ export class RunelineSim {
         this.difficultyDef.vanguardShieldCap,
         shieldRatio + this.difficultyDef.vanguardShieldRatio,
       );
+    }
+    const hasNativeOrVanguardShield = shieldRatio > 0 && !isSummon;
+    if (!isSummon && this.hasEndlessAffix('shield_tide')) {
+      shieldRatio = Math.min(0.65, shieldRatio + 0.3);
     }
     const maxShield = shieldRatio > 0 ? Math.round(maxHp * shieldRatio) : 0;
     const baseArmor =
@@ -3223,6 +3490,11 @@ export class RunelineSim {
           ? Math.min(MAX_EFFECTIVE_CC_RESIST, ccResist + this.difficultyDef.ccResistExtraForResistant)
           : this.difficultyDef.ccResistFloor;
     }
+    let kbResist = def.kbResist ?? 0;
+    if (this.hasEndlessAffix('frost_heart')) {
+      ccResist = Math.min(MAX_EFFECTIVE_CC_RESIST, ccResist + 0.35);
+      kbResist = Math.min(1.0, kbResist + 0.4);
+    }
     let veiledStealthTimer = 0;
     if (!isSummon && !def.isBoss && this.difficultyDef.veiledStealthSec > 0) {
       if (def.isElite) {
@@ -3232,6 +3504,16 @@ export class RunelineSim {
         veiledStealthTimer = this.difficultyDef.veiledStealthSec;
       }
     }
+    if (
+      !isSummon &&
+      !def.isBoss &&
+      this.hasEndlessAffix('shroud_mist') &&
+      (def.isElite || enemyId === 'ward_turtle' || enemyId === 'stone_brute' || VEILED_FIRST_ENEMIES.has(enemyId))
+    ) {
+      veiledStealthTimer = Math.max(veiledStealthTimer, 3.5);
+    }
+    const swiftMult = this.hasEndlessAffix('swift_ink') ? 1.22 : 1;
+    const totalSpeedMult = speedScale * swiftMult * this.endlessEnemySpeedMult;
     const enemy: EnemyInternal = {
       id: this.nextEnemyId++,
       type: enemyId,
@@ -3245,7 +3527,7 @@ export class RunelineSim {
       hpScale,
       shield: maxShield,
       maxShield,
-      speed: speedScale === 1 ? def.speed : def.speed * speedScale,
+      speed: totalSpeedMult === 1 ? def.speed : def.speed * totalSpeedMult,
       armor: baseArmor,
       effectiveArmor: baseArmor,
       leakDamage: def.leakDamage,
@@ -3257,10 +3539,10 @@ export class RunelineSim {
       isElite: Boolean(def.isElite),
       isBoss: Boolean(def.isBoss),
       isSummon,
-      spawnedWithShield: maxShield > 0 && !isSummon,
+      spawnedWithShield: hasNativeOrVanguardShield,
       deathwardReceived: false,
       ccResist,
-      kbResist: def.kbResist ?? 0,
+      kbResist,
       hasteTimer: 0,
       summonTimer: def.summonInterval ? def.summonInterval * 0.65 : 0,
       summonedCount: 0,
@@ -3440,7 +3722,7 @@ export class RunelineSim {
     const prevShieldShatterMult = this.activeUltShieldShatterMult;
     const prevUltCanSetup = this.activeUltCanSetup;
     this.activeUltCanSetup = canSetup;
-    this.activeUltShieldShatterMult =
+    const baseShatterMult =
       this.difficultyDef.vanguardShieldRatio > 0
         ? evalRes.grade === 'perfect' && !evalRes.ultConflict
           ? 2.0
@@ -3448,6 +3730,10 @@ export class RunelineSim {
             ? 1.0
             : 1.5
         : 1.5;
+    this.activeUltShieldShatterMult =
+      canSetup && this.endlessUltShatterMin > baseShatterMult
+        ? this.endlessUltShatterMin
+        : baseShatterMult;
     const aggregateEvents = initialEnemyCount > 48;
     if (aggregateEvents) {
       this.suppressDamageEvents = true;
@@ -3547,6 +3833,30 @@ export class RunelineSim {
 
   private updateEnemies(): void {
     const initialCount = this.enemies.length;
+    // Endless Affix: 医煞共生 (lotus_symbiosis) — every 6s if any lotus_mender or Boss is alive, heal all living foes (+5% / Boss +2%)
+    if (this.endlessSymbiosisTimer > 0) {
+      this.endlessSymbiosisTimer -= DT;
+      if (this.endlessSymbiosisTimer <= EPS) {
+        this.endlessSymbiosisTimer = 6.0;
+        let hasAnchor = false;
+        for (let i = 0; i < this.enemies.length; i++) {
+          const e = this.enemies[i]!;
+          if (e.hp > 0 && !e.leaked && (e.type === 'lotus_mender' || e.isBoss)) {
+            hasAnchor = true;
+            break;
+          }
+        }
+        if (hasAnchor) {
+          for (let i = 0; i < this.enemies.length; i++) {
+            const ally = this.enemies[i]!;
+            if (ally.hp <= 0 || ally.leaked) continue;
+            const ratio = ally.isBoss ? 0.02 : 0.05;
+            ally.hp = Math.min(ally.maxHp, ally.hp + ally.maxHp * ratio);
+          }
+        }
+      }
+    }
+
     const capBurnEvents = initialCount > 48;
     let burnEventsEmitted = 0;
     for (let i = 0; i < initialCount; i++) {
@@ -3903,7 +4213,7 @@ export class RunelineSim {
     switch (boss.type) {
       case 'boss_w5_rocklord': {
         const addShield = Math.round(boss.maxHp * 0.2);
-        boss.shield = Math.min(Math.round(boss.maxHp * 0.4), boss.shield + addShield);
+        boss.shield = Math.max(boss.shield, Math.min(Math.round(boss.maxHp * 0.4), boss.shield + addShield));
         boss.maxShield = Math.max(boss.maxShield, boss.shield);
         boss.basicSlowTimer = 0;
         boss.basicSlowRatio = 0;
@@ -3953,7 +4263,7 @@ export class RunelineSim {
         boss.bossSkillPhase += 1;
         if (phase === 0) {
           const addShield = Math.round(boss.maxHp * 0.18);
-          boss.shield = Math.min(Math.round(boss.maxHp * 0.45), boss.shield + addShield);
+          boss.shield = Math.max(boss.shield, Math.min(Math.round(boss.maxHp * 0.45), boss.shield + addShield));
           boss.maxShield = Math.max(boss.maxShield, boss.shield);
         } else if (phase === 1) {
           const runnerScale = Math.max(boss.hpScale, this.currentWaveRegularHpScale) * 0.6;
@@ -4202,7 +4512,11 @@ export class RunelineSim {
               : casterBonus.energyRateMult;
           this.addHeroEnergy(
             caster,
-            1.5 * terrainEnergy * this.cachedBonuses.energyRateMult * this.cachedRuneBonuses.energyGainMult,
+            1.5 *
+              terrainEnergy *
+              this.cachedBonuses.energyRateMult *
+              this.cachedRuneBonuses.energyGainMult *
+              (1 + this.endlessEnergyRateBonus),
             true,
           );
         }
@@ -4454,7 +4768,8 @@ export class RunelineSim {
   private updateHeroes(): void {
     const rBonus = this.cachedRuneBonuses;
     const teamAtkSpeedMult = this.cachedBonuses.attackSpeedMult * rBonus.attackSpeedMult;
-    const teamEnergyRateMult = this.cachedBonuses.energyRateMult * rBonus.energyGainMult;
+    const teamEnergyRateMult =
+      this.cachedBonuses.energyRateMult * rBonus.energyGainMult * (1 + this.endlessEnergyRateBonus);
 
     for (let i = 0; i < this.slots.length; i++) {
       const hero = this.slots[i];
@@ -4561,6 +4876,7 @@ export class RunelineSim {
     this.ultResonanceTimer = 0;
     this.ultResonanceComboUsed = false;
     this.normalComboPayoffCooldown = 0;
+    this.endlessSymbiosisTimer = 0;
 
     this.events.push({
       type: 'wave_cleared',
@@ -4571,6 +4887,7 @@ export class RunelineSim {
 
     if (!this.endlessMode && this.wave >= this.totalWaves) {
       this.phase = 'victory';
+      this.syncEndlessAffixCache();
       this.events.push({
         type: 'game_over',
         tick: this.tick,
@@ -4582,6 +4899,7 @@ export class RunelineSim {
     }
 
     this.wave += 1;
+    this.syncEndlessAffixCache();
     this.waveTime = 0;
 
     for (let i = 0; i < this.slots.length; i++) {
@@ -4749,9 +5067,12 @@ export class RunelineSim {
         dmg *= 1.25;
       }
 
-      // 重墨凝锋符 global direct/ult damage bonus
+      // 重墨凝锋符 (direct) + Endless Pact global damage bonus (direct/ult/burn)
       if (isDirectHit && rBonus.globalDamageMult > 1) {
         dmg *= rBonus.globalDamageMult;
+      }
+      if (this.endlessGlobalDamageMult > 1) {
+        dmg *= this.endlessGlobalDamageMult;
       }
 
       // 聚星升华符 2★/3★ bonus damage
@@ -4988,6 +5309,24 @@ export class RunelineSim {
       }
       if (closestHero) {
         closestHero.energy = Math.max(0, closestHero.energy - EMBER_DRAIN_ENERGY);
+      }
+    }
+
+    // Endless Affix: 聚灵狂潮 (spirit_surge) — non-summon kills grant +3 energy to nearest deployed hero
+    if (!enemy.isSummon && this.hasEndlessAffix('spirit_surge')) {
+      let closestHero: HeroInternal | null = null;
+      let bestDistSq = Infinity;
+      for (let i = 0; i < this.slots.length; i++) {
+        const h = this.slots[i];
+        if (!h) continue;
+        const dSq = distSq(enemy.x, enemy.y, h.x, h.y);
+        if (dSq < bestDistSq - EPS) {
+          bestDistSq = dSq;
+          closestHero = h;
+        }
+      }
+      if (closestHero) {
+        this.addHeroEnergy(closestHero, 3, true);
       }
     }
 

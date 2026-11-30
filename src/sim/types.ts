@@ -218,9 +218,10 @@ export interface SynergyDeltaPreview {
 
 export interface RewardChoice {
   readonly index: number;
-  readonly kind: 'rune' | 'hero';
+  readonly kind: 'rune' | 'hero' | 'pact';
   readonly runeId?: RuneId;
   readonly heroId?: HeroId;
+  readonly pactId?: EndlessPactId;
   readonly title: string;
   readonly badge: string;
   readonly color: RuneColor;
@@ -446,6 +447,37 @@ export interface AscensionAffixDef {
   readonly shortTag: string;
   readonly counterHint: string;
   readonly desc: string;
+}
+
+export type EndlessAffixId =
+  | 'shield_tide'
+  | 'frost_heart'
+  | 'swift_ink'
+  | 'shroud_mist'
+  | 'spirit_surge'
+  | 'lotus_symbiosis';
+
+export interface EndlessAffixDef {
+  readonly id: EndlessAffixId;
+  readonly name: string;
+  readonly shortTag: string;
+  readonly counterHint: string;
+  readonly desc: string;
+}
+
+export type EndlessPactId =
+  | 'pact_star_ascend'
+  | 'pact_tag_imprint'
+  | 'pact_overdrive_ult'
+  | 'pact_gate_fortify'
+  | 'pact_spirit_reforge';
+
+export interface EndlessPactDef {
+  readonly id: EndlessPactId;
+  readonly name: string;
+  readonly color: RuneColor;
+  readonly headline: string;
+  readonly subline: string;
 }
 
 export interface RunelineSimOptions {
@@ -732,6 +764,9 @@ export interface SimSnapshot {
   readonly wave: number;
   readonly totalWaves: number;
   readonly endlessMode: boolean;
+  readonly endlessAffixes: readonly EndlessAffixId[];
+  readonly nextEndlessAffixes: readonly EndlessAffixId[];
+  readonly endlessPacts: readonly EndlessPactId[];
   readonly waveTime: number;
   readonly pendingSpawns: number;
   readonly baseHp: number;
