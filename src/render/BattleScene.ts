@@ -4,12 +4,17 @@ import {
   ENEMY_DEFS,
   HERO_DEFS,
   LEAK_DANGER_RATIO,
+  computeProjectedHeroRange,
+  getDifficultyDef,
+  getHeroTerrainFit,
   getMapDef,
+  type HeroId,
   type MapId,
   type SimEvent,
   type SimSnapshot,
   type UltPreview,
 } from '../sim';
+import { pickSpotlightUltSlot } from '../ui/tacticalFeedback';
 import {
   RUNE_PALETTE,
   enemyTextureKey,
@@ -82,7 +87,7 @@ export class BattleScene extends Phaser.Scene {
   private pendingPreviews: readonly (UltPreview | null)[] = [];
   private selectedSlot: number | null = null;
   private hoveredSlot: number | null = null;
-  private benchSelected = false;
+  private selectedHeroId: HeroId | null = null;
   private pulseTime = 0;
   private frameStamp = 0;
   private currentMapId: MapId = DEFAULT_MAP_ID;
@@ -200,7 +205,7 @@ export class BattleScene extends Phaser.Scene {
     // Pre-warm TextMetrics cache for all combat font sizes so first crit/ult never triggers double gl.texImage2D
     const warmText = this.floatingLabels[0]?.text;
     if (warmText) {
-      const warmSizes = [12, 14, 15, 16, 17, 18];
+      const warmSizes = [12, 14, 15, 16, 17, 18, 20];
       for (let i = 0; i < warmSizes.length; i++) {
         const sz = warmSizes[i]!;
         warmText.style.setStyle({ fontSize: `${sz}px` }, true, false);
@@ -335,10 +340,14 @@ export class BattleScene extends Phaser.Scene {
     }
   }
 
-  setSelection(selectedSlot: number | null, hoveredSlot: number | null, benchSelected = false): void {
+  setSelection(
+    selectedSlot: number | null,
+    hoveredSlot: number | null,
+    selectedHeroId: HeroId | null = null,
+  ): void {
     this.selectedSlot = selectedSlot;
     this.hoveredSlot = hoveredSlot;
-    this.benchSelected = benchSelected;
+    this.selectedHeroId = selectedHeroId;
   }
 
   syncState(
@@ -371,6 +380,12 @@ export class BattleScene extends Phaser.Scene {
     this.updateFloatingLabels(dtSec);
 
     if (this.bannerRemaining > 0) {
+      const hasBoss = snapshot.phase === 'wave' && snapshot.enemies.some((e) => e.isBoss);
+      const targetX = hasBoss ? 830 : 785;
+      const targetY = hasBoss ? 92 : 78;
+      if (this.bannerText.x !== targetX || this.bannerText.y !== targetY) {
+        this.bannerText.setPosition(targetX, targetY);
+      }
       this.bannerRemaining = Math.max(0, this.bannerRemaining - dtSec);
       const alpha = this.bannerRemaining < 0.35 ? this.bannerRemaining / 0.35 : 1;
       this.bannerText.setAlpha(alpha);
@@ -727,15 +742,26 @@ export class BattleScene extends Phaser.Scene {
           break;
         }
         case 'boss_interrupted': {
-          this.showBanner(`破招打断 · ${ev.skillName}!`);
-          this.spawnFloatingText(ev.x, ev.y - 36, '破招打断!', '#b8760b', 18, true);
+          this.showBanner(`⚡ 破招打断 · ${ev.skillName}!`);
+          this.spawnFloatingText(ev.x, ev.y - 62, '⚡ 破招打断!', '#b81d18', 20, true);
           this.pushBurst({
             x: ev.x,
             y: ev.y,
-            maxRadius: 76,
+            maxRadius: 92,
+            color: DANGER_RED,
+            age: 0,
+            duration: 0.45,
+            isDanger: true,
+            isPriority: true,
+            filled: false,
+          });
+          this.pushBurst({
+            x: ev.x,
+            y: ev.y,
+            maxRadius: 72,
             color: GOLD_PERFECT,
             age: 0,
-            duration: 0.55,
+            duration: 0.58,
             isDanger: false,
             isPriority: true,
             filled: true,
@@ -966,6 +992,18 @@ export class BattleScene extends Phaser.Scene {
     g.clear();
 
     const mapSlots = getMapDef(snapshot.mapId).slots;
+    const activePrepHeroId: HeroId | null =
+      snapshot.phase === 'prep'
+        ? (this.selectedHeroId ??
+          (this.selectedSlot !== null ? (snapshot.slots[this.selectedSlot]?.id ?? null) : null))
+        : null;
+    const isHoveringSwapTarget =
+      activePrepHeroId !== null &&
+      this.hoveredSlot !== null &&
+      this.hoveredSlot !== this.selectedSlot &&
+      this.hoveredSlot >= 0 &&
+      this.hoveredSlot < mapSlots.length;
+
     const focusSlot = this.selectedSlot ?? this.hoveredSlot;
     if (focusSlot !== null && focusSlot >= 0 && focusSlot < mapSlots.length) {
       const slotDef = mapSlots[focusSlot]!;
@@ -973,13 +1011,15 @@ export class BattleScene extends Phaser.Scene {
       if (hero) {
         const def = HERO_DEFS[hero.id];
         const pal = RUNE_PALETTE[def.color];
-        g.fillStyle(pal.hex, 0.075);
+        // Dim the source hero's current range circle slightly when projecting a hover ghost range at a swap destination
+        const dimFactor = isHoveringSwapTarget && focusSlot === this.selectedSlot ? 0.45 : 1.0;
+        g.fillStyle(pal.hex, 0.075 * dimFactor);
         this.fillDiscPoly(g, hero.x, hero.y, hero.effectiveRange, 36);
-        g.lineStyle(2.0, pal.hex, 0.62);
+        g.lineStyle(2.0, pal.hex, 0.62 * dimFactor);
         this.strokeArcPoly(g, hero.x, hero.y, hero.effectiveRange, 0, Math.PI * 2, 36, true);
         // On highland, also show base unboosted range so player sees exact +25%/+37% terrain expansion
         if (hero.terrain === 'highland' && hero.effectiveRange > def.range + 4) {
-          g.lineStyle(1.3, 0x5c5347, 0.38);
+          g.lineStyle(1.3, 0x5c5347, 0.38 * dimFactor);
           this.strokeArcPoly(g, hero.x, hero.y, def.range, 0, Math.PI * 2, 32, true);
         }
       }
@@ -987,13 +1027,108 @@ export class BattleScene extends Phaser.Scene {
       this.strokeArcPoly(g, slotDef.x, slotDef.y, 40, 0, Math.PI * 2, 28, true);
     }
 
-    if (snapshot.phase === 'prep' && (this.selectedSlot !== null || this.benchSelected)) {
-      const prepAlpha = 0.42 + 0.2 * Math.sin(this.pulseTime * 5);
-      g.lineStyle(1.6, 0x1f8a8c, prepAlpha);
+    if (activePrepHeroId !== null) {
+      const pulse = 0.5 + 0.5 * Math.sin(this.pulseTime * 5.5);
+      const misMult = getDifficultyDef(snapshot.difficulty).mismatchedTerrainDamageMult;
       for (let i = 0; i < mapSlots.length; i++) {
         if (i === this.selectedSlot) continue;
         const s = mapSlots[i]!;
-        this.strokeArcPoly(g, s.x, s.y, 39, 0, Math.PI * 2, 28, true);
+        const fit = getHeroTerrainFit(activePrepHeroId, s.terrain).fit;
+        const isHovered = i === this.hoveredSlot;
+        if (fit === 'ideal') {
+          g.fillStyle(GOLD_PERFECT, isHovered ? 0.16 : 0.08 + 0.04 * pulse);
+          this.fillDiscPoly(g, s.x, s.y, 38, 24);
+          g.lineStyle(isHovered ? 3.2 : 2.3, GOLD_PERFECT, 0.72 + 0.24 * pulse);
+          this.strokeArcPoly(g, s.x, s.y, 40, 0, Math.PI * 2, 28, true);
+          g.lineStyle(1.4, 0xf5c85c, 0.45 + 0.25 * pulse);
+          this.strokeArcPoly(g, s.x, s.y, 44 + pulse * 2.5, 0, Math.PI * 2, 28, true);
+        } else if (fit === 'good') {
+          if (isHovered) {
+            g.fillStyle(0x1f8a8c, 0.1);
+            this.fillDiscPoly(g, s.x, s.y, 38, 24);
+          }
+          g.lineStyle(isHovered ? 2.6 : 1.7, 0x1f8a8c, isHovered ? 0.88 : 0.46 + 0.16 * pulse);
+          this.strokeArcPoly(g, s.x, s.y, 39, 0, Math.PI * 2, 28, true);
+        } else {
+          const ringCol = misMult < 1 ? DANGER_RED : 0x8b7e68;
+          g.lineStyle(isHovered ? 2.3 : 1.5, ringCol, isHovered ? 0.8 : misMult < 1 ? 0.58 : 0.36);
+          const dashCount = 10;
+          const step = (Math.PI * 2) / dashCount;
+          for (let d = 0; d < dashCount; d++) {
+            this.strokeArcPoly(g, s.x, s.y, 39, d * step, d * step + step * 0.58, 3, false);
+          }
+        }
+      }
+
+      // Live ghost range projection + swap guide line on hovered candidate slot
+      if (isHoveringSwapTarget && this.hoveredSlot !== null) {
+        const targetSlot = mapSlots[this.hoveredSlot]!;
+        const targetFit = getHeroTerrainFit(activePrepHeroId, targetSlot.terrain).fit;
+        const projColor =
+          targetFit === 'ideal'
+            ? GOLD_PERFECT
+            : targetFit === 'good'
+              ? 0x1f8a8c
+              : misMult < 1
+                ? DANGER_RED
+                : 0x7c705d;
+        const projRange = computeProjectedHeroRange(
+          activePrepHeroId,
+          targetSlot.terrain,
+          snapshot.runeBonuses,
+        );
+        const baseRange = HERO_DEFS[activePrepHeroId].range * snapshot.runeBonuses.globalRangeMult;
+
+        g.fillStyle(projColor, 0.095);
+        this.fillDiscPoly(g, targetSlot.x, targetSlot.y, projRange, 36);
+        g.lineStyle(2.3, projColor, 0.82);
+        const rangeDashes = 24;
+        const rangeStep = (Math.PI * 2) / rangeDashes;
+        for (let d = 0; d < rangeDashes; d++) {
+          this.strokeArcPoly(
+            g,
+            targetSlot.x,
+            targetSlot.y,
+            projRange,
+            d * rangeStep,
+            d * rangeStep + rangeStep * 0.65,
+            2,
+            false,
+          );
+        }
+        // When hovering Highland, draw the inner unboosted range so player sees exact +25%/+37% reach gain live!
+        if (targetSlot.terrain === 'highland' && projRange > baseRange + 4) {
+          g.lineStyle(1.3, 0x5c5347, 0.44);
+          this.strokeArcPoly(g, targetSlot.x, targetSlot.y, baseRange, 0, Math.PI * 2, 32, true);
+        }
+        // Connecting swap guide line from selected board slot -> hovered destination slot
+        if (this.selectedSlot !== null && this.selectedSlot >= 0 && this.selectedSlot < mapSlots.length) {
+          const srcSlot = mapSlots[this.selectedSlot]!;
+          const dx = targetSlot.x - srcSlot.x;
+          const dy = targetSlot.y - srcSlot.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 82) {
+            const ux = dx / dist;
+            const uy = dy / dist;
+            const sx = srcSlot.x + ux * 42;
+            const sy = srcSlot.y + uy * 42;
+            const ex = targetSlot.x - ux * 42;
+            const ey = targetSlot.y - uy * 42;
+            g.lineStyle(2.2, projColor, 0.78);
+            g.beginPath();
+            g.moveTo(sx, sy);
+            g.lineTo(ex, ey);
+            // Small arrowhead pointing to target slot
+            const headLen = 10;
+            const px = -uy;
+            const py = ux;
+            g.moveTo(ex, ey);
+            g.lineTo(ex - ux * headLen + px * 5, ey - uy * headLen + py * 5);
+            g.moveTo(ex, ey);
+            g.lineTo(ex - ux * headLen - px * 5, ey - uy * headLen - py * 5);
+            g.strokePath();
+          }
+        }
       }
     }
 
@@ -1302,21 +1437,9 @@ export class BattleScene extends Phaser.Scene {
       return;
     }
 
-    // Show hovered/selected ready hero preview first; otherwise spotlight the best live 破阵绝机 opportunity!
-    let previewSlot = -1;
+    // Show hovered/selected ready hero preview first; otherwise spotlight Boss interrupt FIRST, then best live 破阵绝机!
     const focusSlot = this.hoveredSlot ?? this.selectedSlot;
-    if (focusSlot !== null && focusSlot >= 0 && focusSlot < ultPreviews.length && ultPreviews[focusSlot]) {
-      previewSlot = focusSlot;
-    } else {
-      let bestHits = 0;
-      for (let i = 0; i < ultPreviews.length; i++) {
-        const p = ultPreviews[i];
-        if (p && p.grade === 'perfect' && p.hitCount > bestHits) {
-          bestHits = p.hitCount;
-          previewSlot = i;
-        }
-      }
-    }
+    const previewSlot = pickSpotlightUltSlot(ultPreviews, focusSlot);
 
     if (previewSlot < 0) {
       if (this.reticleLabel.visible) this.reticleLabel.setVisible(false);
@@ -1332,20 +1455,34 @@ export class BattleScene extends Phaser.Scene {
 
     const def = HERO_DEFS[hero.id];
     const pal = RUNE_PALETTE[def.color];
+    const isInterrupt = Boolean(preview.willInterruptBoss);
     const isPerfect = preview.grade === 'perfect';
     const isEarly = preview.grade === 'early';
-    const pulse = 0.5 + 0.5 * Math.sin(this.pulseTime * 9);
+    const pulse = 0.5 + 0.5 * Math.sin(this.pulseTime * (isInterrupt ? 14 : 9));
 
-    const ringColor = isPerfect ? GOLD_PERFECT : isEarly ? 0x6f675b : pal.hex;
-    const fillAlpha = isPerfect ? 0.14 + 0.06 * pulse : isEarly ? 0.04 : 0.09;
-    const lineAlpha = isPerfect ? 0.92 : isEarly ? 0.55 : 0.78;
+    const ringColor = isInterrupt ? DANGER_RED : isPerfect ? GOLD_PERFECT : isEarly ? 0x6f675b : pal.hex;
+    const fillAlpha = isInterrupt ? 0.16 + 0.08 * pulse : isPerfect ? 0.14 + 0.06 * pulse : isEarly ? 0.04 : 0.09;
+    const lineAlpha = isInterrupt ? 0.96 : isPerfect ? 0.92 : isEarly ? 0.55 : 0.78;
 
     g.fillStyle(ringColor, fillAlpha);
     this.fillDiscPoly(g, preview.x, preview.y, preview.radius, 32);
-    g.lineStyle(isPerfect ? 2.8 : 1.8, ringColor, lineAlpha);
+    g.lineStyle(isInterrupt ? 3.2 : isPerfect ? 2.8 : 1.8, ringColor, lineAlpha);
     this.strokeArcPoly(g, preview.x, preview.y, preview.radius, 0, Math.PI * 2, 36, true);
 
-    if (isPerfect) {
+    if (isInterrupt) {
+      // Unmistakable crimson-gold pulsing break reticle for Boss red-telegraph interrupt!
+      g.lineStyle(2.4, GOLD_PERFECT, 0.88);
+      this.strokeArcPoly(g, preview.x, preview.y, Math.max(24, preview.radius - 6), 0, Math.PI * 2, 32, true);
+      g.lineStyle(2.2, DANGER_RED, 0.85);
+      this.strokeArcPoly(g, preview.x, preview.y, preview.radius + 5 + pulse * 6, 0, Math.PI * 2, 36, true);
+      g.lineStyle(2.6, DANGER_RED, 0.98);
+      g.beginPath();
+      g.moveTo(preview.x - 14, preview.y);
+      g.lineTo(preview.x + 14, preview.y);
+      g.moveTo(preview.x, preview.y - 14);
+      g.lineTo(preview.x, preview.y + 14);
+      g.strokePath();
+    } else if (isPerfect) {
       g.lineStyle(1.8, pal.hex, 0.72);
       this.strokeArcPoly(g, preview.x, preview.y, preview.radius + 4 + pulse * 4, 0, Math.PI * 2, 36, true);
       // Subtle targeting crosshair at impact center
@@ -1358,18 +1495,17 @@ export class BattleScene extends Phaser.Scene {
       g.strokePath();
     }
 
-    const labelText =
-      preview.willInterruptBoss && isPerfect
-        ? `[${previewSlot + 1}] ${def.name} · 破招打断! ×${preview.hitCount}`
-        : isPerfect
-          ? `[${previewSlot + 1}] ${def.name} · 破阵绝机 ×${preview.hitCount}`
+    const labelText = isInterrupt
+      ? `[${previewSlot + 1}] ${def.name} · ⚡ 破招打断! ×${preview.hitCount}`
+      : isPerfect
+        ? `[${previewSlot + 1}] ${def.name} · 破阵绝机 ×${preview.hitCount}`
         : preview.ultConflict
           ? `[${previewSlot + 1}] ${def.name} · 灵脉冲突 ×${preview.hitCount}`
           : isEarly
             ? `[${previewSlot + 1}] ${def.name} · 过早散阵 ×${preview.hitCount}`
             : `[${previewSlot + 1}] ${def.name} · 常规 ×${preview.hitCount}`;
 
-    const labelColor = isPerfect ? '#8c5400' : isEarly ? '#6e6559' : pal.css;
+    const labelColor = isInterrupt ? '#b81d18' : isPerfect ? '#8c5400' : isEarly ? '#6e6559' : pal.css;
     const metaKey = `${previewSlot}|${preview.grade}|${preview.willInterruptBoss ? 1 : 0}|${preview.ultConflict ? 1 : 0}`;
     const metaChanged = metaKey !== this.lastReticleMetaKey;
     const minReticleUploadGap = snapshot.enemies.length > 60 ? 0.25 : 0.12;

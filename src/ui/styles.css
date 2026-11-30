@@ -77,39 +77,45 @@ body {
   left: 12px;
   right: 12px;
   height: 44px;
-  padding: 0 12px;
+  padding: 0 9px;
   border-radius: 6px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 6px;
 }
 
 .brand-group {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 6px;
+  min-width: 0;
 }
 
 .brand-seal {
   background: #25211e;
   color: #f6efe0;
   font-weight: 700;
-  padding: 3px 9px;
+  padding: 3px 8px;
   border-radius: 4px;
-  letter-spacing: 2px;
+  letter-spacing: 1.5px;
   border: 1px solid #c88a1c;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .stat-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 9px;
+  gap: 4px;
+  padding: 3px 7px;
   border-radius: 4px;
   background: rgba(231, 221, 200, 0.78);
   border: 1px solid rgba(141, 128, 106, 0.55);
   font-weight: 700;
+  font-size: 0.94em;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .stat-pill.danger {
@@ -163,9 +169,11 @@ body {
   color: var(--ink);
   font-family: inherit;
   font-weight: 700;
-  font-size: inherit;
-  padding: 4px 8px;
+  font-size: 0.94em;
+  padding: 4px 7px;
   border-radius: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: transform 0.1s ease, background 0.12s ease;
 }
 
@@ -236,6 +244,8 @@ body {
 .seed-badge {
   font-size: 0.84em;
   color: var(--ink-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 /* Prep Guidance Strip */
@@ -854,6 +864,23 @@ body {
   transform: translateY(-6px);
 }
 
+.slot-card.timing-interrupt {
+  border-color: #c92a24;
+  background: rgba(255, 241, 238, 0.98);
+  box-shadow: 0 0 20px rgba(201, 42, 36, 0.82), inset 0 0 0 1px rgba(232, 167, 27, 0.65);
+  transform: translateY(-7px);
+  animation: interruptCardPulse 0.72s ease-in-out infinite alternate;
+}
+
+@keyframes interruptCardPulse {
+  from {
+    box-shadow: 0 0 14px rgba(201, 42, 36, 0.65), inset 0 0 0 1px rgba(232, 167, 27, 0.55);
+  }
+  to {
+    box-shadow: 0 0 24px rgba(201, 42, 36, 0.95), inset 0 0 0 1.5px rgba(232, 167, 27, 0.95);
+  }
+}
+
 .slot-card.timing-conflict {
   border-color: #8f7e6a;
   border-style: dashed;
@@ -867,6 +894,24 @@ body {
   border-color: #b5531a;
   border-style: dashed;
   background: rgba(252, 243, 232, 0.96);
+}
+
+.slot-card.swap-target-ideal {
+  border-color: #d99116;
+  box-shadow: 0 0 13px rgba(217, 145, 22, 0.48);
+  background: rgba(255, 250, 234, 0.98);
+  transform: translateY(-3px);
+}
+
+.slot-card.swap-target-good {
+  border-color: #1f8a8c;
+  background: rgba(240, 251, 250, 0.96);
+}
+
+.slot-card.swap-target-mismatch {
+  border-color: #b5531a;
+  border-style: dashed;
+  background: rgba(253, 242, 235, 0.95);
 }
 
 .slot-head {
@@ -966,13 +1011,21 @@ body {
 .slot-foot {
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  gap: 3px;
   font-size: 0.72em;
   color: var(--ink-muted);
+  white-space: nowrap;
 }
 
 .ready-badge {
   font-weight: 700;
   color: #25211e;
+  white-space: nowrap;
+}
+
+.ready-badge.interrupt {
+  color: #b81d18;
 }
 
 .ready-badge.perfect {

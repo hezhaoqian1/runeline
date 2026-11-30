@@ -1,5 +1,5 @@
 import { getTerrainBonus } from '../map';
-import type { HeroDef, HeroId, HeroStar, HeroTerrainFit, TerrainType } from '../types';
+import type { HeroDef, HeroId, HeroStar, HeroTerrainFit, RuneBonuses, TerrainType } from '../types';
 
 export const STAR_MULTIPLIERS: Readonly<
   Record<HeroStar, { readonly damage: number; readonly ult: number; readonly attackSpeed: number; readonly burn: number }>
@@ -375,6 +375,24 @@ export const STARTER_HERO_IDS: readonly HeroId[] = ['jinge', 'chizhu', 'linyan']
 
 export function getHeroEffectiveRange(heroId: HeroId, terrain: TerrainType): number {
   return HERO_DEFS[heroId].range * getTerrainBonus(terrain).rangeMult;
+}
+
+/**
+ * Computes exact effective attack range for a hero on any candidate terrain,
+ * including current highland & global rune bonuses (shared by sim engine & prep ghost range preview).
+ */
+export function computeProjectedHeroRange(
+  heroId: HeroId,
+  terrain: TerrainType,
+  runeBonuses?: Pick<RuneBonuses, 'highlandExtraRange' | 'globalRangeMult'>,
+): number {
+  const highlandExtra = runeBonuses?.highlandExtraRange ?? 0;
+  const globalMult = runeBonuses?.globalRangeMult ?? 1;
+  const base =
+    terrain === 'highland' && highlandExtra > 0
+      ? HERO_DEFS[heroId].range * (getTerrainBonus('highland').rangeMult + highlandExtra)
+      : getHeroEffectiveRange(heroId, terrain);
+  return base * globalMult;
 }
 
 const CHOKE_IDEAL_HEROES: ReadonlySet<HeroId> = new Set([

@@ -50,6 +50,12 @@ import {
   computeRewardImpact,
   formatRewardContextStrip,
 } from './rewardPreview';
+import {
+  describeSwapFitBadge,
+  formatBossTelegraphBanner,
+  formatPrepSwapHint,
+  getBossBreakerHotkeys,
+} from './tacticalFeedback';
 
 export interface HudCallbacks {
   readonly onStartWave: () => void;
@@ -714,13 +720,13 @@ export class HudController {
     this.renderTopBar(snapshot, options);
     this.renderGuideBanner(options.guideTip);
     this.renderLiveUnlockToast(options.liveUnlockToast);
-    this.renderBossBar(snapshot);
+    this.renderBossBar(snapshot, options.ultPreviews);
     this.renderResonancePill(snapshot);
     this.renderSynergies(snapshot);
     this.renderRunes(snapshot);
     this.renderInspector(snapshot, options.selectedSlot ?? options.hoveredSlot);
     this.renderBench(snapshot, options.selectedBench);
-    this.renderSlots(snapshot, options.selectedSlot, options.ultPreviews);
+    this.renderSlots(snapshot, options.selectedSlot, options.selectedBench, options.ultPreviews);
     this.renderDraftModal(snapshot, options);
     this.renderRewardModal(snapshot, options);
     this.renderEndModal(snapshot, options);
@@ -735,7 +741,7 @@ export class HudController {
             .filter((h) => h.energy >= h.maxEnergy)
             .map((h) => {
               const p = options.ultPreviews[h.slotIndex];
-              const mark = p?.grade === 'perfect' ? '★绝机' : '';
+              const mark = p?.willInterruptBoss ? '⚡破招' : p?.grade === 'perfect' ? '★绝机' : '';
               return `[${h.slotIndex + 1}]${HERO_DEFS[h.id].name}${mark}`;
             })
             .join(' ')
@@ -790,7 +796,11 @@ export class HudController {
     const perfShardCapped =
       computePerfectUltShardBonus(snapshot.stats.perfectUlts, false) >= MAX_CAMPAIGN_PERFECT_ULT_SHARDS;
     const ascShardMult = getAscensionShardMult(snapshot.difficulty);
-    const topKey = `${snapshot.phase}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${options.selectedSlot}|${options.selectedBench}|${prepMismatchCount}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
+    const prepHoverKey =
+      snapshot.phase === 'prep' && (options.selectedSlot !== null || options.selectedBench !== null)
+        ? String(options.hoveredSlot)
+        : '-';
+    const topKey = `${snapshot.phase}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${options.selectedSlot}|${options.selectedBench}|${prepHoverKey}|${prepMismatchCount}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
     if (topKey === this.lastTopKey) return;
     this.lastTopKey = topKey;
 
@@ -858,16 +868,24 @@ export class HudController {
         ? `无尽额外墨晶 +${estShards}${ascTag}`
         : `本局预计墨晶 +${estShards}（${perfShardCapped ? `过波+15 / 绝机满+${MAX_CAMPAIGN_PERFECT_ULT_SHARDS}` : `过波+15 / 绝机+5，上限${MAX_CAMPAIGN_PERFECT_ULT_SHARDS}`}${ascTag}）`;
       const misPct = Math.round((1 - diffDef.mismatchedTerrainDamageMult) * 100);
+      const hoverSwapHint = formatPrepSwapHint(
+        snapshot,
+        options.selectedSlot,
+        options.selectedBench,
+        options.hoveredSlot,
+      );
       this.prepStripEl.textContent =
-        options.selectedBench !== null
-          ? '已选备战英雄：点击下方或场上任意符位即可上阵/替换'
-          : options.selectedSlot !== null
-            ? `已选 ${options.selectedSlot + 1} 号符位：点击另一符位换位（高台+25%射程 / 隘口+25%范围伤 / 泉眼+30%回能）`
-            : prepMismatchCount > 0
-              ? `备战中：${prepMismatchCount} 名英雄失位(-${misPct}%伤)，点下方标橙符位换位 · ${shardHint}`
-              : prepSpotlightRunes
-                ? `✦ 新符文「${prepSpotlightRunes}」已入池，${prepSpotlightCount > 1 ? '清完第 1 波起三选一陆续亮相' : '清完第 1 波三选一必亮相'} · ${shardHint}`
-                : `备战中：点击符位调位吃三地形加成 · ${shardHint}`;
+        hoverSwapHint !== null
+          ? hoverSwapHint
+          : options.selectedBench !== null
+            ? '已选备战英雄：悬停预览射程，点击标金「绝配」符位上阵/替换'
+            : options.selectedSlot !== null
+              ? `已选 ${options.selectedSlot + 1} 号符位：悬停另一符位预览射程，点标金「绝配」换位（高台+25%射程 / 隘口+25%范围伤 / 泉眼+30%回能）`
+              : prepMismatchCount > 0
+                ? `备战中：${prepMismatchCount} 名英雄失位(-${misPct}%伤)，点下方标橙符位换位 · ${shardHint}`
+                : prepSpotlightRunes
+                  ? `✦ 新符文「${prepSpotlightRunes}」已入池，${prepSpotlightCount > 1 ? '清完第 1 波起三选一陆续亮相' : '清完第 1 波三选一必亮相'} · ${shardHint}`
+                  : `备战中：点击符位调位吃三地形加成 · ${shardHint}`;
       this.prepStripEl.style.display = skyGuideActive ? 'none' : 'block';
     } else if (snapshot.phase === 'wave') {
       this.startWaveBtn.disabled = true;
@@ -918,7 +936,10 @@ export class HudController {
     this.liveUnlockToastEl.textContent = message;
   }
 
-  private renderBossBar(snapshot: SimSnapshot): void {
+  private renderBossBar(
+    snapshot: SimSnapshot,
+    ultPreviews: readonly (UltPreview | null)[],
+  ): void {
     const boss = snapshot.phase === 'wave' ? snapshot.enemies.find((e) => e.isBoss) ?? null : null;
     if (!boss) {
       if (this.lastBossKey !== '') {
@@ -932,7 +953,8 @@ export class HudController {
     const hpInt = Math.ceil(boss.hp);
     const shInt = Math.ceil(boss.shield);
     const telTenths = Math.ceil(boss.bossTelegraphTimer * 10);
-    const key = `${boss.id}|${hpInt}/${boss.maxHp}|${shInt}/${boss.maxShield}|${telTenths}|${boss.isStealth ? 1 : 0}`;
+    const breakerKey = telTenths > 0 ? getBossBreakerHotkeys(ultPreviews).join(',') : '';
+    const key = `${boss.id}|${hpInt}/${boss.maxHp}|${shInt}/${boss.maxShield}|${telTenths}|${breakerKey}|${boss.isStealth ? 1 : 0}`;
     if (key === this.lastBossKey) return;
     this.lastBossKey = key;
 
@@ -958,7 +980,11 @@ export class HudController {
     this.bossBarEl.classList.toggle('telegraphing', isTelegraph);
     this.bossTelegraphEl.classList.toggle('hidden', !isTelegraph);
     if (isTelegraph) {
-      this.bossTelegraphEl.textContent = `⚠ 施法「${boss.bossSkillName}」· 按 [1~8] 破招打断 (${(telTenths / 10).toFixed(1)}s)`;
+      this.bossTelegraphEl.textContent = formatBossTelegraphBanner(
+        boss.bossSkillName,
+        boss.bossTelegraphTimer,
+        ultPreviews,
+      );
     }
   }
 
@@ -1134,32 +1160,53 @@ export class HudController {
   private renderSlots(
     snapshot: SimSnapshot,
     selectedSlot: number | null,
+    selectedBench: number | null,
     ultPreviews: readonly (UltPreview | null)[],
   ): void {
     const mapSlots = getMapDef(snapshot.mapId).slots;
+    const isPrepPhase = snapshot.phase === 'prep';
+    const selectedHeroId: HeroId | null = isPrepPhase
+      ? selectedSlot !== null
+        ? (snapshot.slots[selectedSlot]?.id ?? null)
+        : selectedBench !== null
+          ? (snapshot.bench[selectedBench]?.id ?? null)
+          : null
+      : null;
+
     for (let i = 0; i < mapSlots.length; i++) {
       const slotDef = mapSlots[i]!;
       const hero = snapshot.slots[i];
       const refs = this.slotCards[i]!;
       const isSelected = selectedSlot === i;
       const preview = ultPreviews[i] ?? null;
+      const swapBadge =
+        selectedHeroId !== null && i !== selectedSlot
+          ? describeSwapFitBadge(selectedHeroId, slotDef.terrain, snapshot.difficulty, selectedBench !== null)
+          : null;
+      const swapKey = swapBadge ? `${swapBadge.tone}:${swapBadge.label}` : 'none';
 
       if (!hero) {
-        const emptyKey = `empty|${snapshot.mapId}|${isSelected ? 1 : 0}|${snapshot.phase}`;
+        const emptyKey = `empty|${snapshot.mapId}|${isSelected ? 1 : 0}|${snapshot.phase}|${swapKey}`;
         if (emptyKey === refs.lastRenderKey) continue;
         refs.lastRenderKey = emptyKey;
 
         refs.hotkeyEl.textContent = String(slotDef.hotkey);
         refs.terrainEl.className = `terrain-chip terrain-${slotDef.terrain}`;
         refs.terrainEl.textContent = slotDef.label;
-        refs.button.className = `slot-card empty${isSelected ? ' selected' : ''}`;
+        const swapCls = swapBadge ? ` swap-target-${swapBadge.tone}` : '';
+        refs.button.className = `slot-card empty${isSelected ? ' selected' : ''}${swapCls}`;
         refs.nameEl.textContent = '空符位';
         refs.tagsEl.textContent = '';
         refs.tagsEl.style.display = 'none';
         refs.ultEl.textContent = getTerrainBonus(slotDef.terrain).desc;
         refs.energyTrackEl.style.display = 'none';
-        refs.statusEl.className = '';
-        refs.statusEl.textContent = snapshot.phase === 'prep' ? '点击调位' : '未部署';
+        if (swapBadge) {
+          refs.statusEl.className = `prep-fit-badge ${swapBadge.tone}`;
+          refs.statusEl.textContent = swapBadge.label;
+        } else {
+          refs.statusEl.className = '';
+          refs.statusEl.textContent = snapshot.phase === 'prep' ? '点击调位' : '未部署';
+        }
         refs.pctEl.textContent = '';
         continue;
       }
@@ -1169,14 +1216,14 @@ export class HudController {
       const ocExtra = Math.max(0, Math.floor(hero.energy - hero.maxEnergy));
       const ocSpan = Math.max(1, hero.maxOvercharge - hero.maxEnergy);
       const ocPct = ocExtra > 0 ? Math.min(100, Math.floor((ocExtra / ocSpan) * 100)) : 0;
-      const isPrep = snapshot.phase === 'prep';
+      const isPrep = isPrepPhase;
       const isReady = snapshot.phase === 'wave' && hero.energy >= hero.maxEnergy;
       const resonanceActive = snapshot.phase === 'wave' && snapshot.ultResonanceTimer > 0;
-      const bossTel = resonanceActive && isReady && Boolean(preview?.willInterruptBoss) ? 1 : 0;
+      const willInterrupt = isReady && Boolean(preview?.willInterruptBoss);
       const gradeKey =
         isReady && preview ? `${preview.grade}:${preview.ultConflict ? 1 : 0}:${preview.hitCount}` : 'none';
 
-      const slotKey = `${snapshot.mapId}|${snapshot.phase}|${snapshot.difficulty}|${hero.id}|${hero.star}|${isSelected ? 1 : 0}|${pct}|${ocExtra}|${isReady ? 1 : 0}|${resonanceActive ? 1 : 0}|${bossTel}|${gradeKey}`;
+      const slotKey = `${snapshot.mapId}|${snapshot.phase}|${snapshot.difficulty}|${hero.id}|${hero.star}|${isSelected ? 1 : 0}|${swapKey}|${pct}|${ocExtra}|${isReady ? 1 : 0}|${resonanceActive ? 1 : 0}|${willInterrupt ? 1 : 0}|${gradeKey}`;
       if (slotKey === refs.lastRenderKey) continue;
       refs.lastRenderKey = slotKey;
 
@@ -1185,20 +1232,22 @@ export class HudController {
 
       const fit = isPrep ? getHeroTerrainFit(hero.id, slotDef.terrain) : null;
       const misMult = isPrep ? getDifficultyDef(snapshot.difficulty).mismatchedTerrainDamageMult : 1;
-      const isPrepMismatch = isPrep && fit?.fit === 'neutral' && misMult < 1;
+      const isPrepMismatch = isPrep && !swapBadge && fit?.fit === 'neutral' && misMult < 1;
 
       const isConflict = isReady && Boolean(preview?.ultConflict);
       const isResonanceExempt = isReady && resonanceActive && Boolean(preview) && !isConflict;
-      const perfectCls = isReady && preview?.grade === 'perfect' ? ' timing-perfect' : '';
+      const interruptCls = willInterrupt ? ' timing-interrupt' : '';
+      const perfectCls = !willInterrupt && isReady && preview?.grade === 'perfect' ? ' timing-perfect' : '';
       const resonanceCls = isConflict
         ? ' timing-conflict'
-        : isResonanceExempt
+        : isResonanceExempt && !willInterrupt
           ? ' timing-exempt'
           : '';
-      const readyClass = isReady ? ` ready-${def.color}${perfectCls}${resonanceCls}` : '';
+      const readyClass = isReady ? ` ready-${def.color}${interruptCls}${perfectCls}${resonanceCls}` : '';
       const prepMismatchCls = isPrepMismatch ? ' prep-mismatch' : '';
+      const swapTargetCls = swapBadge ? ` swap-target-${swapBadge.tone}` : '';
 
-      refs.button.className = `slot-card${isSelected ? ' selected' : ''}${readyClass}${prepMismatchCls}`;
+      refs.button.className = `slot-card${isSelected ? ' selected' : ''}${readyClass}${prepMismatchCls}${swapTargetCls}`;
       const starMark = hero.star > 1 ? ` ${'★'.repeat(hero.star)}` : '';
       refs.nameEl.textContent = `${def.name}${starMark}`;
       refs.tagsEl.textContent = def.tags.join('·');
@@ -1209,7 +1258,10 @@ export class HudController {
       refs.energyFillEl.style.width = `${pct}%`;
       refs.overchargeFillEl.style.width = `${ocPct}%`;
 
-      if (isPrep && fit) {
+      if (isPrep && swapBadge) {
+        refs.statusEl.className = `prep-fit-badge ${swapBadge.tone}`;
+        refs.statusEl.textContent = swapBadge.label;
+      } else if (isPrep && fit) {
         if (fit.fit === 'ideal') {
           refs.statusEl.className = 'prep-fit-badge ideal';
           refs.statusEl.textContent = '✦ 地形绝配';
@@ -1227,12 +1279,15 @@ export class HudController {
         if (preview.ultConflict) {
           refs.statusEl.className = 'ready-badge conflict';
           refs.statusEl.textContent = `灵脉冲突 ×${preview.hitCount}`;
+        } else if (willInterrupt) {
+          refs.statusEl.className = 'ready-badge interrupt';
+          refs.statusEl.textContent = resonanceActive
+            ? `⚡免冲 ×${preview.hitCount}`
+            : `⚡破招 ×${preview.hitCount}`;
         } else if (preview.grade === 'perfect') {
           refs.statusEl.className = 'ready-badge perfect';
           refs.statusEl.textContent = resonanceActive
-            ? bossTel
-              ? `★破招免冲 ×${preview.hitCount}`
-              : `★连招免冲 ×${preview.hitCount}`
+            ? `★连招免冲 ×${preview.hitCount}`
             : `★破阵绝机 ×${preview.hitCount}`;
         } else if (preview.grade === 'early') {
           refs.statusEl.className = 'ready-badge early';

@@ -133,7 +133,7 @@ class RunelineApp {
       onSlotClick: (slotIndex) => this.handleCanvasSlotClick(slotIndex),
       onSlotHover: (slotIndex) => {
         this.hoveredSlot = slotIndex;
-        this.scene.setSelection(this.selectedSlot, this.hoveredSlot, this.selectedBench !== null);
+        this.syncSceneSelection();
         this.renderHudNow();
       },
     });
@@ -288,7 +288,7 @@ class RunelineApp {
       onSlotButtonClick: (slotIndex) => this.handleSlotButtonClick(slotIndex),
       onSlotButtonHover: (slotIndex) => {
         this.hoveredSlot = slotIndex;
-        this.scene.setSelection(this.selectedSlot, this.hoveredSlot, this.selectedBench !== null);
+        this.syncSceneSelection();
         this.renderHudNow();
       },
       onPickDraftHero: (heroId) => this.pickDraftHero(heroId),
@@ -700,13 +700,28 @@ class RunelineApp {
     }
   }
 
+  private syncSceneSelection(snap?: SimSnapshot): void {
+    if (this.selectedSlot === null && this.selectedBench === null) {
+      this.scene.setSelection(null, this.hoveredSlot, null);
+      return;
+    }
+    const curSnap = snap ?? this.lastNonWaveSnap ?? this.sim.getSnapshot();
+    const selectedHeroId: HeroId | null =
+      this.selectedSlot !== null
+        ? (curSnap.slots[this.selectedSlot]?.id ?? null)
+        : this.selectedBench !== null
+          ? (curSnap.bench[this.selectedBench]?.id ?? null)
+          : null;
+    this.scene.setSelection(this.selectedSlot, this.hoveredSlot, selectedHeroId);
+  }
+
   private handleBenchClick(benchIndex: number): void {
     this.audio.unlock();
     const snap = this.sim.getSnapshot();
     if (snap.phase !== 'prep') return;
     this.selectedSlot = null;
     this.selectedBench = this.selectedBench === benchIndex ? null : benchIndex;
-    this.scene.setSelection(null, this.hoveredSlot, this.selectedBench !== null);
+    this.syncSceneSelection(snap);
     this.renderHudNow();
   }
 
@@ -716,7 +731,7 @@ class RunelineApp {
       this.audio.playSwap();
       this.selectedSlot = null;
       this.selectedBench = null;
-      this.scene.setSelection(null, this.hoveredSlot);
+      this.scene.setSelection(null, this.hoveredSlot, null);
       this.flushEventsAndRender(0);
     } else {
       this.audio.playInvalid();
@@ -728,7 +743,7 @@ class RunelineApp {
     if (slotIndex < 0 || slotIndex >= RUNE_SLOTS.length) {
       this.selectedSlot = null;
       this.selectedBench = null;
-      this.scene.setSelection(null, this.hoveredSlot);
+      this.scene.setSelection(null, this.hoveredSlot, null);
       this.renderHudNow();
       return;
     }
@@ -745,7 +760,7 @@ class RunelineApp {
         this.tryCastUlt(slotIndex);
       } else {
         this.selectedSlot = this.selectedSlot === slotIndex ? null : slotIndex;
-        this.scene.setSelection(this.selectedSlot, this.hoveredSlot);
+        this.syncSceneSelection(snap);
         this.renderHudNow();
       }
     }
@@ -776,7 +791,7 @@ class RunelineApp {
       }
       this.selectedBench = null;
       this.selectedSlot = null;
-      this.scene.setSelection(null, this.hoveredSlot);
+      this.scene.setSelection(null, this.hoveredSlot, null);
       this.flushEventsAndRender(0);
       return;
     }
@@ -784,7 +799,7 @@ class RunelineApp {
     if (this.selectedSlot === null) {
       if (snap.slots[slotIndex]) {
         this.selectedSlot = slotIndex;
-        this.scene.setSelection(this.selectedSlot, this.hoveredSlot);
+        this.syncSceneSelection(snap);
         this.renderHudNow();
       }
       return;
@@ -792,7 +807,7 @@ class RunelineApp {
 
     if (this.selectedSlot === slotIndex) {
       this.selectedSlot = null;
-      this.scene.setSelection(null, this.hoveredSlot);
+      this.scene.setSelection(null, this.hoveredSlot, null);
       this.renderHudNow();
       return;
     }
@@ -809,7 +824,7 @@ class RunelineApp {
       this.audio.playInvalid();
     }
     this.selectedSlot = null;
-    this.scene.setSelection(null, this.hoveredSlot);
+    this.scene.setSelection(null, this.hoveredSlot, null);
     this.flushEventsAndRender(0);
   }
 

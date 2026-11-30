@@ -7,7 +7,7 @@ import {
 import { ENEMY_DEFS } from './data/enemies';
 import {
   ALL_HERO_IDS,
-  getHeroEffectiveRange,
+  computeProjectedHeroRange,
   getHeroTerrainFit,
   HERO_DEFS,
   STAR_MULTIPLIERS,
@@ -589,12 +589,7 @@ export class RunelineSim {
   }
 
   private computeEffectiveRange(heroId: HeroId, terrain: TerrainType): number {
-    const base =
-      terrain === 'highland' && this.cachedRuneBonuses.highlandExtraRange > 0
-        ? HERO_DEFS[heroId].range *
-          (getTerrainBonus('highland').rangeMult + this.cachedRuneBonuses.highlandExtraRange)
-        : getHeroEffectiveRange(heroId, terrain);
-    return base * this.cachedRuneBonuses.globalRangeMult;
+    return computeProjectedHeroRange(heroId, terrain, this.cachedRuneBonuses);
   }
 
   private getMaxOvercharge(hero: HeroInternal): number {
