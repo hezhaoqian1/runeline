@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ALL_HERO_IDS, HERO_DEFS, RunelineSim, TICK_RATE, type RewardChoice } from '../../src/sim';
 import {
+  computeDraftCandidatePreview,
   computeRewardDeltaChips,
   computeRewardImpact,
   formatRewardContextPills,
@@ -257,5 +258,35 @@ describe('M5-2: Post-wave 3-choose-1 2-second readability preview & live impact 
       }
     }
     expect(sawSetupMark).toBe(true);
+  });
+
+  it('computes 2-second opening 5-choose-3 draft synergy activations and per-map terrain slot counts', () => {
+    // On star_summit (4 highland / 2 choke / 2 spring), jinge's ideal terrain is highland (4 slots)
+    const p0 = computeDraftCandidatePreview('jinge', [], 'star_summit');
+    expect(p0.recTerrain).toBe('highland');
+    expect(p0.mapTerrainSlots).toBe(4);
+    expect(p0.activatesTags).toEqual([]);
+    expect(p0.synergyPillText).toBe('');
+    expect(p0.role).toBe('破甲先手');
+
+    // On youjian_ravine (2 highland / 3 choke / 3 spring), linyan's ideal terrain is spring (3 slots)
+    const pSpring = computeDraftCandidatePreview('linyan', ['hanfeng'], 'youjian_ravine');
+    expect(pSpring.recTerrain).toBe('spring');
+    expect(pSpring.mapTerrainSlots).toBe(3);
+    // Picking linyan (霜/影) after hanfeng (霜/锋) activates 霜(2)「凝寒」
+    expect(pSpring.activatesTags).toEqual(['霜']);
+    expect(pSpring.isDoubleSynergy).toBe(false);
+    expect(pSpring.synergyPillText).toBe('✦ 启 霜(2)「凝寒」');
+
+    // Picking yanzhui (焰/锋) after hanfeng (霜/锋) + chizhu (焰/星) activates BOTH 焰(2) and 锋(2)!
+    const pDouble = computeDraftCandidatePreview('yanzhui', ['hanfeng', 'chizhu'], 'star_summit');
+    expect(pDouble.activatesTags).toEqual(['焰', '锋']);
+    expect(pDouble.isDoubleSynergy).toBe(true);
+    expect(pDouble.synergyPillText).toBe('✦ 双启 焰(2)+锋(2)');
+
+    // Already-picked hero never reports duplicate activation
+    const pPicked = computeDraftCandidatePreview('hanfeng', ['hanfeng'], 'star_summit');
+    expect(pPicked.activatesTags).toEqual([]);
+    expect(pPicked.synergyPillText).toBe('');
   });
 });

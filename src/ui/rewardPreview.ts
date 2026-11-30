@@ -2,11 +2,14 @@ import {
   ENEMY_DEFS,
   HERO_DEFS,
   RUNE_DEFS,
+  SYNERGY_DEFS,
   generateEndlessWave,
   getHeroTerrainFit,
+  getMapDef,
   getTerrainBonus,
   getWaveDef,
   type HeroId,
+  type MapId,
   type RewardChoice,
   type RuneId,
   type SimSnapshot,
@@ -139,6 +142,27 @@ function getUpcomingWaveDef(snapshot: SimSnapshot): WaveDef | undefined {
   return getWaveDef(waveSetId, snapshot.wave);
 }
 
+export interface DraftCandidatePreview {
+  readonly recTerrain: TerrainType;
+  readonly recTerrainLabel: string;
+  readonly mapTerrainSlots: number;
+  readonly role: string;
+  readonly ultShort: string;
+  readonly activatesTags: readonly Tag[];
+  readonly isDoubleSynergy: boolean;
+  readonly synergyPillText: string;
+}
+
+export function recommendedTerrainType(heroId: HeroId): TerrainType {
+  const terrains: readonly TerrainType[] = ['highland', 'choke', 'spring'];
+  for (const t of terrains) {
+    if (getHeroTerrainFit(heroId, t).fit === 'ideal') {
+      return t;
+    }
+  }
+  return 'highland';
+}
+
 export function recommendedTerrainLabel(heroId: HeroId): string {
   const terrains: readonly TerrainType[] = ['highland', 'choke', 'spring'];
   for (const t of terrains) {
@@ -147,6 +171,62 @@ export function recommendedTerrainLabel(heroId: HeroId): string {
     }
   }
   return '任意';
+}
+
+/**
+ * Computes 2-second scannable preview metadata for an opening 5-choose-3 draft candidate:
+ * exact map terrain slot count for its ideal terrain, verified role/ult summary,
+ * and live synergy activation preview given currently picked heroes.
+ */
+export function computeDraftCandidatePreview(
+  heroId: HeroId,
+  pickedIds: readonly HeroId[],
+  mapId: MapId,
+): DraftCandidatePreview {
+  const recTerrain = recommendedTerrainType(heroId);
+  const recTerrainLabel = getTerrainBonus(recTerrain).label;
+  const mapTerrainSlots = getMapDef(mapId).slots.filter((s) => s.terrain === recTerrain).length;
+  const summary = HERO_CARD_SUMMARY[heroId];
+
+  const activatesTags: Tag[] = [];
+  if (!pickedIds.includes(heroId)) {
+    const tagCounts = new Map<Tag, number>();
+    const seenPicked = new Set<HeroId>();
+    for (let i = 0; i < pickedIds.length; i++) {
+      const pid = pickedIds[i]!;
+      if (seenPicked.has(pid)) continue;
+      seenPicked.add(pid);
+      for (const tag of HERO_DEFS[pid].tags) {
+        tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
+      }
+    }
+    for (const tag of HERO_DEFS[heroId].tags) {
+      if ((tagCounts.get(tag) ?? 0) === 1) {
+        activatesTags.push(tag);
+      }
+    }
+  }
+
+  const isDoubleSynergy = activatesTags.length >= 2;
+  let synergyPillText = '';
+  if (isDoubleSynergy) {
+    synergyPillText = `✦ 双启 ${activatesTags.map((t) => `${t}(2)`).join('+')}`;
+  } else if (activatesTags.length === 1) {
+    const tag = activatesTags[0]!;
+    const tier2Label = SYNERGY_DEFS[tag].tiers[0]?.label ?? '';
+    synergyPillText = `✦ 启 ${tag}(2)「${tier2Label}」`;
+  }
+
+  return {
+    recTerrain,
+    recTerrainLabel,
+    mapTerrainSlots,
+    role: summary.role,
+    ultShort: summary.ultShort,
+    activatesTags,
+    isDoubleSynergy,
+    synergyPillText,
+  };
 }
 
 function countTerrains(snapshot: SimSnapshot): { highland: number; choke: number; spring: number } {

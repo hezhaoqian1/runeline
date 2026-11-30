@@ -45,6 +45,7 @@ import {
   type RuneCodexFilter,
 } from './metaModal';
 import {
+  computeDraftCandidatePreview,
   computeRewardDeltaChips,
   computeRewardImpact,
   formatRewardContextPills,
@@ -1462,9 +1463,13 @@ export class HudController {
 
     const activeSynChips = snapshot.synergies
       .filter((s) => s.count > 0)
-      .map((s) => `<span class="draft-syn-chip${s.activeTier >= 2 ? ' active' : ''}">${s.tag} ${s.count}${s.activeTier >= 2 ? ' ✓' : ''}</span>`)
+      .map((s) => {
+        const tierLabel = s.activeTier >= 2 ? ` ${SYNERGY_DEFS[s.tag].tiers[0]?.label ?? ''} ✓` : '';
+        return `<span class="draft-syn-chip${s.activeTier >= 2 ? ' active' : ''}">${s.tag} ${s.count}${tierLabel}</span>`;
+      })
       .join('');
-    this.draftPreviewEl.innerHTML = activeSynChips || '<span class="draft-syn-hint">凑齐 2 同标签激活羁绊</span>';
+    this.draftPreviewEl.innerHTML =
+      activeSynChips || '<span class="draft-syn-hint">凑齐 2 同标签激活羁绊 · 建议含 1 名「起手」英雄打连招绝机</span>';
 
     this.draftCardsEl.innerHTML = draft.candidates
       .map((heroId, idx) => {
@@ -1472,19 +1477,28 @@ export class HudController {
         const picked = draft.picked.includes(heroId);
         const isNew =
           options.sessionNewUnlockIds.has(heroId) || spotlightInDraft.includes(heroId);
-        const recTerrain = recommendedTerrainLabel(heroId);
-        return `<button class="draft-card color-${def.color}${picked ? ' picked' : ''}${isNew ? ' new-unlock-card' : ''}" type="button" data-draft-hero="${heroId}" data-new-unlock="${isNew ? '1' : '0'}" ${picked ? 'disabled' : ''}>
+        const preview = computeDraftCandidatePreview(heroId, draft.picked, snapshot.mapId);
+        const synGlowCls = !picked && preview.activatesTags.length > 0 ? ' draft-syn-glow' : '';
+        const synPillHtml =
+          !picked && preview.synergyPillText
+            ? `<div class="draft-card-syn-badge${preview.isDoubleSynergy ? ' double-syn' : ''}">${escapeHtml(preview.synergyPillText)}</div>`
+            : '';
+        return `<button class="draft-card color-${def.color}${picked ? ' picked' : ''}${synGlowCls}${isNew ? ' new-unlock-card' : ''}" type="button" data-draft-hero="${heroId}" data-new-unlock="${isNew ? '1' : '0'}" data-draft-syn="${preview.activatesTags.length}" ${picked ? 'disabled' : ''}>
           <div class="choice-top-row">
             <span class="hotkey-chip">${idx + 1}</span>
             <span class="choice-top-badges">
               ${isNew ? '<span class="new-unlock-badge">新解锁</span>' : ''}
-              <span class="terrain-chip">推荐：${recTerrain}</span>
+              <span class="terrain-chip terrain-${preview.recTerrain}">宜${preview.recTerrainLabel}·图×${preview.mapTerrainSlots}</span>
             </span>
           </div>
-          <div class="draft-hero-title">${def.name}</div>
-          <div class="draft-hero-sub">${def.title}</div>
-          <div class="draft-tags">${def.tags.map((t) => `<span class="tag-pill">${t}</span>`).join('')}</div>
-          <div class="choice-desc"><b>大招·${def.ultName}</b><br/>${def.ultDesc}</div>
+          <div class="draft-name-row">
+            <span class="draft-hero-title">${def.name}</span>
+            <span class="reward-role-chip">${escapeHtml(preview.role)}</span>
+          </div>
+          <div class="draft-tags">${def.tags.map((t) => `<span class="tag-pill">${t}</span>`).join('')}<span class="draft-hero-sub">${def.title}</span></div>
+          ${synPillHtml}
+          <div class="draft-ult-summary">${escapeHtml(preview.ultShort)}</div>
+          <div class="choice-desc draft-passive">被动：${escapeHtml(def.passiveDesc)}</div>
           <div class="draft-pick-foot">${picked ? '已入选 ✓' : '点击点将'}</div>
         </button>`;
       })
