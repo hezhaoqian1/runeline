@@ -143,6 +143,8 @@ export interface HudCallbacks {
   readonly onWelcomeStartGuided: () => void;
   readonly onWelcomeStartFull: () => void;
   readonly onExpandDraftSetup: () => void;
+  readonly onApplyLowQuality: () => void;
+  readonly onDismissLowFpsSuggestion: () => void;
 }
 
 export interface HudViewOptions {
@@ -212,6 +214,8 @@ export class HudController {
   private readonly prepStripEl: HTMLElement;
   private readonly endlessStripEl: HTMLElement;
   private readonly fpsPillEl: HTMLElement;
+  private readonly lowFpsBannerEl: HTMLElement;
+  private readonly lowFpsTextEl: HTMLElement;
   private readonly guideBannerEl: HTMLElement;
   private readonly guideBadgeEl: HTMLElement;
   private readonly guideTitleEl: HTMLElement;
@@ -331,6 +335,11 @@ export class HudController {
       <div class="endless-affix-strip hud-panel hidden" data-role="endless-affix-strip"></div>
       <div class="prep-strip" data-role="prep-strip"></div>
       <div class="fps-pill hidden" data-role="fps-pill">60 FPS</div>
+      <div class="low-fps-suggest hud-panel hidden" data-role="low-fps-suggest">
+        <span data-role="low-fps-text">⚡ 帧率偏低</span>
+        <button class="hud-btn primary mini-btn" type="button" data-action="apply-low-quality">切流畅省电</button>
+        <button class="hud-btn mini-btn" type="button" data-action="dismiss-low-fps" title="忽略提示">×</button>
+      </div>
       <div class="hud-font-prewarm" aria-hidden="true"><span>✦★⚡⚠✓⇄×0123456789连招破招绝机</span><b>✦★⚡⚠✓⇄×0123456789连招破招绝机</b></div>
 
       <div class="guide-banner hud-panel hidden" data-role="guide-banner">
@@ -536,6 +545,8 @@ export class HudController {
     this.prepStripEl = root.querySelector('[data-role="prep-strip"]') as HTMLElement;
     this.endlessStripEl = root.querySelector('[data-role="endless-affix-strip"]') as HTMLElement;
     this.fpsPillEl = root.querySelector('[data-role="fps-pill"]') as HTMLElement;
+    this.lowFpsBannerEl = root.querySelector('[data-role="low-fps-suggest"]') as HTMLElement;
+    this.lowFpsTextEl = root.querySelector('[data-role="low-fps-text"]') as HTMLElement;
     this.guideBannerEl = root.querySelector('[data-role="guide-banner"]') as HTMLElement;
     this.guideBadgeEl = root.querySelector('[data-role="guide-badge"]') as HTMLElement;
     this.guideTitleEl = root.querySelector('[data-role="guide-title"]') as HTMLElement;
@@ -772,6 +783,16 @@ export class HudController {
     this.rewardRunesCodexBtn.addEventListener(
       'click',
       () => callbacks.onOpenMeta('unlocks', 'runes'),
+      { signal },
+    );
+    (root.querySelector('[data-action="apply-low-quality"]') as HTMLButtonElement).addEventListener(
+      'click',
+      callbacks.onApplyLowQuality,
+      { signal },
+    );
+    (root.querySelector('[data-action="dismiss-low-fps"]') as HTMLButtonElement).addEventListener(
+      'click',
+      callbacks.onDismissLowFpsSuggestion,
       { signal },
     );
     this.guideActionBtn.addEventListener('click', callbacks.onStartWave, { signal });
@@ -1027,6 +1048,12 @@ export class HudController {
     const roundedFps = Math.max(0, Math.round(fps));
     this.fpsPillEl.textContent = `${roundedFps} FPS · ${frameMs.toFixed(1)}ms`;
     this.fpsPillEl.classList.toggle('low-fps', roundedFps > 0 && roundedFps < 45);
+  }
+
+  updateLowFpsSuggestion(show: boolean, measuredFps: number): void {
+    this.lowFpsBannerEl.classList.toggle('hidden', !show);
+    if (!show) return;
+    this.lowFpsTextEl.textContent = `⚡ 帧率偏低 (${Math.max(1, Math.round(measuredFps))} FPS)`;
   }
 
   render(snapshot: SimSnapshot, options: HudViewOptions): void {

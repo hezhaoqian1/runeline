@@ -54,6 +54,7 @@ import { BattleScene } from './render/BattleScene';
 import { HudController } from './ui/hud';
 import type { CodexSubTab, MetaTab, RuneCodexFilter, VerifiedRunBadge } from './ui/metaModal';
 import { OnboardingTracker } from './ui/onboarding';
+import { LowFpsMonitor, getPeriodicUpdateTicks } from './ui/perfGuard';
 
 const DEFAULT_SEED = 20261128;
 const MAX_CATCHUP_STEPS_1X = 2;
@@ -87,6 +88,7 @@ class RunelineApp {
   private sim: RunelineSim;
   private readonly audio = new ProceduralAudio();
   private readonly settingsStore = new SettingsStore();
+  private readonly lowFpsMonitor = new LowFpsMonitor();
   private readonly onboarding = new OnboardingTracker();
   private readonly meta = new MetaProgressStore();
   private readonly activeRunSave = new ActiveRunSaveStore();
@@ -221,6 +223,7 @@ class RunelineApp {
       },
       onSetQuality: (quality) => {
         this.settingsStore.setQuality(quality);
+        this.lowFpsMonitor.onQualityChanged(quality);
         this.applySceneSettings();
         this.settingsStatusMsg = `✓ 已切换至「${QUALITY_DEFS[quality].label}」档位`;
         this.renderHudNow();
@@ -257,6 +260,7 @@ class RunelineApp {
       },
       onResetAllSettings: () => {
         this.settingsStore.resetAll();
+        this.lowFpsMonitor.onQualityChanged(this.settingsStore.get().quality);
         this.capturingKeyAction = null;
         this.applySettingsToRuntime();
         this.settingsStatusMsg = '✓ 已恢复全部默认设置';
@@ -424,6 +428,18 @@ class RunelineApp {
         this.firstRunGuidedDraft = false;
         this.renderHudNow();
       },
+      onApplyLowQuality: () => {
+        this.audio.unlock();
+        this.audio.playSwap();
+        this.settingsStore.setQuality('low');
+        this.lowFpsMonitor.onQualityChanged('low');
+        this.applySceneSettings();
+        this.renderHudNow();
+      },
+      onDismissLowFpsSuggestion: () => {
+        this.lowFpsMonitor.dismiss();
+        this.syncLowFpsBanner();
+      },
     });
 
     this.game = new Phaser.Game({
@@ -461,10 +477,17 @@ class RunelineApp {
     this.scene.setRenderSettings(s.quality, s.screenShake);
   }
 
+  private syncLowFpsBanner(): void {
+    const state = this.lowFpsMonitor.getState();
+    const modalBlocking = this.metaModalOpen || this.settingsModalOpen || this.welcomeOpen;
+    this.hud.updateLowFpsSuggestion(state.suggestLowQuality && !modalBlocking, state.measuredFps);
+  }
+
   private applySettingsToRuntime(): void {
     this.applyAudioSettings();
     this.applySceneSettings();
     this.hud.updateFps(this.lastMeasuredFps, this.lastMeasuredFrameMs, this.settingsStore.get().showFps);
+    this.syncLowFpsBanner();
   }
 
   private toggleSpeed(): void {
@@ -1258,13 +1281,14 @@ class RunelineApp {
       } else {
         // Coalesce active-wave render into the next rAF to prevent synchronous double snapshot/text-upload spikes;
         // on dense swarms (>60 enemies) without an active Boss telegraph, stagger preview recompute by 1 sim tick (~16ms)
+        const periodicTicks = getPeriodicUpdateTicks(this.settingsStore.get().quality);
         this.forceWaveRefresh = true;
-        this.hudDirtyCounter = 4;
+        this.hudDirtyCounter = periodicTicks;
         const denseNonBoss =
           this.lastWaveSnap !== null &&
           this.lastWaveSnap.enemies.length > 60 &&
           !this.lastWaveSnap.anyBossTelegraph;
-        this.ultPreviewDirtyCounter = denseNonBoss ? 3 : 4;
+        this.ultPreviewDirtyCounter = denseNonBoss ? Math.max(0, periodicTicks - 1) : periodicTicks;
       }
     } else {
       this.audio.playInvalid();
@@ -1345,6 +1369,7 @@ class RunelineApp {
     this.audio.playEvents(events);
     this.scene.syncState(snap, events, dtSec, ultPreviews);
     this.hud.render(snap, this.hudOptions(snap, ultPreviews));
+    this.syncLowFpsBanner();
     this.persistActiveRunNow(snap);
   }
 
@@ -1359,6 +1384,7 @@ class RunelineApp {
     this.lastUltPreviews = ultPreviews;
     this.ultPreviewDirtyCounter = 0;
     this.hud.render(snap, this.hudOptions(snap, ultPreviews));
+    this.syncLowFpsBanner();
   }
 
   private hudOptions(snap: SimSnapshot, ultPreviews: readonly (UltPreview | null)[]) {
@@ -1427,6 +1453,7 @@ class RunelineApp {
     const rawDt = Math.min(0.05, frameDeltaMs / 1000);
     this.lastFrameMs = nowMs;
 
+    const curSettings = this.settingsStore.get();
     if (frameDeltaMs > 0 && frameDeltaMs < 1000) {
       this.fpsSampleFrames += 1;
       this.fpsSampleMs += frameDeltaMs;
@@ -1438,7 +1465,16 @@ class RunelineApp {
         this.fpsSampleFrames = 0;
         this.fpsSampleMs = 0;
         this.fpsLastRenderMs = nowMs;
-        this.hud.updateFps(fps, avgMs, this.settingsStore.get().showFps);
+        this.hud.updateFps(fps, avgMs, curSettings.showFps);
+        const inActiveWave =
+          !(typeof document !== 'undefined' && document.hidden) &&
+          !this.metaModalOpen &&
+          !this.settingsModalOpen &&
+          !this.welcomeOpen &&
+          !this.resumeWavePaused &&
+          this.sim.getPhase() === 'wave';
+        this.lowFpsMonitor.sample(fps, inActiveWave, curSettings.quality);
+        this.syncLowFpsBanner();
       }
     }
 
@@ -1481,9 +1517,12 @@ class RunelineApp {
       this.accumulator = 0;
     }
 
-    // On high-refresh displays (e.g. 120Hz), skip cloning 400+ enemy snapshots when 0 sim ticks ran and no manual command is pending
+    // On high-refresh displays (e.g. 120Hz), skip cloning 400+ enemy snapshots when 0 sim ticks ran and no manual command is pending;
+    // on 'low' (流畅省电), also skip redundant full scene sync when 0 sim ticks advanced!
     if (steps === 0 && !this.forceWaveRefresh && this.lastWaveSnap !== null) {
-      this.scene.syncState(this.lastWaveSnap, RunelineApp.EMPTY_EVENTS, rawDt, this.lastUltPreviews);
+      if (curSettings.quality !== 'low') {
+        this.scene.syncState(this.lastWaveSnap, RunelineApp.EMPTY_EVENTS, rawDt, this.lastUltPreviews);
+      }
       this.rafId = requestAnimationFrame(this.loop);
       return;
     }
@@ -1519,12 +1558,13 @@ class RunelineApp {
       }
     }
 
-    // Pace HUD and cluster ult previews by sim ticks (~15Hz) rather than display refresh rate
+    // Pace HUD and cluster ult previews by sim ticks scaled to graphics quality (15Hz high / 10Hz medium / 7.5Hz low)
+    const periodicTicks = getPeriodicUpdateTicks(curSettings.quality);
     const tickAdvance = Math.max(1, steps);
     this.hudDirtyCounter += tickAdvance;
     this.ultPreviewDirtyCounter += tickAdvance;
-    const periodicHudTick = this.hudDirtyCounter >= 4;
-    const periodicUltTick = this.ultPreviewDirtyCounter >= 4;
+    const periodicHudTick = this.hudDirtyCounter >= periodicTicks;
+    const periodicUltTick = this.ultPreviewDirtyCounter >= periodicTicks;
     const refreshHudNow = hasStructural || periodicHudTick;
     const deferDenseUltPreview =
       hasSoftUltPreviewTrigger &&
@@ -1535,7 +1575,7 @@ class RunelineApp {
       this.lastUltPreviews.length === snap.slots.length;
     if (deferDenseUltPreview) {
       // Stagger dense-swarm preview scan to the next sim tick (~16ms) so it never stacks onto the ult cast/impact burst frame
-      this.ultPreviewDirtyCounter = 3;
+      this.ultPreviewDirtyCounter = Math.max(0, periodicTicks - 1);
     } else if (
       periodicUltTick ||
       hasUrgentUltPreviewTrigger ||

@@ -180,6 +180,12 @@ export class BattleScene extends Phaser.Scene {
     }
   }
 
+  private arcSegs(baseSegs: number): number {
+    if (this.quality === 'low') return Math.max(10, Math.round(baseSegs * 0.5));
+    if (this.quality === 'medium') return Math.max(14, Math.round(baseSegs * 0.75));
+    return baseSegs;
+  }
+
   private triggerShake(durationMs: number, intensity: number): void {
     if (!this.isCreated || !this.screenShakeEnabled) return;
     this.cameras?.main?.shake(durationMs, intensity, false);
@@ -920,6 +926,9 @@ export class BattleScene extends Phaser.Scene {
 
   private syncEnemies(snapshot: SimSnapshot): void {
     const stamp = this.frameStamp;
+    const isLow = this.quality === 'low';
+    const denseLow = isLow && snapshot.enemies.length > 80;
+    const ultraLow = isLow && snapshot.enemies.length > 150;
     for (let i = 0; i < snapshot.enemies.length; i++) {
       const enemy = snapshot.enemies[i]!;
       const drawY = enemy.isFlying ? enemy.y - 6 : enemy.y;
@@ -947,7 +956,10 @@ export class BattleScene extends Phaser.Scene {
       if (sprite.depth !== targetDepth) {
         sprite.setDepth(targetDepth);
       }
-      if (entry.lastAngle !== enemy.angle) {
+      if (
+        Number.isNaN(entry.lastAngle) ||
+        (denseLow ? Math.abs(entry.lastAngle - enemy.angle) > 0.04 : entry.lastAngle !== enemy.angle)
+      ) {
         entry.lastAngle = enemy.angle;
         sprite.setRotation(enemy.angle);
       }
@@ -960,16 +972,21 @@ export class BattleScene extends Phaser.Scene {
       if (sprite.scaleX !== telegraphScale) {
         sprite.setScale(telegraphScale);
       }
+      const isMajor = enemy.isBoss || enemy.isElite;
       const targetTint =
-        enemy.freezeTimer > 0
-          ? 0x7be8e3
-          : enemy.burnTimer > 0
-            ? 0xff9f85
-            : enemy.hasteTimer > 0
-              ? 0xffd27d
-              : enemy.slowRatio > 0
-                ? 0xa7dfdd
-                : 0xffffff;
+        ultraLow && !isMajor
+          ? enemy.freezeTimer > 0
+            ? 0x7be8e3
+            : 0xffffff
+          : enemy.freezeTimer > 0
+            ? 0x7be8e3
+            : enemy.burnTimer > 0
+              ? 0xff9f85
+              : enemy.hasteTimer > 0
+                ? 0xffd27d
+                : enemy.slowRatio > 0
+                  ? 0xa7dfdd
+                  : 0xffffff;
       if (sprite.tintTopLeft !== targetTint) {
         if (targetTint === 0xffffff) {
           sprite.clearTint();
@@ -1260,7 +1277,8 @@ export class BattleScene extends Phaser.Scene {
       if (energyRatio > 0.01) {
         const isFull = energyRatio >= 0.999;
         const span = isFull ? Math.PI * 2 : Math.PI * 2 * energyRatio;
-        const segs = isFull ? 28 : Math.max(4, Math.ceil((span / (Math.PI * 2)) * 28));
+        const fullSegs = this.arcSegs(28);
+        const segs = isFull ? fullSegs : Math.max(4, Math.ceil((span / (Math.PI * 2)) * fullSegs));
         g.lineStyle(3.4, pal.hex, 0.92);
         this.strokeArcPoly(g, hero.x, hero.y, 35, -Math.PI / 2, -Math.PI / 2 + span, segs, isFull);
       }
@@ -1273,7 +1291,8 @@ export class BattleScene extends Phaser.Scene {
         );
         const isFullOc = ocRatio >= 0.999;
         const ocSpan = isFullOc ? Math.PI * 2 : Math.PI * 2 * ocRatio;
-        const ocSegs = isFullOc ? 28 : Math.max(4, Math.ceil((ocSpan / (Math.PI * 2)) * 28));
+        const fullOcSegs = this.arcSegs(28);
+        const ocSegs = isFullOc ? fullOcSegs : Math.max(4, Math.ceil((ocSpan / (Math.PI * 2)) * fullOcSegs));
         g.lineStyle(2.6, GOLD_PERFECT, 0.92);
         this.strokeArcPoly(
           g,
@@ -1312,7 +1331,7 @@ export class BattleScene extends Phaser.Scene {
       if (snapshot.phase === 'wave' && hero.energy >= hero.maxEnergy) {
         const pulse = 40 + 5.5 * (0.5 + 0.5 * Math.sin(this.pulseTime * 7));
         g.lineStyle(2.4, pal.hex, 0.78);
-        this.strokeArcPoly(g, hero.x, hero.y, pulse, 0, Math.PI * 2, 28, true);
+        this.strokeArcPoly(g, hero.x, hero.y, pulse, 0, Math.PI * 2, this.arcSegs(28), true);
       }
     }
 
@@ -1356,17 +1375,20 @@ export class BattleScene extends Phaser.Scene {
         );
       } else if (zone.kind === 'frost_seal' || zone.kind === 'shadow_seal') {
         const fade = Math.min(1, zone.remaining * 1.4);
+        const segs = this.arcSegs(32);
         g.fillStyle(pal.hex, 0.17 * fade);
-        this.fillDiscPoly(g, zone.x, zone.y, zone.radius, 32);
+        this.fillDiscPoly(g, zone.x, zone.y, zone.radius, segs);
         g.lineStyle(2.4, pal.hex, 0.8 * fade);
-        this.strokeArcPoly(g, zone.x, zone.y, zone.radius, 0, Math.PI * 2, 32, true);
-        g.lineStyle(1.5, zone.kind === 'shadow_seal' ? 0x2b2622 : 0x7be8e3, 0.7 * fade);
-        for (let k = 0; k < 8; k++) {
-          const a = this.pulseTime * 0.4 + (k * Math.PI) / 4;
-          g.beginPath();
-          g.moveTo(zone.x + Math.cos(a) * 18, zone.y + Math.sin(a) * 18);
-          g.lineTo(zone.x + Math.cos(a) * zone.radius, zone.y + Math.sin(a) * zone.radius);
-          g.strokePath();
+        this.strokeArcPoly(g, zone.x, zone.y, zone.radius, 0, Math.PI * 2, segs, true);
+        if (this.quality !== 'low') {
+          g.lineStyle(1.5, zone.kind === 'shadow_seal' ? 0x2b2622 : 0x7be8e3, 0.7 * fade);
+          for (let k = 0; k < 8; k++) {
+            const a = this.pulseTime * 0.4 + (k * Math.PI) / 4;
+            g.beginPath();
+            g.moveTo(zone.x + Math.cos(a) * 18, zone.y + Math.sin(a) * 18);
+            g.lineTo(zone.x + Math.cos(a) * zone.radius, zone.y + Math.sin(a) * zone.radius);
+            g.strokePath();
+          }
         }
       } else if (zone.kind === 'gold_slash_flash') {
         const fade = ratio;
@@ -1439,10 +1461,16 @@ export class BattleScene extends Phaser.Scene {
     let setupMarkCount = 0;
     const dangerPulseAlpha = 0.65 + 0.35 * Math.sin(this.pulseTime * 14);
     const setupPulse = 0.62 + 0.32 * Math.sin(this.pulseTime * 10);
-    const highDensity = snapshot.enemies.length > 150;
-    const maxStatusSprites = highDensity ? 96 : 400;
+    const isLow = this.quality === 'low';
+    const isMed = this.quality === 'medium';
+    const enemyCount = snapshot.enemies.length;
+    const highDensity = enemyCount > 150;
+    const denseLow = isLow && enemyCount > 80;
+    const ultraLow = isLow && enemyCount > 150;
+    const maxStatusSprites = isLow ? 16 : isMed ? 48 : highDensity ? 96 : 400;
+    const maxSetupMarks = isLow ? 6 : isMed ? 14 : 24;
 
-    for (let i = 0; i < snapshot.enemies.length; i++) {
+    for (let i = 0; i < enemyCount; i++) {
       const e = snapshot.enemies[i]!;
       const isBrute = e.type === 'stone_brute';
       const isMajor = e.isBoss || e.isElite;
@@ -1467,7 +1495,7 @@ export class BattleScene extends Phaser.Scene {
         if (!ring.visible) ring.setVisible(true);
       }
 
-      if (e.armorBreakTimer > 0 && (isMajor || armorBreakIdx < maxStatusSprites)) {
+      if (e.armorBreakTimer > 0 && (isMajor || (!ultraLow && armorBreakIdx < maxStatusSprites))) {
         const ring = this.acquirePooledImage(
           this.armorBreakRingPool,
           armorBreakIdx++,
@@ -1481,15 +1509,15 @@ export class BattleScene extends Phaser.Scene {
         if (!ring.visible) ring.setVisible(true);
       }
 
-      if (e.vulnTimer > 0 && (isMajor || vulnIdx < maxStatusSprites)) {
+      if (e.vulnTimer > 0 && (isMajor || (!ultraLow && vulnIdx < maxStatusSprites))) {
         const tri = this.acquirePooledImage(this.vulnTriPool, vulnIdx++, 'vfx_vuln_tri', 44);
         tri.x = e.x;
         tri.y = barY - (e.shield > 0 ? 10 : 6);
         if (!tri.visible) tri.setVisible(true);
       }
 
-      // Subtle turquoise-gold diamond marker on enemies primed by a Setup Ult (capped at <=24 for 400-enemy 60fps; drawn at depth 43 above sprites & HP bars!)
-      if ((e.ultSetupTimer ?? 0) > 0.05 && (isMajor || setupMarkCount < 24)) {
+      // Subtle turquoise-gold diamond marker on enemies primed by a Setup Ult (capped by quality for low-end 60fps; drawn at depth 43 above sprites & HP bars!)
+      if ((e.ultSetupTimer ?? 0) > 0.05 && (isMajor || setupMarkCount < maxSetupMarks)) {
         setupMarkCount += 1;
         const mx = e.x + barW * 0.5 + 7;
         const my = barY + 2;
@@ -1499,7 +1527,9 @@ export class BattleScene extends Phaser.Scene {
 
       if (e.hp < e.maxHp || e.shield > 0 || e.isBoss || e.isElite || isBrute) {
         const hpRatio = Math.max(0, Math.min(1, e.hp / e.maxHp));
-        this.barBgBuf.push(barX - 1, barY - 1, barW + 2, barH + 2);
+        if (!denseLow || isMajor || e.dangerRatio >= LEAK_DANGER_RATIO) {
+          this.barBgBuf.push(barX - 1, barY - 1, barW + 2, barH + 2);
+        }
 
         const hpFillW = Math.max(0.5, barW * hpRatio);
         if (e.dangerRatio >= LEAK_DANGER_RATIO || e.bossTelegraphTimer > 0) {
@@ -1515,7 +1545,10 @@ export class BattleScene extends Phaser.Scene {
           this.barShieldBuf.push(barX, barY - 4, Math.max(1, barW * shRatio), 3);
         }
 
-        if (e.effectiveArmor > 0 && (!highDensity || isMajor)) {
+        if (
+          e.effectiveArmor > 0 &&
+          ((!highDensity && !denseLow && !(isMed && enemyCount > 100)) || isMajor)
+        ) {
           this.barArmorBuf.push(barX, barY + barH + 1, barW * 0.45, 2.2);
         }
       }

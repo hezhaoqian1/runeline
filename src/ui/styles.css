@@ -2835,6 +2835,29 @@ body {
   color: #fff6ed;
 }
 
+.low-fps-suggest {
+  position: absolute;
+  bottom: 134px;
+  right: 226px;
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border-color: #c55422;
+  background: rgba(254, 247, 232, 0.96);
+  font-size: 0.75em;
+  font-weight: 700;
+  color: #8c2f0c;
+  box-shadow: 0 3px 10px rgba(130, 52, 18, 0.22);
+  white-space: nowrap;
+}
+
+.low-fps-suggest.hidden {
+  display: none;
+}
+
 .settings-scroll {
   width: 90%;
   max-width: 900px;
