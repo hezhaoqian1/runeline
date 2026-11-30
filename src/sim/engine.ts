@@ -4383,9 +4383,13 @@ export class RunelineSim {
       }
 
       // 霜(6) brittle current-HP bonus damage added AFTER crit/multipliers, scaling sublinearly with wave hpScale
+      // Bosses bake wave HP into ENEMY_DEFS.maxHp with smaller hpScale (1.0..5.6); normalize by maxHp/250 so bosses aren't throttled below trash mobs
       if (isControlled && syn.controlledHitCurrentHpRatio > 0 && isDirectHit) {
+        const effectiveScale = enemy.isBoss
+          ? Math.max(enemy.hpScale, enemy.maxHp / 250)
+          : enemy.hpScale;
         const scaledFrostCap =
-          FROST_CURRENT_HP_BONUS_CAP * Math.max(1, Math.pow(enemy.hpScale, 0.72) * 0.45);
+          FROST_CURRENT_HP_BONUS_CAP * Math.max(1, Math.pow(effectiveScale, 0.72) * 0.45);
         dmg += Math.min(scaledFrostCap, enemy.hp * syn.controlledHitCurrentHpRatio);
       }
     }

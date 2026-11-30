@@ -425,4 +425,50 @@ describe('Round-3 Read-Only 4-Axis Audit — P0 Sim Regression Suite (M5-9d-1)',
     expect(verifiedMidTelegraph).toBe(true);
     expect(verifiedPostDetonation).toBe(true);
   });
+
+  it('[M6-1] normalizes boss hpScale by maxHp/250 for 霜(6) brittle cap so Wave 20 Boss is not throttled to flat 30 dmg', () => {
+    const measureBossFrost6Hit = (withFrost6: boolean) => {
+      const sim = new RunelineSim(9620, {
+        difficulty: 'normal',
+        waveSet: 'm1_full',
+        startWave: 20,
+        starterHeroes: ['linyan', 'hanfeng', 'bingzhang', 'shuangxing', 'shuangzhu'],
+        starterRunes: withFrost6 ? ['rune_emblem_frost', 'rune_wave_charge'] : ['rune_wave_charge'],
+      });
+      sim.issueCommand({ type: 'start_wave' });
+      for (let t = 0; t < TICK_RATE * 45; t++) {
+        const controlledBefore = new Set(
+          sim
+            .getSnapshot()
+            .enemies.filter((e) => e.freezeTimer > 0 || e.slowTimer > 0)
+            .map((e) => e.id),
+        );
+        sim.step(1);
+        const sn = sim.getSnapshot();
+        const linyan = sn.slots[0];
+        if (linyan && linyan.energy >= linyan.maxEnergy && sn.enemies.some((e) => e.isBoss)) {
+          sim.issueCommand({ type: 'cast_ult', slotIndex: 0 });
+        }
+        for (const ev of sim.drainEvents()) {
+          if (ev.type === 'damage' && ev.heroId === 'shuangxing' && ev.source === 'basic' && !ev.isCrit) {
+            const target = sn.enemies.find((e) => e.id === ev.enemyId);
+            if (target && target.isBoss && controlledBefore.has(target.id) && target.hp > 8000) {
+              return { amount: ev.amount, armor: target.effectiveArmor, vuln: target.vulnRatio };
+            }
+          }
+        }
+      }
+      return null;
+    };
+
+    const without6 = measureBossFrost6Hit(false);
+    const with6 = measureBossFrost6Hit(true);
+    expect(without6).not.toBeNull();
+    expect(with6).not.toBeNull();
+    const rawDiff =
+      (with6!.amount / (1 + with6!.vuln)) * ((100 + with6!.armor) / 100) -
+      (without6!.amount / (1 + without6!.vuln)) * ((100 + without6!.armor) / 100);
+    // Wave 20 Boss has 10.35k HP (effectiveHpScale ~41.4); 1.2% current HP should deal ~110+ raw bonus, NOT flat 30!
+    expect(rawDiff).toBeGreaterThan(80);
+  });
 });
