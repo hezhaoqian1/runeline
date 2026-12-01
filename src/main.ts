@@ -51,6 +51,7 @@ import {
   decodeReplayShareInput,
   encodeReplayShareCode,
   evaluateLiveMilestones,
+  getCodexProgressSummary,
   getDailyChallengeConfig,
   getDailyChallengeDateKey,
   getDailyChallengeSeed,
@@ -62,6 +63,12 @@ import {
   type RecordRunOutcome,
   type RunMode,
 } from './meta/storage';
+import {
+  exportSaveBackupJson,
+  formatSaveBackupSummary,
+  importSaveBackupAtomic,
+} from './meta/backup';
+import { renderRunCardPng } from './meta/runCard';
 import { BattleScene } from './render/BattleScene';
 import { HudController } from './ui/hud';
 import type {
@@ -162,6 +169,7 @@ class RunelineApp {
   private replayAccumulator = 0;
   private replayTheaterNotice = '';
   private replayTheaterNoticeTimer = 0;
+  private replayAnalyticsOpen = false;
   private lastReplaySnap: SimSnapshot | null = null;
 
   private settingsModalOpen = false;
@@ -347,6 +355,8 @@ class RunelineApp {
           this.renderHudNow();
         });
       },
+      onExportSaveBackup: () => this.exportSaveBackup(),
+      onImportSaveBackup: (rawJson, fileName) => this.importSaveBackup(rawJson, fileName),
       onToggleGuide: () => {
         if (this.replayPlayer !== null) return;
         if (this.onboarding.isEnabled()) {
@@ -492,10 +502,11 @@ class RunelineApp {
       onLoadCurrentShareCode: () => this.loadCurrentShareCode(),
       onCopyReplayInput: (rawText) => this.copyReplayInput(rawText),
       onExportReplayFile: (rawInput) => this.exportReplayFile(rawInput),
-      onImportReplayFileContent: (content, fileName) =>
-        this.importReplayFileContent(content, fileName),
+      onImportReplayFileContent: (content, fileName, fromPng) =>
+        this.importReplayFileContent(content, fileName, fromPng),
       onWatchCurrentReplay: () => this.watchCurrentReplay(),
       onCopyCurrentReplay: () => this.copyCurrentReplay(),
+      onExportCurrentRunCard: () => this.exportCurrentRunCard(),
       onVerifyCurrentRun: () => {
         const hash = this.sim.getStateHash();
         const res = RunelineSim.verifyReplay(this.sim.exportReplay(), hash);
@@ -510,6 +521,12 @@ class RunelineApp {
       onReplayRestart: () => this.restartReplay(),
       onReplaySeekRatio: (ratio) => this.seekReplayRatio(ratio),
       onReplayCopyCode: () => this.copyActiveReplayShareCode(),
+      onReplayToggleAnalytics: () => {
+        if (!this.replayPlayer) return;
+        this.replayAnalyticsOpen = !this.replayAnalyticsOpen;
+        this.renderHudNow();
+      },
+      onReplayExportCard: () => this.exportReplayRunCard(),
       onReplayExit: () => this.exitReplayPlayback(),
       onEnterEndless: () => this.enterEndless(),
       onSelectMap: (mapId) => this.selectMap(mapId),
@@ -1179,11 +1196,162 @@ class RunelineApp {
     this.renderHudNow();
   }
 
-  private importReplayFileContent(content: string, fileName: string): string | null {
+  private triggerBlobDownload(blob: Blob, fileName: string): void {
+    if (typeof document === 'undefined' || typeof URL === 'undefined') return;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  private exportSaveBackup(): void {
+    if (typeof Blob === 'undefined') return;
+    const json = exportSaveBackupJson(this.meta.getData(), this.settingsStore.get());
+    const dateStamp = getDailyChallengeDateKey();
+    const fileName = `runeline-save-${dateStamp}.json`;
+    this.triggerBlobDownload(new Blob([`${json}\n`], { type: 'application/json;charset=utf-8' }), fileName);
+    this.audio.playSwap();
+    this.settingsStatusMsg = `✓ 已导出全量存档备份 ${fileName}（含 8 位校验和）`;
+    this.renderHudNow();
+  }
+
+  private importSaveBackup(rawJson: string, fileName: string): void {
+    if (this.replayPlayer !== null) {
+      this.audio.playInvalid();
+      this.settingsStatusMsg = '请先退出回放观战后再导入存档备份';
+      this.renderHudNow();
+      return;
+    }
+    if (!rawJson.trim()) {
+      this.audio.playInvalid();
+      this.settingsStatusMsg = `✗ 导入已拦截，原存档完好无损：文件「${fileName}」为空、无法读取或超过 1.5MB 上限`;
+      this.renderHudNow();
+      return;
+    }
+    const res = importSaveBackupAtomic(rawJson, this.meta, this.settingsStore);
+    if (!res.ok) {
+      this.audio.playInvalid();
+      this.settingsStatusMsg = `✗ 导入已拦截，原存档完好无损：${res.error}`;
+      this.renderHudNow();
+      return;
+    }
+    this.verifiedRunStatuses = {};
+    this.metaUnlockNotice = '';
+    this.lockedDiffNotice = '';
+    if (!isDifficultyUnlocked(this.meta.getData(), this.selectedDifficulty)) {
+      this.selectedDifficulty = DEFAULT_DIFFICULTY_ID;
+    }
+    this.applySettingsToRuntime();
+    this.audio.unlock();
+    this.audio.playSwap();
+    this.settingsStatusMsg = `✓ 校验通过，已恢复存档（${formatSaveBackupSummary(res.backup)}）`;
+    const snap = this.sim.getSnapshot();
+    if (
+      this.runMode === 'standard' &&
+      snap.phase === 'draft' &&
+      snap.draft &&
+      snap.draft.picked.length === 0
+    ) {
+      this.startFreshRun(this.sim.seed, 'standard');
+    } else {
+      this.renderHudNow();
+    }
+  }
+
+  private exportCurrentRunCard(): void {
+    const activeSim = this.sim;
+    const snap = activeSim.getSnapshot();
+    const rep = activeSim.exportReplay();
+    const hash = activeSim.getStateHash();
+    const encoded = this.tryEncodeShareCode(rep, hash);
+    if (!encoded.ok) {
+      this.audio.playInvalid();
+      this.endReplayStatus = `✗ 无法生成战绩图：${encoded.error}`;
+      this.renderHudNow();
+      return;
+    }
+    this.endReplayStatus = '正在绘制宣纸水墨战绩图 PNG…';
+    this.renderHudNow();
+    void renderRunCardPng({
+      snapshot: snap,
+      mode: this.runMode,
+      ...(this.runMode === 'daily' ? { dailyDate: this.activeRunDailyDate } : {}),
+      ...(this.runMode === 'weekly' ? { weeklyKey: this.activeRunWeeklyKey } : {}),
+      stateHash: hash,
+      shareCode: encoded.code,
+    })
+      .then((out) => {
+        if (this.destroyed || this.sim !== activeSim) return;
+        const fileName = `runeline-card-${this.runMode}-w${snap.wave}-${hash.slice(0, 6)}.png`;
+        this.triggerBlobDownload(out.blob, fileName);
+        this.audio.playSwap();
+        this.endReplayStatus = `✓ 已导出宣纸战绩图 ${fileName}（内嵌 ${out.shareCode.length} 字可用 RL2 分享码，可直接导入本图观战）`;
+        this.renderHudNow();
+      })
+      .catch((err) => {
+        if (this.destroyed || this.sim !== activeSim) return;
+        this.audio.playInvalid();
+        this.endReplayStatus = `✗ 导出战绩图失败：${err instanceof Error ? err.message : '未知错误'}`;
+        this.renderHudNow();
+      });
+  }
+
+  private exportReplayRunCard(): void {
+    if (!this.replayPlayer) return;
+    const activePlayer = this.replayPlayer;
+    const rep = activePlayer.getReplay();
+    const st = activePlayer.getState();
+    const hash = st.expectedHash ?? st.finalHash ?? RunelineSim.verifyReplay(rep).stateHash;
+    const encoded = this.tryEncodeShareCode(rep, hash);
+    if (!encoded.ok) {
+      this.audio.playInvalid();
+      this.replayTheaterNotice = `✗ 导出战绩图失败：${encoded.error}`;
+      this.replayTheaterNoticeTimer = 3.5;
+      this.renderHudNow();
+      return;
+    }
+    const snap = this.lastReplaySnap ?? activePlayer.getSim().getSnapshot();
+    const inferredMode: RunMode =
+      rep.options?.weeklyMutators && rep.options.weeklyMutators.length > 0 ? 'weekly' : 'standard';
+    void renderRunCardPng({
+      snapshot: snap,
+      mode: inferredMode,
+      stateHash: hash,
+      shareCode: encoded.code,
+    })
+      .then((out) => {
+        if (this.destroyed || this.replayPlayer !== activePlayer) return;
+        const fileName = `runeline-card-replay-w${snap.wave}-${hash.slice(0, 6)}.png`;
+        this.triggerBlobDownload(out.blob, fileName);
+        this.audio.playSwap();
+        this.replayTheaterNotice = `✓ 已导出战绩图 PNG（含 ${out.shareCode.length} 字 RL2 码）`;
+        this.replayTheaterNoticeTimer = 4.0;
+        this.renderHudNow();
+      })
+      .catch((err) => {
+        if (this.destroyed || this.replayPlayer !== activePlayer) return;
+        this.audio.playInvalid();
+        this.replayTheaterNotice = `✗ 导出战绩图失败：${err instanceof Error ? err.message : '未知错误'}`;
+        this.replayTheaterNoticeTimer = 3.5;
+        this.renderHudNow();
+      });
+  }
+
+  private importReplayFileContent(
+    content: string,
+    fileName: string,
+    fromPng = false,
+  ): string | null {
     const trimmed = content.trim();
     if (!trimmed) {
       this.audio.playInvalid();
-      this.replayActionNotice = `✗ 导入失败：文件「${fileName}」为空、无法读取或超出 512KB 体积上限`;
+      this.replayActionNotice = fromPng
+        ? `✗ 导入失败：图片「${fileName}」不含《符阵一线》内嵌分享码（或已被转存压缩丢失元数据 / 超过 4MB）`
+        : `✗ 导入失败：文件「${fileName}」为空、无法读取或超出 512KB 体积上限`;
       this.renderHudNow();
       return null;
     }
@@ -1205,7 +1373,9 @@ class RunelineApp {
     const compactCode = encoded.code;
     this.audio.playSwap();
     this.replayVerifyResult = RunelineSim.verifyReplay(decoded.bundle.replay, decoded.bundle.stateHash);
-    this.replayActionNotice = `✓ 已导入「${fileName}」（${compactCode.length} 字 · ${decoded.bundle.replay.commands.length} 次操作），点击「▶ 立即观看回放」即可观战`;
+    this.replayActionNotice = fromPng
+      ? `✓ 已从战绩图 PNG「${fileName}」提取完整分享码（${compactCode.length} 字 · ${decoded.bundle.replay.commands.length} 次操作），点击「▶ 立即观看回放」即可观战`
+      : `✓ 已导入「${fileName}」（${compactCode.length} 字 · ${decoded.bundle.replay.commands.length} 次操作），点击「▶ 立即观看回放」即可观战`;
     this.renderHudNow();
     return compactCode;
   }
@@ -1327,6 +1497,7 @@ class RunelineApp {
       this.replayAccumulator = 0;
       this.replayTheaterNotice = '';
       this.replayTheaterNoticeTimer = 0;
+      this.replayAnalyticsOpen = false;
       this.replayActionNotice = '';
       this.replayVerifyResult = null;
       this.metaModalOpen = false;
@@ -1358,6 +1529,7 @@ class RunelineApp {
     this.replayAccumulator = 0;
     this.replayTheaterNotice = '';
     this.replayTheaterNoticeTimer = 0;
+    this.replayAnalyticsOpen = false;
     this.selectedSlot = null;
     this.selectedBench = null;
     this.lastNonWaveSnap = null;
@@ -2220,6 +2392,7 @@ class RunelineApp {
       endReplayStatus: this.endReplayStatus,
       replayState: this.replayPlayer ? this.replayPlayer.getState() : null,
       replayTheaterNotice: this.replayTheaterNotice,
+      replayAnalyticsOpen: this.replayAnalyticsOpen,
       metaModal: {
         open: this.metaModalOpen,
         activeTab: this.metaTab,
@@ -2247,6 +2420,16 @@ class RunelineApp {
         statusMessage: this.settingsStatusMsg,
         pwa: this.pwa.getState(),
         bgmMood: this.currentBgmMood,
+        backupSummary: (() => {
+          const md = this.meta.getData();
+          const codex = getCodexProgressSummary(md);
+          return {
+            totalRuns: md.totalRuns,
+            codexDiscovered: codex.totalDiscovered,
+            codexTotal: codex.totalItems,
+            achievementsUnlocked: md.unlockedAchievements.length,
+          };
+        })(),
       },
       keybindings: settings.keybindings,
       ultPreviews,

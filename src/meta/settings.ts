@@ -254,6 +254,27 @@ export class SettingsStore {
     return this.data;
   }
 
+  /**
+   * Atomically replaces persisted settings with an already-validated backup payload.
+   * Returns false without mutating memory or storage if the write fails.
+   */
+  replaceDataStrict(nextData: GameSettings): boolean {
+    const serialized = JSON.stringify(nextData);
+    if (this.storage) {
+      try {
+        this.storage.setItem(SETTINGS_STORAGE_KEY, serialized);
+      } catch {
+        return false;
+      }
+    }
+    this.data = nextData;
+    return true;
+  }
+
+  getStorage(): StorageLike | null {
+    return this.storage;
+  }
+
   setBgmVolume(volume: number): GameSettings {
     const nextVol = clampVolume(volume, DEFAULT_BGM_VOLUME);
     this.data = {

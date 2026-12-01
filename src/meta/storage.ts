@@ -1119,7 +1119,7 @@ export function parseAndVerifyReplayJson(
   }
 }
 
-const DATE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+export const DATE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const VALID_TAG_SET = new Set<string>(ALL_TAGS);
 
 function safeNonNegInt(v: unknown): number {
@@ -1139,7 +1139,7 @@ function isValidReplayObject(v: unknown): v is SimReplay {
   );
 }
 
-function isValidRunRecord(r: unknown): r is RunRecord {
+export function isValidRunRecord(r: unknown): r is RunRecord {
   if (!r || typeof r !== 'object') return false;
   const rec = r as Partial<RunRecord>;
   return (
@@ -1201,7 +1201,7 @@ function isValidRunRecord(r: unknown): r is RunRecord {
   );
 }
 
-function isValidDailyRecord(key: string, v: unknown): v is DailyBestRecord {
+export function isValidDailyRecord(key: string, v: unknown): v is DailyBestRecord {
   if (!DATE_KEY_PATTERN.test(key) || !v || typeof v !== 'object') return false;
   const d = v as Partial<DailyBestRecord>;
   return (
@@ -1240,7 +1240,7 @@ function pruneDailyRecords(
   return { ...out };
 }
 
-function isValidWeeklyRecord(key: string, v: unknown): v is WeeklyBestRecord {
+export function isValidWeeklyRecord(key: string, v: unknown): v is WeeklyBestRecord {
   if (!WEEK_KEY_PATTERN.test(key) || !v || typeof v !== 'object') return false;
   const w = v as Partial<WeeklyBestRecord>;
   const cfg = getWeeklyChallengeConfig(key);
@@ -1386,6 +1386,28 @@ export class MetaProgressStore {
 
   getData(): MetaProgressData {
     return this.data;
+  }
+
+  /**
+   * Atomically replaces persisted meta progress with an already-validated backup payload.
+   * Returns false without mutating memory or storage if the write fails (e.g. quota error).
+   */
+  replaceDataStrict(nextData: MetaProgressData): boolean {
+    const serialized = JSON.stringify(nextData);
+    if (this.storage) {
+      try {
+        this.storage.setItem(META_STORAGE_KEY, serialized);
+      } catch {
+        return false;
+      }
+    }
+    this.data = nextData;
+    this.syncDiscoveryCaches();
+    return true;
+  }
+
+  getStorage(): StorageLike | null {
+    return this.storage;
   }
 
   private getPermanentlyUnlockedHeroSet(): Set<HeroId> {

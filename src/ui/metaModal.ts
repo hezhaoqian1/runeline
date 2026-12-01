@@ -849,22 +849,22 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
     ? v.ok
       ? `<div class="verify-box ok" data-role="replay-verify-box">✓ 比特级确定性重放一致${rulesTag}！阶段：${phaseText} · ${waveText} · 剩余阵眼 ${v.baseHp} · 哈希 <code>${escapeHtml(v.stateHash)}</code></div>`
       : `<div class="verify-box fail" data-role="replay-verify-box">✗ 校验失败：${escapeHtml(v.error ?? '哈希不一致或数据损坏')}</div>`
-    : '<div class="verify-box idle" data-role="replay-verify-box">粘贴以 <code>RL2-</code>（或旧版 <code>RL1-</code> / JSON）开头的紧凑分享码，点击「▶ 立即观看回放」即可原帧重演；超长无尽局亦支持直接导出 / 导入 <code>.runeline</code> 回放文件。</div>';
+    : '<div class="verify-box idle" data-role="replay-verify-box">粘贴以 <code>RL2-</code>（或旧版 <code>RL1-</code> / JSON）开头的紧凑分享码，点击「▶ 立即观看回放」即可原帧重演；也支持直接导入 <code>.runeline</code> 回放文件或<strong>内嵌分享码的宣纸战绩图 PNG</strong>。</div>';
   const noticeHtml = state.replayActionNotice
     ? `<div class="meta-unlock-feedback" data-role="replay-action-notice">${escapeHtml(state.replayActionNotice)}</div>`
     : '';
 
   return `
-    <div class="meta-section-title">确定性回放观战与分享码（60Hz 原帧重演 · 支持 RL2 紧凑分享码与 .runeline 文件）</div>
+    <div class="meta-section-title">确定性回放观战与分享码（60Hz 原帧重演 · 支持 RL2 分享码 / .runeline 文件 / 战绩图 PNG）</div>
     ${noticeHtml}
-    <textarea class="replay-textarea" data-role="replay-input" placeholder='粘贴 RL2-... 紧凑分享码（或旧版 RL1-... / JSON），点击下方按钮观战或校验'></textarea>
+    <textarea class="replay-textarea" data-role="replay-input" placeholder='粘贴 RL2-... 紧凑分享码（或旧版 RL1-... / JSON），或点击下方「导入文件 / 战绩图 PNG」'></textarea>
     <div class="replay-actions">
       <button class="hud-btn primary" type="button" data-action="watch-replay-input">▶ 立即观看回放</button>
       <button class="hud-btn" type="button" data-action="run-replay-verify">校验哈希</button>
       <button class="hud-btn" type="button" data-action="load-current-share-code">生成当前局分享码</button>
       <button class="hud-btn" type="button" data-action="copy-replay-input">一键复制</button>
       <button class="hud-btn" type="button" data-action="export-replay-file" title="将当前局或文本框中的回放导出为 .runeline 文件（适合超长无尽局分享）">导出 .runeline</button>
-      <button class="hud-btn" type="button" data-action="import-replay-file" title="从本地导入 .runeline 或 .json 回放文件">导入文件</button>
+      <button class="hud-btn" type="button" data-action="import-replay-file" title="从本地导入 .runeline / .json 回放文件，或直接导入带内嵌分享码的宣纸战绩图 .png">导入文件 / PNG</button>
     </div>
     ${resultHtml}
   `;

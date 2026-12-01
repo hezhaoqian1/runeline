@@ -87,6 +87,12 @@ import {
 } from './settingsModal';
 import { BGM_MOOD_LABELS } from '../audio/bgm';
 import {
+  RUNELINE_PNG_REPLAY_KEYWORD,
+  computeRunAnalytics,
+  extractPngTextChunk,
+  isPngBytes,
+} from '../meta/runCard';
+import {
   computeDraftCandidatePreview,
   computeRewardDeltaChips,
   computeRewardImpact,
@@ -122,6 +128,8 @@ export interface HudCallbacks {
   readonly onResetKeybindings: () => void;
   readonly onResetAllSettings: () => void;
   readonly onInstallPwa: () => void;
+  readonly onExportSaveBackup: () => void;
+  readonly onImportSaveBackup: (rawJson: string, fileName: string) => void;
   readonly onToggleGuide: () => void;
   readonly onDismissGuide: () => void;
   readonly onToggleDaily: () => void;
@@ -148,9 +156,14 @@ export interface HudCallbacks {
   readonly onLoadCurrentShareCode: () => string;
   readonly onCopyReplayInput: (rawText: string) => void;
   readonly onExportReplayFile: (rawInput: string) => void;
-  readonly onImportReplayFileContent: (content: string, fileName: string) => string | null;
+  readonly onImportReplayFileContent: (
+    content: string,
+    fileName: string,
+    fromPng?: boolean,
+  ) => string | null;
   readonly onWatchCurrentReplay: () => void;
   readonly onCopyCurrentReplay: () => void;
+  readonly onExportCurrentRunCard: () => void;
   readonly onVerifyCurrentRun: () => void;
   readonly onReplayTogglePause: () => void;
   readonly onReplayCycleSpeed: () => void;
@@ -158,6 +171,8 @@ export interface HudCallbacks {
   readonly onReplayRestart: () => void;
   readonly onReplaySeekRatio: (ratio: number) => void;
   readonly onReplayCopyCode: () => void;
+  readonly onReplayToggleAnalytics: () => void;
+  readonly onReplayExportCard: () => void;
   readonly onReplayExit: () => void;
   readonly onEnterEndless: () => void;
   readonly onSelectMap: (mapId: MapId) => void;
@@ -207,6 +222,7 @@ export interface HudViewOptions {
   readonly endReplayStatus: string;
   readonly replayState: ReplayPlayerState | null;
   readonly replayTheaterNotice: string;
+  readonly replayAnalyticsOpen: boolean;
   readonly metaModal: MetaModalViewState;
   readonly settingsModal: SettingsModalViewState;
   readonly keybindings: KeyBindings;
@@ -334,7 +350,10 @@ export class HudController {
   private readonly replayTimelineEl: HTMLElement;
   private readonly replayTimelineFillEl: HTMLElement;
   private readonly replayTimelineThumbEl: HTMLElement;
+  private readonly replayAnalyticsBtn: HTMLButtonElement;
+  private readonly replayAnalyticsEl: HTMLElement;
   private readonly replayFileInputEl: HTMLInputElement;
+  private readonly saveBackupInputEl: HTMLInputElement;
 
   private lastTopKey = '';
   private lastGuideKey = '';
@@ -356,6 +375,7 @@ export class HudController {
   private lastMetaKey = '';
   private lastSettingsKey = '';
   private lastReplayBarKey = '';
+  private lastReplayAnalyticsKey = '';
   private lastSettingsStructKey = '';
   private isSettingsCapturing = false;
 
@@ -463,11 +483,15 @@ export class HudController {
             <div class="replay-timeline-fill" data-role="replay-timeline-fill"></div>
             <div class="replay-timeline-thumb" data-role="replay-timeline-thumb"></div>
           </div>
+          <button class="hud-btn mini-btn" type="button" data-action="replay-toggle-analytics" title="展开/收起实时英雄伤害复盘">📊 复盘</button>
+          <button class="hud-btn mini-btn" type="button" data-action="replay-export-card" title="导出带可用 RL2 分享码的宣纸战绩图 PNG">🖼 战绩图</button>
           <button class="hud-btn mini-btn" type="button" data-action="replay-copy-code" title="复制本局紧凑 RL2 分享码">📋 分享码</button>
           <button class="hud-btn mini-btn danger-btn" type="button" data-action="replay-exit" title="退出回放观战返回当前对局 [Esc]">✕ 退出</button>
         </div>
       </div>
-      <input class="replay-file-input" type="file" accept=".runeline,.json,.txt" data-role="replay-file-input" hidden />
+      <div class="replay-analytics-card hud-panel hidden" data-role="replay-analytics-card"></div>
+      <input class="replay-file-input" type="file" accept=".runeline,.json,.txt,.png" data-role="replay-file-input" hidden />
+      <input class="replay-file-input" type="file" accept=".json,.runeline-save" data-role="save-backup-input" hidden />
       <div class="hud-bottom" data-role="slots"></div>
 
       <div class="resume-pause-overlay hidden" data-role="resume-pause-overlay">
@@ -560,6 +584,7 @@ export class HudController {
           <div class="modal-replay-bar">
             <button class="hud-btn primary mini-btn" type="button" data-action="watch-current-replay">▶ 观看回放</button>
             <button class="hud-btn mini-btn" type="button" data-action="copy-replay">复制分享码</button>
+            <button class="hud-btn mini-btn" type="button" data-action="export-run-card" title="生成含完整可用 RL2 分享码的宣纸水墨战绩图 PNG">🖼 战绩图 PNG</button>
             <button class="hud-btn mini-btn" type="button" data-action="verify-current">校验本局回放</button>
             <span class="modal-replay-status" data-role="modal-replay-status"></span>
           </div>
@@ -708,7 +733,10 @@ export class HudController {
     this.replayTimelineEl = root.querySelector('[data-role="replay-timeline"]') as HTMLElement;
     this.replayTimelineFillEl = root.querySelector('[data-role="replay-timeline-fill"]') as HTMLElement;
     this.replayTimelineThumbEl = root.querySelector('[data-role="replay-timeline-thumb"]') as HTMLElement;
+    this.replayAnalyticsBtn = root.querySelector('[data-action="replay-toggle-analytics"]') as HTMLButtonElement;
+    this.replayAnalyticsEl = root.querySelector('[data-role="replay-analytics-card"]') as HTMLElement;
     this.replayFileInputEl = root.querySelector('[data-role="replay-file-input"]') as HTMLInputElement;
+    this.saveBackupInputEl = root.querySelector('[data-role="save-backup-input"]') as HTMLInputElement;
 
     const slotsHost = root.querySelector('[data-role="slots"]') as HTMLElement;
     for (let i = 0; i < RUNE_SLOTS.length; i++) {
@@ -829,6 +857,13 @@ export class HudController {
           case 'settings-install-pwa':
             callbacks.onInstallPwa();
             break;
+          case 'settings-export-save':
+            callbacks.onExportSaveBackup();
+            break;
+          case 'settings-import-save':
+            this.saveBackupInputEl.value = '';
+            this.saveBackupInputEl.click();
+            break;
         }
       },
       { signal },
@@ -862,6 +897,11 @@ export class HudController {
       callbacks.onCopyCurrentReplay,
       { signal },
     );
+    (root.querySelector('[data-action="export-run-card"]') as HTMLButtonElement).addEventListener(
+      'click',
+      callbacks.onExportCurrentRunCard,
+      { signal },
+    );
     (root.querySelector('[data-action="verify-current"]') as HTMLButtonElement).addEventListener(
       'click',
       callbacks.onVerifyCurrentRun,
@@ -885,6 +925,12 @@ export class HudController {
               return;
             case 'replay-restart':
               callbacks.onReplayRestart();
+              return;
+            case 'replay-toggle-analytics':
+              callbacks.onReplayToggleAnalytics();
+              return;
+            case 'replay-export-card':
+              callbacks.onReplayExportCard();
               return;
             case 'replay-copy-code':
               callbacks.onReplayCopyCode();
@@ -910,15 +956,41 @@ export class HudController {
         const file = this.replayFileInputEl.files?.[0];
         this.replayFileInputEl.value = '';
         if (!file) return;
-        if (file.size > 512 * 1024) {
-          callbacks.onImportReplayFileContent('', file.name);
+        const looksPng = file.name.toLowerCase().endsWith('.png') || file.type === 'image/png';
+        const maxSize = looksPng ? 4 * 1024 * 1024 : 512 * 1024;
+        if (file.size > maxSize) {
+          callbacks.onImportReplayFileContent('', file.name, looksPng);
+          return;
+        }
+        if (looksPng) {
+          void file
+            .arrayBuffer()
+            .then((buf) => {
+              if (signal.aborted) return;
+              const bytes = new Uint8Array(buf);
+              const extracted = isPngBytes(bytes)
+                ? extractPngTextChunk(bytes, RUNELINE_PNG_REPLAY_KEYWORD)
+                : null;
+              const normalized = callbacks.onImportReplayFileContent(extracted ?? '', file.name, true);
+              if (normalized !== null) {
+                const area = this.metaBodyEl.querySelector<HTMLTextAreaElement>(
+                  '[data-role="replay-input"]',
+                );
+                if (area) area.value = normalized;
+              }
+            })
+            .catch(() => {
+              if (!signal.aborted) {
+                callbacks.onImportReplayFileContent('', file.name, true);
+              }
+            });
           return;
         }
         void file
           .text()
           .then((text) => {
             if (signal.aborted) return;
-            const normalized = callbacks.onImportReplayFileContent(text, file.name);
+            const normalized = callbacks.onImportReplayFileContent(text, file.name, false);
             if (normalized !== null) {
               const area = this.metaBodyEl.querySelector<HTMLTextAreaElement>(
                 '[data-role="replay-input"]',
@@ -928,7 +1000,31 @@ export class HudController {
           })
           .catch(() => {
             if (!signal.aborted) {
-              callbacks.onImportReplayFileContent('', file.name);
+              callbacks.onImportReplayFileContent('', file.name, false);
+            }
+          });
+      },
+      { signal },
+    );
+    this.saveBackupInputEl.addEventListener(
+      'change',
+      () => {
+        const file = this.saveBackupInputEl.files?.[0];
+        this.saveBackupInputEl.value = '';
+        if (!file) return;
+        if (file.size > 1_500_000) {
+          callbacks.onImportSaveBackup('', file.name);
+          return;
+        }
+        void file
+          .text()
+          .then((text) => {
+            if (signal.aborted) return;
+            callbacks.onImportSaveBackup(text, file.name);
+          })
+          .catch(() => {
+            if (!signal.aborted) {
+              callbacks.onImportSaveBackup('', file.name);
             }
           });
       },
@@ -1915,12 +2011,49 @@ export class HudController {
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   }
 
+  private renderAnalyticsHtml(snapshot: SimSnapshot): string {
+    const analytics = computeRunAnalytics(snapshot);
+    const maxDmg = Math.max(1, analytics.rows[0]?.damage ?? 1);
+    const synHtml =
+      analytics.activeSynergies.length > 0
+        ? `<div class="analytics-synergies">${analytics.activeSynergies
+            .map((s) => `<span class="analytics-syn-chip">${escapeHtml(s.tag)}(${s.tier}阶)</span>`)
+            .join('')}</div>`
+        : '';
+    const rowsHtml =
+      analytics.rows.length === 0
+        ? '<div class="meta-empty">尚未上阵英雄</div>'
+        : analytics.rows
+            .map((r) => {
+              const starText = r.star > 1 ? ` ${'★'.repeat(r.star)}` : '';
+              const widthPct = Math.max(2, Math.round((r.damage / maxDmg) * 100));
+              const mvpBadge = r.isMvp ? '<span class="analytics-mvp-badge">MVP</span>' : '';
+              return `<div class="analytics-row" data-analytics-hero="${r.heroId}">
+                <div class="analytics-hero">${mvpBadge}<b>${escapeHtml(r.name)}${starText}</b><span class="analytics-terrain">${escapeHtml(r.terrainLabel)}</span></div>
+                <div class="analytics-bar-track"><div class="analytics-bar-fill ${r.color}" style="width:${widthPct}%"></div></div>
+                <div class="analytics-metrics"><b>${r.damage.toLocaleString()}</b> (${r.damageSharePct}%) · ${r.kills}杀 · ${r.ultCasts}招</div>
+              </div>`;
+            })
+            .join('');
+    return `<div class="analytics-panel" data-role="run-analytics-panel">
+      <div class="analytics-head">
+        <span><strong>战局伤害复盘</strong> · 总伤 ${analytics.totalHeroDamage.toLocaleString()} · 绝机 ${analytics.perfectUlts}/${analytics.ultCasts} (${analytics.perfectUltPct}%) · 漏怪 ${analytics.enemiesLeaked}</span>
+        ${synHtml}
+      </div>
+      ${rowsHtml}
+    </div>`;
+  }
+
   private renderReplayTheaterBar(snapshot: SimSnapshot, options: HudViewOptions): void {
     const rs = options.replayState;
     if (!rs) {
       if (this.lastReplayBarKey !== '') {
         this.lastReplayBarKey = '';
         this.replayBarEl.classList.add('hidden');
+      }
+      if (this.lastReplayAnalyticsKey !== '') {
+        this.lastReplayAnalyticsKey = '';
+        this.replayAnalyticsEl.classList.add('hidden');
       }
       return;
     }
@@ -1938,48 +2071,71 @@ export class HudController {
     const waveLabel = snapshot.endlessMode
       ? `无尽 W${snapshot.wave}`
       : `W${snapshot.wave}/${snapshot.totalWaves}`;
-    const key = `${rs.label}|${waveLabel}|${rs.lastActionLabel}|${rs.speed}|${rs.paused ? 1 : 0}|${rs.finished ? 1 : 0}|${pctTenths}|${elapsedWhole}/${totalWhole}|${hashState}|${options.replayTheaterNotice}`;
-    if (key === this.lastReplayBarKey) return;
-    this.lastReplayBarKey = key;
+    const key = `${rs.label}|${waveLabel}|${rs.lastActionLabel}|${rs.speed}|${rs.paused ? 1 : 0}|${rs.finished ? 1 : 0}|${pctTenths}|${elapsedWhole}/${totalWhole}|${hashState}|${options.replayTheaterNotice}|${options.replayAnalyticsOpen ? 1 : 0}`;
+    if (key !== this.lastReplayBarKey) {
+      this.lastReplayBarKey = key;
 
-    this.replayBarEl.classList.remove('hidden');
-    this.replayLabelEl.textContent = rs.label ? `${rs.label} · ${waveLabel}` : waveLabel;
-    this.replayActionEl.textContent = rs.lastActionLabel;
-    this.replayTimeEl.textContent = `${this.formatReplayClock(rs.elapsedSec)} / ${this.formatReplayClock(rs.totalSec)}`;
+      this.replayBarEl.classList.remove('hidden');
+      this.replayLabelEl.textContent = rs.label ? `${rs.label} · ${waveLabel}` : waveLabel;
+      this.replayActionEl.textContent = rs.lastActionLabel;
+      this.replayTimeEl.textContent = `${this.formatReplayClock(rs.elapsedSec)} / ${this.formatReplayClock(rs.totalSec)}`;
 
-    if (rs.finished) {
-      this.replayHashEl.classList.remove('hidden');
-      if (rs.hashMatched === true) {
-        this.replayHashEl.className = 'replay-bar-hash ok';
-        this.replayHashEl.textContent = `✓ 哈希一致 #${rs.finalHash?.slice(0, 8) ?? ''}`;
-      } else if (rs.hashMatched === false) {
-        this.replayHashEl.className = 'replay-bar-hash fail';
-        this.replayHashEl.textContent = '✗ 哈希不一致';
+      if (rs.finished) {
+        this.replayHashEl.classList.remove('hidden');
+        if (rs.hashMatched === true) {
+          this.replayHashEl.className = 'replay-bar-hash ok';
+          this.replayHashEl.textContent = `✓ 哈希一致 #${rs.finalHash?.slice(0, 8) ?? ''}`;
+        } else if (rs.hashMatched === false) {
+          this.replayHashEl.className = 'replay-bar-hash fail';
+          this.replayHashEl.textContent = '✗ 哈希不一致';
+        } else {
+          this.replayHashEl.className = 'replay-bar-hash neutral';
+          this.replayHashEl.textContent = `已播完 #${rs.finalHash?.slice(0, 8) ?? ''}`;
+        }
       } else {
-        this.replayHashEl.className = 'replay-bar-hash neutral';
-        this.replayHashEl.textContent = `已播完 #${rs.finalHash?.slice(0, 8) ?? ''}`;
+        this.replayHashEl.className = 'replay-bar-hash hidden';
+        this.replayHashEl.textContent = '';
+      }
+
+      this.replayNoticeEl.classList.toggle('hidden', options.replayTheaterNotice.length === 0);
+      if (options.replayTheaterNotice.length > 0) {
+        this.replayNoticeEl.textContent = options.replayTheaterNotice;
+      }
+
+      this.replayPauseBtn.textContent = rs.finished
+        ? '↻ 重播 [空格]'
+        : rs.paused
+          ? '▶ 继续 [空格]'
+          : '⏸ 暂停 [空格]';
+      this.replaySpeedBtn.textContent = `${rs.speed}×`;
+      this.replayNextWaveBtn.disabled = rs.finished;
+      this.replayAnalyticsBtn.classList.toggle('primary', options.replayAnalyticsOpen);
+      const pct = Math.max(0, Math.min(100, rs.progressRatio * 100));
+      this.replayTimelineFillEl.style.width = `${pct.toFixed(2)}%`;
+      this.replayTimelineThumbEl.style.left = `${pct.toFixed(2)}%`;
+      this.replayTimelineEl.setAttribute('aria-valuenow', String(Math.round(pct)));
+    }
+
+    if (!options.replayAnalyticsOpen) {
+      if (this.lastReplayAnalyticsKey !== '') {
+        this.lastReplayAnalyticsKey = '';
+        this.replayAnalyticsEl.classList.add('hidden');
       }
     } else {
-      this.replayHashEl.className = 'replay-bar-hash hidden';
-      this.replayHashEl.textContent = '';
+      const heroSig = snapshot.heroes
+        .map((h) => `${h.id}:${h.slotIndex}:${h.star}:${Math.round(h.totalDamage)}:${h.kills}:${h.ultCasts}`)
+        .join(',');
+      const synSig = snapshot.synergies
+        .filter((s) => s.activeTier > 0)
+        .map((s) => `${s.tag}:${s.activeTier}`)
+        .join(',');
+      const aKey = `${snapshot.wave}|${snapshot.stats.perfectUlts}/${snapshot.stats.ultCasts}|${snapshot.stats.enemiesLeaked}|${heroSig}|${synSig}`;
+      if (aKey !== this.lastReplayAnalyticsKey) {
+        this.lastReplayAnalyticsKey = aKey;
+        this.replayAnalyticsEl.classList.remove('hidden');
+        this.replayAnalyticsEl.innerHTML = this.renderAnalyticsHtml(snapshot);
+      }
     }
-
-    this.replayNoticeEl.classList.toggle('hidden', options.replayTheaterNotice.length === 0);
-    if (options.replayTheaterNotice.length > 0) {
-      this.replayNoticeEl.textContent = options.replayTheaterNotice;
-    }
-
-    this.replayPauseBtn.textContent = rs.finished
-      ? '↻ 重播 [空格]'
-      : rs.paused
-        ? '▶ 继续 [空格]'
-        : '⏸ 暂停 [空格]';
-    this.replaySpeedBtn.textContent = `${rs.speed}×`;
-    this.replayNextWaveBtn.disabled = rs.finished;
-    const pct = Math.max(0, Math.min(100, rs.progressRatio * 100));
-    this.replayTimelineFillEl.style.width = `${pct.toFixed(2)}%`;
-    this.replayTimelineThumbEl.style.left = `${pct.toFixed(2)}%`;
-    this.replayTimelineEl.setAttribute('aria-valuenow', String(Math.round(pct)));
   }
 
   private renderSlots(
@@ -2941,14 +3097,7 @@ export class HudController {
       <div class="modal-stat-item">已获符文：<b>${snapshot.runes.length} 块</b></div>
     `;
 
-    const endMapSlots = getMapDef(snapshot.mapId).slots;
-    this.modalHeroesEl.innerHTML = snapshot.heroes
-      .map((h) => {
-        const def = HERO_DEFS[h.id];
-        const starText = h.star > 1 ? ` ${'★'.repeat(h.star)}` : '';
-        return `<div><b>${def.name}${starText}</b>（${endMapSlots[h.slotIndex]!.label}）：伤害 ${Math.round(h.totalDamage)} · 击杀 ${h.kills} · 大招 ${h.ultCasts} 次</div>`;
-      })
-      .join('');
+    this.modalHeroesEl.innerHTML = this.renderAnalyticsHtml(snapshot);
     this.modalReplayStatusEl.textContent = options.endReplayStatus;
   }
 
@@ -3006,7 +3155,10 @@ export class HudController {
     const pwaKey = state.pwa
       ? `${state.pwa.offlineStatus}:${state.pwa.isOffline ? 1 : 0}:${state.pwa.canInstall ? 1 : 0}:${state.pwa.isInstalled ? 1 : 0}`
       : 'none';
-    const structKey = `${s.quality}|${s.screenShake ? 1 : 0}|${s.showFps ? 1 : 0}|${kbKey}|${state.capturingAction ?? ''}|${pwaKey}`;
+    const backupKey = state.backupSummary
+      ? `${state.backupSummary.totalRuns}:${state.backupSummary.codexDiscovered}/${state.backupSummary.codexTotal}:${state.backupSummary.achievementsUnlocked}`
+      : 'none';
+    const structKey = `${s.quality}|${s.screenShake ? 1 : 0}|${s.showFps ? 1 : 0}|${kbKey}|${state.capturingAction ?? ''}|${pwaKey}|${backupKey}`;
     const key = `${s.bgmVolume}|${s.bgmMuted ? 1 : 0}|${state.bgmMood ?? 'prep'}|${s.sfxVolume}|${s.muted ? 1 : 0}|${structKey}|${state.statusMessage}`;
     if (key === this.lastSettingsKey) return;
     this.lastSettingsKey = key;
