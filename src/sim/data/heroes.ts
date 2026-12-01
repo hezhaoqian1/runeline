@@ -398,10 +398,11 @@ export function computeProjectedHeroRange(
   terrain: TerrainType,
   runeBonuses?: Pick<RuneBonuses, 'highlandExtraRange' | 'globalRangeMult'>,
   weeklyMutators?: readonly WeeklyMutatorId[],
+  extraTerrainBonusRatio = 0,
 ): number {
   const highlandExtra = runeBonuses?.highlandExtraRange ?? 0;
   const globalMult = runeBonuses?.globalRangeMult ?? 1;
-  const terrainRangeMult = getTerrainBonus(terrain, weeklyMutators).rangeMult;
+  const terrainRangeMult = getTerrainBonus(terrain, weeklyMutators, extraTerrainBonusRatio).rangeMult;
   const base =
     terrain === 'highland' && highlandExtra > 0
       ? HERO_DEFS[heroId].range * (terrainRangeMult + highlandExtra)

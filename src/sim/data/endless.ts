@@ -61,6 +61,9 @@ export const ALL_ENDLESS_PACT_IDS: readonly EndlessPactId[] = [
   'pact_overdrive_ult',
   'pact_gate_fortify',
   'pact_spirit_reforge',
+  'pact_ember_frenzy',
+  'pact_frost_shatter',
+  'pact_terrain_resonance',
 ];
 
 export const ENDLESS_PACT_DEFS: Readonly<Record<EndlessPactId, EndlessPactDef>> = {
@@ -98,6 +101,27 @@ export const ENDLESS_PACT_DEFS: Readonly<Record<EndlessPactId, EndlessPactDef>> 
     color: 'cyan',
     headline: '立刻获 +3 重随次数，全队回能速度永久 +15%',
     subline: '加速大招循环与换牌找关键符文',
+  },
+  pact_ember_frenzy: {
+    id: 'pact_ember_frenzy',
+    name: '焚血灵引',
+    color: 'vermilion',
+    headline: '全队暴击率 +14%，灼烧与易伤持续时间 +35%',
+    subline: '代价：阵眼最大生命永久 -3（最低留 5）· 极限增伤冲高层输出',
+  },
+  pact_frost_shatter: {
+    id: 'pact_frost_shatter',
+    name: '镇煞玄镜',
+    color: 'cyan',
+    headline: '对受控与破甲目标伤害 +25%，首领破招返还 35% 能量',
+    subline: '代价：无尽敌军护甲永久 +10 · 专克首领与高血精锐',
+  },
+  pact_terrain_resonance: {
+    id: 'pact_terrain_resonance',
+    name: '山河共鸣',
+    color: 'gold',
+    headline: '全队攻速 +15%，高台/隘口/泉眼地形加成再提升 50%',
+    subline: '代价：无尽敌军最大生命永久 +10% · 阵型摆位高手稳赚不赔',
   },
 };
 

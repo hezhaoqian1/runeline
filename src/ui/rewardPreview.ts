@@ -461,8 +461,27 @@ export function pickRecommendedRewardIndex(
       const hasShieldTide =
         snapshot.endlessAffixes.includes('shield_tide') ||
         snapshot.nextEndlessAffixes.includes('shield_tide');
+      const hasFrostHeart =
+        snapshot.endlessAffixes.includes('frost_heart') ||
+        snapshot.nextEndlessAffixes.includes('frost_heart');
       const hasSpiritSurge = snapshot.endlessAffixes.includes('spirit_surge');
       const hasStarSynergy = snapshot.synergies.some((s) => s.tag === '星' && s.activeTier >= 2);
+      const hasFlameOrShadow = snapshot.synergies.some(
+        (s) => (s.tag === '焰' || s.tag === '影') && s.activeTier >= 2,
+      );
+      const hasFrostOrArmorBreak =
+        snapshot.synergies.some((s) => s.tag === '霜' && s.activeTier >= 2) ||
+        snapshot.heroes.some(
+          (h) =>
+            h.id === 'jinge' ||
+            h.id === 'hanfeng' ||
+            h.id === 'moyu' ||
+            h.id === 'chiwei' ||
+            h.id === 'xuanpan',
+        );
+      const idealTerrainCount = snapshot.heroes.filter(
+        (h) => getHeroTerrainFit(h.id, h.terrain).fit === 'ideal',
+      ).length;
       const lowRerolls = snapshot.rerolls <= 1;
 
       switch (c.pactId) {
@@ -484,6 +503,15 @@ export function pickRecommendedRewardIndex(
           break;
         case 'pact_spirit_reforge':
           score = lowRerolls ? 80 : hasStarSynergy ? 74 : 62;
+          break;
+        case 'pact_ember_frenzy':
+          score = lowHpCritical ? 48 : hasFlameOrShadow && snapshot.maxBaseHp >= 14 ? 80 : 66;
+          break;
+        case 'pact_frost_shatter':
+          score = hasFrostHeart ? 56 : hasFrostOrArmorBreak ? 82 : 62;
+          break;
+        case 'pact_terrain_resonance':
+          score = idealTerrainCount >= 5 ? 84 : idealTerrainCount >= 3 ? 72 : 58;
           break;
       }
     } else if (c.willStarUp === 3) {
@@ -755,6 +783,53 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
           text: `重随 ${snapshot.rerolls}→${snapshot.rerolls + 3} · 全队回能永久 +15%`,
           tone: 'good',
         };
+      case 'pact_ember_frenzy': {
+        const afterMax =
+          snapshot.maxBaseHp > 5 ? Math.max(5, snapshot.maxBaseHp - 3) : snapshot.maxBaseHp;
+        const afterHp = Math.min(snapshot.baseHp, afterMax);
+        const existingEmberStacks = snapshot.endlessPacts.filter((id) => id === 'pact_ember_frenzy').length;
+        const curCritPct = Math.round(
+          Math.min(
+            0.95,
+            snapshot.synergyBonuses.critChance +
+              snapshot.runeBonuses.critChance +
+              existingEmberStacks * 0.14,
+          ) * 100,
+        );
+        const lowCap = afterMax <= 8;
+        return {
+          text: `暴击 ${curCritPct}%→${Math.min(95, curCritPct + 14)}% & 灼烧/易伤时长 +35% · 阵眼上限 ${snapshot.maxBaseHp}→${afterMax}（现 ${afterHp}）`,
+          tone: lowCap ? 'warn' : 'good',
+        };
+      }
+      case 'pact_frost_shatter': {
+        const enablers = snapshot.heroes.filter(
+          (h) =>
+            FROST_CONTROL_HERO_IDS.has(h.id) ||
+            h.id === 'jinge' ||
+            h.id === 'moyu' ||
+            h.id === 'chiwei' ||
+            h.id === 'xuanpan',
+        ).length;
+        const frostHeartWarn =
+          snapshot.endlessAffixes.includes('frost_heart') ||
+          snapshot.nextEndlessAffixes.includes('frost_heart');
+        return {
+          text: frostHeartWarn
+            ? `场上有 ${enablers} 名控场/破甲手 · 注意冰心抗脉轮次（代价：敌甲永久 +10）`
+            : `场上有 ${enablers} 名控场/破甲手享 +25% 伤 & 破招返 35% 能（代价：敌甲 +10）`,
+          tone: enablers >= 2 && !frostHeartWarn ? 'good' : 'neutral',
+        };
+      }
+      case 'pact_terrain_resonance': {
+        const idealCount = snapshot.heroes.filter(
+          (h) => getHeroTerrainFit(h.id, h.terrain).fit === 'ideal',
+        ).length;
+        return {
+          text: `当前 ${idealCount}/${snapshot.heroes.length} 名英雄处绝配地形 · 攻速 +15% & 地形加成 +50%（代价：敌血 +10%）`,
+          tone: idealCount >= 3 ? 'good' : 'neutral',
+        };
+      }
     }
   }
 

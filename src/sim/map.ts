@@ -403,9 +403,32 @@ const DOUBLED_TERRAIN_BONUSES: Readonly<Record<TerrainType, TerrainBonus>> = {
 export function getTerrainBonus(
   terrain: TerrainType,
   weeklyMutators?: readonly WeeklyMutatorId[],
+  extraBonusRatio = 0,
 ): TerrainBonus {
-  if (weeklyMutators && weeklyMutators.includes('mut_choke_mastery')) {
-    return DOUBLED_TERRAIN_BONUSES[terrain];
+  const doubled = Boolean(weeklyMutators && weeklyMutators.includes('mut_choke_mastery'));
+  if (!Number.isFinite(extraBonusRatio) || extraBonusRatio <= 0) {
+    return doubled ? DOUBLED_TERRAIN_BONUSES[terrain] : TERRAIN_BONUSES[terrain];
   }
-  return TERRAIN_BONUSES[terrain];
+  const base = TERRAIN_BONUSES[terrain];
+  const scale = (doubled ? 2 : 1) + extraBonusRatio;
+  const rangeMult = base.rangeMult > 1 ? 1 + (base.rangeMult - 1) * scale : 1.0;
+  const aoeDamageMult = base.aoeDamageMult > 1 ? 1 + (base.aoeDamageMult - 1) * scale : 1.0;
+  const energyRateMult = base.energyRateMult > 1 ? 1 + (base.energyRateMult - 1) * scale : 1.0;
+  const pct = (m: number): string => {
+    const raw = (m - 1) * 100;
+    return Number.isInteger(raw) ? `${raw}%` : `${Number(raw.toFixed(1))}%`;
+  };
+  const desc =
+    terrain === 'highland'
+      ? `射程 +${pct(rangeMult)}`
+      : terrain === 'choke'
+        ? `范围伤害 +${pct(aoeDamageMult)}`
+        : `回能 +${pct(energyRateMult)}`;
+  return {
+    rangeMult,
+    aoeDamageMult,
+    energyRateMult,
+    label: base.label,
+    desc,
+  };
 }

@@ -250,6 +250,18 @@ export const PACT_CODEX_META: Readonly<Record<EndlessPactId, PactCodexMeta>> = {
     unlockHint: '无尽第 35/40/45+ 波首领战后三选一点亮',
     bestFor: '重随耗尽或依赖高频大招连发时首选，+3 重随加全队 +15% 回能提速循环。',
   },
+  pact_ember_frenzy: {
+    unlockHint: '无尽第 35/40/45+ 波首领战后三选一点亮',
+    bestFor: '焰/影灼烧暴击阵容或阵眼血量充裕时首选，以 -3 上限换取全队暴击与持续增伤。',
+  },
+  pact_frost_shatter: {
+    unlockHint: '无尽第 35/40/45+ 波首领战后三选一点亮',
+    bestFor: '霜控、破甲队与首领破招高手首选，对受控/破甲 +25% 伤且破招再返 35% 能量。',
+  },
+  pact_terrain_resonance: {
+    unlockHint: '无尽第 35/40/45+ 波首领战后三选一点亮',
+    bestFor: '全员绝配地形阵型首选，全队攻速 +15% 且高台/隘口/泉眼地形收益再涨 50%。',
+  },
 };
 
 export const ACHIEVEMENTS: readonly AchievementDef[] = [

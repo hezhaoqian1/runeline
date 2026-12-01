@@ -27,6 +27,8 @@ export const ALL_WEEKLY_MUTATOR_IDS: readonly WeeklyMutatorId[] = [
   'mut_overclock_boss',
   'mut_rich_reroll',
   'mut_horde_surge',
+  'mut_resonance_surge',
+  'mut_iron_vanguard',
 ];
 
 export const WEEKLY_MUTATOR_DEFS: Readonly<Record<WeeklyMutatorId, WeeklyMutatorDef>> = {
@@ -77,6 +79,22 @@ export const WEEKLY_MUTATOR_DEFS: Readonly<Record<WeeklyMutatorId, WeeklyMutator
     color: 'cyan',
     desc: '常规敌群数量 +30% 且单体血量 -10%，击杀非召唤敌额外回 2 能量',
     counterHint: '隘口范围伤害与焰/影连环收割的大舞台，注意勿让残血杂兵漏网',
+  },
+  mut_resonance_surge: {
+    id: 'mut_resonance_surge',
+    name: '连携狂潮',
+    shortTag: '连携/绝机+30% · 散阵-20%',
+    color: 'cyan',
+    desc: '大招命中起手连携或破阵绝机时伤害再 +30%，但过早散阵伤害额外 -20%',
+    counterHint: '严禁乱按大招！耐心卡起手先手与破阵绝机窗口可打出极高爆发',
+  },
+  mut_iron_vanguard: {
+    id: 'mut_iron_vanguard',
+    name: '重甲铁壁',
+    shortTag: '阵盾翻倍 · 敌盾+25%',
+    color: 'gold',
+    desc: '开局附赠 +3 阵眼护盾，每波起始护盾与护盾上限翻倍，但全部非召唤敌入场附带 25% 最大生命墨盾',
+    counterHint: '护盾容错拉满但敌群变厚，优先靠破阵绝机碎盾与盾(4/6)持盾增伤推进',
   },
 };
 
