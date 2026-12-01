@@ -678,6 +678,9 @@ export interface BenchHeroState {
   readonly instanceId: number;
   readonly id: HeroId;
   readonly star: HeroStar;
+  readonly totalDamage?: number;
+  readonly kills?: number;
+  readonly ultCasts?: number;
 }
 
 export interface EnemyState {
@@ -786,6 +789,7 @@ export interface SimSnapshot {
   readonly ultResonanceTimer: number;
   readonly anyLeakDanger: boolean;
   readonly anyBossTelegraph: boolean;
+  readonly activeBoss?: EnemyState | null;
   readonly slots: readonly (HeroState | null)[];
   readonly heroes: readonly HeroState[];
   readonly bench: readonly BenchHeroState[];

@@ -41,10 +41,10 @@ export const WEEKLY_MUTATOR_DEFS: Readonly<Record<WeeklyMutatorId, WeeklyMutator
   mut_glass_cannon: {
     id: 'mut_glass_cannon',
     name: '背水破釜',
-    shortTag: '全伤+30% · 阵眼10命',
+    shortTag: '全伤+20% · 命盾减半',
     color: 'vermilion',
-    desc: '全队所有攻击与技能伤害 +30%，但阵眼初始生命减半为 10 命',
-    counterHint: '高爆发低容错，优先补盾羁绊与高台防空防止漏怪',
+    desc: '全队所有攻击与技能伤害 +20%，但阵眼生命与护盾上限均减半（10 命）',
+    counterHint: '高爆发低容错，优先高台防空与精准破阵绝机防止漏怪',
   },
   mut_choke_mastery: {
     id: 'mut_choke_mastery',
@@ -75,7 +75,7 @@ export const WEEKLY_MUTATOR_DEFS: Readonly<Record<WeeklyMutatorId, WeeklyMutator
     name: '墨潮倍增',
     shortTag: '敌群+30% · 击杀+2能',
     color: 'cyan',
-    desc: '常规敌群数量 +30% 且单体血量 -18%，击杀非召唤敌额外回 2 能量',
+    desc: '常规敌群数量 +30% 且单体血量 -10%，击杀非召唤敌额外回 2 能量',
     counterHint: '隘口范围伤害与焰/影连环收割的大舞台，注意勿让残血杂兵漏网',
   },
 };

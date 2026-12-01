@@ -137,14 +137,16 @@ describe('M11-3: Weekly Fixed-Seed Special-Rules Challenge & Replay-Verified Bes
     expect(stdA.exportReplay().options?.weeklyMutators).toBeUndefined();
     expect(stdA.getSnapshot().weeklyMutators).toEqual([]);
 
-    // 1. mut_glass_cannon: halves baseHp (20 -> 10) and boosts damage +30%
+    // 1. mut_glass_cannon: halves baseHp (20 -> 10) & gateShield cap and boosts damage +20%
     const baseGlass = new RunelineSim(99010, {
       waveSet: 'm1_full',
+      startWave: 5,
       enableDraft: false,
       starterHeroes: ['jinge'],
     });
     const modGlass = new RunelineSim(99010, {
       waveSet: 'm1_full',
+      startWave: 5,
       enableDraft: false,
       starterHeroes: ['jinge'],
       weeklyMutators: ['mut_glass_cannon'],
@@ -153,11 +155,22 @@ describe('M11-3: Weekly Fixed-Seed Special-Rules Challenge & Replay-Verified Bes
     expect(modGlass.getSnapshot().maxBaseHp).toBe(10);
     baseGlass.issueCommand({ type: 'start_wave' });
     modGlass.issueCommand({ type: 'start_wave' });
-    baseGlass.step(TICK_RATE * 6);
-    modGlass.step(TICK_RATE * 6);
-    expect(modGlass.getSnapshot().stats.totalDamage).toBeGreaterThan(
-      baseGlass.getSnapshot().stats.totalDamage * 1.2,
-    );
+    let baseHit = 0;
+    let modHit = 0;
+    for (let t = 0; t < TICK_RATE * 10 && (baseHit === 0 || modHit === 0); t++) {
+      if (baseHit === 0) {
+        baseGlass.step(1);
+        const ev = baseGlass.drainEvents().find((e) => e.type === 'damage');
+        if (ev && ev.type === 'damage') baseHit = ev.amount;
+      }
+      if (modHit === 0) {
+        modGlass.step(1);
+        const ev = modGlass.drainEvents().find((e) => e.type === 'damage');
+        if (ev && ev.type === 'damage') modHit = ev.amount;
+      }
+    }
+    expect(baseHit).toBeGreaterThan(0);
+    expect(modHit).toBeCloseTo(baseHit * 1.2, 1);
 
     // 2. mut_turbo_energy: +35% hero energy gain & +15% enemy speed
     const baseTurbo = new RunelineSim(99020, {

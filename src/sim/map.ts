@@ -1,4 +1,12 @@
-import type { MapId, PathSample, RuneSlotDef, TerrainBonus, TerrainType, Vec2 } from './types';
+import type {
+  MapId,
+  PathSample,
+  RuneSlotDef,
+  TerrainBonus,
+  TerrainType,
+  Vec2,
+  WeeklyMutatorId,
+} from './types';
 
 export const DEFAULT_MAP_ID: MapId = 'qingya_trail';
 export const LEAK_DANGER_RATIO = 0.78;
@@ -368,6 +376,36 @@ const TERRAIN_BONUSES: Readonly<Record<TerrainType, TerrainBonus>> = {
   },
 };
 
-export function getTerrainBonus(terrain: TerrainType): TerrainBonus {
+const DOUBLED_TERRAIN_BONUSES: Readonly<Record<TerrainType, TerrainBonus>> = {
+  highland: {
+    rangeMult: 1.5,
+    aoeDamageMult: 1.0,
+    energyRateMult: 1.0,
+    label: '高台',
+    desc: '射程 +50%',
+  },
+  choke: {
+    rangeMult: 1.0,
+    aoeDamageMult: 1.5,
+    energyRateMult: 1.0,
+    label: '隘口',
+    desc: '范围伤害 +50%',
+  },
+  spring: {
+    rangeMult: 1.0,
+    aoeDamageMult: 1.0,
+    energyRateMult: 1.6,
+    label: '泉眼',
+    desc: '回能 +60%',
+  },
+};
+
+export function getTerrainBonus(
+  terrain: TerrainType,
+  weeklyMutators?: readonly WeeklyMutatorId[],
+): TerrainBonus {
+  if (weeklyMutators && weeklyMutators.includes('mut_choke_mastery')) {
+    return DOUBLED_TERRAIN_BONUSES[terrain];
+  }
   return TERRAIN_BONUSES[terrain];
 }

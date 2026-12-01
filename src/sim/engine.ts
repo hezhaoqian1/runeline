@@ -679,28 +679,15 @@ export class RunelineSim {
   }
 
   private getEffectiveTerrainBonus(terrain: TerrainType): TerrainBonus {
-    const base = getTerrainBonus(terrain);
-    if (!this.hasWeeklyMutator('mut_choke_mastery')) {
-      return base;
-    }
-    return {
-      ...base,
-      rangeMult: 1 + (base.rangeMult - 1) * 2,
-      aoeDamageMult: 1 + (base.aoeDamageMult - 1) * 2,
-      energyRateMult: 1 + (base.energyRateMult - 1) * 2,
-    };
+    return getTerrainBonus(terrain, this.weeklyMutators);
   }
 
   private computeEffectiveRange(heroId: HeroId, terrain: TerrainType): number {
-    if (!this.hasWeeklyMutator('mut_choke_mastery') || terrain !== 'highland') {
-      return computeProjectedHeroRange(heroId, terrain, this.cachedRuneBonuses);
-    }
-    const base = getTerrainBonus('highland');
-    const extraHighlandRange = base.rangeMult - 1;
-    return computeProjectedHeroRange(heroId, terrain, {
-      ...this.cachedRuneBonuses,
-      highlandExtraRange: this.cachedRuneBonuses.highlandExtraRange + extraHighlandRange,
-    });
+    return computeProjectedHeroRange(heroId, terrain, this.cachedRuneBonuses, this.weeklyMutators);
+  }
+
+  private scaleGateShieldForMutators(amount: number): number {
+    return this.hasWeeklyMutator('mut_glass_cannon') ? Math.floor(amount / 2) : amount;
   }
 
   private getMaxOvercharge(hero: HeroInternal): number {
@@ -842,10 +829,13 @@ export class RunelineSim {
 
     let anyLeakDanger = false;
     let anyBossTelegraph = false;
+    let activeBoss: EnemyState | null = null;
     const enemies = this.enemies.map((e) => {
       if (e.dangerRatio >= LEAK_DANGER_RATIO) anyLeakDanger = true;
       if (e.bossTelegraphTimer > 0) anyBossTelegraph = true;
-      return this.cloneEnemy(e);
+      const cloned = this.cloneEnemy(e);
+      if (activeBoss === null && cloned.isBoss) activeBoss = cloned;
+      return cloned;
     });
 
     return {
@@ -869,12 +859,16 @@ export class RunelineSim {
       ultResonanceTimer: this.ultResonanceTimer,
       anyLeakDanger,
       anyBossTelegraph,
+      activeBoss,
       slots,
       heroes,
       bench: this.bench.map((b) => ({
         instanceId: b.instanceId,
         id: b.id,
         star: b.star,
+        totalDamage: b.totalDamage,
+        kills: b.kills,
+        ultCasts: b.ultCasts,
       })),
       enemies,
       projectiles: this.projectiles.map((p) => this.cloneProjectile(p)),
@@ -2224,6 +2218,9 @@ export class RunelineSim {
     if (this.phase !== 'victory' || this.endlessMode || this.options.waveSet !== 'm1_full') {
       return false;
     }
+    if (this.hasWeeklyMutator('mut_rich_reroll') && this.wave % 5 === 0) {
+      this.rerolls += 1;
+    }
     this.endlessMode = true;
     this.wave += 1;
     this.syncEndlessAffixCache();
@@ -2305,10 +2302,11 @@ export class RunelineSim {
     this.ultResonanceTimer = 0;
     this.ultResonanceComboUsed = false;
     this.normalComboPayoffCooldown = 0;
-    this.gateShield =
+    this.gateShield = this.scaleGateShieldForMutators(
       this.cachedBonuses.waveStartShield +
-      this.cachedRuneBonuses.waveStartShield +
-      this.endlessWaveStartShieldBonus;
+        this.cachedRuneBonuses.waveStartShield +
+        this.endlessWaveStartShieldBonus,
+    );
 
     const waveStartEnergy = this.cachedRuneBonuses.waveStartEnergy;
     for (let i = 0; i < this.slots.length; i++) {
@@ -2377,15 +2375,17 @@ export class RunelineSim {
     hero: HeroInternal,
     rawRefund: number,
     postCastEnergyBase?: number,
+    maxPostCastCap = MAX_POST_CAST_ENERGY_WITH_REFUND,
   ): number {
     if (rawRefund <= 0) return 0;
     // Compute refund budget against cast-time overcharge base (independent of mid-cast kill / 0.25s fuse energy),
     // while hard-capping total post-cast energy at MAX_POST_REFUND_HARD_CAP (75) so even +10 ally grant stays <= 85 < 100.
+    const effectivePostCap = Math.min(MAX_POST_REFUND_HARD_CAP, maxPostCastCap);
     const baseEnergy =
       postCastEnergyBase !== undefined
-        ? Math.min(MAX_POST_CAST_ENERGY_WITH_REFUND, postCastEnergyBase)
+        ? Math.min(effectivePostCap, postCastEnergyBase)
         : hero.energy;
-    const room = Math.max(0, MAX_POST_CAST_ENERGY_WITH_REFUND - baseEnergy);
+    const room = Math.max(0, effectivePostCap - baseEnergy);
     const hardRoom = Math.max(0, MAX_POST_REFUND_HARD_CAP - hero.energy);
     const actual = Math.min(rawRefund, room, hardRoom);
     if (actual > 0) {
@@ -2426,18 +2426,22 @@ export class RunelineSim {
     );
     const overchargeAmt = Math.max(0, hero.energy - hero.maxEnergy);
     const overchargeMult = 1 + (overchargeAmt / 10) * this.cachedRuneBonuses.overchargeAmpPer10;
-    const rawRefund = this.computeUltSelfRefund(
+    const baseRawRefund = this.computeUltSelfRefund(
       hero.id,
       evalRes.effectiveHitCount,
       evalRes.refundEnergy,
       hero.maxEnergy,
       evalRes.grade,
     );
-    const postCastBase = Math.min(MAX_POST_CAST_ENERGY_WITH_REFUND, overchargeAmt);
-    const refundEnergy = Math.min(
-      rawRefund,
-      Math.max(0, MAX_POST_CAST_ENERGY_WITH_REFUND - postCastBase),
-    );
+    const bossInterruptRefund =
+      evalRes.hasBossTelegraph && this.hasWeeklyMutator('mut_overclock_boss')
+        ? hero.maxEnergy * 0.5
+        : 0;
+    const rawRefund = baseRawRefund + bossInterruptRefund;
+    const postCastCap =
+      bossInterruptRefund > 0 ? MAX_POST_REFUND_HARD_CAP : MAX_POST_CAST_ENERGY_WITH_REFUND;
+    const postCastBase = Math.min(postCastCap, overchargeAmt);
+    const refundEnergy = Math.min(rawRefund, Math.max(0, postCastCap - postCastBase));
     return {
       slotIndex: hero.slotIndex,
       heroId: hero.id,
@@ -2466,10 +2470,11 @@ export class RunelineSim {
   }
 
   private grantUltTeamUtility(heroInstanceId: number, allowShield = true, allowAllyEnergy = true): void {
-    const shieldCap =
+    const shieldCap = this.scaleGateShieldForMutators(
       this.cachedBonuses.maxGateShield +
-      this.cachedRuneBonuses.maxGateShield +
-      this.endlessGateShieldCapBonus;
+        this.cachedRuneBonuses.maxGateShield +
+        this.endlessGateShieldCapBonus,
+    );
     if (allowShield && this.cachedBonuses.ultGateShieldGain > 0 && shieldCap > 0 && this.gateShield < shieldCap) {
       const remainingBudget = Math.max(0, 2 - this.ultGateShieldGainedThisCast);
       const grant = Math.min(this.cachedBonuses.ultGateShieldGain, remainingBudget, shieldCap - this.gateShield);
@@ -2581,10 +2586,11 @@ export class RunelineSim {
   }
 
   private addGateShield(amount: number): void {
-    const cap =
+    const cap = this.scaleGateShieldForMutators(
       Math.max(4, this.cachedBonuses.maxGateShield) +
-      this.cachedRuneBonuses.maxGateShield +
-      this.endlessGateShieldCapBonus;
+        this.cachedRuneBonuses.maxGateShield +
+        this.endlessGateShieldCapBonus,
+    );
     if (this.gateShield < cap) {
       this.gateShield = Math.min(cap, this.gateShield + amount);
     }
@@ -2996,6 +3002,7 @@ export class RunelineSim {
       this.suppressedDamageFirstEnemyId = -1;
       this.suppressedDamageAnyCrit = false;
     }
+    let interruptedBossTelegraph = false;
     try {
     for (let i = 0; i < initialEnemyCount; i++) {
       const enemy = this.enemies[i]!;
@@ -3008,7 +3015,8 @@ export class RunelineSim {
       // Manual ults reveal stealthed enemies and interrupt red-telegraphed boss skills!
       this.revealStealthOnHit(enemy, ULT_REVEAL_SEC);
       if (enemy.bossTelegraphTimer > 0) {
-        this.interruptBossTelegraph(enemy, hero.id, hero.instanceId);
+        this.interruptBossTelegraph(enemy, hero.id);
+        interruptedBossTelegraph = true;
       }
 
       switch (hero.id) {
@@ -3263,15 +3271,24 @@ export class RunelineSim {
       }
     }
 
-    // Combined hero-specific, timing-grade, 三曜回潮符, & 星(6) self-refund capped for anti-loop safety
-    const rawRefund = this.computeUltSelfRefund(
+    // Combined hero-specific, timing-grade, 三曜回潮符, 星(6), & mut_overclock_boss self-refund capped for anti-loop safety
+    const baseRawRefund = this.computeUltSelfRefund(
       hero.id,
       evalRes.effectiveHitCount,
       evalRes.refundEnergy,
       hero.maxEnergy,
       evalRes.grade,
     );
-    const actualRefund = this.applyPostCastRefund(hero, rawRefund, postCastEnergyBase);
+    const bossRefundBonus =
+      interruptedBossTelegraph && this.hasWeeklyMutator('mut_overclock_boss')
+        ? hero.maxEnergy * 0.5
+        : 0;
+    const actualRefund = this.applyPostCastRefund(
+      hero,
+      baseRawRefund + bossRefundBonus,
+      postCastEnergyBase,
+      bossRefundBonus > 0 ? MAX_POST_REFUND_HARD_CAP : MAX_POST_CAST_ENERGY_WITH_REFUND,
+    );
 
     // Visual zone spawning (scales with timing grade: 绝机 extends seal, 散阵 shortens seal)
     if (hero.id === 'linyan' || hero.id === 'shuangxing' || hero.id === 'shuangzhu') {
@@ -3395,11 +3412,7 @@ export class RunelineSim {
     }
   }
 
-  private interruptBossTelegraph(
-    enemy: EnemyInternal,
-    heroId: HeroId,
-    heroInstanceId?: number,
-  ): void {
+  private interruptBossTelegraph(enemy: EnemyInternal, heroId: HeroId): void {
     const def = ENEMY_DEFS[enemy.type];
     const baseCd = def.bossSkillInterval ?? 7.0;
     enemy.bossTelegraphTimer = 0;
@@ -3407,13 +3420,6 @@ export class RunelineSim {
     this.applyFreeze(enemy, BOSS_INTERRUPT_STUN_SEC, true, true);
     if (this.hasWeeklyMutator('mut_overclock_boss')) {
       this.applyAuraVuln(enemy, 0.35, 3.0, true);
-      const interrupter =
-        heroInstanceId !== undefined
-          ? this.findHeroByInstance(heroInstanceId, heroId)
-          : this.slots.find((h) => h?.id === heroId) ?? null;
-      if (interrupter) {
-        this.addHeroEnergy(interrupter, interrupter.maxEnergy * 0.5, false);
-      }
     }
     this.events.push({
       type: 'boss_interrupted',
@@ -3554,7 +3560,7 @@ export class RunelineSim {
       rawHp *= 1.18;
     }
     if (!def.isBoss && this.hasWeeklyMutator('mut_horde_surge')) {
-      rawHp *= 0.82;
+      rawHp *= 0.9;
     }
     const maxHp = Math.max(1, Math.round(rawHp));
     let shieldRatio = def.shieldRatio ?? 0;
@@ -3576,10 +3582,15 @@ export class RunelineSim {
       shieldRatio = Math.min(0.85, shieldRatio + 0.2);
     }
     const maxShield = shieldRatio > 0 ? Math.round(maxHp * shieldRatio) : 0;
-    const baseArmor =
-      (this.difficultyDef.enemyArmorBonus > 0
+    const preWeeklyArmor =
+      this.difficultyDef.enemyArmorBonus > 0
         ? def.armor + this.difficultyDef.enemyArmorBonus
-        : def.armor) + (this.hasWeeklyMutator('mut_rich_reroll') ? 12 : 0);
+        : def.armor;
+    const baseArmor = this.hasWeeklyMutator('mut_rich_reroll')
+      ? preWeeklyArmor < 56
+        ? Math.min(56, preWeeklyArmor + 12)
+        : preWeeklyArmor
+      : preWeeklyArmor;
     let ccResist = def.ccResist ?? 0;
     if (this.difficultyDef.ccResistFloor > 0) {
       ccResist =
@@ -3841,6 +3852,7 @@ export class RunelineSim {
       this.suppressedDamageFirstEnemyId = -1;
       this.suppressedDamageAnyCrit = false;
     }
+    let interruptedBossTelegraph = false;
     try {
       for (let i = 0; i < initialEnemyCount; i++) {
         const enemy = this.enemies[i]!;
@@ -3852,7 +3864,8 @@ export class RunelineSim {
           }
           this.revealStealthOnHit(enemy, ULT_REVEAL_SEC);
           if (enemy.bossTelegraphTimer > 0) {
-            this.interruptBossTelegraph(enemy, zone.heroId, zone.heroInstanceId);
+            this.interruptBossTelegraph(enemy, zone.heroId);
+            interruptedBossTelegraph = true;
           }
           this.applyDamage(enemy, rawDamage, zone.heroId, zone.heroInstanceId, 'ult', false);
           if (enemy.hp > 0) {
@@ -3900,19 +3913,29 @@ export class RunelineSim {
       }
     }
 
-    // Timing grade, 三曜回潮符, & 星(6) synergy refund for delayed fire ult (capped)
-    const rawRefund = this.computeUltSelfRefund(
+    // Timing grade, 三曜回潮符, 星(6), & mut_overclock_boss synergy refund for delayed fire ult (capped)
+    const baseRawRefund = this.computeUltSelfRefund(
       zone.heroId,
       evalRes.effectiveHitCount,
       evalRes.refundEnergy,
       HERO_DEFS[zone.heroId].maxEnergy,
       evalRes.grade,
     );
+    const bossRefundBonus =
+      interruptedBossTelegraph && this.hasWeeklyMutator('mut_overclock_boss')
+        ? HERO_DEFS[zone.heroId].maxEnergy * 0.5
+        : 0;
+    const totalRawRefund = baseRawRefund + bossRefundBonus;
     let actualRefund = 0;
-    if (rawRefund > 0) {
+    if (totalRawRefund > 0) {
       const caster = this.findHeroByInstance(zone.heroInstanceId, zone.heroId);
       if (caster) {
-        actualRefund = this.applyPostCastRefund(caster, rawRefund, zone.postCastEnergyBase);
+        actualRefund = this.applyPostCastRefund(
+          caster,
+          totalRawRefund,
+          zone.postCastEnergyBase,
+          bossRefundBonus > 0 ? MAX_POST_REFUND_HARD_CAP : MAX_POST_CAST_ENERGY_WITH_REFUND,
+        );
       }
     }
 
@@ -4080,7 +4103,7 @@ export class RunelineSim {
             incomingLeak = Math.floor(totalHalf / 2);
             this.leakHalfCarry = totalHalf % 2;
           }
-          const isSealBreakerBoss = enemy.isBoss && enemy.leakDamage >= this.maxBaseHp;
+          const isSealBreakerBoss = enemy.isBoss && enemy.leakDamage >= this.difficultyDef.baseHp;
           const maxShieldAbsorb = isSealBreakerBoss
             ? 0
             : enemy.isBoss
@@ -5187,7 +5210,7 @@ export class RunelineSim {
         dmg *= this.endlessGlobalDamageMult;
       }
       if (this.hasWeeklyMutator('mut_glass_cannon')) {
-        dmg *= 1.3;
+        dmg *= 1.2;
       }
 
       // 聚星升华符 2★/3★ bonus damage
