@@ -2,6 +2,7 @@ import {
   ALL_DIFFICULTY_IDS,
   ALL_HERO_IDS,
   ALL_MAP_IDS,
+  ALL_PUZZLE_IDS,
   ALL_RUNE_IDS,
   ALL_TAGS,
   ALL_WEEKLY_MUTATOR_IDS,
@@ -10,10 +11,12 @@ import {
   TICK_RATE,
   isValidDifficultyId,
   isValidMapId,
+  isValidPuzzleId,
   isValidWeeklyMutatorId,
   type DifficultyId,
   type HeroId,
   type MapId,
+  type PuzzleTrialId,
   type RecordedCommand,
   type RuneId,
   type RunelineSimOptions,
@@ -59,6 +62,9 @@ const TAG_INDEX_MAP: Readonly<Record<string, number>> = Object.fromEntries(
 const WEEKLY_MUTATOR_INDEX_MAP: Readonly<Record<string, number>> = Object.fromEntries(
   ALL_WEEKLY_MUTATOR_IDS.map((id, i) => [id, i]),
 );
+const PUZZLE_INDEX_MAP: Readonly<Record<string, number>> = Object.fromEntries(
+  ALL_PUZZLE_IDS.map((id, i) => [id, i]),
+);
 const VALID_TAG_SET = new Set<string>(ALL_TAGS);
 
 const HEX_8_PATTERN = /^[0-9a-f]{8}$/;
@@ -89,7 +95,8 @@ const OPT_FEATURED_HEROES = 1 << 13;
 const OPT_FEATURED_RUNES = 1 << 14;
 const OPT_BONUS_TAGS = 1 << 15;
 const OPT_WEEKLY_MUTATORS = 1 << 16;
-const OPT_ALL_VALID_MASK = 0x1ffff;
+const OPT_PUZZLE_ID = 1 << 17;
+const OPT_ALL_VALID_MASK = 0x3ffff;
 
 export function isReplayShareCode(raw: string): boolean {
   const trimmed = raw.trim();
@@ -241,7 +248,8 @@ function hasDefinedOptions(opt: RunelineSimOptions | undefined): opt is Runeline
     opt.featuredHeroes !== undefined ||
     opt.featuredRunes !== undefined ||
     opt.bonusTagCounts !== undefined ||
-    (opt.weeklyMutators !== undefined && opt.weeklyMutators.length > 0)
+    (opt.weeklyMutators !== undefined && opt.weeklyMutators.length > 0) ||
+    opt.puzzleId !== undefined
   );
 }
 
@@ -644,6 +652,15 @@ function sanitizeJsonOptions(
     }
     out.weeklyMutators = list;
   }
+  if (o.puzzleId !== undefined) {
+    if (!isValidPuzzleId(o.puzzleId)) {
+      return { ok: false, error: '回放配置含无效残局编号' };
+    }
+    out.puzzleId = o.puzzleId;
+  }
+  if (out.puzzleId !== undefined && Object.keys(out).length > 1) {
+    return { ok: false, error: '残局回放不允许混入其他自定义规则字段' };
+  }
   return {
     ok: true,
     ...(Object.keys(out).length > 0 ? { options: out as RunelineSimOptions } : {}),
@@ -741,10 +758,11 @@ function writeBinaryOptions(w: BinaryWriter, opt: RunelineSimOptions): void {
   if (
     ALL_HERO_IDS.length > 16 ||
     ALL_RUNE_IDS.length > 40 ||
-    ALL_WEEKLY_MUTATOR_IDS.length > 8
+    ALL_WEEKLY_MUTATOR_IDS.length > 8 ||
+    ALL_PUZZLE_IDS.length > 255
   ) {
     throw new RangeError(
-      'RL2 wire format exceeds supported hero (16), rune (40), or weekly mutator (8) bitmask width',
+      'RL2 wire format exceeds supported hero (16), rune (40), weekly mutator (8), or puzzle (255) width',
     );
   }
   let mask = 0;
@@ -763,6 +781,7 @@ function writeBinaryOptions(w: BinaryWriter, opt: RunelineSimOptions): void {
   let frIndices: number[] | null = null;
   let bonusTagPairs: [number, number][] | null = null;
   let weeklyMutatorMask = 0;
+  let puzzleIdx = 0;
 
   if (opt.mapId !== undefined) {
     if (!isValidMapId(opt.mapId)) throw new RangeError(`Invalid mapId: ${String(opt.mapId)}`);
@@ -903,6 +922,16 @@ function writeBinaryOptions(w: BinaryWriter, opt: RunelineSimOptions): void {
     }
     mask |= OPT_WEEKLY_MUTATORS;
   }
+  if (opt.puzzleId !== undefined) {
+    if (!isValidPuzzleId(opt.puzzleId)) {
+      throw new RangeError(`Invalid puzzleId: ${String(opt.puzzleId)}`);
+    }
+    puzzleIdx = PUZZLE_INDEX_MAP[opt.puzzleId]!;
+    mask |= OPT_PUZZLE_ID;
+  }
+  if ((mask & OPT_PUZZLE_ID) !== 0 && mask !== OPT_PUZZLE_ID) {
+    throw new RangeError('puzzleId cannot be combined with custom override options');
+  }
 
   w.writeVarint(mask);
   if (mask & OPT_MAP) w.writeByte(mapIdx);
@@ -955,6 +984,9 @@ function writeBinaryOptions(w: BinaryWriter, opt: RunelineSimOptions): void {
   }
   if (mask & OPT_WEEKLY_MUTATORS) {
     w.writeByte(weeklyMutatorMask);
+  }
+  if (mask & OPT_PUZZLE_ID) {
+    w.writeByte(puzzleIdx);
   }
 }
 
@@ -1010,6 +1042,9 @@ function readBinaryOptions(
   const mask = r.readVarint();
   if (mask === null || mask === 0 || (mask & ~OPT_ALL_VALID_MASK) !== 0) {
     return { ok: false, error: '分享码配置位图损坏或含未知字段' };
+  }
+  if ((mask & OPT_PUZZLE_ID) !== 0 && mask !== OPT_PUZZLE_ID) {
+    return { ok: false, error: '残局分享码不允许混入其他自定义规则字段' };
   }
   const uhBits =
     ((mask & OPT_UH_ALL) !== 0 ? 1 : 0) +
@@ -1154,6 +1189,13 @@ function readBinaryOptions(
       if ((wmBits & (1 << i)) !== 0) list.push(ALL_WEEKLY_MUTATOR_IDS[i]!);
     }
     out.weeklyMutators = list;
+  }
+  if (mask & OPT_PUZZLE_ID) {
+    const idx = r.readByte();
+    if (idx === null || idx >= ALL_PUZZLE_IDS.length) {
+      return { ok: false, error: '分享码包含无效残局编号' };
+    }
+    out.puzzleId = ALL_PUZZLE_IDS[idx]! as PuzzleTrialId;
   }
 
   return { ok: true, options: out as RunelineSimOptions };

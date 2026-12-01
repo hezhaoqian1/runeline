@@ -21,6 +21,7 @@ import {
   STARTER_HERO_IDS,
 } from './data/heroes';
 import { ALL_RUNE_IDS, computeRuneBonuses, createEmptyRuneBonuses, RUNE_DEFS } from './data/runes';
+import { getPuzzleDef, isValidPuzzleId } from './data/puzzles';
 import { computeSynergyBonuses, SYNERGY_DEFS } from './data/synergies';
 import { generateEndlessWave, getWaveSet } from './data/waves';
 import {
@@ -54,6 +55,7 @@ import {
   type HeroStar,
   type HeroState,
   type ProjectileState,
+  type PuzzleTrialId,
   type RecordedCommand,
   type ReplayVerifyResult,
   type RewardChoice,
@@ -418,6 +420,7 @@ export class RunelineSim {
   private readonly options: RunelineSimOptions;
   private readonly mapDef: MapDef;
   private readonly difficultyDef: DifficultyDef;
+  private readonly puzzleId: PuzzleTrialId | undefined;
   private readonly weeklyMutators: readonly WeeklyMutatorId[];
   private readonly weeklyMutatorSet: ReadonlySet<WeeklyMutatorId>;
   private readonly heroPool: readonly HeroId[];
@@ -545,69 +548,122 @@ export class RunelineSim {
           ].slice(0, MAX_FEATURED_RUNES)
         : undefined;
 
-    this.mapDef = getMapDef(options.mapId);
-    this.difficultyDef = getDifficultyDef(options.difficulty);
-    const normalizedWeeklyMutators = normalizeWeeklyMutators(options.weeklyMutators);
+    const puzzleDef = isValidPuzzleId(options.puzzleId)
+      ? getPuzzleDef(options.puzzleId)
+      : undefined;
+    this.puzzleId = puzzleDef?.id;
+
+    this.mapDef = getMapDef(puzzleDef ? puzzleDef.mapId : options.mapId);
+    this.difficultyDef = getDifficultyDef(puzzleDef ? puzzleDef.difficulty : options.difficulty);
+    const normalizedWeeklyMutators = normalizeWeeklyMutators(
+      puzzleDef ? puzzleDef.weeklyMutators : options.weeklyMutators,
+    );
     this.weeklyMutators = normalizedWeeklyMutators;
     this.weeklyMutatorSet = new Set<WeeklyMutatorId>(normalizedWeeklyMutators);
-    const initialBaseHp = this.hasWeeklyMutator('mut_glass_cannon')
-      ? Math.max(1, Math.floor(this.difficultyDef.baseHp / 2))
-      : this.difficultyDef.baseHp;
+    const initialBaseHp = puzzleDef
+      ? puzzleDef.baseHp
+      : this.hasWeeklyMutator('mut_glass_cannon')
+        ? Math.max(1, Math.floor(this.difficultyDef.baseHp / 2))
+        : this.difficultyDef.baseHp;
     this.baseHp = initialBaseHp;
     this.maxBaseHp = initialBaseHp;
-    if (this.hasWeeklyMutator('mut_rich_reroll')) {
+    if (!puzzleDef && this.hasWeeklyMutator('mut_rich_reroll')) {
       this.rerolls += 4;
     }
     this.slots = this.mapDef.slots.map(() => null);
-    this.heroPool = effectiveHeroPool;
-    this.runePool = effectiveRunePool;
-    this.options = {
-      starterHeroes: options.starterHeroes ? [...options.starterHeroes] : undefined,
-      starterRunes: options.starterRunes ? [...options.starterRunes] : undefined,
-      unlockedHeroes:
-        normalizedHeroes && normalizedHeroes.length >= DRAFT_POOL_SIZE
-          ? [...normalizedHeroes]
-          : undefined,
-      unlockedRunes:
-        normalizedRunes && normalizedRunes.length > 0 ? [...normalizedRunes] : undefined,
-      featuredHeroes:
-        normalizedFeatured && normalizedFeatured.length > 0 ? [...normalizedFeatured] : undefined,
-      featuredRunes:
-        normalizedFeaturedRunes && normalizedFeaturedRunes.length > 0
-          ? [...normalizedFeaturedRunes]
-          : undefined,
-      bonusTagCounts: options.bonusTagCounts ? { ...options.bonusTagCounts } : undefined,
-      enableDraft: options.enableDraft,
-      enableRewards: options.enableRewards,
-      waveSet: options.waveSet,
-      mapId: isValidMapId(options.mapId) ? options.mapId : undefined,
-      difficulty: isValidDifficultyId(options.difficulty) ? options.difficulty : undefined,
-      startWave: options.startWave,
-      weeklyMutators:
-        normalizedWeeklyMutators.length > 0 ? [...normalizedWeeklyMutators] : undefined,
-    };
-    this.waves = getWaveSet(options.waveSet);
+    this.heroPool = puzzleDef ? ALL_HERO_IDS : effectiveHeroPool;
+    this.runePool = puzzleDef ? ALL_RUNE_IDS : effectiveRunePool;
+    this.options = puzzleDef
+      ? {
+          puzzleId: puzzleDef.id,
+        }
+      : {
+          starterHeroes: options.starterHeroes ? [...options.starterHeroes] : undefined,
+          starterRunes: options.starterRunes ? [...options.starterRunes] : undefined,
+          unlockedHeroes:
+            normalizedHeroes && normalizedHeroes.length >= DRAFT_POOL_SIZE
+              ? [...normalizedHeroes]
+              : undefined,
+          unlockedRunes:
+            normalizedRunes && normalizedRunes.length > 0 ? [...normalizedRunes] : undefined,
+          featuredHeroes:
+            normalizedFeatured && normalizedFeatured.length > 0
+              ? [...normalizedFeatured]
+              : undefined,
+          featuredRunes:
+            normalizedFeaturedRunes && normalizedFeaturedRunes.length > 0
+              ? [...normalizedFeaturedRunes]
+              : undefined,
+          bonusTagCounts: options.bonusTagCounts ? { ...options.bonusTagCounts } : undefined,
+          enableDraft: options.enableDraft,
+          enableRewards: options.enableRewards,
+          waveSet: options.waveSet,
+          mapId: isValidMapId(options.mapId) ? options.mapId : undefined,
+          difficulty: isValidDifficultyId(options.difficulty) ? options.difficulty : undefined,
+          startWave: options.startWave,
+          weeklyMutators:
+            normalizedWeeklyMutators.length > 0 ? [...normalizedWeeklyMutators] : undefined,
+        };
+    this.waves = puzzleDef ? puzzleDef.waves : getWaveSet(options.waveSet);
     this.totalWaves = this.waves.length;
-    if (options.startWave !== undefined && Number.isInteger(options.startWave)) {
+    if (!puzzleDef && options.startWave !== undefined && Number.isInteger(options.startWave)) {
       this.wave = Math.max(1, Math.min(this.totalWaves, options.startWave));
     }
-    this.enableRewards = Boolean(options.enableRewards);
+    this.enableRewards = puzzleDef ? false : Boolean(options.enableRewards);
     this.rng = new SeededRng(this.seed);
     this.rewardRng = new SeededRng((this.seed ^ 0x5bf03635) >>> 0);
 
-    if (options.bonusTagCounts) {
+    const effectiveBonusTags = puzzleDef ? puzzleDef.bonusTagCounts : options.bonusTagCounts;
+    if (effectiveBonusTags) {
       for (const tag of ALL_TAGS) {
-        this.bonusTagCounts[tag] = options.bonusTagCounts[tag] ?? 0;
+        this.bonusTagCounts[tag] = effectiveBonusTags[tag] ?? 0;
       }
     }
 
-    if (options.starterRunes) {
-      for (let i = 0; i < options.starterRunes.length; i++) {
-        this.applyRuneInternal(options.starterRunes[i]!, false);
+    const effectiveStarterRunes = puzzleDef ? puzzleDef.starterRunes : options.starterRunes;
+    if (effectiveStarterRunes) {
+      for (let i = 0; i < effectiveStarterRunes.length; i++) {
+        this.applyRuneInternal(effectiveStarterRunes[i]!, false);
       }
     }
 
-    if (options.enableDraft) {
+    if (puzzleDef) {
+      for (let i = 0; i < puzzleDef.placements.length; i++) {
+        const placement = puzzleDef.placements[i]!;
+        if (
+          placement.slotIndex < 0 ||
+          placement.slotIndex >= this.slots.length ||
+          this.slots[placement.slotIndex] !== null ||
+          !hasOwnKey(HERO_DEFS, placement.heroId)
+        ) {
+          continue;
+        }
+        const hero = this.createBoardHero(
+          placement.heroId,
+          placement.star ?? 1,
+          placement.slotIndex,
+        );
+        if (placement.initialEnergy !== undefined) {
+          hero.energy = Math.max(0, Math.min(this.getMaxOvercharge(hero), placement.initialEnergy));
+        }
+        this.slots[placement.slotIndex] = hero;
+      }
+      if (puzzleDef.benchHeroes) {
+        for (let i = 0; i < puzzleDef.benchHeroes.length && this.bench.length < MAX_BENCH_SIZE; i++) {
+          const benchDef = puzzleDef.benchHeroes[i]!;
+          if (!hasOwnKey(HERO_DEFS, benchDef.heroId)) continue;
+          this.bench.push({
+            instanceId: this.nextHeroInstanceId++,
+            id: benchDef.heroId,
+            star: benchDef.star ?? 1,
+            energy: INITIAL_HERO_ENERGY,
+            totalDamage: 0,
+            kills: 0,
+            ultCasts: 0,
+          });
+        }
+      }
+    } else if (options.enableDraft) {
       this.phase = 'draft';
       if (this.options.featuredHeroes && this.options.featuredHeroes.length > 0) {
         const featuredSet = new Set<HeroId>(this.options.featuredHeroes);
@@ -710,6 +766,7 @@ export class RunelineSim {
     if (
       this.phase !== 'prep' ||
       this.options.enableDraft ||
+      this.puzzleId !== undefined ||
       !hasOwnKey(HERO_DEFS, heroId) ||
       !this.heroPool.includes(heroId)
     ) {
@@ -846,6 +903,7 @@ export class RunelineSim {
       tick: this.tick,
       mapId: this.mapDef.id,
       difficulty: this.difficultyDef.id,
+      ...(this.puzzleId !== undefined ? { puzzleId: this.puzzleId } : {}),
       phase: this.phase,
       wave: this.wave,
       totalWaves: this.totalWaves,
@@ -915,7 +973,8 @@ export class RunelineSim {
       this.options.mapId !== undefined ||
       this.options.difficulty !== undefined ||
       this.options.startWave !== undefined ||
-      (this.options.weeklyMutators !== undefined && this.options.weeklyMutators.length > 0);
+      (this.options.weeklyMutators !== undefined && this.options.weeklyMutators.length > 0) ||
+      this.options.puzzleId !== undefined;
     return {
       seed: this.seed,
       totalTicks: this.tick,
@@ -948,6 +1007,7 @@ export class RunelineSim {
               ...(this.options.weeklyMutators && this.options.weeklyMutators.length > 0
                 ? { weeklyMutators: [...this.options.weeklyMutators] }
                 : {}),
+              ...(this.options.puzzleId !== undefined ? { puzzleId: this.options.puzzleId } : {}),
             },
           }
         : {}),
@@ -977,6 +1037,29 @@ export class RunelineSim {
         return '回放配置 options 字段格式无效';
       }
       const opt = replay.options;
+      if (opt.puzzleId !== undefined) {
+        if (!isValidPuzzleId(opt.puzzleId)) {
+          return '回放配置中含无效的残局编号';
+        }
+        if (
+          opt.mapId !== undefined ||
+          opt.difficulty !== undefined ||
+          opt.waveSet !== undefined ||
+          opt.enableDraft !== undefined ||
+          opt.enableRewards !== undefined ||
+          opt.startWave !== undefined ||
+          opt.starterHeroes !== undefined ||
+          opt.starterRunes !== undefined ||
+          opt.unlockedHeroes !== undefined ||
+          opt.unlockedRunes !== undefined ||
+          opt.featuredHeroes !== undefined ||
+          opt.featuredRunes !== undefined ||
+          opt.bonusTagCounts !== undefined ||
+          opt.weeklyMutators !== undefined
+        ) {
+          return '残局回放不允许附带额外规则覆盖字段';
+        }
+      }
       if (
         (opt.unlockedHeroes !== undefined && !Array.isArray(opt.unlockedHeroes)) ||
         (opt.unlockedRunes !== undefined && !Array.isArray(opt.unlockedRunes)) ||
@@ -1152,6 +1235,7 @@ export class RunelineSim {
       const snap = sim.getSnapshot();
       const opt = replay.options;
       const isStandardRules =
+        opt?.puzzleId === undefined &&
         Boolean(opt?.enableDraft) &&
         Boolean(opt?.enableRewards) &&
         opt?.waveSet === 'm1_full' &&
@@ -1250,6 +1334,10 @@ export class RunelineSim {
     }
     if (this.difficultyDef.id !== DEFAULT_DIFFICULTY_ID) {
       h = mixFnvStr(h, this.difficultyDef.id);
+    }
+    if (this.puzzleId !== undefined) {
+      h = mixFnvInt(h, 0x50555a4c);
+      h = mixFnvStr(h, this.puzzleId);
     }
     if (this.weeklyMutators.length > 0) {
       h = mixFnvInt(h, 0x574b4d55);
@@ -2261,7 +2349,12 @@ export class RunelineSim {
   }
 
   private handleEnterEndless(): boolean {
-    if (this.phase !== 'victory' || this.endlessMode || this.options.waveSet !== 'm1_full') {
+    if (
+      this.phase !== 'victory' ||
+      this.endlessMode ||
+      this.puzzleId !== undefined ||
+      this.options.waveSet !== 'm1_full'
+    ) {
       return false;
     }
     if (this.hasWeeklyMutator('mut_rich_reroll') && this.wave % 5 === 0) {

@@ -6,6 +6,7 @@ import {
   getDifficultyDef,
   getHeroTerrainFit,
   getMapDef,
+  getPuzzleDef,
   getWaveDef,
   type DifficultyId,
   type EnemyId,
@@ -350,6 +351,9 @@ const ENEMY_INTEL_META: Readonly<Record<EnemyId, EnemyIntelMeta>> = {
 };
 
 function resolveUpcomingWaveDef(snapshot: SimSnapshot): WaveDef | undefined {
+  if (snapshot.puzzleId) {
+    return getPuzzleDef(snapshot.puzzleId)?.waves[snapshot.wave - 1];
+  }
   if (snapshot.endlessMode && snapshot.wave > snapshot.totalWaves) {
     return generateEndlessWave(snapshot.wave);
   }

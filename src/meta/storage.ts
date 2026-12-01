@@ -3,6 +3,7 @@ import {
   ALL_ENEMY_IDS,
   ALL_HERO_IDS,
   ALL_MAP_IDS,
+  ALL_PUZZLE_IDS,
   ALL_RUNE_IDS,
   ALL_TAGS,
   DEFAULT_DIFFICULTY_ID,
@@ -13,10 +14,12 @@ import {
   RUNE_DEFS,
   RunelineSim,
   WEEK_KEY_PATTERN,
+  getPuzzleDef,
   getWeeklyChallengeConfig,
   isValidDifficultyId,
   isValidEndlessPactId,
   isValidMapId,
+  isValidPuzzleId,
   isValidWeeklyMutatorId,
   type DifficultyId,
   type EndlessPactId,
@@ -24,6 +27,7 @@ import {
   type HeroId,
   type HeroStar,
   type MapId,
+  type PuzzleTrialId,
   type ReplayVerifyResult,
   type RuneId,
   type SimEvent,
@@ -187,6 +191,7 @@ export interface MetaProgressData {
   readonly discoveredEnemies: readonly EnemyId[];
   readonly discoveredPacts: readonly EndlessPactId[];
   readonly unlockedAchievements: readonly AchievementId[];
+  readonly completedPuzzles: readonly PuzzleTrialId[];
   readonly recentRuns: readonly RunRecord[];
   readonly dailyRecords: Readonly<Record<string, DailyBestRecord>>;
   readonly weeklyRecords: Readonly<Record<string, WeeklyBestRecord>>;
@@ -250,6 +255,16 @@ export interface RecordRunOutcome {
   readonly isNewWeeklyBest: boolean;
   readonly weeklyVerified?: boolean;
   readonly weeklyVerifyError?: string;
+}
+
+export interface PuzzleClearOutcome {
+  readonly ok: boolean;
+  readonly puzzleId: PuzzleTrialId;
+  readonly firstClear: boolean;
+  readonly shardsEarned: number;
+  readonly completedCount: number;
+  readonly totalPuzzles: number;
+  readonly error?: string;
 }
 
 export interface UnlockHeroResult {
@@ -922,6 +937,7 @@ export function validateWeeklyReplayConfig(
     return { ok: false, error: '周赛仅允许使用标准飞升层级' };
   }
   if (
+    opt?.puzzleId !== undefined ||
     opt?.waveSet !== 'm1_full' ||
     opt?.enableDraft !== true ||
     opt?.enableRewards !== true ||
@@ -1351,6 +1367,7 @@ function defaultMetaData(): MetaProgressData {
     discoveredEnemies: [],
     discoveredPacts: [],
     unlockedAchievements: [],
+    completedPuzzles: [],
     recentRuns: [],
     dailyRecords: {},
     weeklyRecords: {},
@@ -2158,6 +2175,7 @@ export class MetaProgressStore {
       discoveredEnemies: ALL_ENEMY_IDS.filter((id) => nextDiscoveredEnemies.has(id)),
       discoveredPacts: ALL_ENDLESS_PACT_IDS.filter((id) => nextDiscoveredPacts.has(id)),
       unlockedAchievements: this.data.unlockedAchievements,
+      completedPuzzles: this.data.completedPuzzles,
       recentRuns: [record, ...baseRuns].slice(0, MAX_RECENT_RUNS),
       dailyRecords: pruneDailyRecords(nextDailyRecords),
       weeklyRecords: pruneWeeklyRecords(nextWeeklyRecords),
@@ -2198,6 +2216,111 @@ export class MetaProgressStore {
       isNewWeeklyBest,
       ...(weeklyVerified !== undefined ? { weeklyVerified } : {}),
       ...(weeklyVerifyError ? { weeklyVerifyError } : {}),
+    };
+  }
+
+  isPuzzleCompleted(puzzleId: PuzzleTrialId): boolean {
+    return this.data.completedPuzzles.includes(puzzleId);
+  }
+
+  getCompletedPuzzleCount(): number {
+    return this.data.completedPuzzles.length;
+  }
+
+  /**
+   * Verifies a 60Hz deterministic puzzle victory replay before stamping the trial seal
+   * and granting its one-time Ink-Shard reward. Never pollutes standard run/codex/achievement stats.
+   */
+  recordPuzzleClear(
+    puzzleId: PuzzleTrialId,
+    replay: SimReplay,
+    stateHash: string,
+  ): PuzzleClearOutcome {
+    const totalPuzzles = ALL_PUZZLE_IDS.length;
+    const completedCount = this.data.completedPuzzles.length;
+    if (!isValidPuzzleId(puzzleId)) {
+      return {
+        ok: false,
+        puzzleId,
+        firstClear: false,
+        shardsEarned: 0,
+        completedCount,
+        totalPuzzles,
+        error: '无效的残局演武编号',
+      };
+    }
+    const def = getPuzzleDef(puzzleId)!;
+    if (!isValidReplayObject(replay) || replay.seed !== def.seed || replay.options?.puzzleId !== puzzleId) {
+      return {
+        ok: false,
+        puzzleId,
+        firstClear: false,
+        shardsEarned: 0,
+        completedCount,
+        totalPuzzles,
+        error: '残局回放题面或种子不匹配',
+      };
+    }
+    if (typeof stateHash !== 'string' || stateHash.trim().length === 0) {
+      return {
+        ok: false,
+        puzzleId,
+        firstClear: false,
+        shardsEarned: 0,
+        completedCount,
+        totalPuzzles,
+        error: '缺少残局校验哈希',
+      };
+    }
+    const ver = RunelineSim.verifyReplay(replay, stateHash.trim());
+    if (!ver.ok || !ver.hashMatched) {
+      return {
+        ok: false,
+        puzzleId,
+        firstClear: false,
+        shardsEarned: 0,
+        completedCount,
+        totalPuzzles,
+        error: ver.error ?? '残局 60Hz 回放复核未通过',
+      };
+    }
+    if (!ver.victory) {
+      return {
+        ok: false,
+        puzzleId,
+        firstClear: false,
+        shardsEarned: 0,
+        completedCount,
+        totalPuzzles,
+        error: '残局尚未破阵通关，无法领取首通赏赐',
+      };
+    }
+    if (this.data.completedPuzzles.includes(puzzleId)) {
+      return {
+        ok: true,
+        puzzleId,
+        firstClear: false,
+        shardsEarned: 0,
+        completedCount,
+        totalPuzzles,
+      };
+    }
+    const nextSet = new Set<PuzzleTrialId>(this.data.completedPuzzles);
+    nextSet.add(puzzleId);
+    const nextCompleted = ALL_PUZZLE_IDS.filter((id) => nextSet.has(id));
+    this.data = {
+      ...this.data,
+      inkShards: this.data.inkShards + def.rewardShards,
+      completedPuzzles: nextCompleted,
+    };
+    this.save();
+    return {
+      ok: true,
+      puzzleId,
+      firstClear: true,
+      shardsEarned: def.rewardShards,
+      completedCount: nextCompleted.length,
+      totalPuzzles,
     };
   }
 
@@ -2458,6 +2581,14 @@ export class MetaProgressStore {
         ? ALL_ACHIEVEMENT_IDS.filter((id) => validAchievementSet.has(id))
         : [];
 
+      const completedPuzzleSet = new Set<PuzzleTrialId>();
+      if (Array.isArray(parsed.completedPuzzles)) {
+        for (const id of parsed.completedPuzzles) {
+          if (isValidPuzzleId(id)) completedPuzzleSet.add(id);
+        }
+      }
+      const validCompletedPuzzles = ALL_PUZZLE_IDS.filter((id) => completedPuzzleSet.has(id));
+
       const loaded: MetaProgressData = {
         version: 1,
         totalRuns: safeNonNegInt(parsed.totalRuns),
@@ -2488,6 +2619,7 @@ export class MetaProgressStore {
         discoveredEnemies: ALL_ENEMY_IDS.filter((id) => discoveredEnemySet.has(id)),
         discoveredPacts: ALL_ENDLESS_PACT_IDS.filter((id) => discoveredPactSet.has(id)),
         unlockedAchievements: validUnlockedAchievements,
+        completedPuzzles: validCompletedPuzzles,
         recentRuns,
         dailyRecords: pruneDailyRecords(dailyRecords),
         weeklyRecords: pruneWeeklyRecords(weeklyRecords),

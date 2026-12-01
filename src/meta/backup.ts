@@ -4,15 +4,18 @@ import {
   ALL_ENEMY_IDS,
   ALL_HERO_IDS,
   ALL_MAP_IDS,
+  ALL_PUZZLE_IDS,
   ALL_RUNE_IDS,
   RunelineSim,
   isValidDifficultyId,
   isValidEndlessPactId,
   isValidMapId,
+  isValidPuzzleId,
   type DifficultyId,
   type EndlessPactId,
   type EnemyId,
   type HeroId,
+  type PuzzleTrialId,
   type RuneId,
   type SimReplay,
 } from '../sim';
@@ -192,6 +195,7 @@ function validateStrictMeta(raw: unknown): { ok: true; data: MetaProgressData } 
   const isMilestone = (x: unknown): x is MilestoneId => typeof x === 'string' && VALID_MILESTONE_SET.has(x);
   const isDiff = (x: unknown): x is DifficultyId => isValidDifficultyId(x);
   const isAch = (x: unknown): x is AchievementId => isValidAchievementId(x);
+  const isPuzzle = (x: unknown): x is PuzzleTrialId => isValidPuzzleId(x);
 
   if (!isUniqueValidArray(raw.unlockedMilestones, isMilestone, META_MILESTONES.length)) {
     return { ok: false, error: '里程碑解锁列表损坏' };
@@ -240,6 +244,12 @@ function validateStrictMeta(raw: unknown): { ok: true; data: MetaProgressData } 
   }
   if (!isUniqueValidArray(raw.unlockedAchievements, isAch, ALL_ACHIEVEMENT_IDS.length)) {
     return { ok: false, error: '成就解锁记录损坏' };
+  }
+  if (
+    raw.completedPuzzles !== undefined &&
+    !isUniqueValidArray(raw.completedPuzzles, isPuzzle, ALL_PUZZLE_IDS.length)
+  ) {
+    return { ok: false, error: '残局演武破阵记录损坏' };
   }
 
   if (!Array.isArray(raw.recentRuns) || raw.recentRuns.length > MAX_RECENT_RUNS) {
@@ -415,7 +425,8 @@ export function formatSaveBackupSummary(backup: RunelineSaveBackup): string {
   const m = backup.meta;
   const codex = getCodexProgressSummary(m);
   const weeklyCount = Object.keys(m.weeklyRecords).length;
-  return `${m.totalRuns} 局 · 图鉴 ${codex.totalDiscovered}/${codex.totalItems} · 成就 ${codex.achievementsUnlocked}/${codex.achievementsTotal}${weeklyCount > 0 ? ` · 周赛 ${weeklyCount} 周` : ''}`;
+  const puzzleCount = m.completedPuzzles.length;
+  return `${m.totalRuns} 局 · 图鉴 ${codex.totalDiscovered}/${codex.totalItems} · 成就 ${codex.achievementsUnlocked}/${codex.achievementsTotal}${puzzleCount > 0 ? ` · 残局 ${puzzleCount}/${ALL_PUZZLE_IDS.length}` : ''}${weeklyCount > 0 ? ` · 周赛 ${weeklyCount} 周` : ''}`;
 }
 
 /**

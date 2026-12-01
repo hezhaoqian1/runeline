@@ -18,6 +18,7 @@ import {
   getEndlessCycleRange,
   getHeroTerrainFit,
   getMapDef,
+  getPuzzleDef,
   getTerrainBonus,
   getWaveDef,
   getWeeklyChallengeConfig,
@@ -1657,7 +1658,7 @@ export class HudController {
     const customTopKey = options.isCustomMode
       ? encodeCustomChallengeCode(options.activeCustomConfig)
       : '';
-    const topKey = `${isReplay ? 1 : 0}|${snapshot.phase}|${snapshot.mapId}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${endlessAffixKey}|${weeklyMutKey}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.welcomeOpen ? 1 : 0}|${options.runMode}|${customTopKey}|${options.activeRunDailyDate}|${options.activeRunWeeklyKey}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${startKeyLabel}|${speedKeyLabel}|${slotKeysSig}|${options.selectedSlot}|${options.selectedBench}|${prepHoverKey}|${prepMismatchCount}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
+    const topKey = `${isReplay ? 1 : 0}|${snapshot.phase}|${snapshot.mapId}|${snapshot.puzzleId ?? ''}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${endlessAffixKey}|${weeklyMutKey}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.welcomeOpen ? 1 : 0}|${options.runMode}|${customTopKey}|${options.activeRunDailyDate}|${options.activeRunWeeklyKey}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${startKeyLabel}|${speedKeyLabel}|${slotKeysSig}|${options.selectedSlot}|${options.selectedBench}|${prepHoverKey}|${prepMismatchCount}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
     if (topKey === this.lastTopKey) return;
     this.lastTopKey = topKey;
 
@@ -1669,7 +1670,9 @@ export class HudController {
           : snapshot.totalWaves === 1
             ? 'stress_400'
             : 'm0';
-    const waveDef = getWaveDef(waveSetId, snapshot.wave);
+    const waveDef = snapshot.puzzleId
+      ? getPuzzleDef(snapshot.puzzleId)?.waves[snapshot.wave - 1]
+      : getWaveDef(waveSetId, snapshot.wave);
     const waveName = waveDef ? ` · ${waveDef.name}` : '';
     const mapName = getMapDef(snapshot.mapId).name;
     this.waveEl.textContent = snapshot.endlessMode
@@ -1904,6 +1907,7 @@ export class HudController {
     const hasHighlandHero = snapshot.heroes.some((h) => h.terrain === 'highland');
     const hasShadowHero = snapshot.heroes.some((h) => HERO_DEFS[h.id].tags.includes('影'));
     const key = [
+      snapshot.puzzleId ?? '',
       snapshot.wave,
       snapshot.totalWaves,
       snapshot.endlessMode ? 1 : 0,

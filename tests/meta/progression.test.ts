@@ -332,7 +332,7 @@ describe('M3: Meta persistence, progressive unlocks, daily challenge, and replay
     const quotaStorage: StorageLike = {
       getItem: (k) => storage.getItem(k),
       setItem: (k, v) => {
-        if (v.length > 900) throw new Error('QuotaExceededError');
+        if (v.length > 960) throw new Error('QuotaExceededError');
         storage.setItem(k, v);
       },
     };

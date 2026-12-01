@@ -639,7 +639,7 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
     const perfAbyssEcho = measurePerfectUlt('abyss_seal', true);
     expect(perfAbyssEcho.previewMult).toBeCloseTo(1.5 + echoBonus + 0.15, 6);
 
-    // Ascension early-ult self-refund suppression: 三曜回潮符 grants 28 refund on normal early >=3 hits, but 0 on abyss_seal early
+    // Premature early-ult self-refund suppression: 三曜回潮符 grants 0 refund on early casts across all difficulties
     const checkTriRefundOnEarly = (difficulty: DifficultyId) => {
       const sim = new RunelineSim(5308, {
         difficulty,

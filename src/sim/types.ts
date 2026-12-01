@@ -480,6 +480,49 @@ export type WeeklyMutatorId =
   | 'mut_rich_reroll'
   | 'mut_horde_surge';
 
+export type PuzzleTrialId =
+  | 'pz_01_highland_antiair'
+  | 'pz_02_frost_flame_combo'
+  | 'pz_03_boss_interrupt'
+  | 'pz_04_aoe_stealth_reveal'
+  | 'pz_05_spiral_choke'
+  | 'pz_06_resonance_exempt'
+  | 'pz_07_shield_shatter'
+  | 'pz_08_ember_freeze';
+
+export interface PuzzleHeroPlacement {
+  readonly slotIndex: number;
+  readonly heroId: HeroId;
+  readonly star?: HeroStar;
+  readonly initialEnergy?: number;
+}
+
+export interface PuzzleBenchHero {
+  readonly heroId: HeroId;
+  readonly star?: HeroStar;
+}
+
+export interface PuzzleTrialDef {
+  readonly id: PuzzleTrialId;
+  readonly index: number;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly tagLabel: string;
+  readonly seed: number;
+  readonly mapId: MapId;
+  readonly difficulty: DifficultyId;
+  readonly baseHp: number;
+  readonly weeklyMutators?: readonly WeeklyMutatorId[];
+  readonly placements: readonly PuzzleHeroPlacement[];
+  readonly benchHeroes?: readonly PuzzleBenchHero[];
+  readonly starterRunes: readonly RuneId[];
+  readonly bonusTagCounts?: Readonly<Partial<Record<Tag, number>>>;
+  readonly waves: readonly WaveDef[];
+  readonly objectiveText: string;
+  readonly tacticalHint: string;
+  readonly rewardShards: number;
+}
+
 export interface EndlessPactDef {
   readonly id: EndlessPactId;
   readonly name: string;
@@ -503,6 +546,7 @@ export interface RunelineSimOptions {
   readonly difficulty?: DifficultyId;
   readonly startWave?: number;
   readonly weeklyMutators?: readonly WeeklyMutatorId[];
+  readonly puzzleId?: PuzzleTrialId;
 }
 
 export interface ReplayVerifyResult {
@@ -773,6 +817,7 @@ export interface SimSnapshot {
   readonly tick: number;
   readonly mapId: MapId;
   readonly difficulty: DifficultyId;
+  readonly puzzleId?: PuzzleTrialId;
   readonly phase: GamePhase;
   readonly wave: number;
   readonly totalWaves: number;
