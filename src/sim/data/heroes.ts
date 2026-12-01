@@ -419,6 +419,28 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     ultDesc: '锁敌领跑集群倾泻寒翎，造成155点范围伤（对飞行或潜行/显形目标额外 +30%）并施加2.5秒25%减速',
     ultRadius: 125,
   },
+  moxiao: {
+    id: 'moxiao',
+    name: '墨箫',
+    title: '断甲隐笛',
+    tags: ['影', '锋'],
+    color: 'gold',
+    silhouette: 'flute',
+    range: 240,
+    damage: 22,
+    attackInterval: 0.78,
+    splashRadius: 0,
+    projectileSpeed: 680,
+    maxEnergy: 100,
+    energyPerAttack: 4.1,
+    passiveEnergyPerSec: 1.15,
+    canDetectStealth: true,
+    passiveName: '隐笛透甲',
+    passiveDesc: '可侦测隐身，普攻穿透 30% 护甲；攻击破甲或易伤目标时额外获 20% 暴击（1.6×）',
+    ultName: '裂甲断音',
+    ultDesc: '锁敌领跑集群吹奏断音，造成155点无视甲范围伤（对破甲或易伤目标额外 +25%）并附3.5秒破甲',
+    ultRadius: 115,
+  },
 };
 
 export const ALL_HERO_IDS: readonly HeroId[] = Object.keys(HERO_DEFS) as HeroId[];
@@ -477,6 +499,7 @@ const HIGHLAND_IDEAL_HEROES: ReadonlySet<HeroId> = new Set([
   'hanfeng',
   'yanzhui',
   'xueya',
+  'moxiao',
 ]);
 
 export function getHeroTerrainFit(heroId: HeroId, terrain: TerrainType): HeroTerrainFit {

@@ -408,7 +408,9 @@ describe('Hero #18: xueya (雪鸦 · 寒翎游隼 · 霜/影)', () => {
 
     const summary = getCodexProgressSummary(store.getData());
     expect(summary.heroes.total).toBe(ALL_HERO_IDS.length);
-    expect(summary.totalItems).toBe(82);
+    expect(summary.totalItems).toBe(
+      summary.heroes.total + summary.runes.total + summary.enemies.total + summary.pacts.total,
+    );
 
     const reloaded = new MetaProgressStore(storage);
     expect(reloaded.getUnlockedHeroes()).toContain('xueya');

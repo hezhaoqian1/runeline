@@ -2824,7 +2824,8 @@ export class RunelineSim {
       heroId === 'yingfeng' ||
       heroId === 'xuanpan' ||
       heroId === 'moyu' ||
-      heroId === 'xueya'
+      heroId === 'xueya' ||
+      heroId === 'moxiao'
     );
   }
 
@@ -3241,7 +3242,8 @@ export class RunelineSim {
         hero.id === 'luodun' ||
         hero.id === 'xuanpan' ||
         hero.id === 'chiwei' ||
-        hero.id === 'xueya');
+        hero.id === 'xueya' ||
+        hero.id === 'moxiao');
 
     // Snapshot count so split-on-death spawns (e.g. ink_slime -> ink_runner) aren't hit by the same ult
     const initialEnemyCount = this.enemies.length;
@@ -3499,6 +3501,15 @@ export class RunelineSim {
             const slowDur = 2.5 * debuffCtrlMult * baseCtrlMult * (1 - enemy.ccResist);
             this.applyUltSlow(enemy, 0.25, slowDur);
             this.syncEnemyDerivedSlow(enemy);
+          }
+          break;
+        }
+        case 'moxiao': {
+          const debuffed = enemy.armorBreakTimer > 0 || enemy.vulnTimer > 0;
+          const mult = debuffed ? 1.25 : 1.0;
+          this.applyDamage(enemy, 155 * mult * ultScale, hero.id, hero.instanceId, 'ult', true);
+          if (enemy.hp > 0) {
+            this.applyArmorBreak(enemy, 3.5 * debuffCtrlMult, canSetup && !consumesSetupCombo);
           }
           break;
         }
@@ -5036,6 +5047,12 @@ export class RunelineSim {
     } else if (proj.heroId === 'xueya') {
       if (target.isFlying || target.slowTimer > 0 || target.freezeTimer > 0) {
         rawDamage *= 1.3;
+      }
+    } else if (proj.heroId === 'moxiao') {
+      extraPen = 0.3;
+      if (target.armorBreakTimer > 0 || target.vulnTimer > 0) {
+        extraCritChance = 0.2;
+        minCritMult = 1.6;
       }
     }
 

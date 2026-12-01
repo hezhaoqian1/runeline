@@ -437,7 +437,7 @@ export const META_MILESTONES: readonly MilestoneDef[] = [
     id: 'reach_wave_25',
     title: '焚山问鼎',
     conditionDesc: '单局抵达第 25 波',
-    rewardHeroes: ['yexing'],
+    rewardHeroes: ['yexing', 'moxiao'],
     rewardRunes: ['rune_execute_seal', 'rune_blood_pact'],
   },
   {
@@ -467,6 +467,7 @@ export const HERO_UNLOCK_COSTS: Readonly<Partial<Record<HeroId, number>>> = {
   qingsuo: 110,
   shuangxing: 120,
   xueya: 130,
+  moxiao: 140,
   yexing: 150,
   chiwei: 180,
 };

@@ -99,7 +99,7 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
     name: '高台利锋狙杀流',
     primaryTags: ['锋', '影'],
     secondaryTags: ['盾', '星'],
-    preferredHeroes: ['jinge', 'xingren', 'yingfeng', 'hanfeng', 'xueya', 'chiwei', 'moyu', 'yanzhui'],
+    preferredHeroes: ['jinge', 'xingren', 'yingfeng', 'moxiao', 'hanfeng', 'xueya', 'chiwei', 'moyu', 'yanzhui'],
     preferredRunes: [
       'rune_emblem_blade',
       'rune_emblem_shadow',
@@ -120,7 +120,7 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
     name: '镇岳守关反冲流',
     primaryTags: ['盾'],
     secondaryTags: ['霜', '星', '锋'],
-    preferredHeroes: ['jinge', 'xuanpan', 'qingsuo', 'bingzhang', 'luodun', 'moyu', 'linyan', 'shuangxing'],
+    preferredHeroes: ['jinge', 'xuanpan', 'qingsuo', 'bingzhang', 'luodun', 'moyu', 'moxiao', 'linyan', 'shuangxing'],
     preferredRunes: [
       'rune_emblem_shield',
       'rune_gate_bastion',

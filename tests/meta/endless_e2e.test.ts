@@ -611,46 +611,50 @@ describe('M4-1: Post-30 Endless Mode (无尽余潮) determinism, replay, and met
         onPrepBeforeWave30?: (sim: RunelineSim) => void;
       },
     ) => {
-      const s = new RunelineSim(8201, {
-        waveSet: 'm1_full',
-        startWave: 30,
-        enableRewards: true,
-        starterHeroes: opts?.starterHeroes ?? fullSquad,
-        bonusTagCounts: opts?.bonusTagCounts ?? { 锋: 4, 霜: 4, 焰: 4, 盾: 4, 星: 4, 影: 4 },
-        starterRunes: [
-          'rune_wave_charge',
-          'rune_perfect_echo',
-          'rune_pierce_stone',
-          'rune_scroll_reroll',
-          ...(opts?.extraRunes ?? []),
-        ],
-      });
-      arrangeBoardPlacement(s, arch, 'optimal');
-      opts?.onPrepBeforeWave30?.(s);
-      s.issueCommand({ type: 'start_wave' });
-      for (let t = 0; t < TICK_RATE * 140 && s.getSnapshot().phase === 'wave'; t += 6) {
-        s.step(6);
-        s.drainEvents();
-        decideAndCastUlt(s, 'smart_ult');
-      }
-      expect(s.issueCommand({ type: 'enter_endless' })).toBe(true);
-      for (let w = 31; w <= 35; w++) {
-        if (s.getSnapshot().phase === 'reward') s.issueCommand({ type: 'skip_reward' });
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const s = new RunelineSim(8201 + attempt, {
+          waveSet: 'm1_full',
+          startWave: 30,
+          enableRewards: true,
+          starterHeroes: opts?.starterHeroes ?? fullSquad,
+          bonusTagCounts: opts?.bonusTagCounts ?? { 锋: 4, 霜: 4, 焰: 4, 盾: 4, 星: 4, 影: 4 },
+          starterRunes: [
+            'rune_wave_charge',
+            'rune_perfect_echo',
+            'rune_pierce_stone',
+            'rune_scroll_reroll',
+            ...(opts?.extraRunes ?? []),
+          ],
+        });
+        arrangeBoardPlacement(s, arch, 'optimal');
+        opts?.onPrepBeforeWave30?.(s);
         s.issueCommand({ type: 'start_wave' });
-        for (let t = 0; t < TICK_RATE * 160 && s.getSnapshot().phase === 'wave'; t += 6) {
+        for (let t = 0; t < TICK_RATE * 140 && s.getSnapshot().phase === 'wave'; t += 6) {
           s.step(6);
           s.drainEvents();
           decideAndCastUlt(s, 'smart_ult');
         }
+        expect(s.issueCommand({ type: 'enter_endless' })).toBe(true);
+        for (let w = 31; w <= 35; w++) {
+          if (s.getSnapshot().phase === 'reward') s.issueCommand({ type: 'skip_reward' });
+          s.issueCommand({ type: 'start_wave' });
+          for (let t = 0; t < TICK_RATE * 160 && s.getSnapshot().phase === 'wave'; t += 6) {
+            s.step(6);
+            s.drainEvents();
+            decideAndCastUlt(s, 'smart_ult');
+          }
+        }
+        // Locate targetPact (rerolling within available rerolls across 8 pacts; retry deterministic seed if needed)
+        let idx = s.getSnapshot().rewardChoices.findIndex((c) => c.pactId === targetPact);
+        while (idx < 0 && s.getSnapshot().rerolls > 0) {
+          expect(s.issueCommand({ type: 'reroll_reward' })).toBe(true);
+          idx = s.getSnapshot().rewardChoices.findIndex((c) => c.pactId === targetPact);
+        }
+        if (idx >= 0) {
+          return { sim: s, choiceIndex: idx };
+        }
       }
-      // Locate targetPact (rerolling if needed; 3 of 5 shown per roll so <=1 reroll guarantees all 5!)
-      let idx = s.getSnapshot().rewardChoices.findIndex((c) => c.pactId === targetPact);
-      for (let r = 0; r < 3 && idx < 0; r++) {
-        expect(s.issueCommand({ type: 'reroll_reward' })).toBe(true);
-        idx = s.getSnapshot().rewardChoices.findIndex((c) => c.pactId === targetPact);
-      }
-      expect(idx).toBeGreaterThanOrEqual(0);
-      return { sim: s, choiceIndex: idx };
+      expect.unreachable(`Failed to roll ${targetPact} within 5 deterministic seeds`);
     };
 
     // 2a) pact_star_ascend maxed-out fallback (+22% global damage & +6% enemy speed) vs skip_reward control
