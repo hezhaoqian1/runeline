@@ -33,6 +33,16 @@ import {
   type SimSnapshot,
 } from '../../src/sim';
 import type { StorageLike } from '../../src/ui/onboarding';
+import {
+  isAchievementFilter,
+  isCodexSubTab,
+  isRuneCodexFilter,
+  renderMetaModalBody,
+  type AchievementFilter,
+  type CodexSubTab,
+  type MetaModalViewState,
+  type RuneCodexFilter,
+} from '../../src/ui/metaModal';
 
 class CountingMemoryStorage implements StorageLike {
   private readonly map = new Map<string, string>();
@@ -466,5 +476,204 @@ describe('M10-1: Full 77-item discovery codex & 16 achievements data layer', () 
     expect(sanitized.discoveredEnemies).toEqual(['ink_runner']);
     expect(sanitized.discoveredPacts).toEqual(['pact_star_ascend']);
     expect(sanitized.unlockedAchievements).toEqual(['ach_first_blood']);
+  });
+
+  it('M10-2: renders 77-item overview, explicit unlock/discovery hints on all 6 codex subtabs, and achievement filters', () => {
+    const storage = new CountingMemoryStorage();
+    const store = new MetaProgressStore(storage);
+    const { snap } = makeBaseSnapshot(10601);
+    store.recordLiveDiscovery(
+      {
+        ...snap,
+        phase: 'reward',
+        wave: 2,
+        runes: ['rune_ink_weight'],
+        endlessPacts: ['pact_star_ascend'],
+      },
+      [
+        {
+          type: 'enemy_killed',
+          tick: 90,
+          enemyId: 1,
+          enemyType: 'ink_runner',
+          x: 200,
+          y: 145,
+          killerHeroId: snap.heroes[0]!.id,
+        },
+        {
+          type: 'boss_interrupted',
+          tick: 150,
+          enemyId: 2,
+          enemyType: 'boss_w5_rocklord',
+          heroId: snap.heroes[0]!.id,
+          x: 320,
+          y: 145,
+          skillName: '石甲震山',
+        },
+      ],
+    );
+
+    expect(isCodexSubTab('enemies')).toBe(true);
+    expect(isCodexSubTab('pacts')).toBe(true);
+    expect(isCodexSubTab('achievements')).toBe(true);
+    expect(isCodexSubTab('bogus')).toBe(false);
+    expect(isRuneCodexFilter('undiscovered')).toBe(true);
+    expect(isAchievementFilter('mastery')).toBe(true);
+    expect(isAchievementFilter('bogus')).toBe(false);
+
+    const buildView = (
+      codexSubTab: CodexSubTab,
+      opts?: { runeFilter?: RuneCodexFilter; achievementFilter?: AchievementFilter },
+    ): MetaModalViewState => ({
+      open: true,
+      activeTab: 'unlocks',
+      codexSubTab,
+      runeFilter: opts?.runeFilter ?? 'all',
+      achievementFilter: opts?.achievementFilter ?? 'all',
+      runMode: 'standard',
+      todayDailyDate: '2026-12-01',
+      dailySeed: getDailyChallengeSeed('2026-12-01'),
+      metaData: store.getData(),
+      unlockedHeroCount: store.getUnlockedHeroes().length,
+      unlockedRuneCount: store.getUnlockedRunes().length,
+      activeHeroPoolCount: store.getUnlockedHeroes().length,
+      activeRunePoolCount: store.getUnlockedRunes().length,
+      verifiedRunStatuses: {},
+      replayVerifyResult: null,
+    });
+
+    // Heroes subtab: 77-item overview + explicit discovery hint on unlocked-but-undiscovered heroes
+    const heroesHtml = renderMetaModalBody(buildView('heroes'));
+    expect(heroesHtml).toContain('全收集图鉴点亮：7 / 77');
+    expect(heroesHtml).toContain('还差 70 项待点亮');
+    expect(heroesHtml).toContain('★ 已点亮');
+    expect(heroesHtml).toContain('点亮条件：开局点将或波后招募上阵 1 次');
+
+    // Runes subtab: 'undiscovered' filter lists 39 remaining runes with explicit pick condition
+    const undiscRunesHtml = renderMetaModalBody(
+      buildView('runes', { runeFilter: 'undiscovered' }),
+    );
+    expect(undiscRunesHtml).toContain('未点亮 (39)');
+    expect(undiscRunesHtml).toContain('点亮条件：波后三选一拾取 1 次');
+    expect(undiscRunesHtml).not.toContain('data-codex-rune="rune_ink_weight"');
+
+    // Enemies subtab: discovered boss shows stats & counter tip; undiscovered enemy shows wave gap
+    const enemiesHtml = renderMetaModalBody(buildView('enemies'));
+    expect(enemiesHtml).toContain('镇崖石王');
+    expect(enemiesHtml).toContain('克制对策：');
+    expect(enemiesHtml).toContain('绝技·石甲震山');
+    expect(enemiesHtml).toContain('第 10 波关底首领 · 战中遭遇或击败 1 次点亮');
+    expect(enemiesHtml).toContain('还差：再推进 10 波');
+
+    // Pacts subtab: discovered pact shows bestFor; undiscovered pacts explain wave 30 -> 35 requirement
+    const pactsHtml = renderMetaModalBody(buildView('pacts'));
+    expect(pactsHtml).toContain('破界跃升');
+    expect(pactsHtml).toContain('适用时机：');
+    expect(pactsHtml).toContain('需先通关第 30 波');
+
+    // Achievements subtab: unlocked + locked filters + ink shard summary + progress bars
+    const achAllHtml = renderMetaModalBody(buildView('achievements', { achievementFilter: 'all' }));
+    expect(achAllHtml).toContain('成就殿堂：已达成 1 / 16 项');
+    expect(achAllHtml).toContain('已领成就墨晶 25 / 785');
+    expect(achAllHtml).toContain('初试锋芒');
+    expect(achAllHtml).toContain('累计破招 1 / 5 次');
+
+    const achUnlockedHtml = renderMetaModalBody(
+      buildView('achievements', { achievementFilter: 'unlocked' }),
+    );
+    expect(achUnlockedHtml).toContain('data-codex-ach="ach_first_blood"');
+    expect(achUnlockedHtml).not.toContain('data-codex-ach="ach_clear_30"');
+
+    const achMasteryHtml = renderMetaModalBody(
+      buildView('achievements', { achievementFilter: 'mastery' }),
+    );
+    expect(achMasteryHtml).toContain('data-codex-ach="ach_boss_breaker"');
+    expect(achMasteryHtml).not.toContain('data-codex-ach="ach_clear_30"');
+  });
+
+  it('M10-2 regression: applies final-tick events inside recordCompletedRun and never double-counts perfectUlts on finish', () => {
+    const storage = new CountingMemoryStorage();
+    // Seed 60 prior totalPerfectUlts + 4 prior boss interrupts + 15/16 enemies discovered (missing boss_w30_ink_sovereign)
+    const missingFinalBoss = ALL_ENEMY_IDS.filter((id) => id !== 'boss_w30_ink_sovereign');
+    storage.setItem(
+      META_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        totalRuns: 4,
+        victories: 0,
+        bestWave: 29,
+        bestEndlessWave: 0,
+        bestEndlessByDifficulty: {},
+        bestVictoryHp: 0,
+        totalKills: 1200,
+        totalPerfectUlts: 60,
+        totalBossInterrupts: 4,
+        hasThreeStarHero: false,
+        hasSixTierSynergy: false,
+        hasFlawlessVictory: false,
+        bestRunPerfectUlts: 12,
+        bestRunPacts: 0,
+        inkShards: 100,
+        unlockAllOverride: false,
+        unlockedMilestones: [],
+        manualUnlockedHeroes: [],
+        pendingSpotlightHeroes: [],
+        manualUnlockedRunes: [],
+        pendingSpotlightRunes: [],
+        pendingSpotlightDifficulties: [],
+        clearedDifficulties: [],
+        discoveredHeroes: ['jinge'],
+        discoveredRunes: [],
+        discoveredEnemies: missingFinalBoss,
+        discoveredPacts: [],
+        unlockedAchievements: ['ach_first_blood'],
+        recentRuns: [],
+        dailyRecords: {},
+      }),
+    );
+
+    const store = new MetaProgressStore(storage);
+    const { sim, snap } = makeBaseSnapshot(10701);
+    const victorySnap: SimSnapshot = {
+      ...snap,
+      phase: 'victory',
+      wave: 30,
+      totalWaves: 30,
+      baseHp: 18,
+      enemies: [], // boss already removed on victory tick
+      stats: { ...snap.stats, perfectUlts: 25 }, // 60 + 25 = 85 (< 100!)
+    };
+    const finalTickEvents: SimEvent[] = [
+      {
+        type: 'boss_interrupted',
+        tick: 9000,
+        enemyId: 99,
+        enemyType: 'boss_w30_ink_sovereign',
+        heroId: snap.heroes[0]!.id,
+        x: 500,
+        y: 335,
+        skillName: '墨潮覆岳',
+      },
+    ];
+
+    const out = store.recordCompletedRun({
+      mode: 'standard',
+      snapshot: victorySnap,
+      events: finalTickEvents,
+      stateHash: sim.getStateHash(),
+      replay: sim.exportReplay(),
+    });
+
+    // Final-tick boss_interrupted discovers the 16th enemy AND hits 5th interrupt -> both surface in RecordRunOutcome!
+    const ids = out.newlyUnlockedAchievements.map((a) => a.id);
+    expect(ids).toContain('ach_clear_30');
+    expect(ids).toContain('ach_boss_breaker');
+    expect(ids).toContain('ach_bestiary_complete');
+    // 60 + 25 = 85 < 100 -> must NOT falsely unlock ach_perfect_100_total!
+    expect(ids).not.toContain('ach_perfect_100_total');
+    expect(store.getData().totalPerfectUlts).toBe(85);
+    expect(store.getData().totalBossInterrupts).toBe(5);
+    expect(store.getData().discoveredEnemies).toContain('boss_w30_ink_sovereign');
+    expect(store.getData().unlockedAchievements).not.toContain('ach_perfect_100_total');
   });
 });

@@ -187,6 +187,7 @@ export interface RecordRunInput {
   readonly mode: RunMode;
   readonly dailyDate?: string;
   readonly snapshot: SimSnapshot;
+  readonly events?: readonly SimEvent[];
   readonly stateHash: string;
   readonly replay: SimReplay;
   readonly nowMs?: number;
@@ -1682,7 +1683,28 @@ export class MetaProgressStore {
     }
     const nextDiscoveredEnemies = new Set<EnemyId>(this.data.discoveredEnemies);
     for (const e of snap.enemies) {
-      if (hasOwn(ENEMY_DEFS, e.type)) nextDiscoveredEnemies.add(e.type);
+      if (!nextDiscoveredEnemies.has(e.type) && hasOwn(ENEMY_DEFS, e.type)) {
+        nextDiscoveredEnemies.add(e.type);
+      }
+    }
+    let finishBossInterruptDelta = 0;
+    if (input.events) {
+      for (let i = 0; i < input.events.length; i++) {
+        const ev = input.events[i]!;
+        if (ev.type === 'boss_interrupted') {
+          finishBossInterruptDelta += 1;
+        }
+        if (
+          (ev.type === 'enemy_killed' ||
+            ev.type === 'enemy_leaked' ||
+            ev.type === 'boss_skill' ||
+            ev.type === 'boss_interrupted') &&
+          !nextDiscoveredEnemies.has(ev.enemyType) &&
+          hasOwn(ENEMY_DEFS, ev.enemyType)
+        ) {
+          nextDiscoveredEnemies.add(ev.enemyType);
+        }
+      }
     }
     const nextDiscoveredPacts = new Set<EndlessPactId>(this.data.discoveredPacts);
     for (const p of snap.endlessPacts) {
@@ -1711,7 +1733,7 @@ export class MetaProgressStore {
       bestVictoryHp: nextBestVictoryHp,
       totalKills: this.data.totalKills + deltaKills,
       totalPerfectUlts: nextTotalPerfectUlts,
-      totalBossInterrupts: this.data.totalBossInterrupts,
+      totalBossInterrupts: this.data.totalBossInterrupts + finishBossInterruptDelta,
       hasThreeStarHero: nextHasThreeStar,
       hasSixTierSynergy: nextHasSixSynergy,
       hasFlawlessVictory: nextHasFlawless,

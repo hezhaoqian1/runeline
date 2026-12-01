@@ -5,6 +5,8 @@ import {
   DEFAULT_MAP_ID,
   DIFFICULTY_DEFS,
   DT,
+  ENDLESS_PACT_DEFS,
+  ENEMY_DEFS,
   HERO_DEFS,
   RUNE_DEFS,
   RUNE_SLOTS,
@@ -53,7 +55,13 @@ import {
 } from './meta/storage';
 import { BattleScene } from './render/BattleScene';
 import { HudController } from './ui/hud';
-import type { CodexSubTab, MetaTab, RuneCodexFilter, VerifiedRunBadge } from './ui/metaModal';
+import type {
+  AchievementFilter,
+  CodexSubTab,
+  MetaTab,
+  RuneCodexFilter,
+  VerifiedRunBadge,
+} from './ui/metaModal';
 import { OnboardingTracker } from './ui/onboarding';
 import { LowFpsMonitor, getPeriodicUpdateTicks } from './ui/perfGuard';
 
@@ -131,6 +139,7 @@ class RunelineApp {
   private metaTab: MetaTab = 'records';
   private codexSubTab: CodexSubTab = 'heroes';
   private runeFilter: RuneCodexFilter = 'all';
+  private achievementFilter: AchievementFilter = 'all';
   private verifiedRunStatuses: Record<string, VerifiedRunBadge> = {};
   private replayVerifyResult: ReplayVerifyResult | null = null;
 
@@ -321,6 +330,10 @@ class RunelineApp {
       },
       onSwitchRuneFilter: (filter) => {
         this.runeFilter = filter;
+        this.renderHudNow();
+      },
+      onSwitchAchievementFilter: (filter) => {
+        this.achievementFilter = filter;
         this.renderHudNow();
       },
       onUnlockHero: (heroId) => {
@@ -805,7 +818,7 @@ class RunelineApp {
     }
   }
 
-  private maybeRecordFinishedRun(snap: SimSnapshot): void {
+  private maybeRecordFinishedRun(snap: SimSnapshot, events?: readonly SimEvent[]): void {
     if (this.runRecorded || this.isBench400) return;
     if (snap.phase !== 'victory' && snap.phase !== 'defeat') return;
     this.runRecorded = true;
@@ -816,6 +829,7 @@ class RunelineApp {
       ...(this.runMode === 'daily' ? { dailyDate: this.activeRunDailyDate } : {}),
       ...(this.endlessContinuationBase ? { continuationBase: this.endlessContinuationBase } : {}),
       snapshot: snap,
+      ...(events && events.length > 0 ? { events } : {}),
       stateHash: this.sim.getStateHash(),
       replay: this.sim.exportReplay(),
     });
@@ -909,6 +923,39 @@ class RunelineApp {
     }
   }
 
+  private syncLiveDiscoveries(snap: SimSnapshot, events: readonly SimEvent[] = []): boolean {
+    if (this.isBench400 || this.runRecorded || snap.phase === 'victory' || snap.phase === 'defeat') {
+      return false;
+    }
+    const out = this.meta.recordLiveDiscovery(snap, events, {
+      alreadyCountedPerfectUlts: this.endlessContinuationBase?.perfectUlts ?? 0,
+    });
+    if (!out.changed) {
+      return false;
+    }
+    if (out.newlyUnlockedAchievements.length > 0) {
+      const titles = out.newlyUnlockedAchievements.map((a) => `「${a.title}」`).join(' ');
+      this.liveUnlockToast = `🏆 达成成就 ${titles}：获赠 +${out.achievementShardsEarned} 墨晶（已自动入账）`;
+      this.liveUnlockToastTimer = 5.4;
+      return true;
+    }
+    if (this.liveUnlockToastTimer <= 0) {
+      const bossId = out.newlyDiscoveredEnemies.find((id) => ENEMY_DEFS[id].isBoss);
+      if (bossId) {
+        this.liveUnlockToast = `✦ 图鉴点亮：首领「${ENEMY_DEFS[bossId].name}」已录入山魅图鉴`;
+        this.liveUnlockToastTimer = 4.0;
+        return true;
+      }
+      const pactId = out.newlyDiscoveredPacts[0];
+      if (pactId) {
+        this.liveUnlockToast = `✦ 图鉴点亮：无尽奇策「${ENDLESS_PACT_DEFS[pactId].name}」已录入图鉴`;
+        this.liveUnlockToastTimer = 4.0;
+        return true;
+      }
+    }
+    return false;
+  }
+
   private checkLiveMilestoneToast(snap: SimSnapshot): void {
     if (this.isBench400 || snap.phase === 'victory' || snap.phase === 'defeat') {
       this.liveUnlockToast = '';
@@ -939,11 +986,16 @@ class RunelineApp {
       heroNames ? `英雄 ${heroNames}` : '',
       runeCount > 0 ? `${runeCount} 块符文` : '',
     ].filter(Boolean);
-    this.liveUnlockToast =
+    const milestoneMsg =
       rewardParts.length > 0
         ? `✦ 达成里程碑 ${titles}：解锁 ${rewardParts.join(' + ')}（本局结束后永久入池）`
         : `✦ 达成里程碑 ${titles}：本局结算额外获赠 +${reached.length * 30} 墨晶`;
-    this.liveUnlockToastTimer = 5.0;
+    if (this.liveUnlockToastTimer > 0 && this.liveUnlockToast.startsWith('🏆')) {
+      this.liveUnlockToast = `${this.liveUnlockToast} ｜ 里程碑 ${titles}`;
+    } else {
+      this.liveUnlockToast = milestoneMsg;
+    }
+    this.liveUnlockToastTimer = Math.max(this.liveUnlockToastTimer, 5.0);
   }
 
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
@@ -1376,7 +1428,8 @@ class RunelineApp {
     this.lastNonWaveSnap = snap.phase === 'wave' ? null : snap;
     this.lastWaveSnap = snap.phase === 'wave' ? snap : null;
     this.forceWaveRefresh = false;
-    this.maybeRecordFinishedRun(snap);
+    this.maybeRecordFinishedRun(snap, events);
+    this.syncLiveDiscoveries(snap, events);
     this.checkLiveMilestoneToast(snap);
     this.onboarding.syncFromSnapshot(snap, events);
     const ultPreviews = this.computeUltPreviews(snap);
@@ -1400,6 +1453,7 @@ class RunelineApp {
     this.lastNonWaveSnap = snap.phase === 'wave' ? null : snap;
     this.lastWaveSnap = snap.phase === 'wave' ? snap : null;
     this.maybeRecordFinishedRun(snap);
+    this.syncLiveDiscoveries(snap, RunelineApp.EMPTY_EVENTS);
     this.checkLiveMilestoneToast(snap);
     this.onboarding.syncFromSnapshot(snap);
     const ultPreviews = this.computeUltPreviews(snap);
@@ -1447,6 +1501,7 @@ class RunelineApp {
         activeTab: this.metaTab,
         codexSubTab: this.codexSubTab,
         runeFilter: this.runeFilter,
+        achievementFilter: this.achievementFilter,
         runMode: this.runMode,
         todayDailyDate: this.todayDailyDate,
         dailySeed: getDailyChallengeSeed(this.todayDailyDate),
@@ -1555,11 +1610,12 @@ class RunelineApp {
     const snap = this.sim.getSnapshot();
     this.lastNonWaveSnap = snap.phase === 'wave' ? null : snap;
     this.lastWaveSnap = snap.phase === 'wave' ? snap : null;
-    this.maybeRecordFinishedRun(snap);
+    this.maybeRecordFinishedRun(snap, events);
+    const discoveryToastShown = this.syncLiveDiscoveries(snap, events);
     this.checkLiveMilestoneToast(snap);
     this.onboarding.syncFromSnapshot(snap, events);
 
-    let hasStructural = false;
+    let hasStructural = discoveryToastShown;
     let hasWaveCleared = false;
     let hasUrgentUltPreviewTrigger = false;
     let hasSoftUltPreviewTrigger = false;

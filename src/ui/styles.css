@@ -2480,6 +2480,7 @@ body {
 .codex-subtabs {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
@@ -2605,6 +2606,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
 }
 
 .hero-codex-card.color-gold {
@@ -2630,6 +2632,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 4px;
   font-size: 0.9em;
 }
@@ -2639,6 +2642,7 @@ body {
   font-weight: 700;
   padding: 1px 5px;
   border-radius: 3px;
+  white-space: nowrap;
 }
 
 .codex-badge.unlocked {
@@ -2737,6 +2741,7 @@ body {
 .codex-head-badges {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
 }
 
@@ -3227,4 +3232,401 @@ body {
   50% {
     box-shadow: 0 0 0 6px rgba(31, 138, 140, 0.12);
   }
+}
+
+/* M10-2: 77-item Discovery Codex Overview, Bestiary, Pacts & 16 Achievements Hall */
+.codex-overview-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 11px;
+  border-radius: 7px;
+  background: linear-gradient(180deg, #fcf8ee, #f3e9d4);
+  border: 1.5px solid #b89c6a;
+}
+
+.codex-overview-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.codex-overview-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.88em;
+  color: var(--ink);
+}
+
+.codex-overview-gap {
+  font-size: 0.86em;
+  color: #7c4c00;
+  font-weight: 700;
+}
+
+.codex-overview-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.codex-overview-chip {
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 0.76em;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #a79678;
+  background: #fffdf7;
+  color: var(--ink);
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.codex-overview-chip:hover {
+  border-color: var(--rune-cyan);
+  color: #135c5e;
+}
+
+.codex-overview-chip.active {
+  background: var(--rune-cyan);
+  border-color: var(--rune-cyan);
+  color: #fffdf5;
+}
+
+.codex-overview-chip.ach {
+  border-color: #c88a1c;
+  color: #7a4b00;
+  background: rgba(250, 236, 200, 0.85);
+}
+
+.codex-overview-chip.ach.active {
+  background: #9e670c;
+  border-color: #7f5106;
+  color: #fffdf5;
+}
+
+.codex-prog-track.overview-track {
+  height: 7px;
+  border-radius: 4px;
+}
+
+.codex-badge.discovered {
+  background: rgba(200, 138, 28, 0.2);
+  color: #7a4b00;
+  border: 1px solid rgba(200, 138, 28, 0.45);
+}
+
+.codex-badge.undisc {
+  background: rgba(165, 86, 24, 0.12);
+  color: #844114;
+  border: 1px dashed rgba(165, 86, 24, 0.48);
+}
+
+.codex-discover-hint {
+  font-size: 0.74em;
+  line-height: 1.35;
+  color: #7a4612;
+  background: rgba(250, 236, 205, 0.82);
+  border: 1px solid rgba(196, 138, 40, 0.42);
+  border-radius: 4px;
+  padding: 3px 6px;
+  font-weight: 600;
+}
+
+.codex-discover-hint.muted {
+  color: #6d5738;
+  background: rgba(242, 232, 210, 0.72);
+  border-color: rgba(155, 136, 105, 0.42);
+}
+
+.hero-codex-card.unlocked.undisc {
+  border-style: dashed;
+  border-color: #b79c70;
+}
+
+.enemy-codex-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 9px;
+}
+
+.enemy-codex-card {
+  background: #fbf6eb;
+  border: 1.5px solid #9b8d75;
+  border-left: 4px solid #6b6154;
+  border-radius: 6px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.enemy-codex-card.boss {
+  border-left-color: var(--rune-vermilion);
+}
+
+.enemy-codex-card.discovered {
+  background: #fdf9f0;
+  border-color: #9e8a6b;
+}
+
+.enemy-codex-card.discovered.boss {
+  background: linear-gradient(180deg, #fffaf4, #f9efe2);
+  border-color: rgba(197, 66, 44, 0.45);
+  border-left-color: var(--rune-vermilion);
+}
+
+.enemy-codex-card.undiscovered {
+  background: linear-gradient(180deg, #f5eee0, #ece3d1);
+  border-style: dashed;
+  border-color: #a89578;
+}
+
+.enemy-unknown-name {
+  color: #5b4d3b;
+  letter-spacing: 1px;
+}
+
+.enemy-role-pill {
+  font-size: 0.73em;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(31, 138, 140, 0.14);
+  color: #145b5d;
+  border: 1px solid rgba(31, 138, 140, 0.32);
+  white-space: nowrap;
+}
+
+.enemy-role-pill.boss {
+  background: rgba(197, 66, 44, 0.14);
+  color: #9b2c1a;
+  border-color: rgba(197, 66, 44, 0.36);
+}
+
+.enemy-stat-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.enemy-stat-pill {
+  font-size: 0.73em;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(54, 46, 36, 0.08);
+  color: var(--ink);
+  border: 1px solid rgba(130, 117, 96, 0.28);
+}
+
+.enemy-mech-text {
+  font-size: 0.79em;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.enemy-counter-box {
+  font-size: 0.77em;
+  line-height: 1.4;
+  color: #135355;
+  background: rgba(31, 138, 140, 0.1);
+  border: 1px solid rgba(31, 138, 140, 0.32);
+  border-radius: 5px;
+  padding: 5px 7px;
+}
+
+.codex-discover-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 8px;
+  border-radius: 5px;
+  background: rgba(251, 240, 214, 0.88);
+  border: 1px solid rgba(196, 138, 40, 0.48);
+}
+
+.codex-discover-cond {
+  font-size: 0.78em;
+  font-weight: 700;
+  color: #74410d;
+  line-height: 1.38;
+}
+
+.codex-discover-gap {
+  font-size: 0.75em;
+  color: #5b4528;
+  line-height: 1.35;
+}
+
+.pact-codex-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 9px;
+}
+
+.pact-codex-card {
+  background: #fdf9f0;
+  border: 1.5px solid #9b8d75;
+  border-top: 3px solid var(--rune-gold);
+  border-radius: 6px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pact-codex-card.color-cyan {
+  border-top-color: var(--rune-cyan);
+}
+
+.pact-codex-card.color-vermilion {
+  border-top-color: var(--rune-vermilion);
+}
+
+.pact-codex-card.undiscovered {
+  background: linear-gradient(180deg, #f5eee0, #ece3d1);
+  border-style: dashed;
+}
+
+.pact-codex-headline {
+  font-size: 0.84em;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.38;
+}
+
+.ach-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: rgba(247, 238, 218, 0.88);
+  border: 1px solid rgba(181, 129, 34, 0.42);
+  font-size: 0.84em;
+}
+
+.ach-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.ach-card {
+  background: #fbf6eb;
+  border: 1.5px solid #a89678;
+  border-radius: 6px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.ach-card.unlocked {
+  background: linear-gradient(180deg, #fffcf3, #f3f7f4);
+  border-color: var(--rune-cyan);
+  box-shadow: 0 2px 6px rgba(31, 138, 140, 0.1);
+}
+
+.ach-card.locked {
+  background: #faf3e4;
+  border-style: dashed;
+  border-color: #b49b72;
+}
+
+.ach-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ach-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.9em;
+}
+
+.ach-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  font-size: 0.8em;
+  font-weight: 800;
+  background: rgba(181, 129, 34, 0.16);
+  color: #7c4c00;
+  border: 1px solid rgba(181, 129, 34, 0.45);
+  flex-shrink: 0;
+}
+
+.ach-card.unlocked .ach-icon {
+  background: var(--rune-cyan);
+  color: #fffdf5;
+  border-color: #166a6c;
+}
+
+.ach-cat-tag {
+  font-size: 0.72em;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(54, 46, 36, 0.08);
+  color: var(--ink-muted);
+  font-weight: 600;
+}
+
+.ach-reward-pill {
+  font-size: 0.74em;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(200, 138, 28, 0.18);
+  color: #7c4c00;
+  border: 1px solid rgba(200, 138, 28, 0.45);
+  white-space: nowrap;
+}
+
+.ach-reward-pill.claimed {
+  background: rgba(31, 138, 140, 0.15);
+  color: #135c5e;
+  border-color: rgba(31, 138, 140, 0.4);
+}
+
+.ach-desc {
+  font-size: 0.8em;
+  color: var(--ink);
+  line-height: 1.38;
+}
+
+.ach-prog-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: auto;
+}
+
+.ach-prog-text {
+  font-size: 0.74em;
+  font-weight: 700;
+  color: #6f4915;
+}
+
+.ach-card.unlocked .ach-prog-text {
+  color: #145c5e;
 }

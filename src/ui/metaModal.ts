@@ -11,40 +11,73 @@ import {
   type RuneRarity,
 } from '../sim';
 import {
+  ACHIEVEMENTS,
+  ACHIEVEMENT_CATEGORY_LABELS,
   META_MILESTONES,
   formatTimeUntilNextDailyReset,
+  getAchievementCodexEntries,
+  getCodexProgressSummary,
   getDailyChallengeConfig,
   getDailyChallengeMapId,
   getDailyChallengeStats,
+  getEnemyCodexEntries,
   getHeroCodexEntries,
   getNextAscensionGoal,
+  getPactCodexEntries,
   getRuneCodexEntries,
   hasClearedDifficultyTier,
   isDifficultyUnlocked,
+  type AchievementCategory,
   type MetaProgressData,
   type RunMode,
 } from '../meta/storage';
 
 export type MetaTab = 'records' | 'unlocks' | 'replay';
-export type CodexSubTab = 'heroes' | 'runes' | 'milestones';
+export type CodexSubTab = 'heroes' | 'runes' | 'enemies' | 'pacts' | 'achievements' | 'milestones';
 export type RuneCodexFilter =
   | 'all'
   | 'locked'
   | 'unlocked'
+  | 'undiscovered'
   | 'mechanic'
   | 'stat'
   | 'synergy'
   | 'economy';
+export type AchievementFilter = 'all' | 'locked' | 'unlocked' | AchievementCategory;
+
+export function isCodexSubTab(val: string | undefined): val is CodexSubTab {
+  return (
+    val === 'heroes' ||
+    val === 'runes' ||
+    val === 'enemies' ||
+    val === 'pacts' ||
+    val === 'achievements' ||
+    val === 'milestones'
+  );
+}
 
 export function isRuneCodexFilter(val: string | undefined): val is RuneCodexFilter {
   return (
     val === 'all' ||
     val === 'locked' ||
     val === 'unlocked' ||
+    val === 'undiscovered' ||
     val === 'mechanic' ||
     val === 'stat' ||
     val === 'synergy' ||
     val === 'economy'
+  );
+}
+
+export function isAchievementFilter(val: string | undefined): val is AchievementFilter {
+  return (
+    val === 'all' ||
+    val === 'locked' ||
+    val === 'unlocked' ||
+    val === 'campaign' ||
+    val === 'collection' ||
+    val === 'mastery' ||
+    val === 'endless'
   );
 }
 
@@ -62,6 +95,7 @@ export interface MetaModalViewState {
   readonly activeTab: MetaTab;
   readonly codexSubTab: CodexSubTab;
   readonly runeFilter: RuneCodexFilter;
+  readonly achievementFilter?: AchievementFilter;
   readonly runMode: RunMode;
   readonly todayDailyDate: string;
   readonly dailySeed: number;
@@ -99,7 +133,9 @@ export function escapeHtml(raw: string): string {
 
 export function renderMetaModalBody(state: MetaModalViewState): string {
   const { metaData, activeTab, codexSubTab, todayDailyDate, dailySeed, runMode } = state;
+  const achFilter: AchievementFilter = state.achievementFilter ?? 'all';
   const dailyBest = metaData.dailyRecords[todayDailyDate] ?? null;
+  const summary = getCodexProgressSummary(metaData);
 
   if (activeTab === 'records') {
     const dailyCfg = getDailyChallengeConfig(todayDailyDate);
@@ -114,7 +150,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
     const dailyMetaStats =
       dailyStats.totalDaysPlayed > 0
         ? `累计挑战 ${dailyStats.totalDaysPlayed} 天 · 通关 ${dailyStats.totalDaysCleared} 天${dailyStats.currentStreak > 0 ? ` · 连战 ${dailyStats.currentStreak} 天` : ''}`
-        : '每日 00:00 轮换固定种子与三山道地图';
+        : '每日 00:00 轮换固定种子与山道地图';
     const dailyHistoryHtml =
       dailyStats.recentRecords.length > 0
         ? `<div class="meta-daily-history" data-role="meta-daily-history"><span class="draft-map-label">近期每日：</span>${dailyStats.recentRecords
@@ -227,7 +263,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
         <div class="meta-stat-card"><span>最高波次</span><b>${bestWaveDisplay}</b></div>
         <div class="meta-stat-card"><span>通关 / 总局数</span><b>${metaData.victories} / ${metaData.totalRuns}</b></div>
         <div class="meta-stat-card"><span>已解锁英雄 / 墨晶</span><b>${state.unlockedHeroCount}/16 · ${metaData.inkShards}晶</b></div>
-        <div class="meta-stat-card"><span>已解锁符文</span><b>${state.unlockedRuneCount} / 40</b></div>
+        <div class="meta-stat-card"><span>图鉴点亮 / 成就</span><b>${summary.totalDiscovered}/${summary.totalItems} · 成就 ${summary.achievementsUnlocked}/${summary.achievementsTotal}</b></div>
       </div>
       ${ascensionLadderHtml}
       ${medalsHtml}
@@ -265,11 +301,37 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
       runMode === 'standard' &&
       (state.activeHeroPoolCount !== state.unlockedHeroCount ||
         state.activeRunePoolCount !== state.unlockedRuneCount);
+
+    const totalPct =
+      summary.totalItems > 0 ? Math.round((summary.totalDiscovered / summary.totalItems) * 100) : 0;
+    const remainingTotal = Math.max(0, summary.totalItems - summary.totalDiscovered);
+    const overviewStripHtml = `
+      <div class="codex-overview-strip" data-role="codex-overview-strip">
+        <div class="codex-overview-top">
+          <div class="codex-overview-title">
+            <strong>全收集图鉴点亮：${summary.totalDiscovered} / ${summary.totalItems}（${totalPct}%）</strong>
+            <span class="codex-overview-gap">${remainingTotal > 0 ? `还差 ${remainingTotal} 项待点亮 · 遭遇/使用 1 次即永久记录` : '✦ 全图鉴 77 项已全部点亮！'}</span>
+          </div>
+          <div class="codex-overview-chips">
+            <button class="codex-overview-chip${codexSubTab === 'heroes' ? ' active' : ''}" type="button" data-codex-subtab="heroes">英雄 ${summary.heroes.discovered}/${summary.heroes.total}</button>
+            <button class="codex-overview-chip${codexSubTab === 'runes' ? ' active' : ''}" type="button" data-codex-subtab="runes">符文 ${summary.runes.discovered}/${summary.runes.total}</button>
+            <button class="codex-overview-chip${codexSubTab === 'enemies' ? ' active' : ''}" type="button" data-codex-subtab="enemies">敌怪 ${summary.enemies.discovered}/${summary.enemies.total}</button>
+            <button class="codex-overview-chip${codexSubTab === 'pacts' ? ' active' : ''}" type="button" data-codex-subtab="pacts">奇策 ${summary.pacts.discovered}/${summary.pacts.total}</button>
+            <button class="codex-overview-chip ach${codexSubTab === 'achievements' ? ' active' : ''}" type="button" data-codex-subtab="achievements">🏆 成就 ${summary.achievementsUnlocked}/${summary.achievementsTotal}</button>
+          </div>
+        </div>
+        <div class="codex-prog-track overview-track"><div class="codex-prog-fill" style="width:${totalPct}%"></div></div>
+      </div>
+    `;
+
     const subTabsHtml = `
-      <div class="codex-subtabs">
-        <button class="hud-btn mini-btn${codexSubTab === 'heroes' ? ' primary' : ''}" type="button" data-codex-subtab="heroes">英雄图鉴 (${state.unlockedHeroCount}/16)</button>
-        <button class="hud-btn mini-btn${codexSubTab === 'runes' ? ' primary' : ''}" type="button" data-codex-subtab="runes">符文图鉴 (${state.unlockedRuneCount}/40)</button>
-        <button class="hud-btn mini-btn${codexSubTab === 'milestones' ? ' primary' : ''}" type="button" data-codex-subtab="milestones">里程碑路线 (${unlockedSet.size}/${META_MILESTONES.length})</button>
+      <div class="codex-subtabs" data-role="codex-subtabs">
+        <button class="hud-btn mini-btn${codexSubTab === 'heroes' ? ' primary' : ''}" type="button" data-codex-subtab="heroes">英雄 (${summary.heroes.discovered}/${summary.heroes.total})</button>
+        <button class="hud-btn mini-btn${codexSubTab === 'runes' ? ' primary' : ''}" type="button" data-codex-subtab="runes">符文 (${summary.runes.discovered}/${summary.runes.total})</button>
+        <button class="hud-btn mini-btn${codexSubTab === 'enemies' ? ' primary' : ''}" type="button" data-codex-subtab="enemies">山魅图鉴 (${summary.enemies.discovered}/${summary.enemies.total})</button>
+        <button class="hud-btn mini-btn${codexSubTab === 'pacts' ? ' primary' : ''}" type="button" data-codex-subtab="pacts">无尽奇策 (${summary.pacts.discovered}/${summary.pacts.total})</button>
+        <button class="hud-btn mini-btn${codexSubTab === 'achievements' ? ' primary' : ''}" type="button" data-codex-subtab="achievements">成就殿堂 (${summary.achievementsUnlocked}/${summary.achievementsTotal})</button>
+        <button class="hud-btn mini-btn${codexSubTab === 'milestones' ? ' primary' : ''}" type="button" data-codex-subtab="milestones">里程碑 (${unlockedSet.size}/${META_MILESTONES.length})</button>
       </div>
     `;
 
@@ -289,7 +351,9 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
       const renderHeroCard = (entry: (typeof codex)[number]): string => {
         const def = HERO_DEFS[entry.id];
         const statusCls = entry.unlocked
-          ? 'unlocked'
+          ? entry.discovered
+            ? 'unlocked discovered'
+            : 'unlocked undisc'
           : entry.canUnlockWithShards
             ? 'locked unlockable'
             : 'locked';
@@ -303,37 +367,47 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
                 ? '墨晶解锁 ✓'
                 : '已解锁 ✓'
           : '未解锁';
+        const discBadge = entry.discovered
+          ? '<span class="codex-badge discovered">★ 已点亮</span>'
+          : '<span class="codex-badge undisc">未点亮</span>';
         const tooltip = `${def.name}（${def.title} · ${def.tags.join('/')}）\n被动·${def.passiveName}：${def.passiveDesc}\n大招·${def.ultName}：${def.ultDesc}`;
         const condLine = entry.unlocked
           ? `<div class="codex-ult">大招·${def.ultName}</div>`
           : `<div class="codex-ult muted">大招·${def.ultName}</div>
              <div class="codex-cond">免费条件：${entry.milestone?.conditionDesc ?? ''}</div>
              <div class="codex-prog-track"><div class="codex-prog-fill" style="width:${Math.round(entry.progressRatio * 100)}%"></div></div>`;
+        const discoverHintHtml = entry.discovered
+          ? ''
+          : entry.unlocked
+            ? '<div class="codex-discover-hint">点亮条件：开局点将或波后招募上阵 1 次</div>'
+            : '<div class="codex-discover-hint muted">点亮条件：先解锁入池，再上阵 1 次</div>';
         const actionHtml =
           !entry.unlocked && entry.unlockCost !== null
             ? entry.canUnlockWithShards
               ? `<button class="hud-btn primary mini-btn codex-unlock-btn" type="button" data-unlock-hero="${entry.id}">消耗 ${entry.unlockCost} 墨晶 · 立即解锁</button>`
               : `<button class="hud-btn mini-btn codex-unlock-btn" type="button" data-unlock-hero="${entry.id}" disabled>需 ${entry.unlockCost} 墨晶（差 ${Math.max(0, entry.unlockCost - metaData.inkShards)}）</button>`
             : '';
-        return `<div class="hero-codex-card color-${def.color} ${statusCls}" data-codex-hero="${entry.id}" data-unlocked="${entry.unlocked ? '1' : '0'}" title="${escapeHtml(tooltip)}">
+        return `<div class="hero-codex-card color-${def.color} ${statusCls}" data-codex-hero="${entry.id}" data-unlocked="${entry.unlocked ? '1' : '0'}" data-discovered="${entry.discovered ? '1' : '0'}" title="${escapeHtml(tooltip)}">
           <div class="codex-head">
             <strong>${def.name}</strong>
             <span class="codex-head-badges">
               ${isSpotlight ? '<span class="new-unlock-badge">下局亮相</span>' : ''}
+              ${discBadge}
               <span class="codex-badge ${entry.unlocked ? 'unlocked' : 'locked'}">${badgeText}</span>
             </span>
           </div>
           <div class="codex-sub">${def.title} · ${def.tags.join('/')}</div>
           ${condLine}
+          ${discoverHintHtml}
           ${actionHtml}
           <div class="codex-foot">${escapeHtml(entry.progressText)}</div>
         </div>`;
       };
 
       sectionHtml = `
-        <div class="meta-section-title">局外进阶解锁英雄（已解锁 ${progUnlockedCount} / ${progressionEntries.length} · 消耗墨晶立即解锁或达成里程碑免费解锁）</div>
+        <div class="meta-section-title">局外进阶解锁英雄（已入池 ${progUnlockedCount} / ${progressionEntries.length} · 消耗墨晶立即解锁或达成里程碑免费解锁）</div>
         <div class="hero-codex-grid unlockable-grid" data-role="hero-unlock-grid">${progressionEntries.map(renderHeroCard).join('')}</div>
-        <div class="meta-section-title">初始常驻英雄（${starterEntries.length} / ${starterEntries.length}）</div>
+        <div class="meta-section-title">初始常驻英雄（已点亮 ${starterEntries.filter((e) => e.discovered).length} / ${starterEntries.length} · 上阵 1 次即点亮）</div>
         <div class="hero-codex-grid" data-role="hero-codex-grid">${starterEntries.map(renderHeroCard).join('')}</div>
       `;
     } else if (codexSubTab === 'runes') {
@@ -341,8 +415,10 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
       const totalCount = runeCodex.length;
       const unlockedCount = runeCodex.filter((e) => e.unlocked).length;
       const lockedCount = totalCount - unlockedCount;
+      const undiscoveredCount = runeCodex.filter((e) => !e.discovered).length;
       const filterPills: ReadonlyArray<{ id: RuneCodexFilter; label: string }> = [
         { id: 'all', label: `全部 (${totalCount})` },
+        { id: 'undiscovered', label: `未点亮 (${undiscoveredCount})` },
         { id: 'locked', label: `未解锁 (${lockedCount})` },
         { id: 'unlocked', label: `已解锁 (${unlockedCount})` },
         { id: 'mechanic', label: '机制' },
@@ -359,6 +435,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
 
       const filteredRunes = runeCodex.filter((entry) => {
         if (state.runeFilter === 'all') return true;
+        if (state.runeFilter === 'undiscovered') return !entry.discovered;
         if (state.runeFilter === 'locked') return !entry.unlocked;
         if (state.runeFilter === 'unlocked') return entry.unlocked;
         return RUNE_DEFS[entry.id].category === state.runeFilter;
@@ -375,7 +452,9 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
       const renderRuneCard = (entry: (typeof runeCodex)[number]): string => {
         const def = RUNE_DEFS[entry.id];
         const statusCls = entry.unlocked
-          ? 'unlocked'
+          ? entry.discovered
+            ? 'unlocked discovered'
+            : 'unlocked undisc'
           : entry.canUnlockWithShards
             ? 'locked unlockable'
             : 'locked';
@@ -389,27 +468,37 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
                 ? '墨晶解锁 ✓'
                 : '已解锁 ✓'
           : '未解锁';
+        const discBadge = entry.discovered
+          ? '<span class="codex-badge discovered">★ 已点亮</span>'
+          : '<span class="codex-badge undisc">未点亮</span>';
         const condLine = entry.unlocked
           ? `<div class="codex-ult">${def.shortEffect}</div>`
           : `<div class="codex-ult muted">${def.shortEffect}</div>
              <div class="codex-cond">免费条件：${entry.milestone?.conditionDesc ?? ''}</div>
              <div class="codex-prog-track"><div class="codex-prog-fill" style="width:${Math.round(entry.progressRatio * 100)}%"></div></div>`;
+        const discoverHintHtml = entry.discovered
+          ? ''
+          : entry.unlocked
+            ? '<div class="codex-discover-hint">点亮条件：波后三选一拾取 1 次</div>'
+            : '<div class="codex-discover-hint muted">点亮条件：解锁入池后三选一拾取 1 次</div>';
         const actionHtml =
           !entry.unlocked && entry.unlockCost !== null
             ? entry.canUnlockWithShards
               ? `<button class="hud-btn primary mini-btn codex-unlock-btn" type="button" data-unlock-rune="${entry.id}">消耗 ${entry.unlockCost} 墨晶 · 立即解锁</button>`
               : `<button class="hud-btn mini-btn codex-unlock-btn" type="button" data-unlock-rune="${entry.id}" disabled>需 ${entry.unlockCost} 墨晶（差 ${Math.max(0, entry.unlockCost - metaData.inkShards)}）</button>`
             : '';
-        return `<div class="hero-codex-card color-${def.color} ${statusCls}" data-codex-rune="${entry.id}" data-unlocked="${entry.unlocked ? '1' : '0'}" title="${escapeHtml(def.desc)}">
+        return `<div class="hero-codex-card color-${def.color} ${statusCls}" data-codex-rune="${entry.id}" data-unlocked="${entry.unlocked ? '1' : '0'}" data-discovered="${entry.discovered ? '1' : '0'}" title="${escapeHtml(def.desc)}">
           <div class="codex-head">
             <strong>${def.name}</strong>
             <span class="codex-head-badges">
               ${isSpotlight ? '<span class="new-unlock-badge">下局亮相</span>' : ''}
+              ${discBadge}
               <span class="codex-badge ${entry.unlocked ? 'unlocked' : 'locked'}">${badgeText}</span>
             </span>
           </div>
           <div class="codex-sub">${RUNE_RARITY_LABELS[def.rarity]} · ${RUNE_CATEGORY_LABELS[def.category]}</div>
           ${condLine}
+          ${discoverHintHtml}
           ${actionHtml}
           <div class="codex-foot">${escapeHtml(entry.progressText)}</div>
         </div>`;
@@ -427,19 +516,206 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
         const progRuneUnlockedCount = progressionRunes.filter((e) => e.unlocked).length;
         sectionHtml = `
           ${filterBarHtml}
-          <div class="meta-section-title">局外进阶解锁符文（已解锁 ${progRuneUnlockedCount} / ${progressionRunes.length} · 消耗墨晶立即解锁或达成里程碑免费解锁）</div>
+          <div class="meta-section-title">局外进阶解锁符文（已入池 ${progRuneUnlockedCount} / ${progressionRunes.length} · 消耗墨晶立即解锁或达成里程碑免费解锁）</div>
           <div class="hero-codex-grid" data-role="rune-unlock-grid">${progressionRunes.map(renderRuneCard).join('')}</div>
-          <div class="meta-section-title">初始常驻符文（${starterRunes.length} / ${starterRunes.length}）</div>
+          <div class="meta-section-title">初始常驻符文（已点亮 ${starterRunes.filter((e) => e.discovered).length} / ${starterRunes.length} · 拾取 1 次即点亮）</div>
           <div class="hero-codex-grid" data-role="rune-codex-grid">${starterRunes.map(renderRuneCard).join('')}</div>
         `;
       } else if (orderedRunes.length === 0) {
         const emptyText =
-          state.runeFilter === 'locked' ? '全部 40 块符文均已解锁！' : '该分类下暂无符文。';
+          state.runeFilter === 'locked'
+            ? '全部 40 块符文均已解锁！'
+            : state.runeFilter === 'undiscovered'
+              ? '全部 40 块符文均已点亮！'
+              : '该分类下暂无符文。';
         sectionHtml = `${filterBarHtml}<div class="meta-empty" data-role="rune-codex-empty">${emptyText}</div>`;
       } else {
         const runeGridHtml = orderedRunes.map(renderRuneCard).join('');
         sectionHtml = `${filterBarHtml}<div class="hero-codex-grid" data-role="rune-codex-grid">${runeGridHtml}</div>`;
       }
+    } else if (codexSubTab === 'enemies') {
+      const enemyEntries = getEnemyCodexEntries(metaData);
+      const bossEntries = enemyEntries.filter((e) => e.isBoss);
+      const regularEntries = enemyEntries.filter((e) => !e.isBoss);
+      const bossDisc = bossEntries.filter((e) => e.discovered).length;
+      const regDisc = regularEntries.filter((e) => e.discovered).length;
+
+      const renderEnemyCard = (entry: (typeof enemyEntries)[number]): string => {
+        const { def, meta, discovered, isBoss } = entry;
+        if (!discovered) {
+          const wavesGap = meta.firstWave - metaData.bestWave;
+          const gapLine =
+            wavesGap > 0
+              ? `还差：再推进 ${wavesGap} 波（当前最高第 ${metaData.bestWave} 波 → 第 ${meta.firstWave} 波）`
+              : `当前进度已可遭遇 · 开战抵达第 ${meta.firstWave} 波即点亮`;
+          const progPct =
+            meta.firstWave > 0
+              ? Math.min(95, Math.round((Math.min(metaData.bestWave, meta.firstWave) / meta.firstWave) * 100))
+              : 0;
+          return `<div class="enemy-codex-card undiscovered${isBoss ? ' boss' : ''}" data-codex-enemy="${entry.id}" data-discovered="0">
+            <div class="codex-head">
+              <strong class="enemy-unknown-name">？？？</strong>
+              <span class="codex-head-badges">
+                <span class="enemy-role-pill${isBoss ? ' boss' : ''}">${escapeHtml(meta.roleTag)}</span>
+                <span class="codex-badge undisc">未遭遇</span>
+              </span>
+            </div>
+            <div class="codex-sub">${escapeHtml(meta.firstWaveHint)}</div>
+            <div class="codex-discover-box">
+              <div class="codex-discover-cond">点亮条件：${escapeHtml(entry.discoverHint)}</div>
+              <div class="codex-discover-gap">${escapeHtml(gapLine)}</div>
+              <div class="codex-prog-track"><div class="codex-prog-fill" style="width:${progPct}%"></div></div>
+            </div>
+          </div>`;
+        }
+
+        const traits: string[] = [
+          `基础血 ${def.maxHp}`,
+          `护甲 ${def.armor}`,
+          `移速 ${def.speed}`,
+          `漏关 -${def.leakDamage}`,
+        ];
+        if (def.shieldRatio) traits.push(`墨盾 ${Math.round(def.shieldRatio * 100)}%`);
+        if (def.isFlying) traits.push('飞行');
+        if (def.isStealth) traits.push('潜行');
+        if (def.ccResist) traits.push(`控抗 ${Math.round(def.ccResist * 100)}%`);
+        if (def.bossSkillName) traits.push(`绝技·${def.bossSkillName}`);
+
+        return `<div class="enemy-codex-card discovered${isBoss ? ' boss' : ''}" data-codex-enemy="${entry.id}" data-discovered="1">
+          <div class="codex-head">
+            <strong>${escapeHtml(def.name)}</strong>
+            <span class="codex-head-badges">
+              <span class="enemy-role-pill${isBoss ? ' boss' : ''}">${escapeHtml(meta.roleTag)}</span>
+              <span class="codex-badge discovered">★ 已点亮</span>
+            </span>
+          </div>
+          <div class="enemy-stat-row">${traits.map((t) => `<span class="enemy-stat-pill">${escapeHtml(t)}</span>`).join('')}</div>
+          <div class="enemy-mech-text">${escapeHtml(meta.mechanicSummary)}</div>
+          <div class="enemy-counter-box"><b>克制对策：</b>${escapeHtml(meta.counterTip)}</div>
+          <div class="codex-foot">${escapeHtml(meta.firstWaveHint)}</div>
+        </div>`;
+      };
+
+      sectionHtml = `
+        <div class="meta-section-title">关底首领（已点亮 ${bossDisc} / ${bossEntries.length} · 第 5/10/15/20/25/30 波登场，战中遭遇即点亮）</div>
+        <div class="enemy-codex-grid" data-role="enemy-boss-grid">${bossEntries.map(renderEnemyCard).join('')}</div>
+        <div class="meta-section-title">常规山魅（已点亮 ${regDisc} / ${regularEntries.length} · 按波次陆续登场，战中遭遇或击败即点亮）</div>
+        <div class="enemy-codex-grid" data-role="enemy-regular-grid">${regularEntries.map(renderEnemyCard).join('')}</div>
+      `;
+    } else if (codexSubTab === 'pacts') {
+      const pactEntries = getPactCodexEntries(metaData);
+      const pactDisc = pactEntries.filter((p) => p.discovered).length;
+      const endlessPct =
+        metaData.victories === 0
+          ? Math.min(85, Math.round((Math.min(30, metaData.bestWave) / 35) * 100))
+          : Math.min(95, Math.round((Math.max(30, Math.min(35, metaData.bestEndlessWave)) / 35) * 95));
+
+      const renderPactCard = (entry: (typeof pactEntries)[number]): string => {
+        const { def, meta, discovered } = entry;
+        if (!discovered) {
+          return `<div class="pact-codex-card color-${def.color} undiscovered" data-codex-pact="${entry.id}" data-discovered="0">
+            <div class="codex-head">
+              <strong class="enemy-unknown-name">无尽奇策 · ？？？</strong>
+              <span class="codex-badge undisc">未点亮</span>
+            </div>
+            <div class="codex-discover-box">
+              <div class="codex-discover-cond">点亮条件：无尽第 35/40/45+ 波首领战后三选一选用 1 次</div>
+              <div class="codex-discover-gap">当前还差：${escapeHtml(entry.discoverHint)}</div>
+              <div class="codex-prog-track"><div class="codex-prog-fill" style="width:${endlessPct}%"></div></div>
+            </div>
+          </div>`;
+        }
+        return `<div class="pact-codex-card color-${def.color} discovered" data-codex-pact="${entry.id}" data-discovered="1">
+          <div class="codex-head">
+            <strong>${escapeHtml(def.name)}</strong>
+            <span class="codex-badge discovered">★ 已点亮</span>
+          </div>
+          <div class="pact-codex-headline">${escapeHtml(def.headline)}</div>
+          <div class="codex-sub">${escapeHtml(def.subline)}</div>
+          <div class="enemy-counter-box"><b>适用时机：</b>${escapeHtml(meta.bestFor)}</div>
+        </div>`;
+      };
+
+      sectionHtml = `
+        <div class="meta-section-title">无尽奇策图鉴（已点亮 ${pactDisc} / ${pactEntries.length} · 仅在通关第 30 波后的无尽首领战后三选一出现）</div>
+        <div class="pact-codex-grid" data-role="pact-codex-grid">${pactEntries.map(renderPactCard).join('')}</div>
+      `;
+    } else if (codexSubTab === 'achievements') {
+      const achEntries = getAchievementCodexEntries(metaData);
+      const totalShards = ACHIEVEMENTS.reduce((acc, a) => acc + a.shardReward, 0);
+      const earnedShards = achEntries
+        .filter((e) => e.unlocked)
+        .reduce((acc, e) => acc + e.def.shardReward, 0);
+      const unlockedCount = achEntries.filter((e) => e.unlocked).length;
+      const lockedCount = achEntries.length - unlockedCount;
+
+      const filterPills: ReadonlyArray<{ id: AchievementFilter; label: string }> = [
+        { id: 'all', label: `全部 (${achEntries.length})` },
+        { id: 'locked', label: `待达成 (${lockedCount})` },
+        { id: 'unlocked', label: `已达成 (${unlockedCount})` },
+        { id: 'campaign', label: ACHIEVEMENT_CATEGORY_LABELS.campaign },
+        { id: 'collection', label: ACHIEVEMENT_CATEGORY_LABELS.collection },
+        { id: 'mastery', label: ACHIEVEMENT_CATEGORY_LABELS.mastery },
+        { id: 'endless', label: ACHIEVEMENT_CATEGORY_LABELS.endless },
+      ];
+      const filterBarHtml = `<div class="rune-filter-bar" data-role="ach-filter-bar">${filterPills
+        .map(
+          (p) =>
+            `<button class="rune-filter-pill${achFilter === p.id ? ' active' : ''}" type="button" data-ach-filter="${p.id}">${p.label}</button>`,
+        )
+        .join('')}</div>`;
+
+      const filteredAch = achEntries.filter((entry) => {
+        if (achFilter === 'all') return true;
+        if (achFilter === 'locked') return !entry.unlocked;
+        if (achFilter === 'unlocked') return entry.unlocked;
+        return entry.def.category === achFilter;
+      });
+      const orderedAch =
+        achFilter === 'all'
+          ? [...filteredAch].sort(
+              (a, b) => Number(b.unlocked) - Number(a.unlocked) || b.progressRatio - a.progressRatio,
+            )
+          : achFilter === 'locked'
+            ? [...filteredAch].sort((a, b) => b.progressRatio - a.progressRatio)
+            : filteredAch;
+
+      const achListHtml =
+        orderedAch.length === 0
+          ? `<div class="meta-empty" data-role="ach-codex-empty">${achFilter === 'locked' ? '🎉 全部 16 项成就均已达成！' : '该分类下暂无成就记录。'}</div>`
+          : `<div class="ach-grid" data-role="ach-codex-grid">${orderedAch
+              .map((entry) => {
+                const { def, unlocked, progressText, progressRatio } = entry;
+                const pct = Math.max(0, Math.min(100, Math.round(progressRatio * 100)));
+                return `<div class="ach-card${unlocked ? ' unlocked' : ' locked'}" data-codex-ach="${def.id}" data-unlocked="${unlocked ? '1' : '0'}">
+                  <div class="ach-head">
+                    <div class="ach-title-group">
+                      <span class="ach-icon">${escapeHtml(def.icon)}</span>
+                      <strong>${escapeHtml(def.title)}</strong>
+                      <span class="ach-cat-tag">${escapeHtml(ACHIEVEMENT_CATEGORY_LABELS[def.category])}</span>
+                    </div>
+                    <span class="codex-head-badges">
+                      <span class="ach-reward-pill${unlocked ? ' claimed' : ''}">+${def.shardReward} 墨晶</span>
+                      <span class="codex-badge ${unlocked ? 'discovered' : 'undisc'}">${unlocked ? '✓ 已达成' : '待达成'}</span>
+                    </span>
+                  </div>
+                  <div class="ach-desc">${escapeHtml(def.desc)}</div>
+                  <div class="ach-prog-row">
+                    <div class="codex-prog-track"><div class="codex-prog-fill" style="width:${pct}%"></div></div>
+                    <span class="ach-prog-text">${escapeHtml(progressText)}</span>
+                  </div>
+                </div>`;
+              })
+              .join('')}</div>`;
+
+      sectionHtml = `
+        <div class="ach-summary-bar" data-role="ach-summary-bar">
+          <span><b>成就殿堂：已达成 ${unlockedCount} / ${achEntries.length} 项</b>（每项首次达成自动发放墨晶）</span>
+          <span class="meta-shards-pill">已领成就墨晶 ${earnedShards} / ${totalShards}</span>
+        </div>
+        ${filterBarHtml}
+        ${achListHtml}
+      `;
     } else {
       const itemsHtml = META_MILESTONES.map((m) => {
         const done = unlockedSet.has(m.id);
@@ -492,6 +768,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
           </button>
         </div>
       </div>
+      ${overviewStripHtml}
       ${feedbackHtml}
       ${subTabsHtml}
       ${sectionHtml}

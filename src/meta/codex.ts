@@ -16,6 +16,7 @@ import {
 import type { MetaProgressData } from './storage';
 
 export interface EnemyCodexMeta {
+  readonly firstWave: number;
   readonly firstWaveHint: string;
   readonly roleTag: string;
   readonly mechanicSummary: string;
@@ -115,96 +116,112 @@ export interface CodexProgressSummary {
 
 export const ENEMY_CODEX_META: Readonly<Record<EnemyId, EnemyCodexMeta>> = {
   ink_runner: {
+    firstWave: 1,
     firstWaveHint: '第 1 波起出没',
     roleTag: '疾速先锋',
     mechanicSummary: '移速极快、成群冲锋，漏关虽仅扣 1 血但极易靠数量压垮后段防线。',
     counterTip: '在隘口放置范围溅射或减速英雄，一次群清成群墨行魅。',
   },
   stone_brute: {
+    firstWave: 1,
     firstWaveHint: '第 1 波起出没',
     roleTag: '重甲肉盾',
     mechanicSummary: '48 点高护甲大幅减免普通物理伤害，移速虽慢但会吸收大量前排火力。',
     counterTip: '优先搭配锋/焰破甲、灼烧或星系直伤，避免纯低伤普攻刮痧。',
   },
   gale_moth: {
+    firstWave: 3,
     firstWaveHint: '第 3 波起出没',
     roleTag: '飞行越障',
     mechanicSummary: '空中飞行且免疫击退，普通近战难以拦阻，常与地面重甲同步夹击。',
     counterTip: '高台位放置远程或霜/星系对空火力，提防风纸蛾成群穿线。',
   },
   mist_shade: {
+    firstWave: 4,
     firstWaveHint: '第 4 波起出没',
     roleTag: '潜行偷袭',
     mechanicSummary: '自带潜行且移速高达 94，未显形前无法被常规普攻直接锁定，漏关扣 3 血。',
     counterTip: '凑出影(2)自动反隐，或用溅射、地面法阵与手动大招强制显形。',
   },
   scroll_summoner: {
+    firstWave: 9,
     firstWaveHint: '第 9 波起出没',
     roleTag: '召唤增援',
     mechanicSummary: '每 5.5 秒召唤 2 名墨行魅（单怪上限 6 名），放任不管会滚雪球淹没阵线。',
     counterTip: '高台远程与爆发大招优先集火点杀，切勿拖入持久战。',
   },
   ink_slime: {
+    firstWave: 7,
     firstWaveHint: '第 7 波起出没',
     roleTag: '亡语分裂',
     mechanicSummary: '被击杀时立刻分裂出 3 名墨行魅，单体点杀极易在阵眼附近瞬间漏怪。',
     counterTip: '在道中隘口提前用范围溅射或霜焰大招连同分裂体一并清空。',
   },
   lotus_mender: {
+    firstWave: 8,
     firstWaveHint: '第 8 波起出没',
     roleTag: '范围治疗',
     mechanicSummary: '每 2.9 秒为 135px 内友军回复 14% 生命，与重甲/护盾怪同行时极难突破。',
     counterTip: '优先以大招或高台单点秒杀，避免敌群血线反复抬满。',
   },
   ward_turtle: {
+    firstWave: 6,
     firstWaveHint: '第 6 波起出没',
     roleTag: '厚盾护体',
     mechanicSummary: '入场自带 55% 最大生命墨盾；持盾期抵御普攻控场与影(6)斩杀。',
     counterTip: '卡「破阵绝机」放手动大招享高额碎盾倍率，迅速撕开护盾再集火。',
   },
   ember_mite: {
+    firstWave: 11,
     firstWaveHint: '第 11 波起出没',
     roleTag: '亡语自爆',
     mechanicSummary: '未冰封状态下被击杀会自爆，加速 120px 内敌军并抽取最近英雄 8 点能量。',
     counterTip: '先以霜系冰封再斩杀可完全免除自爆，或在高台远距离提前点清。',
   },
   elite_warden: {
+    firstWave: 13,
     firstWaveHint: '第 13 波起出没',
     roleTag: '高甲精英',
     mechanicSummary: '55 护甲 + 30% 墨盾 + 45% 控场抗性与 50% 退抗，漏关重伤 4 点阵眼生命。',
     counterTip: '先破盾再挂破甲/易伤连招，留满能破阵绝机在密集段集中斩杀。',
   },
   boss_w5_rocklord: {
+    firstWave: 5,
     firstWaveHint: '第 5 波关底首领',
     roleTag: '首领 · 厚盾净控',
     mechanicSummary: '技能「石甲震山」：为自身叠加 20% 墨盾并清除减速，高甲耐打。',
     counterTip: '见 1.2s 红警立刻按大招打断施法，破盾后趁易伤窗口集中灌伤。',
   },
   boss_w10_mistqueen: {
+    firstWave: 10,
     firstWaveHint: '第 10 波关底首领',
     roleTag: '首领 · 隐身召魅',
     mechanicSummary: '自带潜行；技能「千纸召魅」重新隐身并召唤 4 名墨行魅干扰火力。',
     counterTip: '带影(2)反隐或留范围大招破隐兼断技，不让其反复隐身滚出怪群。',
   },
   boss_w15_frostgale: {
+    firstWave: 15,
     firstWaveHint: '第 15 波关底首领',
     roleTag: '首领 · 飞行突进',
     mechanicSummary: '全程飞行且免疫击退；技能「疾风掠径」瞬间沿道前冲 90px 直逼阵眼。',
     counterTip: '高台布置主力对空输出，红警必断，否则两次突进就会逼近终点。',
   },
   boss_w20_healer_king: {
+    firstWave: 20,
     firstWaveHint: '第 20 波关底首领',
     roleTag: '首领 · 群体回春',
     mechanicSummary: '技能「墨莲回春」为 180px 内至多 8 名友军回复 22% 生命并附加 20% 墨盾（自身仅回 3% 生命），拖战极难突破。',
     counterTip: '严守 1.2s 破招窗口打断回春与加盾，同时先清掉护卫青莲医魅。',
   },
   boss_w25_ember_titan: {
+    firstWave: 25,
     firstWaveHint: '第 25 波关底首领',
     roleTag: '首领 · 夺灵召爆',
     mechanicSummary: '技能「炭火夺灵」抽取能量最高 2 名英雄各 15 能量，并召唤 2 名爆炭魅。',
     counterTip: '攒好至少 2 名满能英雄轮流破招，避免主力被抽空能量陷入断档。',
   },
   boss_w30_ink_sovereign: {
+    firstWave: 30,
     firstWaveHint: '第 30 波终战首领',
     roleTag: '终战首领 · 三相',
     mechanicSummary: '技能「墨潮覆岳」三相轮转：叠盾 / 召墨行魅 / 突进 70px，且漏关一击破阵（20 伤）。',
@@ -243,7 +260,7 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     title: '初试锋芒',
     desc: '成功击退第 1 波山魅（闯过第 1 波）',
     shardReward: 25,
-    icon: '⚔',
+    icon: '锋',
   },
   {
     id: 'ach_clear_30',
@@ -251,7 +268,7 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     title: '青崖问道',
     desc: '通关第 30 波完整战役',
     shardReward: 40,
-    icon: '⛰',
+    icon: '山',
   },
   {
     id: 'ach_flawless_clear',
@@ -259,7 +276,7 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     title: '金汤不破',
     desc: '阵眼满血通关第 30 波完整战役',
     shardReward: 60,
-    icon: '🛡',
+    icon: '固',
   },
   {
     id: 'ach_all_maps_master',
@@ -267,7 +284,7 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     title: '山河踏遍',
     desc: `全部 ${ALL_MAP_IDS.length} 张山道各至少通关 1 次`,
     shardReward: 80,
-    icon: '🗺',
+    icon: '图',
   },
 
   // Collection & Build (4)
@@ -277,7 +294,7 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     title: '三星登峰',
     desc: '单局合出任意 1 名 3★ 英雄',
     shardReward: 35,
-    icon: '★',
+    icon: '星',
   },
   {
     id: 'ach_six_synergy',
@@ -285,7 +302,7 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     title: '六脉贯通',
     desc: '单局激活任意 1 项 6 阶羁绊',
     shardReward: 45,
-    icon: '✦',
+    icon: '脉',
   },
   {
     id: 'ach_codex_half',
@@ -293,7 +310,7 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     title: '墨卷过半',
     desc: '全图鉴累计点亮达到 40 项（英雄/符文/敌怪/奇策）',
     shardReward: 40,
-    icon: '📜',
+    icon: '卷',
   },
   {
     id: 'ach_bestiary_complete',
@@ -301,7 +318,7 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     title: '百魅尽览',
     desc: `点亮全部 ${ALL_ENEMY_IDS.length} 种山魅与关底首领图鉴`,
     shardReward: 50,
-    icon: '👹',
+    icon: '魅',
   },
 
   // Mastery (4)
@@ -311,7 +328,7 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     title: '绝机连珠',
     desc: '单局触发至少 15 次「破阵绝机」',
     shardReward: 40,
-    icon: '⚡',
+    icon: '绝',
   },
   {
     id: 'ach_boss_breaker',
@@ -319,7 +336,7 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     title: '断势破招',
     desc: '累计用手动大招打断首领红警技能 5 次',
     shardReward: 35,
-    icon: '💥',
+    icon: '破',
   },
   {
     id: 'ach_perfect_100_total',
@@ -327,7 +344,7 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     title: '百发绝机',
     desc: '累计触发 100 次「破阵绝机」',
     shardReward: 50,
-    icon: '🔥',
+    icon: '百',
   },
   {
     id: 'ach_daily_clear',
@@ -335,7 +352,7 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     title: '日课圆满',
     desc: '通关任意 1 次「每日挑战」第 30 波',
     shardReward: 45,
-    icon: '📅',
+    icon: '日',
   },
 
   // Ascension & Endless (4)
@@ -345,7 +362,7 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     title: '渡墨劫',
     desc: '通关任意山道飞升 2 层「墨劫」',
     shardReward: 60,
-    icon: '🌑',
+    icon: '劫',
   },
   {
     id: 'ach_ascension_3',
@@ -353,7 +370,7 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     title: '破绝境',
     desc: '通关任意山道飞升 3 层「绝境」',
     shardReward: 80,
-    icon: '🌋',
+    icon: '境',
   },
   {
     id: 'ach_endless_40',
@@ -361,7 +378,7 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     title: '余潮四十',
     desc: '无尽余潮模式抵达第 40 波',
     shardReward: 50,
-    icon: '∞',
+    icon: '潮',
   },
   {
     id: 'ach_pact_collector',
@@ -369,7 +386,7 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     title: '奇策宗师',
     desc: '单局选用 2 项无尽奇策，或累计点亮 3 种不同奇策',
     shardReward: 50,
-    icon: '🎴',
+    icon: '策',
   },
 ];
 

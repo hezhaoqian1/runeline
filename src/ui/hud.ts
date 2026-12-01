@@ -64,8 +64,11 @@ import {
 } from '../meta/settings';
 import {
   escapeHtml,
+  isAchievementFilter,
+  isCodexSubTab,
   isRuneCodexFilter,
   renderMetaModalBody,
+  type AchievementFilter,
   type CodexSubTab,
   type MetaModalViewState,
   type MetaTab,
@@ -117,6 +120,7 @@ export interface HudCallbacks {
   readonly onSwitchMetaTab: (tab: MetaTab) => void;
   readonly onSwitchCodexSubTab: (subTab: CodexSubTab) => void;
   readonly onSwitchRuneFilter: (filter: RuneCodexFilter) => void;
+  readonly onSwitchAchievementFilter: (filter: AchievementFilter) => void;
   readonly onUnlockHero: (heroId: HeroId) => void;
   readonly onUnlockRune: (runeId: RuneId) => void;
   readonly onToggleUnlockAll: () => void;
@@ -504,7 +508,7 @@ export class HudController {
             </div>
             <div class="choice-actions-inline">
               <button class="hud-btn" type="button" data-meta-tab="records">总览与战绩</button>
-              <button class="hud-btn" type="button" data-meta-tab="unlocks">图鉴与解锁</button>
+              <button class="hud-btn" type="button" data-meta-tab="unlocks">图鉴与成就</button>
               <button class="hud-btn" type="button" data-meta-tab="replay">回放校验</button>
               <button class="hud-btn" type="button" data-action="close-meta">关闭 [Esc]</button>
             </div>
@@ -1004,7 +1008,7 @@ export class HudController {
         const subTabBtn = target.closest<HTMLButtonElement>('[data-codex-subtab]');
         if (subTabBtn) {
           const val = subTabBtn.dataset.codexSubtab;
-          if (val === 'heroes' || val === 'runes' || val === 'milestones') {
+          if (isCodexSubTab(val)) {
             this.callbacks.onSwitchCodexSubTab(val);
           }
           return;
@@ -1014,6 +1018,14 @@ export class HudController {
           const val = runeFilterBtn.dataset.runeFilter;
           if (isRuneCodexFilter(val)) {
             this.callbacks.onSwitchRuneFilter(val);
+          }
+          return;
+        }
+        const achFilterBtn = target.closest<HTMLButtonElement>('[data-ach-filter]');
+        if (achFilterBtn) {
+          const val = achFilterBtn.dataset.achFilter;
+          if (isAchievementFilter(val)) {
+            this.callbacks.onSwitchAchievementFilter(val);
           }
           return;
         }
@@ -1231,8 +1243,8 @@ export class HudController {
     this.dailyBtn.classList.toggle('daily-active', options.runMode === 'daily');
     this.metaBtn.classList.toggle('has-unlock', canAffordMetaUnlock);
     this.metaBtn.title = canAffordMetaUnlock
-      ? `当前 ${metaData.inkShards} 墨晶，可前往「图鉴与解锁」直接解锁新英雄或新符文`
-      : '最高波次、通关阵容、图鉴解锁与回放校验';
+      ? `当前 ${metaData.inkShards} 墨晶，可前往「图鉴与成就」直接解锁新英雄或新符文`
+      : '最高波次、通关阵容、图鉴成就与回放校验';
     this.restartBtn.classList.toggle('has-unlock', hasPendingPoolRestart);
     this.restartBtn.title = hasPendingPoolRestart
       ? '已解锁新英雄或新符文 · 点击重开即可在开局点将与首波三选一看到'
@@ -2358,7 +2370,7 @@ export class HudController {
             .map((id) => DIFFICULTY_DEFS[id].tierLabel)
         : [];
     const unlockKey = outcome
-      ? `${outcome.isNewBestWave ? 1 : 0}:${outcome.isNewBestEndlessWave ? 1 : 0}:${outcome.isNewDailyBest ? 1 : 0}:${outcome.newlyUnlockedDifficulty ?? ''}:${outcome.inkShardsEarned}:${outcome.newlyUnlockedMilestones.map((m) => m.id).join(',')}`
+      ? `${outcome.isNewBestWave ? 1 : 0}:${outcome.isNewBestEndlessWave ? 1 : 0}:${outcome.isNewDailyBest ? 1 : 0}:${outcome.newlyUnlockedDifficulty ?? ''}:${outcome.inkShardsEarned}:${outcome.achievementShardsEarned}:${outcome.newlyUnlockedMilestones.map((m) => m.id).join(',')}:${outcome.newlyUnlockedAchievements.map((a) => a.id).join(',')}`
       : 'none';
     const key = `${snapshot.phase}:${snapshot.endlessMode ? 1 : 0}:${snapshot.nextEndlessAffixes.join(',')}:${snapshot.mapId}:${snapshot.difficulty}:${snapshot.seed}:${snapshot.wave}:${snapshot.baseHp}:${snapshot.stats.ultCasts}:${snapshot.stats.enemiesKilled}:${options.runMode}:${options.activeRunDailyDate}:${endMeta.inkShards}:${queuedHeroNames.join(',')}:${queuedRuneNames.join(',')}:${queuedDiffLabels.join(',')}:${unlockKey}:${nextAscensionGoal?.nextTier ?? ''}:${nextAscensionGoal?.progressText ?? ''}:${options.endReplayStatus}`;
     if (key === this.lastModalKey) return;
@@ -2432,6 +2444,12 @@ export class HudController {
       ].filter(Boolean);
       badges.push(`新解锁里程碑 ${mTitles}：${rewardParts.join(' · ')}`);
     }
+    if (outcome && outcome.newlyUnlockedAchievements.length > 0) {
+      const achTitles = outcome.newlyUnlockedAchievements.map((a) => `「${a.title}」`).join(' ');
+      badges.push(
+        `🏆 达成成就 ${achTitles}：获赠 +${outcome.achievementShardsEarned} 墨晶（当前余额 ${endMeta.inkShards}）`,
+      );
+    }
     if (outcome && outcome.inkShardsEarned > 0) {
       badges.push(
         `获得局外墨晶 +${outcome.inkShardsEarned}（当前余额 ${endMeta.inkShards}，可在「查看图鉴」直接解锁英雄与符文）`,
@@ -2502,8 +2520,9 @@ export class HudController {
     const todayRec = state.metaData.dailyRecords[state.todayDailyDate];
     const dailyRecKey = `${Object.keys(state.metaData.dailyRecords).length}:${todayRec?.victory ? 1 : 0}:${todayRec?.waveReached ?? -1}:${todayRec?.baseHp ?? -1}:${formatTimeUntilNextDailyReset()}`;
     const tierEndlessKey = ALL_DIFFICULTY_IDS.map((d) => `${d}:${state.metaData.bestEndlessByDifficulty?.[d] ?? 0}`).join(',');
-    const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.bestEndlessWave}:${tierEndlessKey}:${state.metaData.totalPerfectUlts}:${state.metaData.inkShards}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.activeHeroPoolCount}/${state.activeRunePoolCount}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.manualUnlockedHeroes.join(',')}:${state.metaData.pendingSpotlightHeroes.join(',')}:${state.metaData.manualUnlockedRunes.join(',')}:${state.metaData.pendingSpotlightRunes.join(',')}:${state.metaData.clearedDifficulties.join(',')}:${state.metaData.recentRuns.length}:${state.metaData.recentRuns[0]?.id ?? ''}:${dailyRecKey}:${state.unlockFeedback ?? ''}`;
-    const key = `${state.activeTab}|${state.codexSubTab}|${state.runeFilter}|${state.runMode}|${state.todayDailyDate}|${dKey}|${vKey}|${rKey}`;
+    const codexKey = `${state.metaData.discoveredHeroes.join(',')}|${state.metaData.discoveredRunes.join(',')}|${state.metaData.discoveredEnemies.join(',')}|${state.metaData.discoveredPacts.join(',')}|${state.metaData.unlockedAchievements.join(',')}:${state.metaData.bestVictoryHp}:${state.metaData.totalBossInterrupts}:${state.metaData.bestRunPerfectUlts}:${state.metaData.bestRunPacts}`;
+    const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.bestEndlessWave}:${tierEndlessKey}:${state.metaData.totalPerfectUlts}:${state.metaData.inkShards}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.activeHeroPoolCount}/${state.activeRunePoolCount}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.manualUnlockedHeroes.join(',')}:${state.metaData.pendingSpotlightHeroes.join(',')}:${state.metaData.manualUnlockedRunes.join(',')}:${state.metaData.pendingSpotlightRunes.join(',')}:${state.metaData.clearedDifficulties.join(',')}:${codexKey}:${state.metaData.recentRuns.length}:${state.metaData.recentRuns[0]?.id ?? ''}:${dailyRecKey}:${state.unlockFeedback ?? ''}`;
+    const key = `${state.activeTab}|${state.codexSubTab}|${state.runeFilter}|${state.achievementFilter ?? 'all'}|${state.runMode}|${state.todayDailyDate}|${dKey}|${vKey}|${rKey}`;
     if (key === this.lastMetaKey) return;
     this.lastMetaKey = key;
 
