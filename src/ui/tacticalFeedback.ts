@@ -1,14 +1,19 @@
 import {
+  ENEMY_DEFS,
   HERO_DEFS,
   computeProjectedHeroRange,
+  generateEndlessWave,
   getDifficultyDef,
   getHeroTerrainFit,
   getMapDef,
+  getWaveDef,
   type DifficultyId,
+  type EnemyId,
   type HeroId,
   type SimSnapshot,
   type TerrainType,
   type UltPreview,
+  type WaveDef,
 } from '../sim';
 
 export type SwapFitTone = 'ideal' | 'good' | 'mismatch' | 'neutral';
@@ -187,4 +192,394 @@ export function formatPrepSwapHint(
   }
 
   return null;
+}
+
+export type PrepWaveTraitKey =
+  | 'flying'
+  | 'stealth'
+  | 'healer'
+  | 'shield'
+  | 'split'
+  | 'explode'
+  | 'summon'
+  | 'elite'
+  | 'armor';
+
+export type PrepWaveTone = 'boss' | 'danger' | 'sky' | 'shadow' | 'jade' | 'cyan' | 'gold' | 'neutral';
+
+export interface PrepWaveEnemyEntry {
+  readonly id: EnemyId;
+  readonly name: string;
+  readonly count: number;
+  readonly isBoss: boolean;
+  readonly isElite: boolean;
+  readonly shortTrait: string;
+  readonly tone: PrepWaveTone;
+  readonly tooltip: string;
+}
+
+export interface PrepWaveTraitBadge {
+  readonly key: PrepWaveTraitKey;
+  readonly label: string;
+  readonly tone: PrepWaveTone;
+  readonly tooltip: string;
+}
+
+export interface PrepWaveBossInfo {
+  readonly id: EnemyId;
+  readonly name: string;
+  readonly skillName: string;
+  readonly counterHint: string;
+}
+
+export interface PrepWaveIntel {
+  readonly wave: number;
+  readonly waveName: string;
+  readonly totalEnemies: number;
+  readonly boss: PrepWaveBossInfo | null;
+  readonly enemies: readonly PrepWaveEnemyEntry[];
+  readonly traits: readonly PrepWaveTraitBadge[];
+  readonly readinessHint: string | null;
+  readonly countBoostedLabel: string | null;
+}
+
+interface EnemyIntelMeta {
+  readonly shortTrait: string;
+  readonly tone: PrepWaveTone;
+  readonly priority: number;
+  readonly counterHint: string;
+}
+
+const ENEMY_INTEL_META: Readonly<Record<EnemyId, EnemyIntelMeta>> = {
+  boss_w5_rocklord: {
+    shortTrait: '首领',
+    tone: 'boss',
+    priority: 0,
+    counterHint: '1.2s 红警按大招破招强晕，破甲/破阵绝机快速碎盾',
+  },
+  boss_w10_mistqueen: {
+    shortTrait: '首领·隐',
+    tone: 'boss',
+    priority: 0,
+    counterHint: '红警破招阻召怪，范围大招/溅射或影系破隐',
+  },
+  boss_w15_frostgale: {
+    shortTrait: '首领·飞',
+    tone: 'boss',
+    priority: 0,
+    counterHint: '高台远程集火防空，红警破招打断疾驰',
+  },
+  boss_w20_healer_king: {
+    shortTrait: '首领·医',
+    tone: 'boss',
+    priority: 0,
+    counterHint: '红警必断防大额回春，灼烧与连招绝机压血线',
+  },
+  boss_w25_ember_titan: {
+    shortTrait: '首领·甲',
+    tone: 'boss',
+    priority: 0,
+    counterHint: '红警必断防吸能，高破甲与多段绝机击破',
+  },
+  boss_w30_ink_sovereign: {
+    shortTrait: '终战首领',
+    tone: 'boss',
+    priority: 0,
+    counterHint: '红警必断防覆岳，直伤碎盾爆发（无视纯盾硬扛）',
+  },
+  elite_warden: {
+    shortTrait: '精',
+    tone: 'danger',
+    priority: 1,
+    counterHint: '高甲高韧带护盾，留破甲或破阵绝机集中击杀',
+  },
+  gale_moth: {
+    shortTrait: '飞',
+    tone: 'sky',
+    priority: 2,
+    counterHint: '空中飞行且免疫击退，优先部署高台防空集火',
+  },
+  mist_shade: {
+    shortTrait: '隐',
+    tone: 'shadow',
+    priority: 3,
+    counterHint: '潜行免受常规单点，可用影系侦测或任意溅射/范围大招破隐',
+  },
+  lotus_mender: {
+    shortTrait: '医',
+    tone: 'jade',
+    priority: 4,
+    counterHint: '周期为周围敌军回血，优先点杀或大招先手压制',
+  },
+  ward_turtle: {
+    shortTrait: '盾',
+    tone: 'cyan',
+    priority: 5,
+    counterHint: '自带厚墨盾，留破阵绝机享高额碎盾爆发',
+  },
+  scroll_summoner: {
+    shortTrait: '召',
+    tone: 'gold',
+    priority: 6,
+    counterHint: '持续召唤墨行魅铺场，尽早击杀防拖长战线',
+  },
+  ember_mite: {
+    shortTrait: '爆',
+    tone: 'danger',
+    priority: 7,
+    counterHint: '死亡自爆加速周围敌军，冰封后再斩杀可消爆',
+  },
+  ink_slime: {
+    shortTrait: '裂',
+    tone: 'gold',
+    priority: 8,
+    counterHint: '死亡分裂为 3 只墨行魅，隘口群伤/范围大招一网打尽',
+  },
+  stone_brute: {
+    shortTrait: '甲',
+    tone: 'neutral',
+    priority: 9,
+    counterHint: '高护甲缓行前排，锋系破甲或焰/霜技能伤害更佳',
+  },
+  ink_runner: {
+    shortTrait: '',
+    tone: 'neutral',
+    priority: 10,
+    counterHint: '高速轻甲先锋，隘口溅射与群攻清场效率最高',
+  },
+};
+
+function resolveUpcomingWaveDef(snapshot: SimSnapshot): WaveDef | undefined {
+  if (snapshot.endlessMode && snapshot.wave > snapshot.totalWaves) {
+    return generateEndlessWave(snapshot.wave);
+  }
+  const waveSetId =
+    snapshot.totalWaves > 10
+      ? 'm1_full'
+      : snapshot.totalWaves > 5
+        ? 'm1_trial'
+        : snapshot.totalWaves === 1
+          ? 'stress_400'
+          : 'm0';
+  return getWaveDef(waveSetId, snapshot.wave);
+}
+
+/**
+ * Builds 2-second scannable prep-phase enemy intel for the upcoming wave:
+ * exact spawn counts (including mut_horde_surge / spirit_surge), Boss skill alert,
+ * tactical trait badges, and actionable squad-placement readiness hints.
+ */
+export function buildPrepWaveIntel(snapshot: SimSnapshot): PrepWaveIntel | null {
+  if (snapshot.phase !== 'prep') return null;
+  const waveDef = resolveUpcomingWaveDef(snapshot);
+  if (!waveDef) return null;
+
+  const surgeActive =
+    snapshot.endlessMode && snapshot.endlessAffixes.includes('spirit_surge');
+  const weeklyHordeActive = snapshot.weeklyMutators.includes('mut_horde_surge');
+  const countMult = (surgeActive ? 1.25 : 1) * (weeklyHordeActive ? 1.3 : 1);
+
+  const counts = new Map<EnemyId, number>();
+  let totalQueued = 0;
+  for (let g = 0; g < waveDef.groups.length; g++) {
+    const group = waveDef.groups[g]!;
+    const isBossGroup = Boolean(ENEMY_DEFS[group.enemyId].isBoss);
+    const remainingCap = Math.max(0, 260 - totalQueued);
+    const boostedCount = group.count > 0 ? Math.max(1, Math.round(group.count * countMult)) : 0;
+    const groupCount =
+      (surgeActive || weeklyHordeActive) && !isBossGroup
+        ? Math.min(remainingCap, boostedCount)
+        : group.count;
+    if (groupCount <= 0) continue;
+    counts.set(group.enemyId, (counts.get(group.enemyId) ?? 0) + groupCount);
+    totalQueued += groupCount;
+  }
+
+  let boss: PrepWaveBossInfo | null = null;
+  const entries: PrepWaveEnemyEntry[] = [];
+  let hasFlying = false;
+  let hasStealth = false;
+  let hasHealer = false;
+  let hasShield = false;
+  let hasSplit = false;
+  let hasExplode = false;
+  let hasSummon = false;
+  let hasElite = false;
+  let hasHeavyArmor = false;
+
+  for (const [id, count] of counts.entries()) {
+    const def = ENEMY_DEFS[id];
+    const meta = ENEMY_INTEL_META[id];
+    if (def.isBoss && boss === null) {
+      boss = {
+        id,
+        name: def.name,
+        skillName: def.bossSkillName ?? '首领秘技',
+        counterHint: meta.counterHint,
+      };
+    }
+    if (def.isFlying) hasFlying = true;
+    if (def.isStealth) hasStealth = true;
+    if (def.healInterval && def.healInterval > 0) hasHealer = true;
+    if (def.shieldRatio && def.shieldRatio > 0) hasShield = true;
+    if (def.splitCount && def.splitCount > 0) hasSplit = true;
+    if (def.explodeRadius && def.explodeRadius > 0) hasExplode = true;
+    if (def.summonInterval && def.summonInterval > 0) hasSummon = true;
+    if (def.isElite) hasElite = true;
+    if (def.armor >= 40) hasHeavyArmor = true;
+
+    const statBits = [`基础血 ${def.maxHp}`, `甲 ${def.armor}`, `速 ${def.speed}`, `漏关 -${def.leakDamage}`];
+    if (def.bossSkillName) statBits.push(`秘技「${def.bossSkillName}」`);
+    entries.push({
+      id,
+      name: def.name,
+      count,
+      isBoss: Boolean(def.isBoss),
+      isElite: Boolean(def.isElite),
+      shortTrait: meta.shortTrait,
+      tone: meta.tone,
+      tooltip: `${def.name} ×${count}（${statBits.join(' · ')}）\n对策：${meta.counterHint}`,
+    });
+  }
+
+  entries.sort((a, b) => {
+    const pa = ENEMY_INTEL_META[a.id].priority;
+    const pb = ENEMY_INTEL_META[b.id].priority;
+    return pa - pb || b.count - a.count;
+  });
+
+  // Ascension / Endless / Weekly rules can add wave-wide stealth, shields, or periodic healing;
+  // candidate checks strictly mirror src/sim/engine.ts (VANGUARD_SHIELD_ENEMIES / VEILED_FIRST_ENEMIES / lotus_symbiosis).
+  const diffDef = getDifficultyDef(snapshot.difficulty);
+  const hasVeiledCandidate = hasElite || hasSummon || hasHealer || hasExplode;
+  const hasShieldedCandidate =
+    boss !== null || hasElite || counts.has('stone_brute') || hasSummon || hasHealer;
+  const hasShroudCandidate =
+    hasElite ||
+    counts.has('ward_turtle') ||
+    counts.has('stone_brute') ||
+    hasSummon ||
+    hasHealer ||
+    hasExplode;
+  const ascensionStealth = diffDef.veiledStealthSec > 0 && hasVeiledCandidate;
+  const ascensionShield = diffDef.vanguardShieldRatio > 0 && hasShieldedCandidate;
+  const endlessStealth =
+    snapshot.endlessMode &&
+    snapshot.endlessAffixes.includes('shroud_mist') &&
+    hasShroudCandidate;
+  const endlessShield =
+    snapshot.endlessMode && snapshot.endlessAffixes.includes('shield_tide') && totalQueued > 0;
+  const weeklyBossShield = boss !== null && snapshot.weeklyMutators.includes('mut_overclock_boss');
+  const endlessHeal =
+    snapshot.endlessMode &&
+    snapshot.endlessAffixes.includes('lotus_symbiosis') &&
+    (hasHealer || boss !== null);
+  if (ascensionStealth || endlessStealth) hasStealth = true;
+  if (ascensionShield || endlessShield || weeklyBossShield) hasShield = true;
+  if (endlessHeal) hasHealer = true;
+
+  const traits: PrepWaveTraitBadge[] = [];
+  if (hasFlying) {
+    traits.push({
+      key: 'flying',
+      label: '✈ 飞行·高台防空',
+      tone: 'sky',
+      tooltip: '本波含飞行山魅（免疫击退），高台位射程加成可更早拦截',
+    });
+  }
+  if (hasStealth) {
+    traits.push({
+      key: 'stealth',
+      label: '◐ 隐身·范围/影破隐',
+      tone: 'shadow',
+      tooltip: '本波含潜行目标，影系英雄常驻反隐，任意溅射/法阵/大招亦可破隐',
+    });
+  }
+  if (hasHealer) {
+    traits.push({
+      key: 'healer',
+      label: '✚ 治疗·先手压血',
+      tone: 'jade',
+      tooltip: '本波含周期回血（青莲医魅 / 医煞共生），优先高爆发或连招大招清场',
+    });
+  }
+  if (hasShield) {
+    traits.push({
+      key: 'shield',
+      label: '⛨ 护盾·绝机碎盾',
+      tone: 'cyan',
+      tooltip: '敌军携带护盾，破阵绝机可打出高额碎盾收益',
+    });
+  }
+  if (hasExplode) {
+    traits.push({
+      key: 'explode',
+      label: '✹ 自爆·冰封消爆',
+      tone: 'danger',
+      tooltip: '爆炭魅阵亡会加速周围敌军，冻结状态下击杀可阻止自爆',
+    });
+  }
+  if (hasSplit) {
+    traits.push({
+      key: 'split',
+      label: '❖ 分裂·隘口群伤',
+      tone: 'gold',
+      tooltip: '裂墨魁死亡分裂为多只墨行魅，适合隘口群伤与连招清扫',
+    });
+  }
+  if (hasSummon) {
+    traits.push({
+      key: 'summon',
+      label: '◈ 招魂·速斩符师',
+      tone: 'gold',
+      tooltip: '招魂符师持续召唤墨行魅，优先点杀或压制后排',
+    });
+  }
+  if (hasElite) {
+    traits.push({
+      key: 'elite',
+      label: '★ 精英·高甲高韧',
+      tone: 'danger',
+      tooltip: '赤纹巡山魁护甲与抗控均高，留破甲与破阵绝机处理',
+    });
+  }
+  if (traits.length === 0 && hasHeavyArmor) {
+    traits.push({
+      key: 'armor',
+      label: '◩ 重甲·破甲/技能伤',
+      tone: 'neutral',
+      tooltip: '石甲魅护甲较高，锋系破甲或焰/霜技能更有效',
+    });
+  }
+
+  let readinessHint: string | null = null;
+  const hasHeroOnHighland = snapshot.heroes.some((h) => h.terrain === 'highland');
+  const hasShadowHero = snapshot.heroes.some((h) => HERO_DEFS[h.id].tags.includes('影'));
+  if (hasFlying && !hasHeroOnHighland && snapshot.heroes.length > 0) {
+    readinessHint = '💡 本波含飞行怪，当前高台无人值守，建议换位上高台防空';
+  } else if (hasStealth && !hasShadowHero && snapshot.heroes.length > 0) {
+    readinessHint = '💡 本波含隐身怪且暂无影系，留意用溅射/范围大招破隐';
+  } else if (boss !== null) {
+    readinessHint = `💡 蓄能盯紧「${boss.skillName}」1.2s 红警读条，按大招键立刻破招强晕`;
+  }
+
+  const countBoostedLabel =
+    surgeActive && weeklyHordeActive
+      ? '狂潮+墨潮增兵'
+      : weeklyHordeActive
+        ? '墨潮+30%兵力'
+        : surgeActive
+          ? '狂潮+25%兵力'
+          : null;
+
+  return {
+    wave: snapshot.wave,
+    waveName: waveDef.name,
+    totalEnemies: totalQueued,
+    boss,
+    enemies: entries,
+    traits,
+    readinessHint,
+    countBoostedLabel,
+  };
 }

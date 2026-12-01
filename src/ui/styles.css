@@ -286,6 +286,196 @@ body {
   top: 90px;
 }
 
+/* M13-1: Prep-Phase Next-Wave Enemy & Trait Intel Bar */
+.prep-wave-intel {
+  position: absolute;
+  left: 12px;
+  bottom: 108px;
+  max-width: calc(100% - 312px);
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: rgba(251, 246, 234, 0.95);
+  border: 1.5px solid #9b8c72;
+  box-shadow: 0 3px 10px rgba(36, 30, 22, 0.14);
+  font-size: 0.78em;
+  z-index: 8;
+  overflow: hidden;
+  contain: layout style;
+}
+
+.prep-wave-intel.hidden {
+  display: none;
+}
+
+.prep-wave-intel.above-bench {
+  bottom: 148px;
+}
+
+.prep-wave-intel.is-boss {
+  border-color: #b64028;
+  background: rgba(255, 246, 242, 0.96);
+  box-shadow: 0 3px 12px rgba(182, 64, 40, 0.2);
+}
+
+.prep-intel-seal {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-weight: 800;
+  background: #2b2622;
+  color: #f6ecd6;
+  white-space: nowrap;
+}
+
+.prep-wave-intel.is-boss .prep-intel-seal {
+  background: #a5311e;
+  color: #fff8f2;
+}
+
+.prep-intel-enemies,
+.prep-intel-traits {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.prep-intel-enemies {
+  flex-shrink: 1;
+  overflow: hidden;
+}
+
+.prep-intel-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: help;
+  border: 1px solid rgba(141, 128, 106, 0.45);
+  background: rgba(239, 231, 214, 0.88);
+  color: #362f26;
+}
+
+.prep-intel-chip em {
+  font-style: normal;
+  font-size: 0.86em;
+  opacity: 0.85;
+}
+
+.prep-intel-chip.tone-boss {
+  background: rgba(182, 64, 40, 0.16);
+  border-color: rgba(182, 64, 40, 0.6);
+  color: #8c2313;
+}
+
+.prep-intel-chip.tone-danger {
+  background: rgba(197, 66, 44, 0.13);
+  border-color: rgba(197, 66, 44, 0.48);
+  color: #8f2a19;
+}
+
+.prep-intel-chip.tone-sky {
+  background: rgba(42, 118, 168, 0.14);
+  border-color: rgba(42, 118, 168, 0.48);
+  color: #164e73;
+}
+
+.prep-intel-chip.tone-shadow {
+  background: rgba(78, 56, 118, 0.14);
+  border-color: rgba(78, 56, 118, 0.46);
+  color: #3d2766;
+}
+
+.prep-intel-chip.tone-jade {
+  background: rgba(34, 130, 92, 0.14);
+  border-color: rgba(34, 130, 92, 0.48);
+  color: #155c40;
+}
+
+.prep-intel-chip.tone-cyan {
+  background: rgba(31, 138, 140, 0.14);
+  border-color: rgba(31, 138, 140, 0.48);
+  color: #125859;
+}
+
+.prep-intel-chip.tone-gold {
+  background: rgba(200, 138, 28, 0.16);
+  border-color: rgba(200, 138, 28, 0.5);
+  color: #7c4b00;
+}
+
+.prep-intel-trait {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.92em;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: help;
+  border: 1px solid rgba(141, 128, 106, 0.5);
+  background: rgba(248, 242, 229, 0.92);
+  color: #4f463a;
+}
+
+.prep-intel-trait.tone-sky {
+  border-color: #3379a6;
+  color: #164e73;
+  background: rgba(226, 241, 250, 0.9);
+}
+
+.prep-intel-trait.tone-shadow {
+  border-color: #674b94;
+  color: #3d2766;
+  background: rgba(238, 232, 248, 0.9);
+}
+
+.prep-intel-trait.tone-jade {
+  border-color: #29835e;
+  color: #155c40;
+  background: rgba(225, 244, 236, 0.9);
+}
+
+.prep-intel-trait.tone-cyan {
+  border-color: #1f8a8c;
+  color: #125859;
+  background: rgba(224, 244, 244, 0.9);
+}
+
+.prep-intel-trait.tone-gold {
+  border-color: #c88a1c;
+  color: #7c4b00;
+  background: rgba(252, 242, 214, 0.92);
+}
+
+.prep-intel-trait.tone-danger {
+  border-color: #c5422c;
+  color: #8f2a19;
+  background: rgba(253, 235, 230, 0.92);
+}
+
+.prep-intel-tip {
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #844114;
+  font-weight: 700;
+  padding-left: 4px;
+  border-left: 1px solid rgba(141, 128, 106, 0.42);
+}
+
 /* M8-2b: Endless 5-Wave Cycle Affix & Next-Cycle Early Forecast Strip */
 .endless-affix-strip {
   position: absolute;
@@ -2566,6 +2756,23 @@ body {
   font-weight: 700;
 }
 
+.draft-next-tier-strip.good {
+  color: #13585a;
+  background: rgba(224, 245, 244, 0.96);
+  border-color: var(--rune-cyan);
+  font-weight: 700;
+}
+
+.draft-resume-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.draft-resume-slot.hidden {
+  display: none;
+}
+
 .ascension-ladder-bar {
   display: flex;
   align-items: center;
@@ -4653,6 +4860,37 @@ body {
     padding: 5px 8px;
   }
 
+  .prep-wave-intel,
+  .prep-wave-intel.above-bench {
+    position: relative;
+    top: auto;
+    bottom: auto;
+    left: auto;
+    right: auto;
+    max-width: none;
+    width: 100%;
+    order: 4;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    row-gap: 4px;
+    column-gap: 5px;
+    padding: 5px 8px;
+  }
+
+  .prep-intel-enemies,
+  .prep-intel-traits {
+    flex-wrap: wrap;
+  }
+
+  .prep-intel-tip {
+    width: 100%;
+    white-space: normal;
+    border-left: none;
+    padding-left: 0;
+    padding-top: 2px;
+    border-top: 1px dashed rgba(141, 128, 106, 0.35);
+  }
+
   .guide-banner.placement-sky,
   .guide-banner.placement-boss-sky {
     position: relative;
@@ -4762,6 +5000,25 @@ body {
     position: fixed;
   }
 
+  .low-fps-suggest {
+    left: 8px;
+    right: 8px;
+    bottom: max(10px, env(safe-area-inset-bottom));
+    white-space: normal;
+    justify-content: space-between;
+    z-index: 30;
+  }
+
+  .live-unlock-toast,
+  .live-unlock-toast.below-boss {
+    top: max(10px, env(safe-area-inset-top));
+    left: 8px;
+    right: 8px;
+    transform: none;
+    max-width: none;
+    text-align: center;
+  }
+
   .choice-header {
     flex-direction: column;
     align-items: stretch;
@@ -4832,5 +5089,30 @@ body {
 
   .meta-weekly-actions {
     align-items: flex-start;
+  }
+}
+
+@media (max-width: 820px) and (max-height: 480px) {
+  .stage-shell {
+    overflow-y: auto;
+    height: auto;
+    min-height: 100dvh;
+  }
+
+  .canvas-host {
+    width: auto;
+    height: min(46dvh, 56.25vw);
+    max-width: 100%;
+    margin: 0 auto;
+  }
+
+  .hud-right {
+    flex: 0 0 auto;
+    max-height: 82px;
+  }
+
+  .slot-card {
+    min-height: 44px;
+    padding: 3px 5px;
   }
 }

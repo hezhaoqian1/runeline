@@ -6,6 +6,7 @@ import {
   type UltPreview,
 } from '../../src/sim';
 import {
+  buildPrepWaveIntel,
   describeSwapFitBadge,
   formatBossTelegraphBanner,
   formatPrepSwapHint,
@@ -125,5 +126,134 @@ describe('M6-3b: Prep swap-target fit / ghost range projection & Boss-interrupt 
     expect(benchHint!).toContain('点击部署至 #1 高台');
     expect(benchHint!).toContain('绝配');
     expect(benchHint!).toContain('射程 294px');
+  });
+
+  it('M13-1: buildPrepWaveIntel reports accurate enemy counts (incl. mut_horde_surge), boss skill, trait badges & highland readiness hints', () => {
+    // 1) Standard Wave 1 prep + non-prep null guard
+    const sim1 = new RunelineSim(8811, {
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['jinge', 'chizhu', 'linyan'],
+    });
+    const w1Intel = buildPrepWaveIntel(sim1.getSnapshot());
+    expect(w1Intel).not.toBeNull();
+    expect(w1Intel!.wave).toBe(1);
+    expect(w1Intel!.boss).toBeNull();
+    expect(w1Intel!.totalEnemies).toBeGreaterThan(0);
+    expect(w1Intel!.enemies.some((e) => e.id === 'ink_runner')).toBe(true);
+
+    // Once wave starts, prep intel must return null
+    sim1.issueCommand({ type: 'start_wave' });
+    const startedSnap = sim1.getSnapshot();
+    expect(startedSnap.phase).toBe('wave');
+    expect(buildPrepWaveIntel(startedSnap)).toBeNull();
+    // Verify totalEnemies matched exact spawned queue on Wave 1
+    expect(w1Intel!.totalEnemies).toBe(startedSnap.enemies.length + startedSnap.pendingSpawns);
+
+    // 2) mut_horde_surge exact count parity (+30% non-boss)
+    const simHorde = new RunelineSim(8812, {
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['jinge', 'chizhu', 'linyan'],
+      weeklyMutators: ['mut_horde_surge'],
+    });
+    const hordeIntel = buildPrepWaveIntel(simHorde.getSnapshot());
+    expect(hordeIntel).not.toBeNull();
+    expect(hordeIntel!.totalEnemies).toBeGreaterThan(w1Intel!.totalEnemies);
+    simHorde.issueCommand({ type: 'start_wave' });
+    const hordeWaveSnap = simHorde.getSnapshot();
+    expect(hordeIntel!.totalEnemies).toBe(
+      hordeWaveSnap.enemies.length + hordeWaveSnap.pendingSpawns,
+    );
+
+    // 3) Flying wave readiness hint: move everyone off highland on a Wave 15 (boss_w15_frostgale + gale_moth) snapshot
+    const baseSnap = new RunelineSim(8813, {
+      waveSet: 'm1_full',
+      enableDraft: false,
+      mapId: 'qingya_trail',
+      starterHeroes: ['jinge', 'chizhu'],
+    }).getSnapshot();
+    // Simulate Wave 15 prep with no heroes on highland slots
+    const nonHighlandHeroes = baseSnap.heroes.map((h) => ({ ...h, terrain: 'choke' as const }));
+    const w15Snap = { ...baseSnap, wave: 15, heroes: nonHighlandHeroes };
+    const w15Intel = buildPrepWaveIntel(w15Snap);
+    expect(w15Intel).not.toBeNull();
+    expect(w15Intel!.boss).not.toBeNull();
+    expect(w15Intel!.boss!.name).toBe('裂风墨鹏');
+    expect(w15Intel!.boss!.skillName).toBe('疾风掠径');
+    expect(w15Intel!.traits.some((t) => t.key === 'flying')).toBe(true);
+    expect(w15Intel!.readinessHint).toContain('高台');
+
+    // 4) Stealth wave (Wave 10 Boss) without any 影 hero emits stealth counter hint; adding 影 hero switches to Boss interrupt hint
+    const w10Snap = { ...baseSnap, wave: 10, heroes: nonHighlandHeroes };
+    const w10Intel = buildPrepWaveIntel(w10Snap);
+    expect(w10Intel).not.toBeNull();
+    expect(w10Intel!.boss!.name).toBe('幽雾纸姬');
+    expect(w10Intel!.boss!.skillName).toBe('千纸召魅');
+    expect(w10Intel!.traits.some((t) => t.key === 'stealth')).toBe(true);
+    expect(w10Intel!.readinessHint).toContain('隐身');
+
+    const shadowSnap = new RunelineSim(8814, {
+      waveSet: 'm1_full',
+      enableDraft: false,
+      mapId: 'qingya_trail',
+      starterHeroes: ['chizhu', 'linyan'],
+    }).getSnapshot();
+    const w10ShadowIntel = buildPrepWaveIntel({ ...shadowSnap, wave: 10 });
+    expect(w10ShadowIntel!.readinessHint).toContain('千纸召魅');
+
+    // 5) Endless Wave 31+ generates valid intel including spirit_surge count boost
+    const endlessSnap = {
+      ...baseSnap,
+      wave: 35,
+      endlessMode: true,
+      endlessAffixes: ['spirit_surge' as const],
+    };
+    const w35Intel = buildPrepWaveIntel(endlessSnap);
+    expect(w35Intel).not.toBeNull();
+    expect(w35Intel!.boss).not.toBeNull();
+    expect(w35Intel!.totalEnemies).toBeGreaterThan(20);
+
+    // 6) Affix parity with engine.ts:
+    //    - abyss_seal Wave 5 (镇崖石王 + stone_brute + gale_moth + ink_runner, NO veiled enemies) must NOT flag stealth
+    //      and must preserve the Boss interrupt hint when a highland hero is present.
+    const w5HighlandSnap = {
+      ...baseSnap,
+      wave: 5,
+      difficulty: 'abyss_seal' as const,
+      heroes: baseSnap.heroes.map((h) => ({ ...h, terrain: 'highland' as const })),
+    };
+    const w5Intel = buildPrepWaveIntel(w5HighlandSnap);
+    expect(w5Intel).not.toBeNull();
+    expect(w5Intel!.boss!.name).toBe('镇崖石王');
+    expect(w5Intel!.traits.some((t) => t.key === 'stealth')).toBe(false);
+    expect(w5Intel!.readinessHint).toContain('石甲震山');
+
+    //    - mut_overclock_boss adds 20% shield to Wave 10 Boss (no native shield)
+    const w10Overclock = buildPrepWaveIntel({
+      ...baseSnap,
+      wave: 10,
+      weeklyMutators: ['mut_overclock_boss' as const],
+    });
+    expect(w10Overclock!.traits.some((t) => t.key === 'shield')).toBe(true);
+
+    //    - endless shroud_mist flags stealth on stone_brute waves (W31 has stone_brute) and lotus_symbiosis
+    //      flags healer on W35 Boss wave but NOT on non-boss non-mender waves
+    const w31Shroud = buildPrepWaveIntel({
+      ...baseSnap,
+      wave: 31,
+      endlessMode: true,
+      endlessAffixes: ['shroud_mist' as const, 'lotus_symbiosis' as const],
+    });
+    expect(w31Shroud!.traits.some((t) => t.key === 'stealth')).toBe(true);
+    const w31HasMender = w31Shroud!.enemies.some((e) => e.id === 'lotus_mender');
+    expect(w31Shroud!.traits.some((t) => t.key === 'healer')).toBe(w31HasMender);
+    const w35Symbiosis = buildPrepWaveIntel({
+      ...baseSnap,
+      wave: 35,
+      endlessMode: true,
+      endlessAffixes: ['lotus_symbiosis' as const],
+    });
+    expect(w35Symbiosis!.traits.some((t) => t.key === 'healer')).toBe(true);
   });
 });

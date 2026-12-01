@@ -102,6 +102,7 @@ export interface MetaModalViewState {
   readonly runeFilter: RuneCodexFilter;
   readonly achievementFilter?: AchievementFilter;
   readonly runMode: RunMode;
+  readonly isCustomMode?: boolean;
   readonly todayDailyDate: string;
   readonly dailySeed: number;
   readonly currentWeeklyKey?: string;
@@ -363,6 +364,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
     const hasPendingSpotlight = hasPendingHeroSpotlight || hasPendingRuneSpotlight;
     const poolDiffers =
       runMode === 'standard' &&
+      !state.isCustomMode &&
       (state.activeHeroPoolCount !== state.unlockedHeroCount ||
         state.activeRunePoolCount !== state.unlockedRuneCount);
 
@@ -823,7 +825,11 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
             <b>英雄与符文局外解锁（已解锁 ${state.unlockedHeroCount}/16 英雄 · ${state.unlockedRuneCount}/40 符文）</b>
             <span class="meta-shards-pill" data-role="meta-shards-balance">墨晶余额：${metaData.inkShards}</span>
           </div>
-          <div class="meta-daily-sub">本局卡池：${state.activeHeroPoolCount}/16 英雄 · ${state.activeRunePoolCount}/40 符文；解锁新英雄或符文后重开一局即可亮相</div>
+          <div class="meta-daily-sub">${
+            state.isCustomMode
+              ? '当前为沙盒奇局公平池（16/16 英雄 · 40/40 符文）；局外解锁仅作用于标准模式'
+              : `本局卡池：${state.activeHeroPoolCount}/16 英雄 · ${state.activeRunePoolCount}/40 符文；解锁新英雄或符文后重开一局即可亮相`
+          }</div>
         </div>
         <div class="choice-actions-inline">
           ${poolDiffers || hasPendingSpotlight ? `<button class="hud-btn primary" type="button" data-action="apply-pool-restart">${restartCtaLabel}</button>` : ''}

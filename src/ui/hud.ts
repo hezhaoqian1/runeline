@@ -112,6 +112,7 @@ import {
   shouldHighlightNextCycleForecast,
 } from './rewardPreview';
 import {
+  buildPrepWaveIntel,
   describeSwapFitBadge,
   formatBossTelegraphBanner,
   formatPrepSwapHint,
@@ -288,6 +289,7 @@ export class HudController {
   private readonly metaBtn: HTMLButtonElement;
   private readonly restartBtn: HTMLButtonElement;
   private readonly prepStripEl: HTMLElement;
+  private readonly prepWaveIntelEl: HTMLElement;
   private readonly endlessStripEl: HTMLElement;
   private readonly weeklyStripEl: HTMLElement;
   private readonly fpsPillEl: HTMLElement;
@@ -381,6 +383,7 @@ export class HudController {
   private readonly saveBackupInputEl: HTMLInputElement;
 
   private lastTopKey = '';
+  private lastPrepWaveIntelKey = '';
   private lastGuideKey = '';
   private lastUnlockToastKey = '';
   private lastBossKey = '';
@@ -437,6 +440,7 @@ export class HudController {
       <div class="endless-affix-strip hud-panel hidden" data-role="endless-affix-strip"></div>
       <div class="weekly-rules-strip hud-panel hidden" data-role="weekly-rules-strip"></div>
       <div class="prep-strip" data-role="prep-strip"></div>
+      <div class="prep-wave-intel hud-panel hidden" data-role="prep-wave-intel"></div>
       <div class="fps-pill hidden" data-role="fps-pill">60 FPS</div>
       <div class="low-fps-suggest hud-panel hidden" data-role="low-fps-suggest">
         <span data-role="low-fps-text">⚡ 帧率偏低</span>
@@ -693,6 +697,7 @@ export class HudController {
     this.metaBtn = root.querySelector('[data-action="open-meta"]') as HTMLButtonElement;
     this.restartBtn = root.querySelector('[data-action="restart"]') as HTMLButtonElement;
     this.prepStripEl = root.querySelector('[data-role="prep-strip"]') as HTMLElement;
+    this.prepWaveIntelEl = root.querySelector('[data-role="prep-wave-intel"]') as HTMLElement;
     this.endlessStripEl = root.querySelector('[data-role="endless-affix-strip"]') as HTMLElement;
     this.weeklyStripEl = root.querySelector('[data-role="weekly-rules-strip"]') as HTMLElement;
     this.fpsPillEl = root.querySelector('[data-role="fps-pill"]') as HTMLElement;
@@ -1536,6 +1541,7 @@ export class HudController {
     const activeBoss = this.getSnapshotActiveBoss(snapshot);
     const hasActiveBoss = activeBoss !== null;
     this.renderTopBar(snapshot, options, hasActiveBoss);
+    this.renderPrepWaveIntel(snapshot, isReplay);
     this.renderGuideBanner(options.guideTip);
     this.renderLiveUnlockToast(options.liveUnlockToast, hasActiveBoss);
     this.renderBossBar(options.ultPreviews, activeBoss);
@@ -1883,6 +1889,87 @@ export class HudController {
               : '选符中';
       this.prepStripEl.style.display = 'none';
     }
+  }
+
+  private renderPrepWaveIntel(snapshot: SimSnapshot, isReplay: boolean): void {
+    if (isReplay || snapshot.phase !== 'prep') {
+      if (this.lastPrepWaveIntelKey !== 'off') {
+        this.lastPrepWaveIntelKey = 'off';
+        this.prepWaveIntelEl.classList.add('hidden');
+      }
+      return;
+    }
+
+    const hasBench = snapshot.bench.length > 0;
+    const hasHighlandHero = snapshot.heroes.some((h) => h.terrain === 'highland');
+    const hasShadowHero = snapshot.heroes.some((h) => HERO_DEFS[h.id].tags.includes('影'));
+    const key = [
+      snapshot.wave,
+      snapshot.totalWaves,
+      snapshot.endlessMode ? 1 : 0,
+      snapshot.difficulty,
+      snapshot.endlessAffixes.join(','),
+      snapshot.weeklyMutators.join(','),
+      hasBench ? 1 : 0,
+      snapshot.heroes.length > 0 ? 1 : 0,
+      hasHighlandHero ? 1 : 0,
+      hasShadowHero ? 1 : 0,
+    ].join('|');
+    if (key === this.lastPrepWaveIntelKey) return;
+    this.lastPrepWaveIntelKey = key;
+
+    const intel = buildPrepWaveIntel(snapshot);
+    if (!intel) {
+      this.prepWaveIntelEl.classList.add('hidden');
+      return;
+    }
+
+    this.prepWaveIntelEl.classList.remove('hidden');
+    this.prepWaveIntelEl.classList.toggle('is-boss', intel.boss !== null);
+    this.prepWaveIntelEl.classList.toggle('above-bench', hasBench);
+
+    const sealText = intel.boss
+      ? `⚠ 首领波 W${intel.wave} · 共${intel.totalEnemies}敌`
+      : `下波敌情 W${intel.wave} · 共${intel.totalEnemies}敌`;
+    const sealTitle = `${intel.waveName}${intel.countBoostedLabel ? `（${intel.countBoostedLabel}）` : ''}`;
+
+    const maxVisibleEnemies = 5;
+    const visibleEnemies = intel.enemies.slice(0, maxVisibleEnemies);
+    const hiddenEnemies = intel.enemies.slice(maxVisibleEnemies);
+    const enemyChipsHtml = visibleEnemies
+      .map((e) => {
+        const label = e.isBoss && intel.boss && e.id === intel.boss.id
+          ? `⚠ ${e.name}「${intel.boss.skillName}」`
+          : e.shortTrait
+            ? `${e.name}[${e.shortTrait}]`
+            : e.name;
+        const countPart = e.isBoss && e.count === 1 ? '' : ` <em>×${e.count}</em>`;
+        return `<span class="prep-intel-chip tone-${e.tone}" data-intel-enemy="${escapeHtml(e.id)}" title="${escapeHtml(e.tooltip)}">${escapeHtml(label)}${countPart}</span>`;
+      })
+      .join('');
+    const overflowHtml =
+      hiddenEnemies.length > 0
+        ? `<span class="prep-intel-chip tone-neutral" title="${escapeHtml(hiddenEnemies.map((e) => `${e.name} ×${e.count}`).join(' / '))}">+${hiddenEnemies.length}类</span>`
+        : '';
+
+    const visibleTraits = intel.traits.slice(0, 2);
+    const traitBadgesHtml = visibleTraits
+      .map(
+        (t) =>
+          `<span class="prep-intel-trait tone-${t.tone}" data-intel-trait="${t.key}" title="${escapeHtml(t.tooltip)}">${escapeHtml(t.label)}</span>`,
+      )
+      .join('');
+
+    const tipHtml = intel.readinessHint
+      ? `<span class="prep-intel-tip" data-role="prep-intel-tip" title="${escapeHtml(intel.readinessHint)}">${escapeHtml(intel.readinessHint)}</span>`
+      : '';
+
+    this.prepWaveIntelEl.innerHTML = `
+      <span class="prep-intel-seal" title="${escapeHtml(sealTitle)}">${escapeHtml(sealText)}</span>
+      <div class="prep-intel-enemies">${enemyChipsHtml}${overflowHtml}</div>
+      ${traitBadgesHtml ? `<div class="prep-intel-traits">${traitBadgesHtml}</div>` : ''}
+      ${tipHtml}
+    `;
   }
 
   private renderGuideBanner(tip: GuideTip | null): void {
@@ -2613,7 +2700,7 @@ export class HudController {
     }
     const confirmingDiscard = saveSum !== null && this.discardConfirmSaveAt === saveSum.savedAt;
     const resumeKey = saveSum
-      ? `${saveSum.mode}:${saveSum.dailyDate ?? ''}:${saveSum.weeklyKey ?? ''}:${saveSum.mapId}:${saveSum.difficulty}:${saveSum.wave}:${saveSum.endlessMode ? 1 : 0}:${saveSum.phase}:${saveSum.baseHp}:${saveSum.heroCount}:${saveSum.runeCount}:${saveSum.savedAt}:${confirmingDiscard ? 1 : 0}`
+      ? `${saveSum.mode}:${saveSum.dailyDate ?? ''}:${saveSum.weeklyKey ?? ''}:${saveSum.mapId}:${saveSum.difficulty}:${saveSum.wave}:${saveSum.endlessMode ? 1 : 0}:${saveSum.phase}:${saveSum.baseHp}:${saveSum.heroCount}:${saveSum.runeCount}:${saveSum.savedAt}:${confirmingDiscard ? 1 : 0}:${options.resumeNotice}`
       : `none:${options.resumeNotice}`;
     const isGuidedDraft =
       !options.isCustomMode &&
@@ -2652,6 +2739,10 @@ export class HudController {
               .join(' / ') + (saveSum.heroes.length > 5 ? ` 等${saveSum.heroes.length}将` : '')
           : '待点将';
       const savedTime = formatSavedTimestamp(saveSum.savedAt);
+      const noticeTone = options.resumeNotice.startsWith('✓') ? 'good' : 'warn';
+      const noticeHtml = options.resumeNotice
+        ? `<div class="draft-next-tier-strip ${noticeTone}" data-role="draft-resume-notice">${escapeHtml(options.resumeNotice)}</div>`
+        : '';
       this.draftResumeEl.classList.remove('hidden');
       this.draftResumeEl.innerHTML = `
         <div class="draft-resume-banner" data-role="draft-resume-banner">
@@ -2668,10 +2759,12 @@ export class HudController {
             ${this.buildDraftResumeActionsHtml(confirmingDiscard, saveSum.savedAt)}
           </div>
         </div>
+        ${noticeHtml}
       `;
     } else if (options.resumeNotice) {
+      const noticeTone = options.resumeNotice.startsWith('✓') ? 'good' : 'warn';
       this.draftResumeEl.classList.remove('hidden');
-      this.draftResumeEl.innerHTML = `<div class="draft-next-tier-strip warn" data-role="draft-resume-notice">${escapeHtml(options.resumeNotice)}</div>`;
+      this.draftResumeEl.innerHTML = `<div class="draft-next-tier-strip ${noticeTone}" data-role="draft-resume-notice">${escapeHtml(options.resumeNotice)}</div>`;
     } else {
       this.draftResumeEl.classList.add('hidden');
       this.draftResumeEl.innerHTML = '';
@@ -3356,7 +3449,7 @@ export class HudController {
     const tierEndlessKey = ALL_DIFFICULTY_IDS.map((d) => `${d}:${state.metaData.bestEndlessByDifficulty?.[d] ?? 0}`).join(',');
     const codexKey = `${state.metaData.discoveredHeroes.join(',')}|${state.metaData.discoveredRunes.join(',')}|${state.metaData.discoveredEnemies.join(',')}|${state.metaData.discoveredPacts.join(',')}|${state.metaData.unlockedAchievements.join(',')}:${state.metaData.bestVictoryHp}:${state.metaData.totalBossInterrupts}:${state.metaData.bestRunPerfectUlts}:${state.metaData.bestRunPacts}`;
     const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.bestEndlessWave}:${tierEndlessKey}:${state.metaData.totalPerfectUlts}:${state.metaData.inkShards}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.activeHeroPoolCount}/${state.activeRunePoolCount}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.manualUnlockedHeroes.join(',')}:${state.metaData.pendingSpotlightHeroes.join(',')}:${state.metaData.manualUnlockedRunes.join(',')}:${state.metaData.pendingSpotlightRunes.join(',')}:${state.metaData.clearedDifficulties.join(',')}:${codexKey}:${state.metaData.recentRuns.length}:${state.metaData.recentRuns[0]?.id ?? ''}:${dailyRecKey}:${weeklyRecKey}:${state.unlockFeedback ?? ''}:${state.replayActionNotice ?? ''}`;
-    const key = `${state.activeTab}|${state.codexSubTab}|${state.runeFilter}|${state.achievementFilter ?? 'all'}|${state.runMode}|${state.todayDailyDate}|${dKey}|${vKey}|${rKey}`;
+    const key = `${state.activeTab}|${state.codexSubTab}|${state.runeFilter}|${state.achievementFilter ?? 'all'}|${state.runMode}|${state.isCustomMode ? 1 : 0}|${state.todayDailyDate}|${dKey}|${vKey}|${rKey}`;
     if (key === this.lastMetaKey) return;
     this.lastMetaKey = key;
 

@@ -12,7 +12,12 @@ import {
   decideAndCastUlt,
   performDraft,
 } from '../../src/headless/bots';
-import { encodeReplayShareCode, parseAndVerifyReplayJson } from '../../src/meta/storage';
+import {
+  MetaProgressStore,
+  encodeReplayShareCode,
+  parseAndVerifyReplayJson,
+} from '../../src/meta/storage';
+import { renderMetaModalBody } from '../../src/ui/metaModal';
 import {
   CUSTOM_CODE_PREFIX,
   MAX_CUSTOM_MUTATORS,
@@ -163,5 +168,33 @@ describe('M12-3: Custom Challenge Workshop (RLC Puzzle Codes & Sandbox Determini
     expect(html).toContain('disabled'); // remaining 3 unselected mutators disabled at 3/3
     expect(html).toContain('不写入');
     expect(html).toContain('✓ 测试状态提示');
+  });
+
+  it('M13-1: suppresses "按新卡池重开" in MetaModal unlocks tab while inside Custom Challenge sandbox', () => {
+    const store = new MetaProgressStore(null);
+    const baseState = {
+      open: true,
+      activeTab: 'unlocks' as const,
+      codexSubTab: 'heroes' as const,
+      runeFilter: 'all' as const,
+      runMode: 'standard' as const,
+      todayDailyDate: '2026-12-01',
+      dailySeed: 123456,
+      metaData: store.getData(),
+      unlockedHeroCount: store.getUnlockedHeroCount(),
+      unlockedRuneCount: store.getUnlockedRuneCount(),
+      activeHeroPoolCount: 16,
+      activeRunePoolCount: 40,
+      verifiedRunStatuses: {},
+      replayVerifyResult: null,
+    };
+
+    // Standard mode with pool mismatch still shows restart prompt
+    const stdHtml = renderMetaModalBody({ ...baseState, isCustomMode: false });
+    expect(stdHtml).toContain('按新卡池重开');
+
+    // Custom sandbox mode uses full 16/40 fair pool intentionally -> MUST NOT prompt to restart standard pool
+    const customHtml = renderMetaModalBody({ ...baseState, isCustomMode: true });
+    expect(customHtml).not.toContain('按新卡池重开');
   });
 });

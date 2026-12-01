@@ -130,17 +130,22 @@ class RunelineApp {
   private readonly settingsStore = new SettingsStore();
   private readonly lowFpsMonitor = new LowFpsMonitor();
   private readonly onboarding = new OnboardingTracker();
-  private readonly meta = new MetaProgressStore();
+  private readonly isBench400 =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('bench') === '400';
+
+  private readonly isBench400Meta =
+    this.isBench400 &&
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('metaBench') === '1';
+
+  private readonly meta: MetaProgressStore;
   private readonly activeRunSave = new ActiveRunSaveStore();
   private readonly scene: BattleScene;
   private readonly hud: HudController;
   private readonly pwa: PwaController;
   private readonly game: Phaser.Game;
   private destroyed = false;
-
-  private readonly isBench400 =
-    typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('bench') === '400';
 
   private runMode: RunMode = 'standard';
   private selectedMapId: MapId = DEFAULT_MAP_ID;
@@ -224,6 +229,20 @@ class RunelineApp {
   private rafId = 0;
 
   constructor(mount: HTMLElement) {
+    if (this.isBench400Meta) {
+      const mem = new Map<string, string>();
+      this.meta = new MetaProgressStore({
+        getItem: (k) => mem.get(k) ?? null,
+        setItem: (k, v) => {
+          mem.set(k, v);
+        },
+        removeItem: (k) => {
+          mem.delete(k);
+        },
+      });
+    } else {
+      this.meta = new MetaProgressStore();
+    }
     mount.innerHTML = `
       <div class="stage-shell">
         <div class="canvas-host"></div>
@@ -1982,7 +2001,7 @@ class RunelineApp {
     scanEnemies = true,
   ): boolean {
     if (
-      this.isBench400 ||
+      (this.isBench400 && !this.isBench400Meta) ||
       this.isCustomMode ||
       this.runRecorded ||
       snap.phase === 'victory' ||
@@ -2021,7 +2040,12 @@ class RunelineApp {
   }
 
   private checkLiveMilestoneToast(snap: SimSnapshot): void {
-    if (this.isBench400 || this.isCustomMode || snap.phase === 'victory' || snap.phase === 'defeat') {
+    if (
+      (this.isBench400 && !this.isBench400Meta) ||
+      this.isCustomMode ||
+      snap.phase === 'victory' ||
+      snap.phase === 'defeat'
+    ) {
       this.liveUnlockToast = '';
       this.liveUnlockToastTimer = 0;
       return;
@@ -2683,6 +2707,7 @@ class RunelineApp {
         runeFilter: this.runeFilter,
         achievementFilter: this.achievementFilter,
         runMode: this.runMode,
+        isCustomMode: this.isCustomMode,
         todayDailyDate: this.todayDailyDate,
         dailySeed: getDailyChallengeSeed(this.todayDailyDate),
         currentWeeklyKey: this.currentWeeklyKey,
