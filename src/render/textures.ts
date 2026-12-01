@@ -756,6 +756,24 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
             ctx.fill();
             ctx.stroke();
             break;
+          case 'shuttle':
+            ctx.beginPath();
+            ctx.moveTo(cx + 24, cy - 34);
+            ctx.quadraticCurveTo(cx + 34, cy - 16, cx + 24, cy + 2);
+            ctx.quadraticCurveTo(cx + 14, cy - 16, cx + 24, cy - 34);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+            ctx.strokeStyle = pal.soft;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(cx + 24, cy - 16, 4.5, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(cx + 14, cy - 24);
+            ctx.quadraticCurveTo(cx + 24, cy - 16, cx + 34, cy - 8);
+            ctx.stroke();
+            break;
         }
       }
     });

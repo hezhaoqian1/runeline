@@ -88,6 +88,7 @@ const HERO_CARD_SUMMARY: Readonly<Record<HeroId, { readonly role: string; readon
   yexing: { role: '暗影易伤', ultShort: '大招「星陨暗潮」· 135群伤+3.5s易伤30%影印（起手）' },
   shuangzhu: { role: '冰火双控', ultShort: '大招「冰火封途」· 110群伤+1.0s群冰+灼烧+3s冰印（起手）' },
   chiwei: { role: '溅射破甲', ultShort: '大招「焚岳横扫」· 140破甲3.5s+灼烧，中≥3敌返20能' },
+  qingsuo: { role: '织盾充能', ultShort: '大招「星盾织幕」· 105群伤+2.8s易伤20%+1盾+友军回能3（起手）' },
 };
 
 function formatHeroNameList(heroIds: readonly HeroId[]): string {

@@ -375,6 +375,28 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     ultDesc: '宽域烈焰破甲斩击造成140点范围伤、破甲3.5秒，命中≥3敌返还20能量',
     ultRadius: 130,
   },
+  qingsuo: {
+    id: 'qingsuo',
+    name: '青梭',
+    title: '织星灵梭',
+    tags: ['星', '盾'],
+    color: 'cyan',
+    silhouette: 'shuttle',
+    range: 220,
+    damage: 21,
+    attackInterval: 0.94,
+    splashRadius: 44,
+    projectileSpeed: 560,
+    maxEnergy: 100,
+    energyPerAttack: 4.4,
+    passiveEnergyPerSec: 1.2,
+    canDetectStealth: false,
+    passiveName: '织盾引灵',
+    passiveDesc: '阵眼持护盾时，普攻命中额外回复 1.8 点能量并对带墨盾目标伤害 +25%',
+    ultName: '星盾织幕',
+    ultDesc: '在最密敌群织下星盾灵幕，造成105点范围伤、施加2.8秒20%易伤（起手），并获1点阵眼护盾、友军回能3',
+    ultRadius: 135,
+  },
 };
 
 export const ALL_HERO_IDS: readonly HeroId[] = Object.keys(HERO_DEFS) as HeroId[];
@@ -424,6 +446,7 @@ const SPRING_IDEAL_HEROES: ReadonlySet<HeroId> = new Set([
   'shuangxing',
   'bingzhang',
   'yexing',
+  'qingsuo',
 ]);
 const HIGHLAND_IDEAL_HEROES: ReadonlySet<HeroId> = new Set([
   'jinge',

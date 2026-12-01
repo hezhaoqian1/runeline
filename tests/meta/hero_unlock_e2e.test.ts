@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RunelineSim, TICK_RATE, type HeroId } from '../../src/sim';
+import { ALL_HERO_IDS, RunelineSim, TICK_RATE, type HeroId } from '../../src/sim';
 import {
   BUILD_ARCHETYPES,
   arrangeBoardPlacement,
@@ -30,11 +30,11 @@ describe('M3 Hero Unlock Line: End-to-end 2-run lifecycle', () => {
     const store = new MetaProgressStore(storage);
     const starterSet = new Set<HeroId>(STARTER_UNLOCKED_HEROES);
 
-    // 1) Fresh save: 10/16 unlocked, 6 locked with 0 progress in codex
+    // 1) Fresh save: 10 starter heroes unlocked, remaining locked with 0 progress in codex
     const beforeCodex = getHeroCodexEntries(store.getData());
-    expect(beforeCodex).toHaveLength(16);
+    expect(beforeCodex).toHaveLength(ALL_HERO_IDS.length);
     expect(beforeCodex.filter((e) => e.unlocked)).toHaveLength(10);
-    expect(beforeCodex.filter((e) => !e.unlocked)).toHaveLength(6);
+    expect(beforeCodex.filter((e) => !e.unlocked)).toHaveLength(ALL_HERO_IDS.length - 10);
     const xingrenBefore = beforeCodex.find((e) => e.id === 'xingren')!;
     expect(xingrenBefore.unlocked).toBe(false);
     expect(xingrenBefore.progressRatio).toBe(0);

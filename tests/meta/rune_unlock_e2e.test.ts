@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RunelineSim, TICK_RATE, type HeroId, type RuneId } from '../../src/sim';
+import { ALL_HERO_IDS, ALL_RUNE_IDS, RunelineSim, TICK_RATE, type HeroId, type RuneId } from '../../src/sim';
 import {
   BUILD_ARCHETYPES,
   arrangeBoardPlacement,
@@ -108,8 +108,8 @@ describe('M3 Rune Unlock Line & Full 30-Wave Victory Settlement E2E', () => {
       replay: winReplay,
       nowMs: 1795875000000,
     });
-    expect(outcome.newlyUnlockedHeroes).toHaveLength(6);
-    expect(outcome.newlyUnlockedRunes).toHaveLength(16);
+    expect(outcome.newlyUnlockedHeroes).toHaveLength(ALL_HERO_IDS.length - STARTER_UNLOCKED_HEROES.length);
+    expect(outcome.newlyUnlockedRunes).toHaveLength(ALL_RUNE_IDS.length - STARTER_UNLOCKED_RUNES.length);
 
     const reloaded = new MetaProgressStore(storage);
     expect(getHeroCodexEntries(reloaded.getData()).every((h) => h.unlocked)).toBe(true);

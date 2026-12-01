@@ -131,8 +131,8 @@ describe('M11-1 & M11-2: Compact RL2/RL1 share codes, deterministic ReplayPlayer
       waveSet: 'm1_full',
       enableDraft: true,
       enableRewards: true,
-      unlockedHeroes: [...ALL_HERO_IDS],
-      unlockedRunes: [...ALL_RUNE_IDS],
+      unlockedHeroes: ALL_HERO_IDS.slice(0, 16),
+      unlockedRunes: ALL_RUNE_IDS.slice(0, 40),
     });
     legacyPayload.h = zeroSim.getStateHash();
     legacyPayload.t = 0;

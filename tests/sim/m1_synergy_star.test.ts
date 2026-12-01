@@ -10,10 +10,10 @@ import {
 } from '../../src/sim';
 
 describe('M1-1: 16 heroes, 6 synergies (2/4/6), and 3-to-1 star-up', () => {
-  it('defines 16 unique original heroes covering every unordered pair of the 6 tags', () => {
-    expect(ALL_HERO_IDS).toHaveLength(16);
+  it('defines unique original heroes covering every unordered pair of the 6 tags', () => {
+    expect(ALL_HERO_IDS.length).toBeGreaterThanOrEqual(17);
     const names = new Set(ALL_HERO_IDS.map((id) => HERO_DEFS[id].name));
-    expect(names.size).toBe(16);
+    expect(names.size).toBe(ALL_HERO_IDS.length);
 
     const pairSet = new Set<string>();
     const tagCounts: Record<string, number> = {};

@@ -797,7 +797,9 @@ describe('Block 2A: 3 New Endless Pacts + 2 New Weekly Mutators + Full Codex/UI/
     const store = new MetaProgressStore(null);
     const summary = getCodexProgressSummary(store.getData());
     expect(summary.pacts.total).toBe(8);
-    expect(summary.totalItems).toBe(80);
+    expect(summary.totalItems).toBe(
+      summary.heroes.total + summary.runes.total + summary.enemies.total + summary.pacts.total,
+    );
 
     const pactEntries = getPactCodexEntries(store.getData());
     expect(pactEntries).toHaveLength(8);

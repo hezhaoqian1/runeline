@@ -25,7 +25,8 @@ export type HeroId =
   | 'moyu'
   | 'yexing'
   | 'shuangzhu'
-  | 'chiwei';
+  | 'chiwei'
+  | 'qingsuo';
 
 export type HeroSilhouette =
   | 'halberd'
@@ -42,7 +43,8 @@ export type HeroSilhouette =
   | 'drum'
   | 'censer'
   | 'orb'
-  | 'gourd';
+  | 'gourd'
+  | 'shuttle';
 
 export type HeroStar = 1 | 2 | 3;
 

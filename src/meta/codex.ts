@@ -63,6 +63,7 @@ export type AchievementId =
   | 'ach_six_synergy'
   | 'ach_codex_half'
   | 'ach_bestiary_complete'
+  | 'ach_hero_roster_12'
   | 'ach_perfect_15_run'
   | 'ach_boss_breaker'
   | 'ach_perfect_100_total'
@@ -299,7 +300,7 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     icon: '图',
   },
 
-  // Collection & Build (4)
+  // Collection & Build (5)
   {
     id: 'ach_three_star',
     category: 'collection',
@@ -331,6 +332,14 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     desc: `点亮全部 ${ALL_ENEMY_IDS.length} 种山魅与关底首领图鉴`,
     shardReward: 50,
     icon: '魅',
+  },
+  {
+    id: 'ach_hero_roster_12',
+    category: 'collection',
+    title: '群英聚阵',
+    desc: '英雄图鉴累计点亮达到 12 名名将',
+    shardReward: 45,
+    icon: '将',
   },
 
   // Mastery (4)
@@ -504,6 +513,7 @@ export function evaluateAchievements(
     ach_six_synergy: data.hasSixTierSynergy || Boolean(ctx?.liveHasSixSynergy),
     ach_codex_half: summary.totalDiscovered >= 40,
     ach_bestiary_complete: summary.enemies.discovered >= ALL_ENEMY_IDS.length,
+    ach_hero_roster_12: summary.heroes.discovered >= 12,
     ach_perfect_15_run: Math.max(data.bestRunPerfectUlts, ctx?.liveRunPerfectUlts ?? 0) >= 15,
     ach_boss_breaker: data.totalBossInterrupts >= 5,
     ach_perfect_100_total: Math.max(data.totalPerfectUlts, ctx?.liveTotalPerfectUlts ?? 0) >= 100,
@@ -562,6 +572,10 @@ function computeAchievementProgress(
       const cur = summary.enemies.discovered;
       const total = summary.enemies.total;
       return { text: `已点亮 ${cur} / ${total} 种山魅`, ratio: total > 0 ? cur / total : 0 };
+    }
+    case 'ach_hero_roster_12': {
+      const cur = Math.min(12, summary.heroes.discovered);
+      return { text: `已点亮 ${cur} / 12 名名将`, ratio: cur / 12 };
     }
     case 'ach_perfect_15_run': {
       const cur = Math.min(15, data.bestRunPerfectUlts);

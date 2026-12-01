@@ -61,7 +61,7 @@ describe('M3: Meta persistence, progressive unlocks, daily challenge, and replay
     const unlockedByMilestonesR = META_MILESTONES.flatMap((m) => m.rewardRunes);
 
     expect(STARTER_UNLOCKED_HEROES).toHaveLength(10);
-    expect(unlockedByMilestonesH).toHaveLength(6);
+    expect(unlockedByMilestonesH).toHaveLength(ALL_HERO_IDS.length - STARTER_UNLOCKED_HEROES.length);
     expect(new Set([...STARTER_UNLOCKED_HEROES, ...unlockedByMilestonesH]).size).toBe(
       ALL_HERO_IDS.length,
     );
@@ -231,8 +231,8 @@ describe('M3: Meta persistence, progressive unlocks, daily challenge, and replay
       'clear_boss_5',
       'perfect_ults_10',
     ]);
-    expect(out1.newlyUnlockedHeroes).toEqual(['xingren', 'luodun', 'moyu']);
-    expect(store.getUnlockedHeroes()).toHaveLength(13);
+    expect(out1.newlyUnlockedHeroes).toEqual(['xingren', 'luodun', 'moyu', 'qingsuo']);
+    expect(store.getUnlockedHeroes()).toHaveLength(14);
     expect(store.getUnlockedRunes()).toHaveLength(33);
 
     // Run 2: Daily challenge victory on 2026-11-29 -> unlocks remaining 3 milestones & sets daily record
@@ -259,8 +259,8 @@ describe('M3: Meta persistence, progressive unlocks, daily challenge, and replay
     });
 
     expect(out2.isNewDailyBest).toBe(true);
-    expect(store.getUnlockedHeroes()).toHaveLength(16);
-    expect(store.getUnlockedRunes()).toHaveLength(40);
+    expect(store.getUnlockedHeroes()).toHaveLength(ALL_HERO_IDS.length);
+    expect(store.getUnlockedRunes()).toHaveLength(ALL_RUNE_IDS.length);
     expect(store.getData().victories).toBe(1);
     expect(store.getData().bestWave).toBe(30);
     expect(store.getData().bestVictoryHp).toBe(14);
@@ -271,14 +271,14 @@ describe('M3: Meta persistence, progressive unlocks, daily challenge, and replay
     expect(reloaded.getData().recentRuns).toHaveLength(2);
     expect(reloaded.getDailyRecord('2026-11-29')?.victory).toBe(true);
     expect(reloaded.getDailyRecord('2026-11-29')?.baseHp).toBe(14);
-    expect(reloaded.getUnlockedHeroes()).toHaveLength(16);
+    expect(reloaded.getUnlockedHeroes()).toHaveLength(ALL_HERO_IDS.length);
 
     // Reset + unlockAllOverride works cleanly
     reloaded.resetProgress();
     expect(reloaded.getUnlockedHeroes()).toHaveLength(10);
     reloaded.setUnlockAllOverride(true);
-    expect(reloaded.getUnlockedHeroes()).toHaveLength(16);
-    expect(reloaded.getUnlockedRunes()).toHaveLength(40);
+    expect(reloaded.getUnlockedHeroes()).toHaveLength(ALL_HERO_IDS.length);
+    expect(reloaded.getUnlockedRunes()).toHaveLength(ALL_RUNE_IDS.length);
 
     // Corrupt persisted JSON with non-finite numbers, prototype keys ("toString"), mismatched daily seed, etc.
     const corruptStorage = new MemoryStorage();
@@ -355,7 +355,7 @@ describe('M3: Meta persistence, progressive unlocks, daily challenge, and replay
     });
     const qReloaded = new MetaProgressStore(quotaStorage);
     expect(qReloaded.getData().victories).toBe(1);
-    expect(qReloaded.getUnlockedHeroes()).toHaveLength(16);
+    expect(qReloaded.getUnlockedHeroes()).toHaveLength(ALL_HERO_IDS.length);
     expect(qReloaded.getData().recentRuns).toHaveLength(0); // Trimmed replay blob to fit quota!
   });
 

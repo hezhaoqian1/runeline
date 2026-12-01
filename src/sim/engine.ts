@@ -194,6 +194,7 @@ const STATUS_ULT_HERO_IDS: ReadonlySet<HeroId> = new Set([
   'yexing',
   'shuangzhu',
   'chiwei',
+  'qingsuo',
 ]);
 
 interface HeroInternal {
@@ -3478,6 +3479,13 @@ export class RunelineSim {
           }
           break;
         }
+        case 'qingsuo': {
+          this.applyDamage(enemy, 105 * ultScale, hero.id, hero.instanceId, 'ult', false);
+          if (enemy.hp > 0) {
+            this.applyAuraVuln(enemy, 0.2, 2.8 * debuffCtrlMult, canSetup);
+          }
+          break;
+        }
       }
     }
     } finally {
@@ -3512,6 +3520,9 @@ export class RunelineSim {
         this.grantAlliesEnergy(hero.instanceId, 8);
       } else if (hero.id === 'shuangxing') {
         this.grantAlliesEnergy(hero.instanceId, 4);
+      } else if (hero.id === 'qingsuo') {
+        this.addUltGateShield(1);
+        this.grantAlliesEnergy(hero.instanceId, 3);
       }
     }
 
@@ -4864,6 +4875,8 @@ export class RunelineSim {
             rawDamage *= 1.4;
           } else if (proj.heroId === 'chiwei' && ENEMY_DEFS[enemy.type].armor > 0) {
             rawDamage *= 1.2;
+          } else if (proj.heroId === 'qingsuo' && this.gateShield > 0 && enemy.shield > 0) {
+            rawDamage *= 1.25;
           }
 
           if (aggregateSplashEvents && !isPrimary) {
@@ -4942,6 +4955,26 @@ export class RunelineSim {
           this.addHeroEnergy(
             caster,
             1.5 *
+              terrainEnergy *
+              this.cachedBonuses.energyRateMult *
+              this.cachedRuneBonuses.energyGainMult *
+              (1 + this.endlessEnergyRateBonus) *
+              weeklyEnergyMult,
+            true,
+          );
+        }
+      } else if (proj.heroId === 'qingsuo' && hitCount > 0 && this.gateShield > 0) {
+        const caster = this.findHeroByInstance(proj.heroInstanceId, proj.heroId);
+        if (caster) {
+          const casterBonus = this.getEffectiveTerrainBonus(caster.terrain);
+          const terrainEnergy =
+            caster.terrain === 'spring'
+              ? casterBonus.energyRateMult + this.cachedRuneBonuses.springExtraEnergy
+              : casterBonus.energyRateMult;
+          const weeklyEnergyMult = this.hasWeeklyMutator('mut_turbo_energy') ? 1.35 : 1;
+          this.addHeroEnergy(
+            caster,
+            1.8 *
               terrainEnergy *
               this.cachedBonuses.energyRateMult *
               this.cachedRuneBonuses.energyGainMult *

@@ -401,8 +401,8 @@ function hasOwn(obj: object, key: unknown): boolean {
 }
 
 /**
- * 6 Progression Milestones unlocking the 6 non-starter heroes + 16 non-starter runes.
- * Headless simulations & Daily Challenges always run with all 16 heroes + 40 runes unlocked.
+ * 6 Progression Milestones unlocking non-starter heroes + non-starter runes.
+ * Headless simulations & Daily Challenges always run with all heroes + runes unlocked.
  */
 export const META_MILESTONES: readonly MilestoneDef[] = [
   {
@@ -423,7 +423,7 @@ export const META_MILESTONES: readonly MilestoneDef[] = [
     id: 'perfect_ults_10',
     title: '绝机初成',
     conditionDesc: '累计触发 10 次「破阵绝机」',
-    rewardHeroes: ['moyu'],
+    rewardHeroes: ['moyu', 'qingsuo'],
     rewardRunes: ['rune_combo_chain', 'rune_overcharge_amp', 'rune_kill_siphon'],
   },
   {
@@ -464,6 +464,7 @@ export const HERO_UNLOCK_COSTS: Readonly<Partial<Record<HeroId, number>>> = {
   xingren: 60,
   luodun: 80,
   moyu: 90,
+  qingsuo: 110,
   shuangxing: 120,
   yexing: 150,
   chiwei: 180,
