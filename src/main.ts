@@ -1,7 +1,11 @@
 import Phaser from 'phaser';
 import './ui/styles.css';
 import {
+  ALL_ENDLESS_PACT_IDS,
+  ALL_ENEMY_IDS,
+  ALL_HERO_IDS,
   ALL_PUZZLE_IDS,
+  ALL_RUNE_IDS,
   DEFAULT_DIFFICULTY_ID,
   DEFAULT_MAP_ID,
   DIFFICULTY_DEFS,
@@ -159,8 +163,8 @@ class RunelineApp {
   private todayDailyDate = getDailyChallengeDateKey();
   private activeRunWeeklyKey = getWeeklyChallengeKey();
   private currentWeeklyKey = getWeeklyChallengeKey();
-  private activeHeroPoolCount = 16;
-  private activeRunePoolCount = 40;
+  private activeHeroPoolCount = ALL_HERO_IDS.length;
+  private activeRunePoolCount = ALL_RUNE_IDS.length;
   private activeFeaturedRunes: readonly RuneId[] = [];
   private runRecorded = false;
   private endlessContinuationBase: EndlessContinuationBase | null = null;
@@ -225,7 +229,11 @@ class RunelineApp {
   private static readonly CLOSED_BACKUP_SUMMARY = {
     totalRuns: 0,
     codexDiscovered: 0,
-    codexTotal: 77,
+    codexTotal:
+      ALL_HERO_IDS.length +
+      ALL_RUNE_IDS.length +
+      ALL_ENEMY_IDS.length +
+      ALL_ENDLESS_PACT_IDS.length,
     achievementsUnlocked: 0,
   } as const;
 
@@ -851,8 +859,8 @@ class RunelineApp {
 
   private createRunSim(seed: number, mode: RunMode = this.runMode): RunelineSim {
     if (this.isBench400) {
-      this.activeHeroPoolCount = 16;
-      this.activeRunePoolCount = 40;
+      this.activeHeroPoolCount = ALL_HERO_IDS.length;
+      this.activeRunePoolCount = ALL_RUNE_IDS.length;
       this.activeFeaturedRunes = [];
       return new RunelineSim(seed, {
         waveSet: 'stress_400',
@@ -872,15 +880,15 @@ class RunelineApp {
     }
     if (this.activePuzzleId !== null) {
       const def = getPuzzleDef(this.activePuzzleId)!;
-      this.activeHeroPoolCount = 16;
-      this.activeRunePoolCount = 40;
+      this.activeHeroPoolCount = ALL_HERO_IDS.length;
+      this.activeRunePoolCount = ALL_RUNE_IDS.length;
       this.activeFeaturedRunes = [];
       return new RunelineSim(def.seed, { puzzleId: def.id });
     }
     if (this.isCustomMode) {
       const cfg = normalizeCustomChallengeConfig(this.activeCustomConfig);
-      this.activeHeroPoolCount = 16;
-      this.activeRunePoolCount = 40;
+      this.activeHeroPoolCount = ALL_HERO_IDS.length;
+      this.activeRunePoolCount = ALL_RUNE_IDS.length;
       this.activeFeaturedRunes = [];
       return new RunelineSim(cfg.seed, {
         enableDraft: true,
@@ -893,8 +901,8 @@ class RunelineApp {
     }
     if (mode === 'daily') {
       const dailyCfg = getDailyChallengeConfig(this.activeRunDailyDate);
-      this.activeHeroPoolCount = 16;
-      this.activeRunePoolCount = 40;
+      this.activeHeroPoolCount = ALL_HERO_IDS.length;
+      this.activeRunePoolCount = ALL_RUNE_IDS.length;
       this.activeFeaturedRunes = [];
       return new RunelineSim(seed, {
         enableDraft: true,
@@ -905,8 +913,8 @@ class RunelineApp {
     }
     if (mode === 'weekly') {
       const weeklyCfg = getWeeklyChallengeConfig(this.activeRunWeeklyKey);
-      this.activeHeroPoolCount = 16;
-      this.activeRunePoolCount = 40;
+      this.activeHeroPoolCount = ALL_HERO_IDS.length;
+      this.activeRunePoolCount = ALL_RUNE_IDS.length;
       this.activeFeaturedRunes = [];
       return new RunelineSim(seed, {
         enableDraft: true,
@@ -1013,8 +1021,12 @@ class RunelineApp {
     }
     const opt = record.replay.options;
     const isFairChallenge = record.mode === 'daily' || record.mode === 'weekly';
-    this.activeHeroPoolCount = isFairChallenge ? 16 : (opt?.unlockedHeroes?.length ?? 16);
-    this.activeRunePoolCount = isFairChallenge ? 40 : (opt?.unlockedRunes?.length ?? 40);
+    this.activeHeroPoolCount = isFairChallenge
+      ? ALL_HERO_IDS.length
+      : (opt?.unlockedHeroes?.length ?? ALL_HERO_IDS.length);
+    this.activeRunePoolCount = isFairChallenge
+      ? ALL_RUNE_IDS.length
+      : (opt?.unlockedRunes?.length ?? ALL_RUNE_IDS.length);
     this.activeFeaturedRunes = isFairChallenge ? [] : (opt?.featuredRunes ? [...opt.featuredRunes] : []);
     this.endlessContinuationBase = record.endlessContinuationBase
       ? { ...record.endlessContinuationBase }

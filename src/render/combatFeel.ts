@@ -36,14 +36,15 @@ export function computeSealStampPosition(
   eventY: number,
 ): { x: number; y: number } {
   const preferRight = kind === 'interrupt' || eventX < 240;
+  // Flip left before x=925 and clamp <= 1012 so 76px chop seals never slip under .hud-right (x>=1058)
   const rawX = preferRight
-    ? eventX > 1060
+    ? eventX > 925
       ? eventX - 84
       : eventX + 84
     : eventX - 84;
   const rawY = eventY < 185 ? eventY + 18 : eventY - 20;
   return {
-    x: Math.max(96, Math.min(1184, rawX)),
+    x: Math.max(96, Math.min(1012, rawX)),
     y: Math.max(142, Math.min(626, rawY)),
   };
 }

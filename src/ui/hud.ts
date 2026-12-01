@@ -1,7 +1,9 @@
 import {
   ALL_DIFFICULTY_IDS,
+  ALL_HERO_IDS,
   ALL_MAP_IDS,
   ALL_PUZZLE_IDS,
+  ALL_RUNE_IDS,
   ASCENSION_AFFIX_DEFS,
   DEFAULT_DIFFICULTY_ID,
   DEFAULT_MAP_ID,
@@ -2966,7 +2968,7 @@ export class HudController {
           </div>
           ${mutBadgesHtml}
           <div class="draft-daily-status-strip">
-            <span>沙盒演武模式：全 16 英雄 / 40 符文公平池 · 完赛可导出 60Hz 回放与战绩图，不计入正式榜与成就</span>
+            <span>沙盒演武模式：全 ${ALL_HERO_IDS.length} 英雄 / ${ALL_RUNE_IDS.length} 符文公平池 · 完赛可导出 60Hz 回放与战绩图，不计入正式榜与成就</span>
             <span class="daily-reset-meta">规则数：${mutList.length} 条</span>
           </div>
         </div>
@@ -2989,7 +2991,7 @@ export class HudController {
         ? activeWeeklyRec.victory
           ? `本周最佳（✓ 回放复核）：已通关 ✓ · 阵眼 ${activeWeeklyRec.baseHp} · 绝机 ${activeWeeklyRec.perfectUlts}`
           : `本周最佳（✓ 回放复核）：第 ${activeWeeklyRec.waveReached}/${activeWeeklyRec.totalWaves} 波 · 绝机 ${activeWeeklyRec.perfectUlts}`
-        : '本周尚未出战 · 完赛成绩经 60Hz 确定性回放复核后写入本地最佳，全 16 英雄 / 40 符文公平池';
+        : `本周尚未出战 · 完赛成绩经 60Hz 确定性回放复核后写入本地最佳，全 ${ALL_HERO_IDS.length} 英雄 / ${ALL_RUNE_IDS.length} 符文公平池`;
       this.draftTitleEl.innerHTML = `每周挑战 <span class="weekly-title-seal">${escapeHtml(options.activeRunWeeklyKey)}</span>`;
       this.draftMapBarEl.innerHTML = `
         <div class="draft-weekly-brief" data-role="draft-weekly-brief">
@@ -3015,7 +3017,7 @@ export class HudController {
         ? activeDailyRec.victory
           ? `今日最佳：已通关 ✓ · 阵眼 ${activeDailyRec.baseHp} · 绝机 ${activeDailyRec.perfectUlts}`
           : `今日最佳：第 ${activeDailyRec.waveReached}/${activeDailyRec.totalWaves} 波 · 绝机 ${activeDailyRec.perfectUlts}`
-        : '今日尚未出战 · 同日同种子同开局，全 16 英雄 / 40 符文公平池';
+        : `今日尚未出战 · 同日同种子同开局，全 ${ALL_HERO_IDS.length} 英雄 / ${ALL_RUNE_IDS.length} 符文公平池`;
       const streakPrefix =
         dailyStats.currentStreak > 0 ? `连战 ${dailyStats.currentStreak} 天 · ` : '';
       this.draftMapBarEl.innerHTML = `
@@ -3050,7 +3052,7 @@ export class HudController {
         : todayRec
           ? `✦ 每日 ${todayDate.slice(5)} ${todayMapShort} W${todayRec.waveReached}`
           : `✦ 每日 ${todayDate.slice(5)} ${todayMapShort}`;
-      const dailyPillTitle = `今日每日挑战（${todayDate} · 固定种子 #${todayDailyCfg.seed} · ${MAP_DEFS[todayDailyCfg.mapId].name} · 全 16 英雄 / 40 符文公平池）\n距明日换题 ${resetCountdown}`;
+      const dailyPillTitle = `今日每日挑战（${todayDate} · 固定种子 #${todayDailyCfg.seed} · ${MAP_DEFS[todayDailyCfg.mapId].name} · 全 ${ALL_HERO_IDS.length} 英雄 / ${ALL_RUNE_IDS.length} 符文公平池）\n距明日换题 ${resetCountdown}`;
       const dailyLaunchHtml = `<button class="draft-daily-launch-pill${todayRec?.victory ? ' cleared' : ''}" type="button" data-action="draft-start-daily" title="${escapeHtml(dailyPillTitle)}">${escapeHtml(dailyPillText)}</button>`;
 
       const weekMapShort = MAP_DEFS[curWeeklyCfg.mapId].name.slice(0, 2);
@@ -3138,7 +3140,7 @@ export class HudController {
         const timingHint =
           spotlightRunesInPool.length > 1 ? '首波起三选一必陆续亮相！' : '首波破敌三选一必亮相！';
         spotlightParts.push(
-          `新解锁符文已入池（${options.activeRunePoolCount}/40）：<b>${escapeHtml(spotlightRunesInPool.slice(0, 3).map((id) => RUNE_DEFS[id].name).join('、'))}</b>（${timingHint}）`,
+          `新解锁符文已入池（${options.activeRunePoolCount}/${ALL_RUNE_IDS.length}）：<b>${escapeHtml(spotlightRunesInPool.slice(0, 3).map((id) => RUNE_DEFS[id].name).join('、'))}</b>（${timingHint}）`,
         );
       }
       const spotlightStripHtml =
@@ -3166,10 +3168,10 @@ export class HudController {
       this.draftProgressEl.textContent = `已选 ${draft.picked.length} / ${draft.picksNeeded} 名（还需选 ${remaining} 名 · 点击卡片或按 [1~5] 点将）`;
     }
     this.draftPoolPillEl.textContent = isWeekly
-      ? '周赛公平池：16将 / 40符'
+      ? `周赛公平池：${ALL_HERO_IDS.length}将 / ${ALL_RUNE_IDS.length}符`
       : isDaily
-        ? '每日公平池：16将 / 40符'
-        : `本局英雄池：${poolCount}/16 · 符文 ${options.activeRunePoolCount}/40`;
+        ? `每日公平池：${ALL_HERO_IDS.length}将 / ${ALL_RUNE_IDS.length}符`
+        : `本局英雄池：${poolCount}/${ALL_HERO_IDS.length} · 符文 ${options.activeRunePoolCount}/${ALL_RUNE_IDS.length}`;
     const canUnlockHero =
       !metaData.unlockAllOverride &&
       cheapestLockedCost !== null &&
@@ -3318,7 +3320,7 @@ export class HudController {
       .map((p) => `<span class="ctx-pill tone-${p.tone}">${escapeHtml(p.text)}</span>`)
       .join('');
     this.rewardContextEl.title = shardDetailTitle;
-    this.rewardRunesCodexBtn.textContent = `本局符文池 (${runePoolCount}/40)`;
+    this.rewardRunesCodexBtn.textContent = `本局符文池 (${runePoolCount}/${ALL_RUNE_IDS.length})`;
     this.rewardRerollBtn.disabled = snapshot.rerolls <= 0;
     this.rewardRerollBtn.textContent = `重随（剩 ${snapshot.rerolls} 次）[${rerollKeyLabel}]`;
 

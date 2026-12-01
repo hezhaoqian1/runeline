@@ -150,6 +150,11 @@ describe('M14-2: Combat feel helpers & procedural audio cues', () => {
     const leftEdgePos = computeSealStampPosition('perfect', 140, 260);
     expect(leftEdgePos.x).toBe(224);
     expect(leftEdgePos.y).toBe(240);
+
+    // Near right exit gate, Boss interrupt seal flips left and stays strictly clear of .hud-right (x >= 1058)
+    const rightGatePos = computeSealStampPosition('interrupt', 990, 420);
+    expect(rightGatePos.x).toBe(906);
+    expect(rightGatePos.x).toBeLessThanOrEqual(1012);
   });
 
   it('computes chop-slam stamp curve smoothly (overshoot -> settle -> fade) and respects enemy rim budgets', () => {

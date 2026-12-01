@@ -69,13 +69,21 @@ const VALID_TAG_SET = new Set<string>(ALL_TAGS);
 
 const HEX_8_PATTERN = /^[0-9a-f]{8}$/;
 
-// RL2 binary header flags
-const RL2_VERSION = 2;
+// RL2 binary header flags (prefix remains RL2-; version 2 = legacy fixed-width, version 3 = extensible variable-width)
+const RL2_VERSION_LEGACY = 2;
+const RL2_VERSION_EXT = 3;
 const RL2_FLAG_VER_MASK = 0x03;
 const RL2_FLAG_HASH_U32 = 0x04;
 const RL2_FLAG_SEED_U32 = 0x08;
 const RL2_FLAG_HAS_OPTS = 0x10;
 const RL2_FLAG_RESERVED = 0xe0;
+
+export const RL2_WIRE_LIMITS = {
+  maxHeroes: 255,
+  maxRunes: 255,
+  maxWeeklyMutators: 30,
+  maxPuzzles: 255,
+} as const;
 
 // RL2 options presence bitmask
 const OPT_MAP = 1 << 0;
@@ -216,22 +224,6 @@ function encodeRuneList(ids: readonly RuneId[]): number[] {
   return out;
 }
 
-function isFullHeroPool(ids: readonly HeroId[]): boolean {
-  if (ids.length !== ALL_HERO_IDS.length) return false;
-  for (let i = 0; i < ALL_HERO_IDS.length; i++) {
-    if (ids[i] !== ALL_HERO_IDS[i]) return false;
-  }
-  return true;
-}
-
-function isFullRunePool(ids: readonly RuneId[]): boolean {
-  if (ids.length !== ALL_RUNE_IDS.length) return false;
-  for (let i = 0; i < ALL_RUNE_IDS.length; i++) {
-    if (ids[i] !== ALL_RUNE_IDS[i]) return false;
-  }
-  return true;
-}
-
 function hasDefinedOptions(opt: RunelineSimOptions | undefined): opt is RunelineSimOptions {
   if (!opt) return false;
   return (
@@ -355,7 +347,8 @@ function decodeCompactOptions(
   }
   if (o.uh !== undefined) {
     if (o.uh === 'all') {
-      out.unlockedHeroes = [...ALL_HERO_IDS];
+      // Legacy RL1 'all' shorthand originated in the fixed 16-hero era; pin to first 16 heroes for forward determinism
+      out.unlockedHeroes = ALL_HERO_IDS.slice(0, 16);
     } else {
       const list = decodeHeroIndexList(o.uh, ALL_HERO_IDS.length);
       if (!list) return { ok: false, error: '分享码解锁英雄列表无效' };
@@ -364,7 +357,8 @@ function decodeCompactOptions(
   }
   if (o.ur !== undefined) {
     if (o.ur === 'all') {
-      out.unlockedRunes = [...ALL_RUNE_IDS];
+      // Legacy RL1 'all' shorthand originated in the fixed 40-rune era; pin to first 40 runes for forward determinism
+      out.unlockedRunes = ALL_RUNE_IDS.slice(0, 40);
     } else {
       const list = decodeRuneIndexList(o.ur, ALL_RUNE_IDS.length);
       if (!list) return { ok: false, error: '分享码解锁符文列表无效' };
@@ -753,16 +747,58 @@ function isStrictlyIncreasingIndices(indices: readonly number[]): boolean {
   return true;
 }
 
+function writeMinimalBitmask(w: BinaryWriter, strictlyIncreasingIndices: readonly number[]): void {
+  if (strictlyIncreasingIndices.length === 0) {
+    w.writeByte(0);
+    return;
+  }
+  const maxIdx = strictlyIncreasingIndices[strictlyIncreasingIndices.length - 1]!;
+  const byteLen = (maxIdx >> 3) + 1;
+  const bitBytes = new Uint8Array(byteLen);
+  for (let i = 0; i < strictlyIncreasingIndices.length; i++) {
+    const idx = strictlyIncreasingIndices[i]!;
+    bitBytes[idx >> 3]! |= 1 << (idx & 7);
+  }
+  w.writeByte(byteLen);
+  w.writeBytes(bitBytes);
+}
+
+function readMinimalBitmask<T extends string>(
+  r: BinaryReader,
+  catalog: readonly T[],
+): T[] | null {
+  const byteLen = r.readByte();
+  const maxByteLen = Math.ceil(catalog.length / 8);
+  if (byteLen === null || byteLen > maxByteLen) return null;
+  if (byteLen === 0) return [];
+  const bitBytes = r.readBytes(byteLen);
+  if (!bitBytes) return null;
+  // Reject non-canonical trailing zero byte
+  if (bitBytes[byteLen - 1] === 0) return null;
+  const out: T[] = [];
+  for (let b = 0; b < byteLen; b++) {
+    const val = bitBytes[b]!;
+    if (val === 0) continue;
+    for (let bit = 0; bit < 8; bit++) {
+      if ((val & (1 << bit)) === 0) continue;
+      const idx = (b << 3) + bit;
+      if (idx >= catalog.length) return null;
+      out.push(catalog[idx]!);
+    }
+  }
+  return out;
+}
+
 function writeBinaryOptions(w: BinaryWriter, opt: RunelineSimOptions): void {
-  // RL2 wire invariant: 16-bit hero bitmask / 4-bit hero opcode arg, 40-bit rune bitmask & 8-bit weekly mutator mask
+  // RL2 v3 wire invariant: length-prefixed hero/rune bitmasks (<=255), varint weekly mutators (<=30) & 1-byte puzzle id (<=255)
   if (
-    ALL_HERO_IDS.length > 16 ||
-    ALL_RUNE_IDS.length > 40 ||
-    ALL_WEEKLY_MUTATOR_IDS.length > 8 ||
-    ALL_PUZZLE_IDS.length > 255
+    ALL_HERO_IDS.length > RL2_WIRE_LIMITS.maxHeroes ||
+    ALL_RUNE_IDS.length > RL2_WIRE_LIMITS.maxRunes ||
+    ALL_WEEKLY_MUTATOR_IDS.length > RL2_WIRE_LIMITS.maxWeeklyMutators ||
+    ALL_PUZZLE_IDS.length > RL2_WIRE_LIMITS.maxPuzzles
   ) {
     throw new RangeError(
-      'RL2 wire format exceeds supported hero (16), rune (40), weekly mutator (8), or puzzle (255) width',
+      `RL2 v3 wire format exceeds supported hero (${RL2_WIRE_LIMITS.maxHeroes}), rune (${RL2_WIRE_LIMITS.maxRunes}), weekly mutator (${RL2_WIRE_LIMITS.maxWeeklyMutators}), or puzzle (${RL2_WIRE_LIMITS.maxPuzzles}) width`,
     );
   }
   let mask = 0;
@@ -772,9 +808,9 @@ function writeBinaryOptions(w: BinaryWriter, opt: RunelineSimOptions): void {
   let boolFlags = 0;
   let startWave = 1;
   let uhIndices: number[] | null = null;
-  let uhMode: 'none' | 'all' | 'mask' | 'list' = 'none';
+  let uhMode: 'none' | 'mask' | 'list' = 'none';
   let urIndices: number[] | null = null;
-  let urMode: 'none' | 'all' | 'mask' | 'list' = 'none';
+  let urMode: 'none' | 'mask' | 'list' = 'none';
   let shIndices: number[] | null = null;
   let srIndices: number[] | null = null;
   let fhIndices: number[] | null = null;
@@ -824,36 +860,28 @@ function writeBinaryOptions(w: BinaryWriter, opt: RunelineSimOptions): void {
     if (opt.unlockedHeroes.length > ALL_HERO_IDS.length) {
       throw new RangeError('unlockedHeroes exceeds maximum hero roster size');
     }
-    if (isFullHeroPool(opt.unlockedHeroes)) {
-      mask |= OPT_UH_ALL;
-      uhMode = 'all';
+    // Always serialize explicit bitmask/list in v3 (never catalog-length-dependent OPT_UH_ALL) so future hero additions never shift replay RNG
+    uhIndices = encodeHeroList(opt.unlockedHeroes);
+    if (isStrictlyIncreasingIndices(uhIndices)) {
+      mask |= OPT_UH_MASK;
+      uhMode = 'mask';
     } else {
-      uhIndices = encodeHeroList(opt.unlockedHeroes);
-      if (isStrictlyIncreasingIndices(uhIndices)) {
-        mask |= OPT_UH_MASK;
-        uhMode = 'mask';
-      } else {
-        mask |= OPT_UH_LIST;
-        uhMode = 'list';
-      }
+      mask |= OPT_UH_LIST;
+      uhMode = 'list';
     }
   }
   if (opt.unlockedRunes !== undefined) {
     if (opt.unlockedRunes.length > ALL_RUNE_IDS.length) {
       throw new RangeError('unlockedRunes exceeds maximum rune pool size');
     }
-    if (isFullRunePool(opt.unlockedRunes)) {
-      mask |= OPT_UR_ALL;
-      urMode = 'all';
+    // Always serialize explicit bitmask/list in v3 (never catalog-length-dependent OPT_UR_ALL) so future rune additions never shift replay RNG
+    urIndices = encodeRuneList(opt.unlockedRunes);
+    if (isStrictlyIncreasingIndices(urIndices)) {
+      mask |= OPT_UR_MASK;
+      urMode = 'mask';
     } else {
-      urIndices = encodeRuneList(opt.unlockedRunes);
-      if (isStrictlyIncreasingIndices(urIndices)) {
-        mask |= OPT_UR_MASK;
-        urMode = 'mask';
-      } else {
-        mask |= OPT_UR_LIST;
-        urMode = 'list';
-      }
+      mask |= OPT_UR_LIST;
+      urMode = 'list';
     }
   }
   if (opt.starterHeroes !== undefined) {
@@ -940,21 +968,13 @@ function writeBinaryOptions(w: BinaryWriter, opt: RunelineSimOptions): void {
   if (mask & OPT_BOOLS) w.writeByte(boolFlags);
   if (mask & OPT_START_WAVE) w.writeVarint(startWave);
   if (uhMode === 'mask' && uhIndices) {
-    let bits = 0;
-    for (let i = 0; i < uhIndices.length; i++) bits |= 1 << uhIndices[i]!;
-    w.writeByte(bits & 0xff);
-    w.writeByte((bits >>> 8) & 0xff);
+    writeMinimalBitmask(w, uhIndices);
   } else if (uhMode === 'list' && uhIndices) {
     w.writeByte(uhIndices.length);
     for (let i = 0; i < uhIndices.length; i++) w.writeByte(uhIndices[i]!);
   }
   if (urMode === 'mask' && urIndices) {
-    const bitBytes = new Uint8Array(5);
-    for (let i = 0; i < urIndices.length; i++) {
-      const idx = urIndices[i]!;
-      bitBytes[idx >> 3]! |= 1 << (idx & 7);
-    }
-    w.writeBytes(bitBytes);
+    writeMinimalBitmask(w, urIndices);
   } else if (urMode === 'list' && urIndices) {
     w.writeByte(urIndices.length);
     for (let i = 0; i < urIndices.length; i++) w.writeByte(urIndices[i]!);
@@ -983,7 +1003,7 @@ function writeBinaryOptions(w: BinaryWriter, opt: RunelineSimOptions): void {
     }
   }
   if (mask & OPT_WEEKLY_MUTATORS) {
-    w.writeByte(weeklyMutatorMask);
+    w.writeVarint(weeklyMutatorMask >>> 0);
   }
   if (mask & OPT_PUZZLE_ID) {
     w.writeByte(puzzleIdx);
@@ -1038,6 +1058,7 @@ function readBinaryRuneList(
 
 function readBinaryOptions(
   r: BinaryReader,
+  ver: typeof RL2_VERSION_LEGACY | typeof RL2_VERSION_EXT,
 ): { ok: true; options: RunelineSimOptions } | { ok: false; error: string } {
   const mask = r.readVarint();
   if (mask === null || mask === 0 || (mask & ~OPT_ALL_VALID_MASK) !== 0) {
@@ -1056,6 +1077,9 @@ function readBinaryOptions(
     ((mask & OPT_UR_LIST) !== 0 ? 1 : 0);
   if (uhBits > 1 || urBits > 1) {
     return { ok: false, error: '分享码卡池配置冲突' };
+  }
+  if (ver === RL2_VERSION_EXT && (mask & (OPT_UH_ALL | OPT_UR_ALL)) !== 0) {
+    return { ok: false, error: '分享码 v3 格式不允许使用非显式全池简写位' };
   }
 
   const out: Record<string, unknown> = {};
@@ -1103,32 +1127,56 @@ function readBinaryOptions(
     out.startWave = sw;
   }
   if (mask & OPT_UH_ALL) {
-    out.unlockedHeroes = [...ALL_HERO_IDS];
+    // Legacy v2 OPT_UH_ALL only existed in the 16-hero era; pin width to 16 so future hero expansions stay bit-exact
+    out.unlockedHeroes = ALL_HERO_IDS.slice(0, 16);
   } else if (mask & OPT_UH_MASK) {
-    const lo = r.readByte();
-    const hi = r.readByte();
-    if (lo === null || hi === null) return { ok: false, error: '分享码英雄池位图截断' };
-    const bits = lo | (hi << 8);
-    const list: HeroId[] = [];
-    for (let i = 0; i < ALL_HERO_IDS.length; i++) {
-      if ((bits & (1 << i)) !== 0) list.push(ALL_HERO_IDS[i]!);
+    if (ver === RL2_VERSION_EXT) {
+      const list = readMinimalBitmask(r, ALL_HERO_IDS);
+      if (!list) return { ok: false, error: '分享码英雄池位图损坏或含未知英雄' };
+      out.unlockedHeroes = list;
+    } else {
+      const lo = r.readByte();
+      const hi = r.readByte();
+      if (lo === null || hi === null) return { ok: false, error: '分享码英雄池位图截断' };
+      const bits = lo | (hi << 8);
+      const list: HeroId[] = [];
+      for (let i = 0; i < 16; i++) {
+        if ((bits & (1 << i)) !== 0) {
+          if (i >= ALL_HERO_IDS.length) {
+            return { ok: false, error: '分享码英雄池位图含未知英雄' };
+          }
+          list.push(ALL_HERO_IDS[i]!);
+        }
+      }
+      out.unlockedHeroes = list;
     }
-    out.unlockedHeroes = list;
   } else if (mask & OPT_UH_LIST) {
     const list = readBinaryHeroList(r, ALL_HERO_IDS.length, false, false);
     if (!list) return { ok: false, error: '分享码解锁英雄列表无效' };
     out.unlockedHeroes = list;
   }
   if (mask & OPT_UR_ALL) {
-    out.unlockedRunes = [...ALL_RUNE_IDS];
+    // Legacy v2 OPT_UR_ALL only existed in the 40-rune era; pin width to 40 so future rune expansions stay bit-exact
+    out.unlockedRunes = ALL_RUNE_IDS.slice(0, 40);
   } else if (mask & OPT_UR_MASK) {
-    const bitBytes = r.readBytes(5);
-    if (!bitBytes) return { ok: false, error: '分享码符文池位图截断' };
-    const list: RuneId[] = [];
-    for (let i = 0; i < ALL_RUNE_IDS.length; i++) {
-      if ((bitBytes[i >> 3]! & (1 << (i & 7))) !== 0) list.push(ALL_RUNE_IDS[i]!);
+    if (ver === RL2_VERSION_EXT) {
+      const list = readMinimalBitmask(r, ALL_RUNE_IDS);
+      if (!list) return { ok: false, error: '分享码符文池位图损坏或含未知符文' };
+      out.unlockedRunes = list;
+    } else {
+      const bitBytes = r.readBytes(5);
+      if (!bitBytes) return { ok: false, error: '分享码符文池位图截断' };
+      const list: RuneId[] = [];
+      for (let i = 0; i < 40; i++) {
+        if ((bitBytes[i >> 3]! & (1 << (i & 7))) !== 0) {
+          if (i >= ALL_RUNE_IDS.length) {
+            return { ok: false, error: '分享码符文池位图含未知符文' };
+          }
+          list.push(ALL_RUNE_IDS[i]!);
+        }
+      }
+      out.unlockedRunes = list;
     }
-    out.unlockedRunes = list;
   } else if (mask & OPT_UR_LIST) {
     const list = readBinaryRuneList(r, ALL_RUNE_IDS.length, false, false);
     if (!list) return { ok: false, error: '分享码解锁符文列表无效' };
@@ -1179,13 +1227,17 @@ function readBinaryOptions(
     out.bonusTagCounts = clean;
   }
   if (mask & OPT_WEEKLY_MUTATORS) {
-    const wmBits = r.readByte();
-    const maxMask = (1 << ALL_WEEKLY_MUTATOR_IDS.length) - 1;
+    const wmBits = ver === RL2_VERSION_EXT ? r.readVarint() : r.readByte();
+    const validBits = Math.min(
+      ALL_WEEKLY_MUTATOR_IDS.length,
+      ver === RL2_VERSION_EXT ? RL2_WIRE_LIMITS.maxWeeklyMutators : 8,
+    );
+    const maxMask = validBits >= 30 ? 0x3fffffff : (1 << validBits) - 1;
     if (wmBits === null || wmBits === 0 || (wmBits & ~maxMask) !== 0) {
       return { ok: false, error: '分享码每周规则位图损坏或含未知规则' };
     }
     const list: WeeklyMutatorId[] = [];
-    for (let i = 0; i < ALL_WEEKLY_MUTATOR_IDS.length; i++) {
+    for (let i = 0; i < validBits; i++) {
       if ((wmBits & (1 << i)) !== 0) list.push(ALL_WEEKLY_MUTATOR_IDS[i]!);
     }
     out.weeklyMutators = list;
@@ -1204,10 +1256,17 @@ function readBinaryOptions(
 function writeBinaryCommand(w: BinaryWriter, dt: number, cmd: SimCommand): void {
   w.writeVarint(dt);
   switch (cmd.type) {
-    case 'pick_draft_hero':
+    case 'pick_draft_hero': {
       if (!hasOwn(HERO_INDEX_MAP, cmd.heroId)) throw new RangeError(`Unknown hero: ${cmd.heroId}`);
-      w.writeByte((CmdOp.PickDraftHero << 4) | HERO_INDEX_MAP[cmd.heroId]!);
+      const idx = HERO_INDEX_MAP[cmd.heroId]!;
+      if (idx < 15) {
+        w.writeByte((CmdOp.PickDraftHero << 4) | idx);
+      } else {
+        w.writeByte((CmdOp.PickDraftHero << 4) | 0x0f);
+        w.writeVarint(idx);
+      }
       return;
+    }
     case 'start_wave':
       w.writeByte(CmdOp.StartWave << 4);
       return;
@@ -1234,10 +1293,17 @@ function writeBinaryCommand(w: BinaryWriter, dt: number, cmd: SimCommand): void 
       }
       w.writeByte((CmdOp.MoveToBench << 4) | cmd.slotIndex);
       return;
-    case 'recruit_hero':
+    case 'recruit_hero': {
       if (!hasOwn(HERO_INDEX_MAP, cmd.heroId)) throw new RangeError(`Unknown hero: ${cmd.heroId}`);
-      w.writeByte((CmdOp.RecruitHero << 4) | HERO_INDEX_MAP[cmd.heroId]!);
+      const idx = HERO_INDEX_MAP[cmd.heroId]!;
+      if (idx < 15) {
+        w.writeByte((CmdOp.RecruitHero << 4) | idx);
+      } else {
+        w.writeByte((CmdOp.RecruitHero << 4) | 0x0f);
+        w.writeVarint(idx);
+      }
       return;
+    }
     case 'pick_reward':
       if (!isBoundedInt(cmd.choiceIndex, 0, MAX_CHOICE_INDEX)) {
         throw new RangeError(`Invalid pick_reward choiceIndex: ${cmd.choiceIndex}`);
@@ -1262,7 +1328,10 @@ function writeBinaryCommand(w: BinaryWriter, dt: number, cmd: SimCommand): void 
   }
 }
 
-function readBinaryCommand(r: BinaryReader): { dt: number; command: SimCommand } | null {
+function readBinaryCommand(
+  r: BinaryReader,
+  ver: typeof RL2_VERSION_LEGACY | typeof RL2_VERSION_EXT,
+): { dt: number; command: SimCommand } | null {
   const dt = r.readVarint();
   if (dt === null || dt > MAX_DECODED_TICKS) return null;
   const opArg = r.readByte();
@@ -1270,10 +1339,17 @@ function readBinaryCommand(r: BinaryReader): { dt: number; command: SimCommand }
   const op = opArg >> 4;
   const arg = opArg & 0x0f;
   switch (op) {
-    case CmdOp.PickDraftHero:
-      return arg < ALL_HERO_IDS.length
-        ? { dt, command: { type: 'pick_draft_hero', heroId: ALL_HERO_IDS[arg]! } }
+    case CmdOp.PickDraftHero: {
+      let heroIdx = arg;
+      if (ver === RL2_VERSION_EXT && arg === 0x0f) {
+        const ext = r.readVarint();
+        if (ext === null || ext < 15 || ext >= ALL_HERO_IDS.length) return null;
+        heroIdx = ext;
+      }
+      return heroIdx < ALL_HERO_IDS.length
+        ? { dt, command: { type: 'pick_draft_hero', heroId: ALL_HERO_IDS[heroIdx]! } }
         : null;
+    }
     case CmdOp.StartWave:
       return arg === 0 ? { dt, command: { type: 'start_wave' } } : null;
     case CmdOp.SwapSlot: {
@@ -1290,10 +1366,17 @@ function readBinaryCommand(r: BinaryReader): { dt: number; command: SimCommand }
     }
     case CmdOp.MoveToBench:
       return arg < MAX_SLOTS ? { dt, command: { type: 'move_to_bench', slotIndex: arg } } : null;
-    case CmdOp.RecruitHero:
-      return arg < ALL_HERO_IDS.length
-        ? { dt, command: { type: 'recruit_hero', heroId: ALL_HERO_IDS[arg]! } }
+    case CmdOp.RecruitHero: {
+      let heroIdx = arg;
+      if (ver === RL2_VERSION_EXT && arg === 0x0f) {
+        const ext = r.readVarint();
+        if (ext === null || ext < 15 || ext >= ALL_HERO_IDS.length) return null;
+        heroIdx = ext;
+      }
+      return heroIdx < ALL_HERO_IDS.length
+        ? { dt, command: { type: 'recruit_hero', heroId: ALL_HERO_IDS[heroIdx]! } }
         : null;
+    }
     case CmdOp.PickReward:
       return arg <= MAX_CHOICE_INDEX
         ? { dt, command: { type: 'pick_reward', choiceIndex: arg } }
@@ -1336,7 +1419,7 @@ export function encodeReplayShareCode(replay: SimReplay, stateHash: string): str
   const seedIsU32 = Number.isInteger(replay.seed) && replay.seed >= 0 && replay.seed <= 0xffffffff;
   const hasOpts = hasDefinedOptions(replay.options);
 
-  let flags = RL2_VERSION;
+  let flags = RL2_VERSION_EXT;
   if (hashIsU32) flags |= RL2_FLAG_HASH_U32;
   if (seedIsU32) flags |= RL2_FLAG_SEED_U32;
   if (hasOpts) flags |= RL2_FLAG_HAS_OPTS;
@@ -1387,9 +1470,11 @@ function decodeReplayShareCodeV2(bytes: Uint8Array): DecodeReplayShareResult {
   const r = new BinaryReader(bytes);
   const flags = r.readByte();
   if (flags === null) return { ok: false, error: '分享码头部不完整' };
-  if ((flags & RL2_FLAG_VER_MASK) !== RL2_VERSION || (flags & RL2_FLAG_RESERVED) !== 0) {
+  const rawVer = flags & RL2_FLAG_VER_MASK;
+  if ((rawVer !== RL2_VERSION_LEGACY && rawVer !== RL2_VERSION_EXT) || (flags & RL2_FLAG_RESERVED) !== 0) {
     return { ok: false, error: '分享码版本号或标志位不受支持' };
   }
+  const ver: typeof RL2_VERSION_LEGACY | typeof RL2_VERSION_EXT = rawVer;
 
   let stateHash: string;
   if (flags & RL2_FLAG_HASH_U32) {
@@ -1421,7 +1506,7 @@ function decodeReplayShareCodeV2(bytes: Uint8Array): DecodeReplayShareResult {
 
   let options: RunelineSimOptions | undefined;
   if (flags & RL2_FLAG_HAS_OPTS) {
-    const optRes = readBinaryOptions(r);
+    const optRes = readBinaryOptions(r, ver);
     if (!optRes.ok) return optRes;
     options = optRes.options;
   }
@@ -1434,7 +1519,7 @@ function decodeReplayShareCodeV2(bytes: Uint8Array): DecodeReplayShareResult {
   const commands: RecordedCommand[] = [];
   let accTick = 0;
   for (let i = 0; i < cmdCount; i++) {
-    const decoded = readBinaryCommand(r);
+    const decoded = readBinaryCommand(r, ver);
     if (!decoded) {
       return { ok: false, error: `分享码第 ${i + 1} 条操作指令损坏或截断` };
     }

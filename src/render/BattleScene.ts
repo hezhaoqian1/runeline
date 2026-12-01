@@ -1672,12 +1672,14 @@ export class BattleScene extends Phaser.Scene {
       const barY = drawY - visualRadius - 10;
 
       // Layered pooled status rims (ward shield / crystalline freeze / ember burn) — Boss & Elite always readable
+      const stealthRimAlpha = e.isStealth ? 0.5 : 1.0;
       if (e.shield > 0 && (isMajor || shieldRimIdx < maxEffectRims)) {
         const rim = this.acquirePooledImage(this.shieldRimPool, shieldRimIdx++, 'vfx_shield_rim', 33);
         rim.x = e.x;
         rim.y = drawY;
         const rimScale = (visualRadius + 4) / 40;
         if (rim.scaleX !== rimScale) rim.setScale(rimScale);
+        if (rim.alpha !== stealthRimAlpha) rim.setAlpha(stealthRimAlpha);
         if (!rim.visible) rim.setVisible(true);
       }
 
@@ -1687,7 +1689,7 @@ export class BattleScene extends Phaser.Scene {
         rim.y = drawY;
         const rimScale = (visualRadius + 3) / 40;
         if (rim.scaleX !== rimScale) rim.setScale(rimScale);
-        rim.setAlpha(freezePulseAlpha);
+        rim.setAlpha(freezePulseAlpha * stealthRimAlpha);
         if (!rim.visible) rim.setVisible(true);
       }
 
@@ -1698,6 +1700,7 @@ export class BattleScene extends Phaser.Scene {
         // Expand burn ember ring slightly when stacked with freeze so both Freeze + Burn read together
         const rimScale = (visualRadius + (e.freezeTimer > 0 ? 7 : 3)) / 40;
         if (rim.scaleX !== rimScale) rim.setScale(rimScale);
+        if (rim.alpha !== stealthRimAlpha) rim.setAlpha(stealthRimAlpha);
         rim.setRotation(burnRot);
         if (!rim.visible) rim.setVisible(true);
       }

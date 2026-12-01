@@ -977,13 +977,13 @@ export function validateWeeklyReplayConfig(
     opt.unlockedHeroes !== undefined &&
     !isCanonicalFullList(opt.unlockedHeroes, ALL_HERO_IDS)
   ) {
-    return { ok: false, error: '周赛须使用全 16 英雄标准顺序公平池' };
+    return { ok: false, error: `周赛须使用全 ${ALL_HERO_IDS.length} 英雄标准顺序公平池` };
   }
   if (
     opt.unlockedRunes !== undefined &&
     !isCanonicalFullList(opt.unlockedRunes, ALL_RUNE_IDS)
   ) {
-    return { ok: false, error: '周赛须使用全 40 符文标准顺序公平池' };
+    return { ok: false, error: `周赛须使用全 ${ALL_RUNE_IDS.length} 符文标准顺序公平池` };
   }
   return { ok: true };
 }
