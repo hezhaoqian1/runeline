@@ -1,8 +1,12 @@
 import {
   ALL_DIFFICULTY_IDS,
+  ALL_HERO_IDS,
+  ALL_PUZZLE_IDS,
+  ALL_RUNE_IDS,
   DIFFICULTY_DEFS,
   HERO_DEFS,
   MAP_DEFS,
+  PUZZLE_TRIAL_DEFS,
   RUNE_DEFS,
   WEEKLY_MUTATOR_DEFS,
   getWeeklyChallengeConfig,
@@ -103,6 +107,7 @@ export interface MetaModalViewState {
   readonly achievementFilter?: AchievementFilter;
   readonly runMode: RunMode;
   readonly isCustomMode?: boolean;
+  readonly isPuzzleMode?: boolean;
   readonly todayDailyDate: string;
   readonly dailySeed: number;
   readonly currentWeeklyKey?: string;
@@ -154,7 +159,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
     const resetCountdown = formatTimeUntilNextDailyReset();
     const dailySummary = dailyBest
       ? `今日最佳：${dailyBest.victory ? '已通关 ✓' : `第 ${dailyBest.waveReached}/${dailyBest.totalWaves} 波`} · 阵眼 ${dailyBest.baseHp} · 绝机 ${dailyBest.perfectUlts}`
-      : '今日尚未出战 · 同日同种子同开局（全 16 英雄 / 40 符文公平池）';
+      : `今日尚未出战 · 同日同种子同开局（全 ${ALL_HERO_IDS.length} 英雄 / ${ALL_RUNE_IDS.length} 符文公平池）`;
     const dailyMetaStats =
       dailyStats.totalDaysPlayed > 0
         ? `累计挑战 ${dailyStats.totalDaysPlayed} 天 · 通关 ${dailyStats.totalDaysCleared} 天${dailyStats.currentStreak > 0 ? ` · 连战 ${dailyStats.currentStreak} 天` : ''}`
@@ -191,7 +196,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
       : '本周尚未出战 · 固定周种子 + 双特殊规则（成绩提交前经 60Hz 确定性回放自动复核）';
     const weeklyMetaStats =
       weeklyStats.totalWeeksPlayed > 0
-        ? `累计参与 ${weeklyStats.totalWeeksPlayed} 周 · 通关 ${weeklyStats.totalWeeksCleared} 周 · 全 16 英雄 / 40 符文公平池`
+        ? `累计参与 ${weeklyStats.totalWeeksPlayed} 周 · 通关 ${weeklyStats.totalWeeksCleared} 周 · 全 ${ALL_HERO_IDS.length} 英雄 / ${ALL_RUNE_IDS.length} 符文公平池`
         : '每周一 00:00 轮换固定种子、山道地图与 2 条特殊规则';
     const weeklyActionsHtml = weeklyBest
       ? `<div class="meta-weekly-actions">
@@ -307,7 +312,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
       <div class="meta-summary-grid">
         <div class="meta-stat-card"><span>最高波次</span><b>${bestWaveDisplay}</b></div>
         <div class="meta-stat-card"><span>通关 / 总局数</span><b>${metaData.victories} / ${metaData.totalRuns}</b></div>
-        <div class="meta-stat-card"><span>已解锁英雄 / 墨晶</span><b>${state.unlockedHeroCount}/16 · ${metaData.inkShards}晶</b></div>
+        <div class="meta-stat-card"><span>已解锁英雄 / 墨晶</span><b>${state.unlockedHeroCount}/${ALL_HERO_IDS.length} · ${metaData.inkShards}晶</b></div>
         <div class="meta-stat-card"><span>图鉴点亮 / 成就</span><b>${summary.totalDiscovered}/${summary.totalItems} · 成就 ${summary.achievementsUnlocked}/${summary.achievementsTotal}</b></div>
       </div>
       ${ascensionLadderHtml}
@@ -345,6 +350,26 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
         </button>
       </div>
 
+      ${(() => {
+        const doneSet = new Set(metaData.completedPuzzles);
+        const doneCount = ALL_PUZZLE_IDS.filter((id) => doneSet.has(id)).length;
+        const sealsHtml = ALL_PUZZLE_IDS.map((id) => {
+          const def = PUZZLE_TRIAL_DEFS[id];
+          const done = doneSet.has(id);
+          return `<span class="meta-puzzle-seal${done ? ' cleared' : ''}" title="${escapeHtml(`#${def.index} ${def.title}（${def.tagLabel}）· ${done ? '已破阵' : `首通 +${def.rewardShards} 墨晶`}`)}">#${def.index} ${escapeHtml(def.title)}${done ? ' ✓' : ''}</span>`;
+        }).join('');
+        return `<div class="meta-puzzle-card" data-role="meta-puzzle-card">
+          <div class="meta-daily-main">
+            <div class="meta-daily-head">
+              <span class="meta-puzzle-title">⚔ 残局演武 · 战术破阵印章（${doneCount} / ${ALL_PUZZLE_IDS.length}）</span>
+              <span class="meta-puzzle-sub">${doneCount === ALL_PUZZLE_IDS.length ? '🏆 八关圆满破阵！' : '1–2 波精调残局 · 首通赠墨晶并归档最佳复播'}</span>
+            </div>
+            <div class="meta-puzzle-seals">${sealsHtml}</div>
+          </div>
+          <button class="hud-btn primary" type="button" data-action="meta-open-puzzles">进入残局演武</button>
+        </div>`;
+      })()}
+
       <div class="meta-section-title">最近战绩与回放校验（最近 ${metaData.recentRuns.length} 局）</div>
       ${
         state.replayActionNotice
@@ -365,6 +390,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
     const poolDiffers =
       runMode === 'standard' &&
       !state.isCustomMode &&
+      !state.isPuzzleMode &&
       (state.activeHeroPoolCount !== state.unlockedHeroCount ||
         state.activeRunePoolCount !== state.unlockedRuneCount);
 
@@ -376,7 +402,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
         <div class="codex-overview-top">
           <div class="codex-overview-title">
             <strong>全收集图鉴点亮：${summary.totalDiscovered} / ${summary.totalItems}（${totalPct}%）</strong>
-            <span class="codex-overview-gap">${remainingTotal > 0 ? `还差 ${remainingTotal} 项待点亮 · 遭遇/使用 1 次即永久记录` : '✦ 全图鉴 77 项已全部点亮！'}</span>
+            <span class="codex-overview-gap">${remainingTotal > 0 ? `还差 ${remainingTotal} 项待点亮 · 遭遇/使用 1 次即永久记录` : `✦ 全图鉴 ${summary.totalItems} 项已全部点亮！`}</span>
           </div>
           <div class="codex-overview-chips">
             <button class="codex-overview-chip${codexSubTab === 'heroes' ? ' active' : ''}" type="button" data-codex-subtab="heroes">英雄 ${summary.heroes.discovered}/${summary.heroes.total}</button>
@@ -590,9 +616,9 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
       } else if (orderedRunes.length === 0) {
         const emptyText =
           state.runeFilter === 'locked'
-            ? '全部 40 块符文均已解锁！'
+            ? `全部 ${ALL_RUNE_IDS.length} 块符文均已解锁！`
             : state.runeFilter === 'undiscovered'
-              ? '全部 40 块符文均已点亮！'
+              ? `全部 ${ALL_RUNE_IDS.length} 块符文均已点亮！`
               : '该分类下暂无符文。';
         sectionHtml = `${filterBarHtml}<div class="meta-empty" data-role="rune-codex-empty">${emptyText}</div>`;
       } else {
@@ -748,7 +774,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
 
       const achListHtml =
         orderedAch.length === 0
-          ? `<div class="meta-empty" data-role="ach-codex-empty">${achFilter === 'locked' ? '🎉 全部 16 项成就均已达成！' : '该分类下暂无成就记录。'}</div>`
+          ? `<div class="meta-empty" data-role="ach-codex-empty">${achFilter === 'locked' ? `🎉 全部 ${ACHIEVEMENTS.length} 项成就均已达成！` : '该分类下暂无成就记录。'}</div>`
           : `<div class="ach-grid" data-role="ach-codex-grid">${orderedAch
               .map((entry) => {
                 const { def, unlocked, progressText, progressRatio } = entry;
@@ -822,13 +848,15 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
       <div class="meta-unlock-bar">
         <div>
           <div class="meta-unlock-title-row">
-            <b>英雄与符文局外解锁（已解锁 ${state.unlockedHeroCount}/16 英雄 · ${state.unlockedRuneCount}/40 符文）</b>
+            <b>英雄与符文局外解锁（已解锁 ${state.unlockedHeroCount}/${ALL_HERO_IDS.length} 英雄 · ${state.unlockedRuneCount}/${ALL_RUNE_IDS.length} 符文）</b>
             <span class="meta-shards-pill" data-role="meta-shards-balance">墨晶余额：${metaData.inkShards}</span>
           </div>
           <div class="meta-daily-sub">${
-            state.isCustomMode
-              ? '当前为沙盒奇局公平池（16/16 英雄 · 40/40 符文）；局外解锁仅作用于标准模式'
-              : `本局卡池：${state.activeHeroPoolCount}/16 英雄 · ${state.activeRunePoolCount}/40 符文；解锁新英雄或符文后重开一局即可亮相`
+            state.isPuzzleMode
+              ? '当前为残局演武预设阵容；局外解锁的新英雄与符文将在返回标准模式后生效'
+              : state.isCustomMode
+                ? `当前为沙盒奇局公平池（${ALL_HERO_IDS.length}/${ALL_HERO_IDS.length} 英雄 · ${ALL_RUNE_IDS.length}/${ALL_RUNE_IDS.length} 符文）；局外解锁仅作用于标准模式`
+                : `本局卡池：${state.activeHeroPoolCount}/${ALL_HERO_IDS.length} 英雄 · ${state.activeRunePoolCount}/${ALL_RUNE_IDS.length} 符文；解锁新英雄或符文后重开一局即可亮相`
           }</div>
         </div>
         <div class="choice-actions-inline">

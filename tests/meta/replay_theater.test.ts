@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   ALL_HERO_IDS,
   ALL_RUNE_IDS,
+  ALL_WEEKLY_MUTATOR_IDS,
   RunelineSim,
   TICK_RATE,
   type SimReplay,
 } from '../../src/sim';
+import { RL2_WIRE_LIMITS } from '../../src/meta/replayCode';
 import {
   BUILD_ARCHETYPES,
   arrangeBoardPlacement,
@@ -196,13 +198,13 @@ describe('M11-1 & M11-2: Compact RL2/RL1 share codes, deterministic ReplayPlayer
         ]),
       ).ok,
     ).toBe(false);
-    // Encoder enforces max option list sizes (prevents >16 heroes / >40 runes silent truncation)
+    // Encoder enforces max option list sizes dynamically against catalog length
     expect(() =>
       encodeReplayShareCode(
         {
           seed: 1,
           totalTicks: 0,
-          options: { starterHeroes: new Array(17).fill(ALL_HERO_IDS[0]!) },
+          options: { starterHeroes: new Array(ALL_HERO_IDS.length + 1).fill(ALL_HERO_IDS[0]!) },
           commands: [],
         },
         'abcd1234',
@@ -213,7 +215,7 @@ describe('M11-1 & M11-2: Compact RL2/RL1 share codes, deterministic ReplayPlayer
         {
           seed: 1,
           totalTicks: 0,
-          options: { unlockedRunes: new Array(41).fill(ALL_RUNE_IDS[0]!) },
+          options: { unlockedRunes: new Array(ALL_RUNE_IDS.length + 1).fill(ALL_RUNE_IDS[0]!) },
           commands: [],
         },
         'abcd1234',
@@ -544,5 +546,228 @@ describe('M11-1 & M11-2: Compact RL2/RL1 share codes, deterministic ReplayPlayer
     expect(replayHtml).toContain('data-action="import-replay-file"');
     expect(replayHtml).toContain('data-role="replay-action-notice"');
     expect(replayHtml).toContain('RL2-');
+  });
+
+  it('M14-3: supports RL2 v3 extensible variable-width heroes/runes/mutators while decoding legacy v2 payloads bit-exact', () => {
+    expect(RL2_WIRE_LIMITS.maxHeroes).toBeGreaterThanOrEqual(255);
+    expect(RL2_WIRE_LIMITS.maxRunes).toBeGreaterThanOrEqual(255);
+    expect(RL2_WIRE_LIMITS.maxWeeklyMutators).toBeGreaterThanOrEqual(30);
+
+    const encodeRawBytes = (arr: number[]): string => {
+      let bin = '';
+      for (const b of arr) bin += String.fromCharCode(b & 0xff);
+      return `${SHARE_CODE_PREFIX}${btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')}`;
+    };
+
+    // 1) v3 round-trips hero index 15 (escape 0x0f + varint), sparse & empty hero/rune bitmasks, and weekly mutators
+    const hero15 = ALL_HERO_IDS[15]!;
+    const runeLast = ALL_RUNE_IDS[ALL_RUNE_IDS.length - 1]!;
+    const v3Replay: SimReplay = {
+      seed: 424242,
+      totalTicks: 120,
+      options: {
+        unlockedHeroes: [ALL_HERO_IDS[0]!, hero15],
+        unlockedRunes: [ALL_RUNE_IDS[0]!, runeLast],
+        weeklyMutators: [ALL_WEEKLY_MUTATOR_IDS[0]!, ALL_WEEKLY_MUTATOR_IDS[2]!],
+      },
+      commands: [
+        { tick: 0, command: { type: 'pick_draft_hero', heroId: hero15 } },
+        { tick: 60, command: { type: 'recruit_hero', heroId: hero15 } },
+      ],
+    };
+    const v3Code = encodeReplayShareCode(v3Replay, '1234abcd');
+    expect(v3Code.startsWith('RL2-')).toBe(true);
+    const v3Decoded = decodeReplayShareCode(v3Code);
+    expect(v3Decoded.ok).toBe(true);
+    if (v3Decoded.ok) {
+      expect(v3Decoded.bundle.replay).toEqual(v3Replay);
+    }
+
+    // Empty unlocked pools round-trip cleanly with 0-byte minimal bitmask
+    const emptyPoolReplay: SimReplay = {
+      seed: 7,
+      totalTicks: 0,
+      options: { unlockedHeroes: [], unlockedRunes: [] },
+      commands: [],
+    };
+    const emptyDecoded = decodeReplayShareCode(encodeReplayShareCode(emptyPoolReplay, '00112233'));
+    expect(emptyDecoded.ok).toBe(true);
+    if (emptyDecoded.ok) {
+      expect(emptyDecoded.bundle.replay.options).toEqual({ unlockedHeroes: [], unlockedRunes: [] });
+    }
+
+    // 2) v3 rejects non-canonical escape (0x0f + 14), out-of-range hero escape, and trailing zero bitmask byte
+    expect(
+      decodeReplayShareCode(
+        encodeRawBytes([
+          0x0f, // ver=3 | hashU32 | seedU32
+          0x12, 0x34, 0x56, 0x78,
+          1, // seed
+          0, // totalTicks
+          1, // cmdCount
+          0, // dt
+          0x0f, // PickDraftHero (0) | escape (0x0f)
+          14, // non-canonical (<15)
+        ]),
+      ).ok,
+    ).toBe(false);
+    expect(
+      decodeReplayShareCode(
+        encodeRawBytes([
+          0x0f,
+          0x12, 0x34, 0x56, 0x78,
+          1,
+          0,
+          1,
+          0,
+          0x5f, // RecruitHero (5) | escape (0x0f)
+          ALL_HERO_IDS.length, // out of range
+        ]),
+      ).ok,
+    ).toBe(false);
+    expect(
+      decodeReplayShareCode(
+        encodeRawBytes([
+          0x1f, // ver=3 | hashU32 | seedU32 | hasOpts
+          0x12, 0x34, 0x56, 0x78,
+          1,
+          0,
+          0x40, // OPT_UH_MASK (1<<6)
+          2, 0x01, 0x00, // non-canonical trailing 0 byte
+          0,
+        ]),
+      ).ok,
+    ).toBe(false);
+
+    // 3) Legacy v2 binary payload (flags=0x1e: fixed 2B hero mask, 5B rune mask, 1B mutator mask, direct 4-bit hero15) still decodes bit-exact!
+    const legacyV2Code = encodeRawBytes([
+      0x1e, // ver=2 | hashU32 | seedU32 | hasOpts
+      0xaa, 0xbb, 0xcc, 0xdd, // stateHash = aabbccdd
+      9, // seed
+      30, // totalTicks
+      // optMask = OPT_UH_MASK(1<<6=0x40) | OPT_UR_MASK(1<<9=0x200) | OPT_WEEKLY_MUTATORS(1<<16=0x10000) = 0x10240 -> LEB128 [0xc0, 0x84, 0x04]
+      0xc0, 0x84, 0x04,
+      0x01, 0x80, // legacy 2B hero mask: bits 0 & 15
+      0x01, 0x00, 0x00, 0x00, 0x80, // legacy 5B rune mask: bits 0 & 39
+      0x05, // legacy 1B weekly mutators: bits 0 & 2
+      2, // cmdCount
+      0, 0x0f, // dt=0, PickDraftHero hero15 (direct 4-bit arg, no escape!)
+      30, 0x5f, // dt=30, RecruitHero hero15 (direct 4-bit arg, no escape!)
+    ]);
+    const legacyDecoded = decodeReplayShareCode(legacyV2Code);
+    expect(legacyDecoded.ok).toBe(true);
+    if (legacyDecoded.ok) {
+      expect(legacyDecoded.bundle.stateHash).toBe('aabbccdd');
+      expect(legacyDecoded.bundle.replay.options).toEqual({
+        unlockedHeroes: [ALL_HERO_IDS[0]!, ALL_HERO_IDS[15]!],
+        unlockedRunes: [ALL_RUNE_IDS[0]!, ALL_RUNE_IDS[39]!],
+        weeklyMutators: [ALL_WEEKLY_MUTATOR_IDS[0]!, ALL_WEEKLY_MUTATOR_IDS[2]!],
+      });
+      expect(legacyDecoded.bundle.replay.commands).toEqual([
+        { tick: 0, command: { type: 'pick_draft_hero', heroId: ALL_HERO_IDS[15]! } },
+        { tick: 30, command: { type: 'recruit_hero', heroId: ALL_HERO_IDS[15]! } },
+      ]);
+    }
+
+    // 4) Verbatim frozen real pre-M14-3 (eefaac2) RL2 v2 codes decode bit-exact across standard/weekly/puzzle formats
+    const frozenLegacyV2Cases = [
+      {
+        label: 'standard partial hero/rune pool',
+        code: 'RL2-HufRLajzrgyqCcwEAg__A____wAABQAGAAkABAAgAQAQ',
+        expectedHash: 'e7d12da8',
+        expectedSeed: 202611,
+        expectedCmdCount: 5,
+        checkOptions: (opt: SimReplay['options']) => {
+          expect(opt?.unlockedHeroes).toEqual(ALL_HERO_IDS.slice(0, 10));
+          expect(opt?.unlockedRunes).toEqual(ALL_RUNE_IDS.slice(0, 24));
+        },
+      },
+      {
+        label: 'weekly ink_spiral 2-mutator',
+        code: 'RL2-Hpvd4p2TxS-sAo2ABAMCDyEEAAgADAAKABA',
+        expectedHash: '9bdde29d',
+        expectedSeed: 778899,
+        expectedCmdCount: 4,
+        checkOptions: (opt: SimReplay['options']) => {
+          expect(opt?.mapId).toBe('ink_spiral');
+          expect(opt?.weeklyMutators).toEqual(['mut_turbo_energy', 'mut_horde_surge']);
+        },
+      },
+      {
+        label: 'puzzle #1 highland antiair',
+        code: 'RL2-HviGINi1-AfwAYCACAADACABACcAABA',
+        expectedHash: 'f88620d8',
+        expectedSeed: 130101,
+        expectedCmdCount: 3,
+        checkOptions: (opt: SimReplay['options']) => {
+          expect(opt).toEqual({ puzzleId: 'pz_01_highland_antiair' });
+        },
+      },
+    ];
+    for (const tc of frozenLegacyV2Cases) {
+      const dec = decodeReplayShareCode(tc.code);
+      expect(dec.ok, tc.label).toBe(true);
+      if (dec.ok) {
+        expect(dec.bundle.stateHash, tc.label).toBe(tc.expectedHash);
+        expect(dec.bundle.replay.seed, tc.label).toBe(tc.expectedSeed);
+        expect(dec.bundle.replay.commands.length, tc.label).toBe(tc.expectedCmdCount);
+        tc.checkOptions(dec.bundle.replay.options);
+      }
+      // Also confirm full 60Hz replay engine accepts & executes the decoded legacy v2 payload
+      const ver = parseAndVerifyReplayJson(tc.code);
+      expect(ver.ok, tc.label).toBe(true);
+    }
+
+    // 5) Full-pool v3 MUST emit explicit OPT_UH_MASK/OPT_UR_MASK (never catalog-length-dependent OPT_UH_ALL/OPT_UR_ALL),
+    //    v3 rejects OPT_UH_ALL/OPT_UR_ALL, while legacy v2 OPT_UH_ALL/OPT_UR_ALL stays pinned to first 16 heroes / 40 runes
+    const fullPoolReplay: SimReplay = {
+      seed: 12,
+      totalTicks: 0,
+      options: {
+        unlockedHeroes: [...ALL_HERO_IDS],
+        unlockedRunes: [...ALL_RUNE_IDS],
+      },
+      commands: [],
+    };
+    const fullPoolCode = encodeReplayShareCode(fullPoolReplay, '11223344');
+    const b64 = fullPoolCode.slice(4).replace(/-/g, '+').replace(/_/g, '/');
+    const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+    const binStr = atob(padded);
+    const rawV3 = Uint8Array.from(binStr, (ch) => ch.charCodeAt(0));
+    // Layout: flags(1)=0x1f + hash(4) + seed(1) + totalTicks(1) + optMask(2 LEB128 bytes for OPT_UH_MASK(1<<6)|OPT_UR_MASK(1<<9)=0x240)
+    expect(rawV3[0]).toBe(0x1f);
+    const optMaskV3 = (rawV3[7]! & 0x7f) | ((rawV3[8]! & 0x7f) << 7);
+    expect((optMaskV3 & (1 << 5)) === 0).toBe(true); // NOT OPT_UH_ALL
+    expect((optMaskV3 & (1 << 8)) === 0).toBe(true); // NOT OPT_UR_ALL
+    expect((optMaskV3 & (1 << 6)) !== 0).toBe(true); // Explicit OPT_UH_MASK
+    expect((optMaskV3 & (1 << 9)) !== 0).toBe(true); // Explicit OPT_UR_MASK
+    const fullPoolDecoded = decodeReplayShareCode(fullPoolCode);
+    expect(fullPoolDecoded.ok).toBe(true);
+    if (fullPoolDecoded.ok) {
+      expect(fullPoolDecoded.bundle.replay.options?.unlockedHeroes).toEqual([...ALL_HERO_IDS]);
+      expect(fullPoolDecoded.bundle.replay.options?.unlockedRunes).toEqual([...ALL_RUNE_IDS]);
+    }
+
+    // v3 rejects deprecated OPT_UH_ALL (1<<5) and OPT_UR_ALL (1<<8)
+    expect(
+      decodeReplayShareCode(
+        encodeRawBytes([0x1f, 0x11, 0x22, 0x33, 0x44, 1, 0, 0x20, 0]),
+      ).ok,
+    ).toBe(false);
+    expect(
+      decodeReplayShareCode(
+        encodeRawBytes([0x1f, 0x11, 0x22, 0x33, 0x44, 1, 0, 0x80, 0x02, 0]),
+      ).ok,
+    ).toBe(false);
+
+    // Legacy v2 OPT_UH_ALL | OPT_UR_ALL (0x120 -> LEB128 [0xa0, 0x02]) decodes strictly to first 16 heroes / first 40 runes
+    const legacyAllDecoded = decodeReplayShareCode(
+      encodeRawBytes([0x1e, 0x11, 0x22, 0x33, 0x44, 1, 0, 0xa0, 0x02, 0]),
+    );
+    expect(legacyAllDecoded.ok).toBe(true);
+    if (legacyAllDecoded.ok) {
+      expect(legacyAllDecoded.bundle.replay.options?.unlockedHeroes).toEqual(ALL_HERO_IDS.slice(0, 16));
+      expect(legacyAllDecoded.bundle.replay.options?.unlockedRunes).toEqual(ALL_RUNE_IDS.slice(0, 40));
+    }
   });
 });

@@ -1,6 +1,8 @@
 import {
   ALL_DIFFICULTY_IDS,
+  ALL_HERO_IDS,
   ALL_MAP_IDS,
+  ALL_RUNE_IDS,
   ALL_WEEKLY_MUTATOR_IDS,
   DIFFICULTY_DEFS,
   MAP_DEFS,
@@ -65,7 +67,7 @@ export function renderCustomModalBody(state: CustomModalViewState): string {
       <section class="settings-section">
         <div class="settings-section-head">
           <h3>山道与飞升层级（沙盒全开放）</h3>
-          <span class="settings-val-badge">全 16 英雄 / 40 符文公平池</span>
+          <span class="settings-val-badge">全 ${ALL_HERO_IDS.length} 英雄 / ${ALL_RUNE_IDS.length} 符文公平池</span>
         </div>
         <div class="custom-map-grid">${mapBtnsHtml}</div>
         <div class="custom-diff-grid">${diffBtnsHtml}</div>

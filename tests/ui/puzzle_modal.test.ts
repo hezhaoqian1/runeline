@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { ALL_PUZZLE_IDS, PUZZLE_TRIAL_DEFS } from '../../src/sim';
+import { MetaProgressStore } from '../../src/meta/storage';
+import { renderMetaModalBody } from '../../src/ui/metaModal';
 import { renderPuzzleModalBody } from '../../src/ui/puzzleModal';
 
-describe('M13-3b: Puzzle Trials Gallery Modal Renderer (残局演武)', () => {
+describe('M13-3b / M14-1: Puzzle Trials Gallery & MetaModal Integration (残局演武)', () => {
   it('renders all 8 trials with remaining ink-shard summary and start buttons', () => {
     const html = renderPuzzleModalBody({
       open: true,
       activePuzzleId: null,
       completedPuzzles: [],
+      puzzleRecords: {},
       inkShards: 120,
     });
     expect(html).toContain('已破阵 0 / 8');
@@ -22,12 +25,30 @@ describe('M13-3b: Puzzle Trials Gallery Modal Renderer (残局演武)', () => {
     }
   });
 
-  it('stamps cleared seals, tracks remaining shards, and shows active/exit controls', () => {
+  it('stamps cleared seals, renders best clear replay/copy actions, and shows status notices', () => {
     const html = renderPuzzleModalBody({
       open: true,
       activePuzzleId: 'pz_03_boss_interrupt',
       completedPuzzles: ['pz_01_highland_antiair', 'pz_02_frost_flame_combo'],
+      puzzleRecords: {
+        pz_01_highland_antiair: {
+          puzzleId: 'pz_01_highland_antiair',
+          baseHp: 3,
+          maxBaseHp: 3,
+          perfectUlts: 2,
+          totalTicks: 900,
+          stateHash: 'abcd1234',
+          replay: {
+            seed: PUZZLE_TRIAL_DEFS.pz_01_highland_antiair.seed,
+            totalTicks: 900,
+            commands: [],
+            options: { puzzleId: 'pz_01_highland_antiair' },
+          },
+          updatedAt: 1_760_000_000_000,
+        },
+      },
       inkShards: 265,
+      statusNotice: '✓ 已复制残局 #1 分享码',
     });
     expect(html).toContain('已破阵 2 / 8');
     expect(html).toContain('剩余首通可领 +195 墨晶（已领 45）');
@@ -35,6 +56,10 @@ describe('M13-3b: Puzzle Trials Gallery Modal Renderer (残局演武)', () => {
     expect(html).toContain('class="puzzle-card active" data-puzzle-card="pz_03_boss_interrupt"');
     expect(html).toContain('✓ 已破阵');
     expect(html).toContain('↻ 重开本关');
+    expect(html).toContain('最佳：阵眼 <b>3/3</b> · 绝机 <b>2</b> · <b>15.0s</b>');
+    expect(html).toContain('data-puzzle-watch="pz_01_highland_antiair"');
+    expect(html).toContain('data-puzzle-copy="pz_01_highland_antiair"');
+    expect(html).toContain('✓ 已复制残局 #1 分享码');
   });
 
   it('shows completion celebration when all 8 trials are cleared', () => {
@@ -42,10 +67,62 @@ describe('M13-3b: Puzzle Trials Gallery Modal Renderer (残局演武)', () => {
       open: true,
       activePuzzleId: null,
       completedPuzzles: [...ALL_PUZZLE_IDS],
+      puzzleRecords: {},
       inkShards: 500,
     });
     expect(html).toContain('已破阵 8 / 8');
     expect(html).toContain('全 8 关破阵圆满（累计已领 +240 墨晶）');
     expect(html).not.toContain('首通 +');
+  });
+
+  it('renders puzzle honor seals in Records tab and distinct puzzle copy in Unlocks tab', () => {
+    const store = new MetaProgressStore(null);
+    const metaData = {
+      ...store.getData(),
+      completedPuzzles: ['pz_01_highland_antiair'] as const,
+    };
+    const recordsHtml = renderMetaModalBody({
+      open: true,
+      activeTab: 'records',
+      codexSubTab: 'heroes',
+      runeFilter: 'all',
+      runMode: 'standard',
+      isCustomMode: false,
+      isPuzzleMode: true,
+      todayDailyDate: '2026-12-02',
+      dailySeed: 12345,
+      metaData,
+      unlockedHeroCount: 10,
+      unlockedRuneCount: 24,
+      activeHeroPoolCount: 16,
+      activeRunePoolCount: 40,
+      verifiedRunStatuses: {},
+      replayVerifyResult: null,
+    });
+    expect(recordsHtml).toContain('残局演武 · 战术破阵印章（1 / 8）');
+    expect(recordsHtml).toContain('data-action="meta-open-puzzles"');
+    expect(recordsHtml).toContain('#1 高台截风 ✓');
+
+    const unlocksHtml = renderMetaModalBody({
+      open: true,
+      activeTab: 'unlocks',
+      codexSubTab: 'heroes',
+      runeFilter: 'all',
+      runMode: 'standard',
+      isCustomMode: false,
+      isPuzzleMode: true,
+      todayDailyDate: '2026-12-02',
+      dailySeed: 12345,
+      metaData,
+      unlockedHeroCount: 10,
+      unlockedRuneCount: 24,
+      activeHeroPoolCount: 16,
+      activeRunePoolCount: 40,
+      verifiedRunStatuses: {},
+      replayVerifyResult: null,
+    });
+    expect(unlocksHtml).toContain('当前为残局演武预设阵容');
+    expect(unlocksHtml).not.toContain('沙盒奇局公平池');
+    expect(unlocksHtml).not.toContain('data-action="apply-pool-restart"');
   });
 });

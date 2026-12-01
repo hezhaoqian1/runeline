@@ -21,6 +21,7 @@ import { renderMetaModalBody } from '../../src/ui/metaModal';
 import {
   CUSTOM_CODE_PREFIX,
   MAX_CUSTOM_MUTATORS,
+  RLC_WIRE_LIMITS,
   decodeCustomChallengeCode,
   defaultCustomChallengeConfig,
   encodeCustomChallengeCode,
@@ -193,8 +194,77 @@ describe('M12-3: Custom Challenge Workshop (RLC Puzzle Codes & Sandbox Determini
     const stdHtml = renderMetaModalBody({ ...baseState, isCustomMode: false });
     expect(stdHtml).toContain('按新卡池重开');
 
-    // Custom sandbox mode uses full 16/40 fair pool intentionally -> MUST NOT prompt to restart standard pool
+    // Custom sandbox mode uses full fair pool intentionally -> MUST NOT prompt to restart standard pool
     const customHtml = renderMetaModalBody({ ...baseState, isCustomMode: true });
     expect(customHtml).not.toContain('按新卡池重开');
+  });
+
+  it('M14-3: supports extended 3-part RLC codes for 8+ mutators/maps/ascensions with strict checksum & bounds validation', () => {
+    expect(RLC_WIRE_LIMITS.maxMutators).toBeGreaterThanOrEqual(30);
+    expect(RLC_WIRE_LIMITS.maxMaps).toBeGreaterThanOrEqual(8);
+    expect(RLC_WIRE_LIMITS.maxDifficulties).toBeGreaterThanOrEqual(8);
+
+    const cfg: CustomChallengeConfig = {
+      seed: 20261202,
+      mapId: 'ink_spiral',
+      difficulty: 'abyss_seal',
+      mutators: [ALL_WEEKLY_MUTATOR_IDS[0]!, ALL_WEEKLY_MUTATOR_IDS[3]!, ALL_WEEKLY_MUTATOR_IDS[5]!],
+    };
+    const extCode = encodeCustomChallengeCode(cfg, true);
+    expect(extCode.startsWith(CUSTOM_CODE_PREFIX)).toBe(true);
+    expect(extCode.slice(CUSTOM_CODE_PREFIX.length).split('-')).toHaveLength(3);
+    expect(extCode.length).toBeLessThanOrEqual(20);
+
+    const dec = decodeCustomChallengeCode(` ${extCode.toLowerCase()} `);
+    expect(dec.ok).toBe(true);
+    if (dec.ok) {
+      expect(dec.config).toEqual(normalizeCustomChallengeConfig(cfg));
+    }
+
+    // Single-char typo caught by 6-bit FNV checksum
+    const parts = extCode.slice(CUSTOM_CODE_PREFIX.length).split('-');
+    const mutatedMut = parts[1] === '1' ? '2' : '1';
+    expect(decodeCustomChallengeCode(`${CUSTOM_CODE_PREFIX}${parts[0]}-${mutatedMut}-${parts[2]}`).ok).toBe(false);
+    // 4-part malformed code rejected
+    expect(decodeCustomChallengeCode(`${extCode}-EXTRA`).ok).toBe(false);
+
+    // Verbatim frozen pre-M14-3 (eefaac2) RLC v1 codes decode identically and re-encode bit-for-bit identical
+    const frozenLegacyRlcV1: readonly { code: string; expected: CustomChallengeConfig }[] = [
+      {
+        code: 'RLC-FV-C29N5',
+        expected: {
+          seed: 20261201,
+          mapId: 'ink_spiral',
+          difficulty: 'abyss_seal',
+          mutators: ['mut_turbo_energy', 'mut_glass_cannon', 'mut_horde_surge'],
+        },
+      },
+      {
+        code: 'RLC-39I-GJDGXR',
+        expected: {
+          seed: 999_999_999,
+          mapId: 'star_summit',
+          difficulty: 'ink_tribulation',
+          mutators: ['mut_overclock_boss'],
+        },
+      },
+      {
+        code: 'RLC-BB5-93CI',
+        expected: {
+          seed: 424242,
+          mapId: 'youjian_ravine',
+          difficulty: 'normal',
+          mutators: ['mut_choke_mastery', 'mut_rich_reroll'],
+        },
+      },
+    ];
+    for (const tc of frozenLegacyRlcV1) {
+      const parsed = decodeCustomChallengeCode(tc.code);
+      expect(parsed.ok, tc.code).toBe(true);
+      if (parsed.ok) {
+        expect(parsed.config).toEqual(tc.expected);
+        expect(encodeCustomChallengeCode(parsed.config)).toBe(tc.code);
+      }
+    }
   });
 });

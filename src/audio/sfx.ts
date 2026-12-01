@@ -1,5 +1,17 @@
 import type { RuneColor, SimEvent, UltTimingGrade } from '../sim';
 
+export type UltImpactAudioCue = 'perfect' | 'conflict' | 'early' | 'good';
+
+export function classifyUltImpactCue(
+  grade: UltTimingGrade,
+  ultConflict: boolean,
+): UltImpactAudioCue {
+  if (ultConflict) return 'conflict';
+  if (grade === 'perfect') return 'perfect';
+  if (grade === 'early') return 'early';
+  return 'good';
+}
+
 const RUNE_BASE_FREQ: Record<RuneColor, number> = {
   gold: 523.25,
   vermilion: 392.0,
@@ -15,6 +27,7 @@ export class ProceduralAudio {
   private lastAttackAt = -1;
   private lastKillAt = -1;
   private lastLeakAt = -1;
+  private lastDeathwardAt = -1;
 
   setExternalActive(active: boolean): void {
     this.externalActive = Boolean(active);
@@ -112,17 +125,17 @@ export class ProceduralAudio {
 
     const now = ctx.currentTime;
     let hasUltImpact = false;
+    let hasBossInterrupt = false;
     for (let i = 0; i < events.length; i++) {
-      if (events[i]!.type === 'ult_impact') {
-        hasUltImpact = true;
-        break;
-      }
+      const t = events[i]!.type;
+      if (t === 'ult_impact') hasUltImpact = true;
+      else if (t === 'boss_interrupted') hasBossInterrupt = true;
     }
     for (let i = 0; i < events.length; i++) {
       const ev = events[i]!;
       switch (ev.type) {
         case 'attack':
-          if (!hasUltImpact && now - this.lastAttackAt >= 0.085) {
+          if (!hasUltImpact && !hasBossInterrupt && now - this.lastAttackAt >= 0.085) {
             this.lastAttackAt = now;
             const base = RUNE_BASE_FREQ[ev.color];
             this.tone(base, base * 0.72, 0.055, 'triangle', 0.035);
@@ -135,10 +148,15 @@ export class ProceduralAudio {
           }
           break;
         case 'ult_impact':
-          this.playUltImpact(ev.color, ev.timingGrade);
+          if (hasBossInterrupt) {
+            // Keep sub-impact punch only so boss_interrupted's heroic triad carries the climax cleanly (<=4 voices total)
+            this.tone(RUNE_BASE_FREQ[ev.color] * 0.48, 84, 0.24, 'sawtooth', 0.095);
+          } else {
+            this.playUltImpact(ev.color, ev.timingGrade, Boolean(ev.ultConflict));
+          }
           break;
         case 'enemy_killed':
-          if (!hasUltImpact && now - this.lastKillAt >= 0.07) {
+          if (!hasUltImpact && !hasBossInterrupt && now - this.lastKillAt >= 0.07) {
             this.lastKillAt = now;
             this.tone(240, 140, 0.07, 'sine', 0.04);
           }
@@ -176,7 +194,14 @@ export class ProceduralAudio {
           this.tone(180, 92, 0.3, 'sawtooth', 0.11);
           break;
         case 'boss_interrupted':
-          this.playArpeggio([587.33, 783.99, 1046.5], 0.04, 0.09);
+          // Crisp heroic ascending-fifth jade chime for Boss telegraph break
+          this.playArpeggio([587.33, 880.0, 1174.66], 0.038, 0.095);
+          break;
+        case 'deathward_pulse':
+          if (!hasUltImpact && !hasBossInterrupt && now - this.lastDeathwardAt >= 0.25) {
+            this.lastDeathwardAt = now;
+            this.tone(440, 660, 0.11, 'triangle', 0.045);
+          }
           break;
         case 'damage':
           break;
@@ -201,13 +226,18 @@ export class ProceduralAudio {
     this.tone(base, base * 2.0, 0.22, 'sine', 0.07);
   }
 
-  private playUltImpact(color: RuneColor, grade: UltTimingGrade): void {
+  private playUltImpact(color: RuneColor, grade: UltTimingGrade, ultConflict: boolean): void {
     const base = RUNE_BASE_FREQ[color];
-    if (grade === 'perfect') {
+    const cue = classifyUltImpactCue(grade, ultConflict);
+    if (cue === 'conflict') {
+      // Distinct muted descending minor-second dissonance for 灵脉冲突 (2 voices)
+      this.tone(base * 0.42, 74, 0.2, 'sine', 0.075);
+      this.tone(base * 0.78, base * 0.62, 0.19, 'triangle', 0.055);
+    } else if (cue === 'perfect') {
       // Crisp resonant bell chime + heavy impact for 破阵绝机 (4 nodes total instead of 8 on instant cast+impact)
       this.tone(base * 0.5, 86, 0.3, 'sawtooth', 0.105);
       this.playArpeggio([base, base * 1.5, base * 2.0], 0.036, 0.08);
-    } else if (grade === 'early') {
+    } else if (cue === 'early') {
       // Muffled dull thud for 过早散阵
       this.tone(base * 0.36, 62, 0.18, 'sine', 0.065);
     } else {
