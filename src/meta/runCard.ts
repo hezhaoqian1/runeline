@@ -426,6 +426,73 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
+export interface RunCardChipPlacement {
+  readonly label: string;
+  readonly row: number;
+  readonly xOffset: number;
+  readonly width: number;
+}
+
+/**
+ * Truncates text cleanly with an ellipsis so it never intrudes into the top-right vermilion seal.
+ */
+export function fitCanvasTextToWidth(
+  text: string,
+  maxWidth: number,
+  measure: (s: string) => number,
+): string {
+  if (maxWidth <= 0) return '';
+  if (measure(text) <= maxWidth) return text;
+  let lo = 0;
+  let hi = text.length;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (measure(`${text.slice(0, mid)}…`) <= maxWidth) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return lo > 0 ? `${text.slice(0, lo)}…` : '…';
+}
+
+/**
+ * Wraps mutator chips across rows so Row 0 clears the vermilion seal and all rows stay inside the scroll frame.
+ */
+export function layoutMutatorChipRows(
+  labels: readonly string[],
+  measureText: (s: string) => number,
+  firstRowMaxWidth: number,
+  nextRowMaxWidth: number,
+  padHorizontal = 20,
+  gap = 10,
+): { readonly placements: RunCardChipPlacement[]; readonly rowCount: number } {
+  const placements: RunCardChipPlacement[] = [];
+  let row = 0;
+  let cursorX = 0;
+  for (let i = 0; i < labels.length; i++) {
+    const raw = labels[i]!;
+    let rowMax = row === 0 ? firstRowMaxWidth : nextRowMaxWidth;
+    let w = measureText(raw) + padHorizontal;
+    if (cursorX > 0 && cursorX + w > rowMax) {
+      row += 1;
+      cursorX = 0;
+      rowMax = nextRowMaxWidth;
+    }
+    let label = raw;
+    if (w > rowMax) {
+      label = fitCanvasTextToWidth(raw, Math.max(24, rowMax - padHorizontal), measureText);
+      w = Math.min(rowMax, measureText(label) + padHorizontal);
+    }
+    placements.push({ label, row, xOffset: cursorX, width: w });
+    cursorX += w + gap;
+  }
+  return {
+    placements,
+    rowCount: placements.length === 0 ? 0 : row + 1,
+  };
+}
+
 export async function renderRunCardPng(input: RunCardRenderInput): Promise<RunCardRenderOutput> {
   if (typeof document === 'undefined') {
     throw new Error('Canvas2D 仅可在浏览器环境生成战绩图');
@@ -442,22 +509,40 @@ export async function renderRunCardPng(input: RunCardRenderInput): Promise<RunCa
       ];
 
   const width = 960;
+  const padX = 38;
+  const contentW = width - padX * 2;
+  const sealX = width - padX - 78;
+  const firstRowChipMaxW = sealX - padX - 14;
   const heroRowsCount = Math.max(1, Math.min(8, analytics.rows.length));
-  const hasWeeklyRules = snapshot.weeklyMutators.length > 0;
-  const headerH = hasWeeklyRules ? 132 : 104;
+  const mutatorLabels: string[] = [];
+  for (const id of snapshot.weeklyMutators) {
+    if (!isValidWeeklyMutatorId(id)) continue;
+    const def = WEEKLY_MUTATOR_DEFS[id];
+    mutatorLabels.push(`✦ ${def.name}：${def.shortTag}`);
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('无法初始化 Canvas2D 绘图上下文');
+  }
+
+  ctx.font = '600 13px "Microsoft YaHei", sans-serif';
+  const chipLayout = layoutMutatorChipRows(
+    mutatorLabels,
+    (s) => ctx.measureText(s).width,
+    firstRowChipMaxW,
+    contentW,
+  );
+  const headerH = chipLayout.rowCount > 0 ? 102 + chipLayout.rowCount * 32 : 104;
   const metricsH = 74;
   const synergyH = analytics.activeSynergies.length > 0 ? 38 : 0;
   const heroesSectionH = 34 + heroRowsCount * 34 + 14;
   const codeBoxH = 44 + codeLines.length * 16 + 14;
   const height = 28 + headerH + 14 + metricsH + (synergyH > 0 ? synergyH + 10 : 0) + 14 + heroesSectionH + 14 + codeBoxH + 28;
-
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
   canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    throw new Error('无法初始化 Canvas2D 绘图上下文');
-  }
 
   // 1. Parchment ink-wash backdrop
   const bg = ctx.createLinearGradient(0, 0, width, height);
@@ -490,8 +575,6 @@ export async function renderRunCardPng(input: RunCardRenderInput): Promise<RunCa
   drawRoundedRect(ctx, 20, 20, width - 40, height - 40, 9);
   ctx.stroke();
 
-  const padX = 38;
-  const contentW = width - padX * 2;
   let y = 38;
 
   // 2. Header + Vermilion Seal
@@ -540,16 +623,21 @@ export async function renderRunCardPng(input: RunCardRenderInput): Promise<RunCa
   ctx.font = '700 30px "Noto Serif SC", "Microsoft YaHei", serif';
   ctx.fillText('符阵一线 · 战绩宣纸录', padX, y + 30);
 
+  const rawSubtitle = `${modeTag}  |  ${mapName}  |  种子 #${snapshot.seed}  |  60Hz 哈希 ${stateHash}`;
+  const maxSubtitleW = sealX - padX - 16;
   ctx.fillStyle = '#655644';
   ctx.font = '600 15px "Microsoft YaHei", sans-serif';
-  ctx.fillText(
-    `${modeTag}  |  ${mapName}  |  种子 #${snapshot.seed}  |  60Hz 哈希 ${stateHash}`,
-    padX,
-    y + 58,
+  if (ctx.measureText(rawSubtitle).width > maxSubtitleW) {
+    ctx.font = '600 13.5px "Microsoft YaHei", sans-serif';
+  }
+  const fittedSubtitle = fitCanvasTextToWidth(
+    rawSubtitle,
+    maxSubtitleW,
+    (s) => ctx.measureText(s).width,
   );
+  ctx.fillText(fittedSubtitle, padX, y + 58);
 
   // Vermilion stamp seal (top right)
-  const sealX = width - padX - 78;
   const sealY = y + 2;
   ctx.save();
   drawRoundedRect(ctx, sealX, sealY, 74, 74, 10);
@@ -565,25 +653,21 @@ export async function renderRunCardPng(input: RunCardRenderInput): Promise<RunCa
   ctx.fillText(sealText, sealX + 37, sealY + 47);
   ctx.restore();
 
-  // Weekly mutator chips if active
-  if (hasWeeklyRules) {
-    let chipX = padX;
-    const chipY = y + 74;
+  // Weekly / Custom mutator chips if active (wrapped cleanly around the seal & right border)
+  if (chipLayout.placements.length > 0) {
     ctx.font = '600 13px "Microsoft YaHei", sans-serif';
-    for (const id of snapshot.weeklyMutators) {
-      if (!isValidWeeklyMutatorId(id)) continue;
-      const def = WEEKLY_MUTATOR_DEFS[id];
-      const text = `✦ ${def.name}：${def.shortTag}`;
-      const tw = ctx.measureText(text).width + 20;
-      drawRoundedRect(ctx, chipX, chipY, tw, 26, 13);
+    for (let i = 0; i < chipLayout.placements.length; i++) {
+      const chip = chipLayout.placements[i]!;
+      const cx = padX + chip.xOffset;
+      const cy = y + 74 + chip.row * 32;
+      drawRoundedRect(ctx, cx, cy, chip.width, 26, 13);
       ctx.fillStyle = 'rgba(92, 62, 138, 0.14)';
       ctx.fill();
       ctx.strokeStyle = 'rgba(92, 62, 138, 0.55)';
       ctx.lineWidth = 1;
       ctx.stroke();
       ctx.fillStyle = '#472b73';
-      ctx.fillText(text, chipX + 10, chipY + 17);
-      chipX += tw + 10;
+      ctx.fillText(chip.label, cx + 10, cy + 17);
     }
   }
 

@@ -27,6 +27,11 @@ import {
   type WeeklyMutatorId,
 } from '../sim';
 import type { ReplayBundle } from './storage';
+import {
+  CURRENT_BALANCE_VERSION,
+  LEGACY_BALANCE_VERSION,
+  isValidBalanceVersion,
+} from './balanceVersion';
 
 export const SHARE_CODE_PREFIX = 'RL2-';
 export const LEGACY_SHARE_CODE_PREFIX = 'RL1-';
@@ -76,7 +81,8 @@ const RL2_FLAG_VER_MASK = 0x03;
 const RL2_FLAG_HASH_U32 = 0x04;
 const RL2_FLAG_SEED_U32 = 0x08;
 const RL2_FLAG_HAS_OPTS = 0x10;
-const RL2_FLAG_RESERVED = 0xe0;
+const RL2_FLAG_HAS_BALANCE_VER = 0x20;
+const RL2_FLAG_RESERVED = 0xc0;
 
 export const RL2_WIRE_LIMITS = {
   maxHeroes: 255,
@@ -194,6 +200,8 @@ function base64UrlToBytes(b64url: string): Uint8Array | null {
     for (let i = 0; i < bin.length; i++) {
       out[i] = bin.charCodeAt(i);
     }
+    // Enforce canonical Base64url encoding (rejects non-zero trailing padding bits)
+    if (bytesToBase64Url(out) !== b64url) return null;
     return out;
   } catch {
     return null;
@@ -303,6 +311,28 @@ function decodeBonusTagCounts(raw: unknown): Partial<Record<Tag, number>> | null
   return clean;
 }
 
+function validateFeaturedPoolSubsets(
+  opt: RunelineSimOptions,
+): { ok: true } | { ok: false; error: string } {
+  if (opt.featuredHeroes && opt.unlockedHeroes) {
+    const heroPool = new Set<HeroId>(opt.unlockedHeroes);
+    for (let i = 0; i < opt.featuredHeroes.length; i++) {
+      if (!heroPool.has(opt.featuredHeroes[i]!)) {
+        return { ok: false, error: '回放置顶英雄不在已解锁英雄池内' };
+      }
+    }
+  }
+  if (opt.featuredRunes && opt.unlockedRunes) {
+    const runePool = new Set<RuneId>(opt.unlockedRunes);
+    for (let i = 0; i < opt.featuredRunes.length; i++) {
+      if (!runePool.has(opt.featuredRunes[i]!)) {
+        return { ok: false, error: '回放置顶符文不在已解锁符文池内' };
+      }
+    }
+  }
+  return { ok: true };
+}
+
 function decodeCompactOptions(
   raw: unknown,
 ): { ok: true; options?: RunelineSimOptions } | { ok: false; error: string } {
@@ -409,9 +439,13 @@ function decodeCompactOptions(
     out.weeklyMutators = list;
   }
 
+  const opts = out as RunelineSimOptions;
+  const subsetCheck = validateFeaturedPoolSubsets(opts);
+  if (!subsetCheck.ok) return subsetCheck;
+
   return {
     ok: true,
-    ...(Object.keys(out).length > 0 ? { options: out as RunelineSimOptions } : {}),
+    ...(Object.keys(out).length > 0 ? { options: opts } : {}),
   };
 }
 
@@ -556,7 +590,7 @@ function sanitizeJsonCommand(raw: unknown): SimCommand | null {
   }
 }
 
-function sanitizeJsonOptions(
+export function sanitizeReplayOptions(
   raw: unknown,
 ): { ok: true; options?: RunelineSimOptions } | { ok: false; error: string } {
   if (raw === undefined) return { ok: true };
@@ -655,9 +689,12 @@ function sanitizeJsonOptions(
   if (out.puzzleId !== undefined && Object.keys(out).length > 1) {
     return { ok: false, error: '残局回放不允许混入其他自定义规则字段' };
   }
+  const opts = out as RunelineSimOptions;
+  const subsetCheck = validateFeaturedPoolSubsets(opts);
+  if (!subsetCheck.ok) return subsetCheck;
   return {
     ok: true,
-    ...(Object.keys(out).length > 0 ? { options: out as RunelineSimOptions } : {}),
+    ...(Object.keys(out).length > 0 ? { options: opts } : {}),
   };
 }
 
@@ -1153,6 +1190,9 @@ function readBinaryOptions(
   } else if (mask & OPT_UH_LIST) {
     const list = readBinaryHeroList(r, ALL_HERO_IDS.length, false, false);
     if (!list) return { ok: false, error: '分享码解锁英雄列表无效' };
+    if (ver === RL2_VERSION_EXT && isStrictlyIncreasingIndices(encodeHeroList(list))) {
+      return { ok: false, error: '分享码解锁英雄列表非规范编码' };
+    }
     out.unlockedHeroes = list;
   }
   if (mask & OPT_UR_ALL) {
@@ -1180,6 +1220,9 @@ function readBinaryOptions(
   } else if (mask & OPT_UR_LIST) {
     const list = readBinaryRuneList(r, ALL_RUNE_IDS.length, false, false);
     if (!list) return { ok: false, error: '分享码解锁符文列表无效' };
+    if (ver === RL2_VERSION_EXT && isStrictlyIncreasingIndices(encodeRuneList(list))) {
+      return { ok: false, error: '分享码解锁符文列表非规范编码' };
+    }
     out.unlockedRunes = list;
   }
   if (mask & OPT_STARTER_HEROES) {
@@ -1250,7 +1293,11 @@ function readBinaryOptions(
     out.puzzleId = ALL_PUZZLE_IDS[idx]! as PuzzleTrialId;
   }
 
-  return { ok: true, options: out as RunelineSimOptions };
+  const opts = out as RunelineSimOptions;
+  const subsetCheck = validateFeaturedPoolSubsets(opts);
+  if (!subsetCheck.ok) return subsetCheck;
+
+  return { ok: true, options: opts };
 }
 
 function writeBinaryCommand(w: BinaryWriter, dt: number, cmd: SimCommand): void {
@@ -1399,10 +1446,17 @@ function readBinaryCommand(
  * Packs `(opcode 4-bit | arg 4-bit)` + LEB128 delta-ticks + raw 4-byte hash + hero/rune bitmasks
  * (~75% smaller than `RL1-` JSON and ~95% smaller than raw replay JSON).
  */
-export function encodeReplayShareCode(replay: SimReplay, stateHash: string): string {
+export function encodeReplayShareCode(
+  replay: SimReplay,
+  stateHash: string,
+  balanceVersion = CURRENT_BALANCE_VERSION,
+): string {
   const cleanHash = typeof stateHash === 'string' ? stateHash.trim() : '';
   if (cleanHash.length === 0 || cleanHash.length > 64) {
     throw new RangeError('stateHash must be a non-empty string (<= 64 chars)');
+  }
+  if (!isValidBalanceVersion(balanceVersion)) {
+    throw new RangeError(`Invalid replay balanceVersion: ${String(balanceVersion)}`);
   }
   if (typeof replay.seed !== 'number' || !Number.isFinite(replay.seed)) {
     throw new RangeError(`Invalid replay seed: ${String(replay.seed)}`);
@@ -1419,13 +1473,14 @@ export function encodeReplayShareCode(replay: SimReplay, stateHash: string): str
   const seedIsU32 = Number.isInteger(replay.seed) && replay.seed >= 0 && replay.seed <= 0xffffffff;
   const hasOpts = hasDefinedOptions(replay.options);
 
-  let flags = RL2_VERSION_EXT;
+  let flags = RL2_VERSION_EXT | RL2_FLAG_HAS_BALANCE_VER;
   if (hashIsU32) flags |= RL2_FLAG_HASH_U32;
   if (seedIsU32) flags |= RL2_FLAG_SEED_U32;
   if (hasOpts) flags |= RL2_FLAG_HAS_OPTS;
 
   const w = new BinaryWriter();
   w.writeByte(flags);
+  w.writeVarint(balanceVersion);
 
   if (hashIsU32) {
     for (let i = 0; i < 8; i += 2) {
@@ -1475,6 +1530,18 @@ function decodeReplayShareCodeV2(bytes: Uint8Array): DecodeReplayShareResult {
     return { ok: false, error: '分享码版本号或标志位不受支持' };
   }
   const ver: typeof RL2_VERSION_LEGACY | typeof RL2_VERSION_EXT = rawVer;
+  const hasBalanceVer = (flags & RL2_FLAG_HAS_BALANCE_VER) !== 0;
+  if (ver === RL2_VERSION_LEGACY && hasBalanceVer) {
+    return { ok: false, error: '分享码版本号或标志位不受支持' };
+  }
+  let balanceVersion = LEGACY_BALANCE_VERSION;
+  if (hasBalanceVer) {
+    const rawBv = r.readVarint();
+    if (rawBv === null || !isValidBalanceVersion(rawBv)) {
+      return { ok: false, error: '分享码平衡版本号无效' };
+    }
+    balanceVersion = rawBv;
+  }
 
   let stateHash: string;
   if (flags & RL2_FLAG_HASH_U32) {
@@ -1488,16 +1555,29 @@ function decodeReplayShareCodeV2(bytes: Uint8Array): DecodeReplayShareResult {
     }
     const hb = r.readBytes(hLen);
     if (!hb) return { ok: false, error: '分享码校验摘要被截断' };
+    let rawHash: string;
     try {
-      stateHash = new TextDecoder('utf-8', { fatal: true }).decode(hb).trim();
+      rawHash = new TextDecoder('utf-8', { fatal: true }).decode(hb);
     } catch {
       return { ok: false, error: '分享码校验摘要编码损坏' };
     }
+    stateHash = rawHash.trim();
     if (!stateHash) return { ok: false, error: '分享码缺少有效 stateHash 校验摘要' };
+    if (ver === RL2_VERSION_EXT && (rawHash !== stateHash || HEX_8_PATTERN.test(stateHash))) {
+      return { ok: false, error: '分享码校验摘要非规范编码' };
+    }
   }
 
-  const seed = (flags & RL2_FLAG_SEED_U32) !== 0 ? r.readVarint() : r.readFloat64();
+  const seedIsU32Flag = (flags & RL2_FLAG_SEED_U32) !== 0;
+  const seed = seedIsU32Flag ? r.readVarint() : r.readFloat64();
   if (seed === null) return { ok: false, error: '分享码种子字段损坏' };
+  if (
+    ver === RL2_VERSION_EXT &&
+    !seedIsU32Flag &&
+    (Object.is(seed, -0) || (Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff))
+  ) {
+    return { ok: false, error: '分享码种子字段非规范编码' };
+  }
 
   const totalTicks = r.readVarint();
   if (totalTicks === null || totalTicks > MAX_DECODED_TICKS) {
@@ -1546,6 +1626,7 @@ function decodeReplayShareCodeV2(bytes: Uint8Array): DecodeReplayShareResult {
     format: 'share_code',
     bundle: {
       version: 1,
+      balanceVersion,
       stateHash,
       replay,
     },
@@ -1608,6 +1689,7 @@ function decodeReplayShareCodeV1(bytes: Uint8Array): DecodeReplayShareResult {
     format: 'share_code',
     bundle: {
       version: 1,
+      balanceVersion: LEGACY_BALANCE_VERSION,
       stateHash: p.h.trim(),
       replay,
     },
@@ -1666,6 +1748,13 @@ export function decodeReplayShareInput(rawInput: string): DecodeReplayShareResul
       return { ok: false, error: '回放 JSON 缺少有效 replay 字段' };
     }
     if (
+      parsed.balanceVersion !== undefined &&
+      !isValidBalanceVersion(parsed.balanceVersion)
+    ) {
+      return { ok: false, error: '回放 JSON 平衡版本号无效' };
+    }
+    const balanceVersion = parsed.balanceVersion ?? LEGACY_BALANCE_VERSION;
+    if (
       typeof parsed.stateHash !== 'string' ||
       parsed.stateHash.trim().length === 0 ||
       parsed.stateHash.length > 64
@@ -1682,7 +1771,7 @@ export function decodeReplayShareInput(rawInput: string): DecodeReplayShareResul
     if (!Array.isArray(rep.commands) || rep.commands.length > MAX_DECODED_COMMANDS) {
       return { ok: false, error: '回放 JSON 指令数组无效或超限' };
     }
-    const optRes = sanitizeJsonOptions(rep.options);
+    const optRes = sanitizeReplayOptions(rep.options);
     if (!optRes.ok) return optRes;
 
     const cleanCommands: RecordedCommand[] = [];
@@ -1713,6 +1802,7 @@ export function decodeReplayShareInput(rawInput: string): DecodeReplayShareResul
       format: 'json',
       bundle: {
         version: 1,
+        balanceVersion,
         stateHash: parsed.stateHash.trim(),
         replay: sanitizedReplay,
       },

@@ -5,6 +5,7 @@ import {
   ALL_WEEKLY_MUTATOR_IDS,
   RunelineSim,
   TICK_RATE,
+  getWeeklyChallengeConfig,
   type SimReplay,
 } from '../../src/sim';
 import { RL2_WIRE_LIMITS } from '../../src/meta/replayCode';
@@ -16,6 +17,8 @@ import {
   performRewardPick,
 } from '../../src/headless/bots';
 import {
+  CURRENT_BALANCE_VERSION,
+  LEGACY_BALANCE_VERSION,
   LEGACY_SHARE_CODE_PREFIX,
   MetaProgressStore,
   ReplayPlayer,
@@ -23,6 +26,7 @@ import {
   decodeReplayShareCode,
   decodeReplayShareInput,
   encodeReplayShareCode,
+  formatBalanceVersionNotice,
   parseAndVerifyReplayJson,
   serializeReplayBundle,
 } from '../../src/meta/storage';
@@ -740,9 +744,10 @@ describe('M11-1 & M11-2: Compact RL2/RL1 share codes, deterministic ReplayPlayer
     const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
     const binStr = atob(padded);
     const rawV3 = Uint8Array.from(binStr, (ch) => ch.charCodeAt(0));
-    // Layout: flags(1)=0x1f + hash(4) + seed(1) + totalTicks(1) + optMask(2 LEB128 bytes for OPT_UH_MASK(1<<6)|OPT_UR_MASK(1<<9)=0x240)
-    expect(rawV3[0]).toBe(0x1f);
-    const optMaskV3 = (rawV3[7]! & 0x7f) | ((rawV3[8]! & 0x7f) << 7);
+    // Layout: flags(1)=0x3f (v3 + hash_u32 + seed_u32 + has_opts + has_balance_ver) + balanceVer(1) + hash(4) + seed(1) + totalTicks(1) + optMask(2 LEB128 bytes for OPT_UH_MASK(1<<6)|OPT_UR_MASK(1<<9)=0x240)
+    expect(rawV3[0]).toBe(0x3f);
+    expect(rawV3[1]).toBe(CURRENT_BALANCE_VERSION);
+    const optMaskV3 = (rawV3[8]! & 0x7f) | ((rawV3[9]! & 0x7f) << 7);
     expect((optMaskV3 & (1 << 5)) === 0).toBe(true); // NOT OPT_UH_ALL
     expect((optMaskV3 & (1 << 8)) === 0).toBe(true); // NOT OPT_UR_ALL
     expect((optMaskV3 & (1 << 6)) !== 0).toBe(true); // Explicit OPT_UH_MASK
@@ -750,6 +755,7 @@ describe('M11-1 & M11-2: Compact RL2/RL1 share codes, deterministic ReplayPlayer
     const fullPoolDecoded = decodeReplayShareCode(fullPoolCode);
     expect(fullPoolDecoded.ok).toBe(true);
     if (fullPoolDecoded.ok) {
+      expect(fullPoolDecoded.bundle.balanceVersion).toBe(CURRENT_BALANCE_VERSION);
       expect(fullPoolDecoded.bundle.replay.options?.unlockedHeroes).toEqual([...ALL_HERO_IDS]);
       expect(fullPoolDecoded.bundle.replay.options?.unlockedRunes).toEqual([...ALL_RUNE_IDS]);
     }
@@ -772,8 +778,251 @@ describe('M11-1 & M11-2: Compact RL2/RL1 share codes, deterministic ReplayPlayer
     );
     expect(legacyAllDecoded.ok).toBe(true);
     if (legacyAllDecoded.ok) {
+      expect(legacyAllDecoded.bundle.balanceVersion).toBe(LEGACY_BALANCE_VERSION);
       expect(legacyAllDecoded.bundle.replay.options?.unlockedHeroes).toEqual(ALL_HERO_IDS.slice(0, 16));
       expect(legacyAllDecoded.bundle.replay.options?.unlockedRunes).toEqual(ALL_RUNE_IDS.slice(0, 40));
     }
+  });
+
+  it('tags RL2/JSON replays with balanceVersion and displays version-mismatch warnings for legacy replays', () => {
+    const encodeRawBytes = (bytes: number[]): string => {
+      const bin = String.fromCharCode(...bytes);
+      return `${SHARE_CODE_PREFIX}${btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')}`;
+    };
+
+    // 1) Current-version RL2 and JSON bundle round-trip with balanceMismatch=false & notice=null
+    const sample = recordSampleMatch({ seed: 224466, waves: 2 });
+    const currentCode = encodeReplayShareCode(sample.replay, sample.hash);
+    const decodedCurrent = decodeReplayShareCode(currentCode);
+    expect(decodedCurrent.ok).toBe(true);
+    if (decodedCurrent.ok) {
+      expect(decodedCurrent.bundle.balanceVersion).toBe(CURRENT_BALANCE_VERSION);
+    }
+    const verCurrent = parseAndVerifyReplayJson(currentCode);
+    expect(verCurrent.ok).toBe(true);
+    expect(verCurrent.balanceVersion).toBe(CURRENT_BALANCE_VERSION);
+    expect(verCurrent.balanceMismatch).toBe(false);
+    expect(verCurrent.balanceNotice).toBeUndefined();
+
+    const currentJson = serializeReplayBundle(sample.replay, sample.hash);
+    const verCurrentJson = parseAndVerifyReplayJson(currentJson);
+    expect(verCurrentJson.ok).toBe(true);
+    expect(verCurrentJson.balanceVersion).toBe(CURRENT_BALANCE_VERSION);
+    expect(verCurrentJson.balanceMismatch).toBe(false);
+
+    // 2) Frozen real pre-Block-1 (eefaac2) RL2-v2 code decodes as v1 and triggers the user-facing legacy notice
+    const legacyFrozenCode = 'RL2-HufRLajzrgyqCcwEAg__A____wAABQAGAAkABAAgAQAQ';
+    const decLegacy = decodeReplayShareCode(legacyFrozenCode);
+    expect(decLegacy.ok).toBe(true);
+    if (decLegacy.ok) {
+      expect(decLegacy.bundle.balanceVersion).toBe(LEGACY_BALANCE_VERSION);
+    }
+    const verLegacy = parseAndVerifyReplayJson(legacyFrozenCode);
+    expect(verLegacy.balanceVersion).toBe(LEGACY_BALANCE_VERSION);
+    expect(verLegacy.balanceMismatch).toBe(true);
+    expect(verLegacy.balanceNotice).toContain('此回放来自旧版本，结果可能不同');
+
+    // 3) Pre-tag RL2-v3 (flag 0x20 unset) and legacy JSON bundle without balanceVersion also default to v1
+    const preTagV3 = encodeRawBytes([0x0f, 0x11, 0x22, 0x33, 0x44, 1, 0, 0]);
+    const decPreTagV3 = decodeReplayShareCode(preTagV3);
+    expect(decPreTagV3.ok).toBe(true);
+    if (decPreTagV3.ok) {
+      expect(decPreTagV3.bundle.balanceVersion).toBe(LEGACY_BALANCE_VERSION);
+    }
+
+    const legacyJsonWithoutVer = JSON.stringify({
+      version: 1,
+      stateHash: sample.hash,
+      replay: sample.replay,
+    });
+    const decLegacyJson = decodeReplayShareInput(legacyJsonWithoutVer);
+    expect(decLegacyJson.ok).toBe(true);
+    if (decLegacyJson.ok) {
+      expect(decLegacyJson.bundle.balanceVersion).toBe(LEGACY_BALANCE_VERSION);
+    }
+    const verLegacyJson = parseAndVerifyReplayJson(legacyJsonWithoutVer);
+    expect(verLegacyJson.balanceVersion).toBe(LEGACY_BALANCE_VERSION);
+    expect(verLegacyJson.balanceMismatch).toBe(true);
+    expect(verLegacyJson.balanceNotice).toContain('此回放来自旧版本，结果可能不同');
+
+    // 4) Explicit older/newer balanceVersion preserves through RL2 encode/decode and flags mismatch appropriately
+    const explicitOldCode = encodeReplayShareCode(sample.replay, 'deadbeef', LEGACY_BALANCE_VERSION);
+    const decOld = decodeReplayShareCode(explicitOldCode);
+    expect(decOld.ok).toBe(true);
+    if (decOld.ok) {
+      expect(decOld.bundle.balanceVersion).toBe(LEGACY_BALANCE_VERSION);
+    }
+    const futureVer = CURRENT_BALANCE_VERSION + 5;
+    const futureCode = encodeReplayShareCode(sample.replay, sample.hash, futureVer);
+    const decFuture = decodeReplayShareCode(futureCode);
+    expect(decFuture.ok).toBe(true);
+    if (decFuture.ok) {
+      expect(decFuture.bundle.balanceVersion).toBe(futureVer);
+    }
+    expect(formatBalanceVersionNotice(futureVer)).toContain('更新版本');
+
+    // 5) Validation rejects malformed balance versions (v2 with 0x20 flag, v3 with bv=0 or bv=65536, invalid JSON bv, encoder out-of-range)
+    expect(decodeReplayShareCode(encodeRawBytes([0x2e, 2, 0x11, 0x22, 0x33, 0x44, 1, 0, 0])).ok).toBe(false);
+    expect(decodeReplayShareCode(encodeRawBytes([0x2f, 0, 0x11, 0x22, 0x33, 0x44, 1, 0, 0])).ok).toBe(false);
+    // 65536 in LEB128 = [0x80, 0x80, 0x04] (> MAX_BALANCE_VERSION=65535)
+    expect(
+      decodeReplayShareCode(encodeRawBytes([0x2f, 0x80, 0x80, 0x04, 0x11, 0x22, 0x33, 0x44, 1, 0, 0])).ok,
+    ).toBe(false);
+    expect(
+      decodeReplayShareInput(
+        JSON.stringify({ version: 1, balanceVersion: 0, stateHash: sample.hash, replay: sample.replay }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      decodeReplayShareInput(
+        JSON.stringify({ version: 1, balanceVersion: 65536, stateHash: sample.hash, replay: sample.replay }),
+      ).ok,
+    ).toBe(false);
+    expect(() => encodeReplayShareCode(sample.replay, sample.hash, 0)).toThrow(RangeError);
+    expect(() => encodeReplayShareCode(sample.replay, sample.hash, 65536)).toThrow(RangeError);
+
+    // 6) ReplayPlayer exposes balanceVersionMismatch & notice and softens final label on cross-version hash divergence
+    const legacyPlayer = new ReplayPlayer(sample.replay, 'deadbeef', '旧版分享', LEGACY_BALANCE_VERSION);
+    const initState = legacyPlayer.getState();
+    expect(initState.balanceVersion).toBe(LEGACY_BALANCE_VERSION);
+    expect(initState.balanceVersionMismatch).toBe(true);
+    expect(initState.balanceVersionNotice).toContain('此回放来自旧版本，结果可能不同');
+    legacyPlayer.seekToTick(sample.replay.totalTicks);
+    const endState = legacyPlayer.getState();
+    expect(endState.finished).toBe(true);
+    expect(endState.hashMatched).toBe(false);
+    expect(endState.lastActionLabel).toContain('跨版本');
+
+    // 7) MetaModal Tab 3 renders amber `.verify-box.warn` for cross-version hash divergence,
+    //    but still renders red `.verify-box.fail` for structurally broken v1 replays (totalWaves === 0)
+    const memMap = new Map<string, string>();
+    const memStorage = {
+      getItem: (k: string) => memMap.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        memMap.set(k, v);
+      },
+      removeItem: (k: string) => {
+        memMap.delete(k);
+      },
+    };
+    const store = new MetaProgressStore(memStorage);
+    const modalHtml = renderMetaModalBody({
+      open: true,
+      activeTab: 'replay',
+      codexSubTab: 'heroes',
+      runeFilter: 'all',
+      runMode: 'standard',
+      todayDailyDate: '2026-12-02',
+      dailySeed: 123456,
+      metaData: store.getData(),
+      unlockedHeroCount: store.getUnlockedHeroes().length,
+      unlockedRuneCount: store.getUnlockedRunes().length,
+      activeHeroPoolCount: store.getUnlockedHeroes().length,
+      activeRunePoolCount: store.getUnlockedRunes().length,
+      verifiedRunStatuses: {},
+      replayVerifyResult: verLegacy,
+    });
+    expect(modalHtml).toContain('verify-box warn');
+    expect(modalHtml).toContain('此回放来自旧版本，结果可能不同');
+
+    const corruptLegacyVerify = {
+      ok: false,
+      stateHash: '',
+      phase: 'prep' as const,
+      wave: 0,
+      totalWaves: 0,
+      baseHp: 0,
+      victory: false,
+      hashMatched: false,
+      error: '回放指令参数越界',
+      balanceVersion: LEGACY_BALANCE_VERSION,
+      balanceMismatch: true,
+      balanceNotice: formatBalanceVersionNotice(LEGACY_BALANCE_VERSION) ?? undefined,
+    };
+    const corruptModalHtml = renderMetaModalBody({
+      open: true,
+      activeTab: 'replay',
+      codexSubTab: 'heroes',
+      runeFilter: 'all',
+      runMode: 'standard',
+      todayDailyDate: '2026-12-02',
+      dailySeed: 123456,
+      metaData: store.getData(),
+      unlockedHeroCount: store.getUnlockedHeroes().length,
+      unlockedRuneCount: store.getUnlockedRunes().length,
+      activeHeroPoolCount: store.getUnlockedHeroes().length,
+      activeRunePoolCount: store.getUnlockedRunes().length,
+      verifiedRunStatuses: {},
+      replayVerifyResult: corruptLegacyVerify,
+    });
+    expect(corruptModalHtml).toContain('verify-box fail');
+    expect(corruptModalHtml).not.toContain('verify-box warn');
+
+    // 8) MetaProgressStore.load() preserves balanceVersion across reload for recentRuns, weeklyRecords, and puzzleRecords
+    store.recordCompletedRun({
+      mode: 'standard',
+      snapshot: sample.sim.getSnapshot(),
+      stateHash: sample.hash,
+      replay: sample.replay,
+    });
+    const weekKey = '2026-W49';
+    const wCfg = getWeeklyChallengeConfig(weekKey);
+    const wSim = new RunelineSim(wCfg.seed, {
+      enableDraft: true,
+      enableRewards: true,
+      waveSet: 'm1_full',
+      ...(wCfg.mapId !== 'qingya_trail' ? { mapId: wCfg.mapId } : {}),
+      weeklyMutators: wCfg.mutators,
+    });
+    const draftCands = wSim.getSnapshot().draft?.candidates ?? [];
+    for (const h of draftCands.slice(0, 3)) {
+      wSim.issueCommand({ type: 'pick_draft_hero', heroId: h });
+    }
+    wSim.issueCommand({ type: 'start_wave' });
+    wSim.step(TICK_RATE * 2);
+    const wSnap = { ...wSim.getSnapshot(), phase: 'defeat' as const, wave: 2, baseHp: 0 };
+    // Run to natural wave 2 or end-of-wave 1 so weekly verification accepts (>= wave 2)
+    for (let i = 0; i < TICK_RATE * 45 && wSim.getSnapshot().wave < 2 && wSim.getSnapshot().phase !== 'defeat'; i++) {
+      wSim.step(1);
+      if (wSim.getSnapshot().phase === 'reward') {
+        wSim.issueCommand({ type: 'pick_reward', choiceIndex: 0 });
+      }
+      if (wSim.getSnapshot().phase === 'prep') {
+        wSim.issueCommand({ type: 'start_wave' });
+      }
+    }
+    const wOutcome = store.recordCompletedRun({
+      mode: 'weekly',
+      weeklyKey: weekKey,
+      snapshot: wSim.getSnapshot().wave >= 2 ? wSim.getSnapshot() : wSnap,
+      stateHash: wSim.getStateHash(),
+      replay: wSim.exportReplay(),
+    });
+    expect(wOutcome.weeklyVerified).toBe(true);
+
+    // Clear Puzzle #1 deterministically and confirm puzzleRecords persists balanceVersion across reload
+    const pzSim = new RunelineSim(130101, { puzzleId: 'pz_01_highland_antiair' });
+    pzSim.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 0 });
+    pzSim.issueCommand({ type: 'start_wave' });
+    for (let t = 0; t < TICK_RATE * 60 && pzSim.getSnapshot().phase === 'wave'; t++) {
+      pzSim.step(1);
+      const s = pzSim.getSnapshot();
+      for (let slot = 0; slot < s.slots.length; slot++) {
+        const h = s.slots[slot];
+        if (h && h.energy >= h.maxEnergy) {
+          const pv = pzSim.previewUlt(slot);
+          if (pv && pv.hitCount >= 2) {
+            pzSim.issueCommand({ type: 'cast_ult', slotIndex: slot });
+          }
+        }
+      }
+    }
+    const pzRes = store.recordPuzzleClear('pz_01_highland_antiair', pzSim.exportReplay(), pzSim.getStateHash());
+    expect(pzRes.ok).toBe(true);
+
+    const reloaded = new MetaProgressStore(memStorage).getData();
+    expect(reloaded.recentRuns[0]?.balanceVersion).toBe(CURRENT_BALANCE_VERSION);
+    expect(reloaded.weeklyRecords[weekKey]?.balanceVersion).toBe(CURRENT_BALANCE_VERSION);
+    expect(reloaded.puzzleRecords.pz_01_highland_antiair?.balanceVersion).toBe(CURRENT_BALANCE_VERSION);
   });
 });

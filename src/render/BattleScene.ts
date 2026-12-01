@@ -15,7 +15,10 @@ import {
   type SimSnapshot,
   type UltPreview,
 } from '../sim';
-import { pickSpotlightUltSlot } from '../ui/tacticalFeedback';
+import {
+  getTerrainResonanceExtraRatio,
+  pickSpotlightUltSlot,
+} from '../ui/tacticalFeedback';
 import type { GraphicsQuality } from '../meta/settings';
 import {
   RUNE_PALETTE,
@@ -86,6 +89,7 @@ interface PooledSpriteEntry {
   sprite: Phaser.GameObjects.Image;
   lastSeen: number;
   lastAngle: number;
+  kindKey: string;
 }
 
 export interface BattleSceneCallbacks {
@@ -115,6 +119,8 @@ export class BattleScene extends Phaser.Scene {
   private mapStaticObjects: Phaser.GameObjects.GameObject[] = [];
 
   private slotImages: Phaser.GameObjects.Image[] = [];
+  private slotHotkeyTexts: Phaser.GameObjects.Text[] = [];
+  private slotHotkeyLabels: string[] = ['1', '2', '3', '4', '5', '6', '7', '8'];
   private heroSprites = new Map<number, Phaser.GameObjects.Image>();
   private heroAttackKick = new Map<number, number>();
 
@@ -191,6 +197,24 @@ export class BattleScene extends Phaser.Scene {
   constructor(callbacks: BattleSceneCallbacks) {
     super('battle');
     this.callbacks = callbacks;
+  }
+
+  setSlotHotkeyLabels(labels: readonly string[]): void {
+    let changed = false;
+    for (let i = 0; i < 8; i++) {
+      const next = labels[i]?.trim() || String(i + 1);
+      if (this.slotHotkeyLabels[i] !== next) {
+        this.slotHotkeyLabels[i] = next;
+        changed = true;
+      }
+      const txt = this.slotHotkeyTexts[i];
+      if (txt && txt.scene && txt.text !== next) {
+        txt.setText(next);
+      }
+    }
+    if (changed) {
+      this.lastReticleMetaKey = '';
+    }
   }
 
   setRenderSettings(quality: GraphicsQuality, screenShake: boolean): void {
@@ -395,6 +419,7 @@ export class BattleScene extends Phaser.Scene {
       this.barShieldBuf = [];
       this.setupMarkBuf = [];
       this.slotImages = [];
+      this.slotHotkeyTexts = [];
       this.mapStaticObjects = [];
     });
 
@@ -406,7 +431,32 @@ export class BattleScene extends Phaser.Scene {
     }
   }
 
+  private releaseActiveEntityPools(): void {
+    for (const entry of this.enemyMap.values()) {
+      const spr = entry.sprite;
+      if (!spr.scene) continue;
+      spr.setVisible(false);
+      if (spr.alpha !== 1) spr.setAlpha(1);
+      if (spr.scaleX !== 1 || spr.scaleY !== 1) spr.setScale(1);
+      if (spr.tintTopLeft !== 0xffffff) spr.clearTint();
+      const bucket: 30 | 31 | 32 = spr.depth === 32 ? 32 : spr.depth === 31 ? 31 : 30;
+      this.enemyFreePools[bucket].push(spr);
+    }
+    this.enemyMap.clear();
+    for (const entry of this.projectileMap.values()) {
+      const spr = entry.sprite;
+      if (!spr.scene) continue;
+      spr.setVisible(false);
+      if (spr.alpha !== 1) spr.setAlpha(1);
+      if (spr.scaleX !== 1 || spr.scaleY !== 1) spr.setScale(1);
+      if (spr.tintTopLeft !== 0xffffff) spr.clearTint();
+      this.projectileFreePool.push(spr);
+    }
+    this.projectileMap.clear();
+  }
+
   resetEffects(): void {
+    this.releaseActiveEntityPools();
     this.bursts = [];
     this.sealStamps = [];
     this.attackFlashes = [];
@@ -439,8 +489,29 @@ export class BattleScene extends Phaser.Scene {
     this.prevFreezeRimCount = 0;
     this.hideUnused(this.burnRimPool, 0, this.prevBurnRimCount);
     this.prevBurnRimCount = 0;
+    this.hideUnused(this.dangerRingPool, 0, this.prevDangerCount);
+    this.prevDangerCount = 0;
+    this.hideUnused(this.armorBreakRingPool, 0, this.prevArmorBreakCount);
+    this.prevArmorBreakCount = 0;
+    this.hideUnused(this.vulnTriPool, 0, this.prevVulnCount);
+    this.prevVulnCount = 0;
+    if (this.rangeGraphics && this.rangeGraphics.scene) {
+      this.rangeGraphics.clear();
+    }
+    if (this.zoneGraphics && this.zoneGraphics.scene) {
+      this.zoneGraphics.clear();
+    }
+    if (this.gateGraphics && this.gateGraphics.scene) {
+      this.gateGraphics.clear();
+    }
+    if (this.projectileTrailGraphics && this.projectileTrailGraphics.scene) {
+      this.projectileTrailGraphics.clear();
+    }
     if (this.enemyBarGraphics && this.enemyBarGraphics.scene) {
       this.enemyBarGraphics.clear();
+    }
+    if (this.reticleGraphics && this.reticleGraphics.scene) {
+      this.reticleGraphics.clear();
     }
     if (this.reticleLabel && this.reticleLabel.scene) {
       this.reticleLabel.setVisible(false);
@@ -510,11 +581,13 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private rebuildMapStaticLayer(mapId: MapId): void {
+    this.releaseActiveEntityPools();
     for (let i = 0; i < this.mapStaticObjects.length; i++) {
       this.mapStaticObjects[i]!.destroy();
     }
     this.mapStaticObjects = [];
     this.slotImages = [];
+    this.slotHotkeyTexts = [];
     for (const sprite of this.heroSprites.values()) {
       sprite.destroy();
     }
@@ -534,6 +607,7 @@ export class BattleScene extends Phaser.Scene {
   private createRuneSlots(mapId: MapId): void {
     const slots = getMapDef(mapId).slots;
     this.slotImages = [];
+    this.slotHotkeyTexts = [];
     for (let i = 0; i < slots.length; i++) {
       const slot = slots[i]!;
       const img = this.add
@@ -547,8 +621,9 @@ export class BattleScene extends Phaser.Scene {
       this.slotImages.push(img);
       this.mapStaticObjects.push(img);
 
+      const hkLabel = this.slotHotkeyLabels[i] ?? `${slot.hotkey}`;
       const hk = this.add
-        .text(slot.x - 35, slot.y - 33, `${slot.hotkey}`, {
+        .text(slot.x - 35, slot.y - 33, hkLabel, {
           fontFamily: '"Noto Serif SC", monospace',
           fontSize: '12px',
           fontStyle: 'bold',
@@ -558,6 +633,7 @@ export class BattleScene extends Phaser.Scene {
         })
         .setOrigin(0.5, 0.5)
         .setDepth(26);
+      this.slotHotkeyTexts.push(hk);
 
       const labelColor =
         slot.terrain === 'highland' ? '#8c6115' : slot.terrain === 'choke' ? '#9c3623' : '#186b6a';
@@ -1084,9 +1160,17 @@ export class BattleScene extends Phaser.Scene {
         sprite.setVisible(true);
         sprite.x = enemy.x;
         sprite.y = drawY;
-        entry = { sprite, lastSeen: stamp, lastAngle: Number.NaN };
+        entry = { sprite, lastSeen: stamp, lastAngle: Number.NaN, kindKey: enemy.type };
         this.enemyMap.set(enemy.id, entry);
       } else {
+        if (entry.kindKey !== enemy.type) {
+          const texKey = enemyTextureKey(enemy.type);
+          if (entry.sprite.texture.key !== texKey) {
+            entry.sprite.setTexture(texKey);
+          }
+          entry.kindKey = enemy.type;
+          entry.lastAngle = Number.NaN;
+        }
         entry.lastSeen = stamp;
         entry.sprite.x = enemy.x;
         entry.sprite.y = drawY;
@@ -1230,9 +1314,17 @@ export class BattleScene extends Phaser.Scene {
         sprite.setVisible(true);
         sprite.x = proj.x;
         sprite.y = proj.y;
-        entry = { sprite, lastSeen: stamp, lastAngle: Number.NaN };
+        entry = { sprite, lastSeen: stamp, lastAngle: Number.NaN, kindKey: proj.color };
         this.projectileMap.set(proj.id, entry);
       } else {
+        if (entry.kindKey !== proj.color) {
+          const texKey = projectileTextureKey(proj.color);
+          if (entry.sprite.texture.key !== texKey) {
+            entry.sprite.setTexture(texKey);
+          }
+          entry.kindKey = proj.color;
+          entry.lastAngle = Number.NaN;
+        }
         entry.lastSeen = stamp;
         entry.sprite.x = proj.x;
         entry.sprite.y = proj.y;
@@ -1344,6 +1436,7 @@ export class BattleScene extends Phaser.Scene {
           targetSlot.terrain,
           snapshot.runeBonuses,
           snapshot.weeklyMutators,
+          getTerrainResonanceExtraRatio(snapshot.endlessPacts),
         );
         const baseRange = HERO_DEFS[activePrepHeroId].range * snapshot.runeBonuses.globalRangeMult;
 
@@ -1926,17 +2019,18 @@ export class BattleScene extends Phaser.Scene {
       g.strokePath();
     }
 
+    const hotkeyLabel = this.slotHotkeyLabels[previewSlot] ?? String(previewSlot + 1);
     const labelText = isInterrupt
-      ? `[${previewSlot + 1}] ${def.name} · ⚡ 破招打断! ×${preview.hitCount}`
+      ? `[${hotkeyLabel}] ${def.name} · ⚡ 破招打断! ×${preview.hitCount}`
       : isComboPerfect
-        ? `[${previewSlot + 1}] ${def.name} · ✦ 连招绝机 ×${preview.hitCount}`
+        ? `[${hotkeyLabel}] ${def.name} · ✦ 连招绝机 ×${preview.hitCount}`
         : isPerfect
-          ? `[${previewSlot + 1}] ${def.name} · 破阵绝机 ×${preview.hitCount}`
+          ? `[${hotkeyLabel}] ${def.name} · 破阵绝机 ×${preview.hitCount}`
           : preview.ultConflict
-            ? `[${previewSlot + 1}] ${def.name} · 灵脉冲突 ×${preview.hitCount}`
+            ? `[${hotkeyLabel}] ${def.name} · 灵脉冲突 ×${preview.hitCount}`
             : isEarly
-              ? `[${previewSlot + 1}] ${def.name} · 过早散阵 ×${preview.hitCount}`
-              : `[${previewSlot + 1}] ${def.name} · 常规 ×${preview.hitCount}`;
+              ? `[${hotkeyLabel}] ${def.name} · 过早散阵 ×${preview.hitCount}`
+              : `[${hotkeyLabel}] ${def.name} · 常规 ×${preview.hitCount}`;
 
     const labelColor = isInterrupt
       ? '#b81d18'
@@ -1947,7 +2041,7 @@ export class BattleScene extends Phaser.Scene {
           : isEarly
             ? '#6e6559'
             : pal.css;
-    const metaKey = `${previewSlot}|${preview.grade}|${preview.willInterruptBoss ? 1 : 0}|${isComboPerfect ? 1 : 0}|${preview.ultConflict ? 1 : 0}`;
+    const metaKey = `${previewSlot}|${hotkeyLabel}|${preview.grade}|${preview.willInterruptBoss ? 1 : 0}|${isComboPerfect ? 1 : 0}|${preview.ultConflict ? 1 : 0}`;
     const metaChanged = metaKey !== this.lastReticleMetaKey;
     const minReticleUploadGap = snapshot.enemies.length > 60 ? 0.25 : 0.12;
     const canUploadHitDelta =

@@ -12,7 +12,6 @@ import {
   getWeeklyChallengeConfig,
   isValidDifficultyId,
   isValidMapId,
-  type ReplayVerifyResult,
   type RuneCategory,
   type RuneRarity,
 } from '../sim';
@@ -38,6 +37,7 @@ import {
   isDifficultyUnlocked,
   type AchievementCategory,
   type MetaProgressData,
+  type ReplayJsonVerifyResult,
   type RunMode,
 } from '../meta/storage';
 
@@ -96,6 +96,7 @@ const MILESTONE_ORDER: Readonly<Record<string, number>> = Object.fromEntries(
 
 export interface VerifiedRunBadge {
   readonly ok: boolean;
+  readonly warn?: boolean;
   readonly text: string;
 }
 
@@ -119,7 +120,7 @@ export interface MetaModalViewState {
   readonly unlockFeedback?: string;
   readonly replayActionNotice?: string;
   readonly verifiedRunStatuses: Readonly<Record<string, VerifiedRunBadge>>;
-  readonly replayVerifyResult: ReplayVerifyResult | null;
+  readonly replayVerifyResult: ReplayJsonVerifyResult | null;
 }
 
 const RUNE_RARITY_LABELS: Readonly<Record<RuneRarity, string>> = {
@@ -254,7 +255,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
                   <button class="hud-btn mini-btn" type="button" data-copy-run-code="${escapeHtml(run.id)}">分享码</button>
                   ${
                     verified
-                      ? `<span class="meta-verify-chip${verified.ok ? '' : ' fail'}">${escapeHtml(verified.text)}</span>`
+                      ? `<span class="meta-verify-chip${verified.warn ? ' warn' : verified.ok ? '' : ' fail'}">${escapeHtml(verified.text)}</span>`
                       : `<button class="hud-btn mini-btn" type="button" data-verify-run="${escapeHtml(run.id)}">校验</button>`
                   }
                 </div>
@@ -876,13 +877,26 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
   // Tab 3: replay theater, compact RL2 share codes & .runeline file export/import
   const v = state.replayVerifyResult;
   const rulesTag = v && v.ok && v.isStandardRules === false ? '（调试配置回放）' : '';
-  const waveText = v && v.ok ? (v.endlessMode ? `无尽第 ${v.wave} 波` : `第 ${v.wave}/${v.totalWaves} 波`) : '';
+  const waveText =
+    v && v.totalWaves > 0
+      ? v.endlessMode
+        ? `无尽第 ${v.wave} 波`
+        : `第 ${v.wave}/${v.totalWaves} 波`
+      : '';
   const phaseText =
     v && v.ok ? (v.endlessMode ? '无尽余潮' : v.victory ? '通关胜利' : v.phase) : '';
+  const versionWarnText = v?.balanceMismatch && v.balanceNotice ? v.balanceNotice : '';
+  const isVersionHashDivergence = Boolean(
+    v && !v.ok && versionWarnText && v.hashMatched === false && v.totalWaves > 0 && v.stateHash.length > 0,
+  );
   const resultHtml = v
     ? v.ok
-      ? `<div class="verify-box ok" data-role="replay-verify-box">✓ 比特级确定性重放一致${rulesTag}！阶段：${phaseText} · ${waveText} · 剩余阵眼 ${v.baseHp} · 哈希 <code>${escapeHtml(v.stateHash)}</code></div>`
-      : `<div class="verify-box fail" data-role="replay-verify-box">✗ 校验失败：${escapeHtml(v.error ?? '哈希不一致或数据损坏')}</div>`
+      ? versionWarnText
+        ? `<div class="verify-box warn" data-role="replay-verify-box">⚠ ${escapeHtml(versionWarnText)} · 当前重放阶段：${phaseText} · ${waveText} · 剩余阵眼 ${v.baseHp} · 哈希 <code>${escapeHtml(v.stateHash)}</code></div>`
+        : `<div class="verify-box ok" data-role="replay-verify-box">✓ 比特级确定性重放一致${rulesTag}！阶段：${phaseText} · ${waveText} · 剩余阵眼 ${v.baseHp} · 哈希 <code>${escapeHtml(v.stateHash)}</code></div>`
+      : isVersionHashDivergence
+        ? `<div class="verify-box warn" data-role="replay-verify-box">⚠ ${escapeHtml(versionWarnText)} · 当前版本重演至 ${waveText}（剩余阵眼 ${v.baseHp}），非程序故障，仍可点击「▶ 立即观看回放」观战。</div>`
+        : `<div class="verify-box fail" data-role="replay-verify-box">✗ 校验失败：${escapeHtml(v.error ?? '哈希不一致或数据损坏')}</div>`
     : '<div class="verify-box idle" data-role="replay-verify-box">粘贴以 <code>RL2-</code>（或旧版 <code>RL1-</code> / JSON）开头的紧凑分享码，点击「▶ 立即观看回放」即可原帧重演；也支持直接导入 <code>.runeline</code> 回放文件或<strong>内嵌分享码的宣纸战绩图 PNG</strong>。</div>';
   const noticeHtml = state.replayActionNotice
     ? `<div class="meta-unlock-feedback" data-role="replay-action-notice">${escapeHtml(state.replayActionNotice)}</div>`

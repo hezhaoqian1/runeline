@@ -30,7 +30,6 @@ import {
   type HeroId,
   type MapId,
   type PuzzleTrialId,
-  type ReplayVerifyResult,
   type RuneId,
   type SimEvent,
   type SimReplay,
@@ -45,6 +44,11 @@ import {
   shouldSaveActiveRun,
   type ActiveRunSaveRecord,
 } from './meta/activeRunSave';
+import {
+  canRecordAbandonedRun,
+  classifyReplayRulesMode,
+  isOnboardingIsolated,
+} from './meta/modeIsolation';
 import { PwaController } from './meta/pwa';
 import {
   KEY_ACTION_LABELS,
@@ -57,11 +61,13 @@ import {
   type KeyAction,
 } from './meta/settings';
 import {
+  CURRENT_BALANCE_VERSION,
   MetaProgressStore,
   ReplayPlayer,
   decodeReplayShareInput,
   encodeReplayShareCode,
   evaluateLiveMilestones,
+  formatBalanceVersionNotice,
   getCodexProgressSummary,
   getDailyChallengeConfig,
   getDailyChallengeDateKey,
@@ -69,10 +75,12 @@ import {
   getWeeklyChallengeKey,
   isDifficultyUnlocked,
   parseAndVerifyReplayJson,
+  resolveBalanceVersion,
   type EndlessContinuationBase,
   type MilestoneId,
   type PuzzleClearOutcome,
   type RecordRunOutcome,
+  type ReplayJsonVerifyResult,
   type RunMode,
 } from './meta/storage';
 import {
@@ -188,7 +196,7 @@ class RunelineApp {
   private runeFilter: RuneCodexFilter = 'all';
   private achievementFilter: AchievementFilter = 'all';
   private verifiedRunStatuses: Record<string, VerifiedRunBadge> = {};
-  private replayVerifyResult: ReplayVerifyResult | null = null;
+  private replayVerifyResult: ReplayJsonVerifyResult | null = null;
   private replayActionNotice = '';
 
   private replayPlayer: ReplayPlayer | null = null;
@@ -392,6 +400,7 @@ class RunelineApp {
       onResetKeybindings: () => {
         this.settingsStore.resetKeybindings();
         this.capturingKeyAction = null;
+        this.applySceneSettings();
         this.settingsStatusMsg = '✓ 已恢复全部默认快捷键';
         this.renderHudNow();
       },
@@ -619,17 +628,38 @@ class RunelineApp {
         const run = this.meta.getData().recentRuns.find((r) => r.id === runId);
         if (!run) return;
         const res = RunelineSim.verifyReplay(run.replay, run.stateHash);
+        const runBalanceVersion = resolveBalanceVersion(run.balanceVersion);
+        const versionNotice = formatBalanceVersionNotice(runBalanceVersion);
         const pruned: Record<string, VerifiedRunBadge> = {};
         const validIds = new Set(this.meta.getData().recentRuns.map((r) => r.id));
         for (const [k, v] of Object.entries(this.verifiedRunStatuses)) {
           if (validIds.has(k)) pruned[k] = v;
         }
-        pruned[runId] = {
-          ok: res.ok,
-          text: res.ok
-            ? `✓ 一致 #${res.stateHash.slice(0, 8)}`
-            : `✗ ${res.error ?? '校验失败'}`,
-        };
+        const isVersionHashDivergence = Boolean(
+          versionNotice &&
+            !res.ok &&
+            res.hashMatched === false &&
+            res.totalWaves > 0 &&
+            res.stateHash.length > 0,
+        );
+        pruned[runId] = isVersionHashDivergence
+          ? {
+              ok: false,
+              warn: true,
+              text: `⚠ ${versionNotice}`,
+            }
+          : versionNotice && res.ok
+            ? {
+                ok: true,
+                warn: true,
+                text: `⚠ ${versionNotice}`,
+              }
+            : {
+                ok: res.ok,
+                text: res.ok
+                  ? `✓ 一致 #${res.stateHash.slice(0, 8)}`
+                  : `✗ ${res.error ?? '校验失败'}`,
+              };
         this.verifiedRunStatuses = pruned;
         this.renderHudNow();
       },
@@ -799,6 +829,9 @@ class RunelineApp {
   private applySceneSettings(): void {
     const s = this.settingsStore.get();
     this.scene.setRenderSettings(s.quality, s.screenShake);
+    this.scene.setSlotHotkeyLabels(
+      SLOT_KEY_ACTIONS.map((a) => formatKeyCodeLabel(s.keybindings[a])),
+    );
     if (this.replayPlayer !== null) {
       this.replayPausedSynced = false;
     }
@@ -953,13 +986,19 @@ class RunelineApp {
   private readonly handleVisibilityChange = (): void => {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
       this.persistActiveRunNow();
+    } else if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      if (this.audio.getContext() !== null) {
+        this.audio.unlock();
+      }
     }
     this.syncBgmState(undefined, true);
   };
 
   private clearSavedRunIfProgressed(snap?: SimSnapshot, commandCount?: number): void {
-    if (this.isBench400 || this.isCustomMode || this.activePuzzleId !== null) return;
+    // Pass isReplay: false so watching a replay never blocks saving/clearing the underlying standard run
+    if (isOnboardingIsolated({ ...this.getModeIsolationState(), isReplay: false })) return;
     const curSnap = snap ?? this.sim.getSnapshot();
+    if (curSnap.puzzleId !== undefined) return;
     const cmds = commandCount ?? this.sim.exportReplay().commands.length;
     if (shouldSaveActiveRun(curSnap, cmds)) {
       this.activeRunSave.clear();
@@ -969,8 +1008,10 @@ class RunelineApp {
 
   private persistActiveRunNow(snap?: SimSnapshot): void {
     this.activeSaveWaveTimer = 0;
-    if (this.isBench400 || this.isCustomMode || this.activePuzzleId !== null) return;
+    // Early-exit before getSnapshot() so bench400/custom/puzzle tab-hides never clone a 400-enemy snapshot
+    if (isOnboardingIsolated({ ...this.getModeIsolationState(), isReplay: false })) return;
     const curSnap = snap ?? this.sim.getSnapshot();
+    if (curSnap.puzzleId !== undefined) return;
     const replay = this.sim.exportReplay();
     if (!shouldSaveActiveRun(curSnap, replay.commands.length)) {
       return;
@@ -1092,9 +1133,20 @@ class RunelineApp {
     this.renderHudNow();
   }
 
+  private getModeIsolationState() {
+    return {
+      isBench400: this.isBench400,
+      isCustomMode: this.isCustomMode,
+      activePuzzleId: this.activePuzzleId,
+      isReplay: this.replayPlayer !== null,
+    };
+  }
+
   private recordProgressBeforeAbandon(): void {
-    if (this.runRecorded || this.isBench400 || this.isCustomMode || this.activePuzzleId !== null) return;
     const snap = this.sim.getSnapshot();
+    if (!canRecordAbandonedRun({ ...this.getModeIsolationState(), runRecorded: this.runRecorded }, snap)) {
+      return;
+    }
     if (snap.phase === 'victory' || snap.phase === 'defeat') {
       this.maybeRecordFinishedRun(snap);
       return;
@@ -1125,6 +1177,11 @@ class RunelineApp {
 
   private toggleDailyMode(): void {
     if (this.replayPlayer !== null) return;
+    if (this.runMode !== 'daily') {
+      // Delegate directly so sandbox flags are never cleared before startDailyChallenge() calls recordProgressBeforeAbandon()
+      this.startDailyChallenge();
+      return;
+    }
     this.audio.unlock();
     this.metaModalOpen = false;
     this.customModalOpen = false;
@@ -1134,12 +1191,8 @@ class RunelineApp {
     this.isCustomMode = false;
     this.activePuzzleId = null;
     this.todayDailyDate = getDailyChallengeDateKey();
-    if (this.runMode === 'daily') {
-      this.runMode = 'standard';
-      this.startFreshRun(DEFAULT_SEED, 'standard');
-    } else {
-      this.startDailyChallenge();
-    }
+    this.runMode = 'standard';
+    this.startFreshRun(DEFAULT_SEED, 'standard');
   }
 
   private startDailyChallenge(): void {
@@ -1160,6 +1213,11 @@ class RunelineApp {
 
   private toggleWeeklyMode(): void {
     if (this.replayPlayer !== null) return;
+    if (this.runMode !== 'weekly') {
+      // Delegate directly so sandbox flags are never cleared before startWeeklyChallenge() calls recordProgressBeforeAbandon()
+      this.startWeeklyChallenge();
+      return;
+    }
     this.audio.unlock();
     this.metaModalOpen = false;
     this.customModalOpen = false;
@@ -1169,12 +1227,8 @@ class RunelineApp {
     this.isCustomMode = false;
     this.activePuzzleId = null;
     this.currentWeeklyKey = getWeeklyChallengeKey();
-    if (this.runMode === 'weekly') {
-      this.runMode = 'standard';
-      this.startFreshRun(DEFAULT_SEED, 'standard');
-    } else {
-      this.startWeeklyChallenge();
-    }
+    this.runMode = 'standard';
+    this.startFreshRun(DEFAULT_SEED, 'standard');
   }
 
   private startWeeklyChallenge(): void {
@@ -1367,7 +1421,12 @@ class RunelineApp {
     const rec = records[puzzleId];
     if (!rec) return;
     const label = this.formatReplayLabel(rec.replay, '最佳破阵');
-    this.startReplayPlayback(rec.replay, rec.stateHash, label);
+    this.startReplayPlayback(
+      rec.replay,
+      rec.stateHash,
+      label,
+      resolveBalanceVersion(rec.balanceVersion),
+    );
   }
 
   private copyPuzzleBestCode(puzzleId: PuzzleTrialId): void {
@@ -1377,7 +1436,11 @@ class RunelineApp {
     const rec = records[puzzleId];
     const def = getPuzzleDef(puzzleId);
     if (!rec || !def) return;
-    const encoded = this.tryEncodeShareCode(rec.replay, rec.stateHash);
+    const encoded = this.tryEncodeShareCode(
+      rec.replay,
+      rec.stateHash,
+      resolveBalanceVersion(rec.balanceVersion),
+    );
     if (!encoded.ok) {
       this.audio.playInvalid();
       this.puzzleModalStatus = `✗ 无法生成 #${def.index} 分享码：${encoded.error}`;
@@ -1407,7 +1470,12 @@ class RunelineApp {
     const rec = weeklyRecords[weekKey];
     if (!rec) return;
     const label = this.formatReplayLabel(rec.replay, '周赛最佳', undefined, rec.weekKey);
-    this.startReplayPlayback(rec.replay, rec.stateHash, label);
+    this.startReplayPlayback(
+      rec.replay,
+      rec.stateHash,
+      label,
+      resolveBalanceVersion(rec.balanceVersion),
+    );
   }
 
   private copyWeeklyBestShareCode(weekKey: string): void {
@@ -1417,7 +1485,11 @@ class RunelineApp {
     if (!weeklyRecords || !Object.prototype.hasOwnProperty.call(weeklyRecords, weekKey)) return;
     const rec = weeklyRecords[weekKey];
     if (!rec) return;
-    const encoded = this.tryEncodeShareCode(rec.replay, rec.stateHash);
+    const encoded = this.tryEncodeShareCode(
+      rec.replay,
+      rec.stateHash,
+      resolveBalanceVersion(rec.balanceVersion),
+    );
     if (!encoded.ok) {
       this.audio.playInvalid();
       this.replayActionNotice = `✗ 无法生成周赛分享码：${encoded.error}`;
@@ -1477,22 +1549,26 @@ class RunelineApp {
     const diffId = replay.options?.difficulty ?? DEFAULT_DIFFICULTY_ID;
     const mapName = MAP_DEFS[mapId]?.name ?? mapId;
     const diffLabel = DIFFICULTY_DEFS[diffId]?.tierLabel ?? diffId;
+    const inferred = classifyReplayRulesMode(replay, dailyDate, weeklyKey);
     const head = weeklyKey
       ? `周赛 ${weeklyKey.slice(5)}`
       : dailyDate
         ? `每日 ${dailyDate.slice(5)}`
-        : replay.options?.weeklyMutators && replay.options.weeklyMutators.length > 0
+        : inferred === 'weekly'
           ? `${prefix || '分享'}·周赛`
-          : prefix;
+          : inferred === 'custom'
+            ? `${prefix || '分享'}·奇局`
+            : prefix;
     return [head, mapName, diffLabel, `#${replay.seed}`].filter(Boolean).join(' · ');
   }
 
   private tryEncodeShareCode(
     replay: SimReplay,
     stateHash: string,
+    balanceVersion = CURRENT_BALANCE_VERSION,
   ): { ok: true; code: string } | { ok: false; error: string } {
     try {
-      return { ok: true, code: encodeReplayShareCode(replay, stateHash) };
+      return { ok: true, code: encodeReplayShareCode(replay, stateHash, balanceVersion) };
     } catch (err) {
       return {
         ok: false,
@@ -1576,7 +1652,11 @@ class RunelineApp {
         this.renderHudNow();
         return;
       }
-      const encoded = this.tryEncodeShareCode(decoded.bundle.replay, decoded.bundle.stateHash);
+      const encoded = this.tryEncodeShareCode(
+        decoded.bundle.replay,
+        decoded.bundle.stateHash,
+        resolveBalanceVersion(decoded.bundle.balanceVersion),
+      );
       if (!encoded.ok) {
         this.audio.playInvalid();
         this.replayActionNotice = `✗ 无法导出：${encoded.error}`;
@@ -1666,26 +1746,23 @@ class RunelineApp {
     this.pendingActiveSave = null;
     this.announcedLiveMilestones.clear();
     this.sessionNewUnlockIds.clear();
+    this.capturingKeyAction = null;
     if (!isDifficultyUnlocked(this.meta.getData(), this.selectedDifficulty)) {
       this.selectedDifficulty = DEFAULT_DIFFICULTY_ID;
     }
     this.applySettingsToRuntime();
+    this.lowFpsMonitor.onQualityChanged(this.settingsStore.get().quality);
     this.audio.unlock();
     this.audio.playSwap();
     this.settingsStatusMsg = `✓ 校验通过，已恢复存档（${formatSaveBackupSummary(res.backup)}）`;
-    const snap = this.sim.getSnapshot();
-    if (
-      !this.isCustomMode &&
-      this.activePuzzleId === null &&
-      this.runMode === 'standard' &&
-      snap.phase === 'draft' &&
-      snap.draft &&
-      snap.draft.picked.length === 0
-    ) {
-      this.startFreshRun(this.sim.seed, 'standard');
-    } else {
-      this.renderHudNow();
-    }
+    // Always reset into a clean standard run aligned with the restored save so no stale live run,
+    // endlessContinuationBase, locked difficulty, end-screen outcome, or welcome overlay leaks across profiles
+    this.isCustomMode = false;
+    this.activePuzzleId = null;
+    this.runMode = 'standard';
+    this.welcomeOpen = false;
+    this.firstRunGuidedDraft = false;
+    this.startFreshRun(DEFAULT_SEED, 'standard');
   }
 
   private exportCurrentRunCard(): void {
@@ -1744,7 +1821,7 @@ class RunelineApp {
     const rep = activePlayer.getReplay();
     const st = activePlayer.getState();
     const hash = st.expectedHash ?? st.finalHash ?? RunelineSim.verifyReplay(rep).stateHash;
-    const encoded = this.tryEncodeShareCode(rep, hash);
+    const encoded = this.tryEncodeShareCode(rep, hash, st.balanceVersion);
     if (!encoded.ok) {
       this.audio.playInvalid();
       this.replayTheaterNotice = `✗ 导出战绩图失败：${encoded.error}`;
@@ -1753,11 +1830,7 @@ class RunelineApp {
       return;
     }
     const snap = this.lastReplaySnap ?? activePlayer.getSim().getSnapshot();
-    const inferredMode = snap.puzzleId
-      ? ('puzzle' as const)
-      : rep.options?.weeklyMutators && rep.options.weeklyMutators.length > 0
-        ? ('weekly' as const)
-        : ('standard' as const);
+    const inferredMode = classifyReplayRulesMode(rep);
     void renderRunCardPng({
       snapshot: snap,
       mode: inferredMode,
@@ -1804,7 +1877,12 @@ class RunelineApp {
       this.renderHudNow();
       return null;
     }
-    const encoded = this.tryEncodeShareCode(decoded.bundle.replay, decoded.bundle.stateHash);
+    const replayBalanceVersion = resolveBalanceVersion(decoded.bundle.balanceVersion);
+    const encoded = this.tryEncodeShareCode(
+      decoded.bundle.replay,
+      decoded.bundle.stateHash,
+      replayBalanceVersion,
+    );
     if (!encoded.ok) {
       this.audio.playInvalid();
       this.replayActionNotice = `✗ 导入「${fileName}」失败：${encoded.error}`;
@@ -1813,10 +1891,21 @@ class RunelineApp {
     }
     const compactCode = encoded.code;
     this.audio.playSwap();
-    this.replayVerifyResult = RunelineSim.verifyReplay(decoded.bundle.replay, decoded.bundle.stateHash);
+    const rawVerify = RunelineSim.verifyReplay(decoded.bundle.replay, decoded.bundle.stateHash);
+    const versionNotice = formatBalanceVersionNotice(replayBalanceVersion);
+    this.replayVerifyResult = {
+      ...rawVerify,
+      balanceVersion: replayBalanceVersion,
+      balanceMismatch: versionNotice !== null,
+      ...(versionNotice ? { balanceNotice: versionNotice } : {}),
+    };
+    const versionSuffix =
+      versionNotice && rawVerify.totalWaves > 0 && rawVerify.stateHash.length > 0
+        ? ` · ⚠ ${versionNotice}`
+        : '';
     this.replayActionNotice = fromPng
-      ? `✓ 已从战绩图 PNG「${fileName}」提取完整分享码（${compactCode.length} 字 · ${decoded.bundle.replay.commands.length} 次操作），点击「▶ 立即观看回放」即可观战`
-      : `✓ 已导入「${fileName}」（${compactCode.length} 字 · ${decoded.bundle.replay.commands.length} 次操作），点击「▶ 立即观看回放」即可观战`;
+      ? `✓ 已从战绩图 PNG「${fileName}」提取完整分享码（${compactCode.length} 字 · ${decoded.bundle.replay.commands.length} 次操作），点击「▶ 立即观看回放」即可观战${versionSuffix}`
+      : `✓ 已导入「${fileName}」（${compactCode.length} 字 · ${decoded.bundle.replay.commands.length} 次操作），点击「▶ 立即观看回放」即可观战${versionSuffix}`;
     this.renderHudNow();
     return compactCode;
   }
@@ -1824,7 +1913,11 @@ class RunelineApp {
   private copyRecordedRunShareCode(runId: string): void {
     const run = this.meta.getData().recentRuns.find((r) => r.id === runId);
     if (!run) return;
-    const encoded = this.tryEncodeShareCode(run.replay, run.stateHash);
+    const encoded = this.tryEncodeShareCode(
+      run.replay,
+      run.stateHash,
+      resolveBalanceVersion(run.balanceVersion),
+    );
     if (!encoded.ok) {
       this.audio.playInvalid();
       this.replayActionNotice = `✗ 无法生成该局分享码：${encoded.error}`;
@@ -1851,7 +1944,7 @@ class RunelineApp {
     if (!this.replayPlayer) return;
     const st = this.replayPlayer.getState();
     const hash = st.expectedHash ?? st.finalHash ?? this.replayPlayer.getSim().getStateHash();
-    const encoded = this.tryEncodeShareCode(this.replayPlayer.getReplay(), hash);
+    const encoded = this.tryEncodeShareCode(this.replayPlayer.getReplay(), hash, st.balanceVersion);
     if (!encoded.ok) {
       this.audio.playInvalid();
       this.replayTheaterNotice = `✗ 编码失败：${encoded.error}`;
@@ -1898,7 +1991,12 @@ class RunelineApp {
       run.mode === 'daily' ? run.dailyDate : undefined,
       run.mode === 'weekly' ? run.weeklyKey : undefined,
     );
-    this.startReplayPlayback(run.replay, run.stateHash, label);
+    this.startReplayPlayback(
+      run.replay,
+      run.stateHash,
+      label,
+      resolveBalanceVersion(run.balanceVersion),
+    );
   }
 
   private watchReplayInput(rawInput: string): void {
@@ -1922,18 +2020,24 @@ class RunelineApp {
       return;
     }
     const label = this.formatReplayLabel(decoded.bundle.replay, '分享回放');
-    this.startReplayPlayback(decoded.bundle.replay, decoded.bundle.stateHash, label);
+    this.startReplayPlayback(
+      decoded.bundle.replay,
+      decoded.bundle.stateHash,
+      label,
+      resolveBalanceVersion(decoded.bundle.balanceVersion),
+    );
   }
 
   private startReplayPlayback(
     replay: SimReplay,
     expectedHash: string | undefined,
     label: string,
+    balanceVersion = CURRENT_BALANCE_VERSION,
   ): void {
     this.blurActiveElement();
     this.audio.unlock();
     try {
-      const player = new ReplayPlayer(replay, expectedHash, label);
+      const player = new ReplayPlayer(replay, expectedHash, label, balanceVersion);
       this.replayPlayer = player;
       this.replayAccumulator = 0;
       this.replayTheaterNotice = '';
@@ -2076,21 +2180,26 @@ class RunelineApp {
   }
 
   private maybeRecordFinishedRun(snap: SimSnapshot, events?: readonly SimEvent[]): void {
-    if (this.activePuzzleId !== null) {
+    const puzzleId = this.activePuzzleId ?? snap.puzzleId ?? null;
+    if (puzzleId !== null) {
       if (this.runRecorded || (snap.phase !== 'victory' && snap.phase !== 'defeat')) return;
       this.runRecorded = true;
       this.lastPuzzleOutcome =
         snap.phase === 'victory'
           ? this.meta.recordPuzzleClear(
-              this.activePuzzleId,
+              puzzleId,
               this.sim.exportReplay(),
               this.sim.getStateHash(),
             )
           : null;
       return;
     }
-    if (this.runRecorded || this.isBench400 || this.isCustomMode) return;
+    if (this.runRecorded) return;
     if (snap.phase !== 'victory' && snap.phase !== 'defeat') return;
+    if (this.isBench400 || this.isCustomMode) {
+      this.runRecorded = true;
+      return;
+    }
     this.runRecorded = true;
     this.activeRunSave.clear();
     this.pendingActiveSave = null;
@@ -2337,6 +2446,7 @@ class RunelineApp {
         if (res.ok) {
           this.audio.unlock();
           this.audio.playSwap();
+          this.applySceneSettings();
           const newLabel = formatKeyCodeLabel(event.code);
           this.settingsStatusMsg = res.swappedWith
             ? `✓ 已将「${KEY_ACTION_LABELS[action]}」设为 [${newLabel}]（与「${KEY_ACTION_LABELS[res.swappedWith]}」自动互换）`
@@ -2696,7 +2806,9 @@ class RunelineApp {
     });
     if (ok) {
       this.audio.playSwap();
-      this.onboarding.recordSwap();
+      if (!isOnboardingIsolated(this.getModeIsolationState(), snap)) {
+        this.onboarding.recordSwap();
+      }
     } else {
       this.audio.playInvalid();
     }
@@ -2837,7 +2949,9 @@ class RunelineApp {
     this.maybeRecordFinishedRun(snap, events);
     this.syncLiveDiscoveries(snap, events);
     this.checkLiveMilestoneToast(snap);
-    this.onboarding.syncFromSnapshot(snap, events);
+    if (!isOnboardingIsolated(this.getModeIsolationState(), snap)) {
+      this.onboarding.syncFromSnapshot(snap, events);
+    }
     const ultPreviews = this.computeUltPreviews(snap);
     this.lastUltPreviews = ultPreviews;
     this.hudDirtyCounter = 0;
@@ -2871,7 +2985,9 @@ class RunelineApp {
     this.maybeRecordFinishedRun(snap);
     this.syncLiveDiscoveries(snap, RunelineApp.EMPTY_EVENTS);
     this.checkLiveMilestoneToast(snap);
-    this.onboarding.syncFromSnapshot(snap);
+    if (!isOnboardingIsolated(this.getModeIsolationState(), snap)) {
+      this.onboarding.syncFromSnapshot(snap);
+    }
     const ultPreviews = this.computeUltPreviews(snap);
     this.lastUltPreviews = ultPreviews;
     this.ultPreviewDirtyCounter = 0;
@@ -2904,7 +3020,7 @@ class RunelineApp {
         (settings.bgmMuted || settings.bgmVolume === 0),
       guideEnabled: this.onboarding.isEnabled(),
       guideTip:
-        modalBlocking || hidePrepTipForSwap || this.activePuzzleId !== null
+        modalBlocking || hidePrepTipForSwap || isOnboardingIsolated(this.getModeIsolationState(), snap)
           ? null
           : this.onboarding.getActiveTip(snap, ultPreviews, settings.keybindings),
       welcomeOpen: this.welcomeOpen,
@@ -3161,7 +3277,9 @@ class RunelineApp {
     this.lastNonWaveSnap = snap.phase === 'wave' ? null : snap;
     this.lastWaveSnap = snap.phase === 'wave' ? snap : null;
     this.maybeRecordFinishedRun(snap, events);
-    this.onboarding.syncFromSnapshot(snap, events);
+    if (!isOnboardingIsolated(this.getModeIsolationState(), snap)) {
+      this.onboarding.syncFromSnapshot(snap, events);
+    }
 
     let hasStructural = false;
     let hasWaveCleared = false;

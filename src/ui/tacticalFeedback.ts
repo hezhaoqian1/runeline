@@ -9,6 +9,7 @@ import {
   getPuzzleDef,
   getWaveDef,
   type DifficultyId,
+  type EndlessPactId,
   type EnemyId,
   type HeroId,
   type SimSnapshot,
@@ -16,6 +17,26 @@ import {
   type UltPreview,
   type WaveDef,
 } from '../sim';
+import {
+  SLOT_KEY_ACTIONS,
+  formatKeyCodeLabel,
+  type KeyBindings,
+} from '../meta/settings';
+
+/**
+ * Returns the cumulative extra terrain-bonus ratio granted by `pact_terrain_resonance`
+ * (+50% per stack, matching `src/sim/engine.ts`).
+ */
+export function getTerrainResonanceExtraRatio(
+  endlessPacts: readonly EndlessPactId[] | undefined,
+): number {
+  if (!endlessPacts || endlessPacts.length === 0) return 0;
+  let stacks = 0;
+  for (let i = 0; i < endlessPacts.length; i++) {
+    if (endlessPacts[i] === 'pact_terrain_resonance') stacks += 1;
+  }
+  return stacks * 0.5;
+}
 
 export type SwapFitTone = 'ideal' | 'good' | 'mismatch' | 'neutral';
 
@@ -84,17 +105,25 @@ export function getBossBreakerHotkeys(ultPreviews: readonly (UltPreview | null)[
 }
 
 /**
- * Formats the live Boss red-telegraph callout with exact ready breaker hotkeys.
+ * Formats the live Boss red-telegraph callout with exact ready breaker hotkeys
+ * (reflecting custom slot1..slot8 keybindings when provided).
  */
 export function formatBossTelegraphBanner(
   skillName: string,
   telegraphTimer: number,
   ultPreviews: readonly (UltPreview | null)[],
+  keybindings?: KeyBindings,
 ): string {
   const sec = Math.max(0.1, Math.ceil(telegraphTimer * 10) / 10).toFixed(1);
   const breakers = getBossBreakerHotkeys(ultPreviews);
   if (breakers.length > 0) {
-    const keyList = breakers.map((k) => `[${k}]`).join('');
+    const keyList = breakers
+      .map((k) => {
+        const action = SLOT_KEY_ACTIONS[k - 1];
+        const label = keybindings && action ? formatKeyCodeLabel(keybindings[action]) : String(k);
+        return `[${label}]`;
+      })
+      .join('');
     return `⚠ 施法「${skillName}」· 快按 ${keyList} 破招打断! (${sec}s)`;
   }
   return `⚠ 施法「${skillName}」· 暂无满能破招 (${sec}s)`;
@@ -141,6 +170,7 @@ export function formatPrepSwapHint(
 
   const targetSlot = mapSlots[hoveredSlot]!;
   const targetHero = snapshot.slots[hoveredSlot] ?? null;
+  const terrainResExtra = getTerrainResonanceExtraRatio(snapshot.endlessPacts);
 
   if (selectedBench !== null) {
     const benchHero = snapshot.bench[selectedBench];
@@ -153,6 +183,7 @@ export function formatPrepSwapHint(
         targetSlot.terrain,
         snapshot.runeBonuses,
         snapshot.weeklyMutators,
+        terrainResExtra,
       ),
     );
     const replaceSuffix = targetHero ? `（替换 ${HERO_DEFS[targetHero.id].name} 入备战）` : '';
@@ -172,6 +203,7 @@ export function formatPrepSwapHint(
         targetSlot.terrain,
         snapshot.runeBonuses,
         snapshot.weeklyMutators,
+        terrainResExtra,
       ),
     );
     const rangeDiff = nextRange - curRange;
@@ -474,12 +506,14 @@ export function buildPrepWaveIntel(snapshot: SimSnapshot): PrepWaveIntel | null 
   const endlessShield =
     snapshot.endlessMode && snapshot.endlessAffixes.includes('shield_tide') && totalQueued > 0;
   const weeklyBossShield = boss !== null && snapshot.weeklyMutators.includes('mut_overclock_boss');
+  const weeklyIronVanguardShield =
+    snapshot.weeklyMutators.includes('mut_iron_vanguard') && totalQueued > 0;
   const endlessHeal =
     snapshot.endlessMode &&
     snapshot.endlessAffixes.includes('lotus_symbiosis') &&
     (hasHealer || boss !== null);
   if (ascensionStealth || endlessStealth) hasStealth = true;
-  if (ascensionShield || endlessShield || weeklyBossShield) hasShield = true;
+  if (ascensionShield || endlessShield || weeklyBossShield || weeklyIronVanguardShield) hasShield = true;
   if (endlessHeal) hasHealer = true;
 
   const traits: PrepWaveTraitBadge[] = [];

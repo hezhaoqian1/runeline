@@ -15,7 +15,8 @@ import {
 } from '../sim';
 import type { StorageLike } from '../ui/onboarding';
 import {
-  getDailyChallengeSeed,
+  getDailyChallengeConfig,
+  validateDailyReplayConfig,
   validateWeeklyReplayConfig,
   type EndlessContinuationBase,
   type RunCompHero,
@@ -218,15 +219,25 @@ export class ActiveRunSaveStore {
     if (typeof stateHash !== 'string' || stateHash.length === 0) {
       return null;
     }
-    const validDailyDate =
-      mode === 'daily' &&
-      input.dailyDate &&
-      DATE_KEY_PATTERN.test(input.dailyDate) &&
-      snapshot.seed === getDailyChallengeSeed(input.dailyDate)
-        ? input.dailyDate
-        : undefined;
-    if (mode === 'daily' && !validDailyDate) {
-      return null;
+    let validDailyDate: string | undefined;
+    if (mode === 'daily') {
+      if (!input.dailyDate || !DATE_KEY_PATTERN.test(input.dailyDate)) {
+        return null;
+      }
+      if (!validateDailyReplayConfig(input.dailyDate, replay).ok) {
+        return null;
+      }
+      const dCfg = getDailyChallengeConfig(input.dailyDate);
+      if (
+        snapshot.seed !== replay.seed ||
+        snapshot.mapId !== dCfg.mapId ||
+        snapshot.difficulty !== DEFAULT_DIFFICULTY_ID ||
+        snapshot.weeklyMutators.length !== 0 ||
+        snapshot.puzzleId !== undefined
+      ) {
+        return null;
+      }
+      validDailyDate = input.dailyDate;
     }
     let validWeeklyKey: string | undefined;
     if (mode === 'weekly') {
@@ -311,8 +322,16 @@ export class ActiveRunSaveStore {
         if (
           typeof parsed.dailyDate !== 'string' ||
           !DATE_KEY_PATTERN.test(parsed.dailyDate) ||
-          parsed.replay.seed !== getDailyChallengeSeed(parsed.dailyDate) ||
-          parsed.summary.dailyDate !== parsed.dailyDate
+          parsed.summary.dailyDate !== parsed.dailyDate ||
+          !validateDailyReplayConfig(parsed.dailyDate, parsed.replay).ok
+        ) {
+          return null;
+        }
+        const dCfg = getDailyChallengeConfig(parsed.dailyDate);
+        if (
+          parsed.summary.seed !== dCfg.seed ||
+          parsed.summary.mapId !== dCfg.mapId ||
+          parsed.summary.difficulty !== DEFAULT_DIFFICULTY_ID
         ) {
           return null;
         }
@@ -375,12 +394,12 @@ export class ActiveRunSaveStore {
 
   restore(record: ActiveRunSaveRecord): RestoreActiveRunResult {
     if (record.mode === 'daily') {
-      if (
-        !record.dailyDate ||
-        !DATE_KEY_PATTERN.test(record.dailyDate) ||
-        record.replay.seed !== getDailyChallengeSeed(record.dailyDate)
-      ) {
-        return { ok: false, error: '每日挑战存档日期与种子不匹配' };
+      if (!record.dailyDate) {
+        return { ok: false, error: '每日挑战存档缺少日期编号' };
+      }
+      const cfgCheck = validateDailyReplayConfig(record.dailyDate, record.replay);
+      if (!cfgCheck.ok) {
+        return { ok: false, error: `每日挑战存档校验失败：${cfgCheck.error}` };
       }
     } else if (record.mode === 'weekly') {
       if (!record.weeklyKey) {
