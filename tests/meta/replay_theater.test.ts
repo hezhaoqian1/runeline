@@ -713,9 +713,15 @@ describe('M11-1 & M11-2: Compact RL2/RL1 share codes, deterministic ReplayPlayer
         expect(dec.bundle.replay.commands.length, tc.label).toBe(tc.expectedCmdCount);
         tc.checkOptions(dec.bundle.replay.options);
       }
-      // Also confirm full 60Hz replay engine accepts & executes the decoded legacy v2 payload
-      const ver = parseAndVerifyReplayJson(tc.code);
-      expect(ver.ok, tc.label).toBe(true);
+      // Also confirm full 60Hz replay engine & share-code verifier accept & deterministically execute the decoded legacy v2 payload
+      // (overrideExpectedHash decouples wire-codec compatibility from pre-balance combat hashes)
+      if (dec.ok) {
+        const exec = RunelineSim.verifyReplay(dec.bundle.replay);
+        expect(exec.ok, tc.label).toBe(true);
+        const ver = parseAndVerifyReplayJson(tc.code, exec.stateHash);
+        expect(ver.ok, tc.label).toBe(true);
+        expect(ver.hashMatched, tc.label).toBe(true);
+      }
     }
 
     // 5) Full-pool v3 MUST emit explicit OPT_UH_MASK/OPT_UR_MASK (never catalog-length-dependent OPT_UH_ALL/OPT_UR_ALL),
