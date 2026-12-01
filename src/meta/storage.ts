@@ -46,7 +46,15 @@ import {
   type AchievementId,
 } from './codex';
 import { decodeReplayShareCode, isReplayShareCode } from './replayCode';
+import {
+  CURRENT_BALANCE_VERSION,
+  LEGACY_BALANCE_VERSION,
+  formatBalanceVersionNotice,
+  isValidBalanceVersion,
+  resolveBalanceVersion,
+} from './balanceVersion';
 
+export * from './balanceVersion';
 export * from './codex';
 export * from './replayCode';
 export * from './replayPlayer';
@@ -101,6 +109,7 @@ export interface RunRecord {
   readonly runes: readonly RuneId[];
   readonly synergies: readonly RunSynergyBadge[];
   readonly stateHash: string;
+  readonly balanceVersion?: number;
   readonly replay: SimReplay;
 }
 
@@ -128,6 +137,7 @@ export interface WeeklyBestRecord {
   readonly baseHp: number;
   readonly perfectUlts: number;
   readonly stateHash: string;
+  readonly balanceVersion?: number;
   readonly replay: SimReplay;
   readonly verified: true;
   readonly updatedAt: number;
@@ -168,6 +178,7 @@ export interface PuzzleBestRecord {
   readonly perfectUlts: number;
   readonly totalTicks: number;
   readonly stateHash: string;
+  readonly balanceVersion?: number;
   readonly replay: SimReplay;
   readonly updatedAt: number;
 }
@@ -307,7 +318,14 @@ export interface NextAscensionGoal {
 export interface ReplayBundle {
   readonly version: 1;
   readonly stateHash: string;
+  readonly balanceVersion?: number;
   readonly replay: SimReplay;
+}
+
+export interface ReplayJsonVerifyResult extends ReplayVerifyResult {
+  readonly balanceVersion?: number;
+  readonly balanceMismatch?: boolean;
+  readonly balanceNotice?: string;
 }
 
 export interface HeroCodexEntry {
@@ -1044,19 +1062,38 @@ export function verifyWeeklyRunSubmission(
   return { ok: true, verified: ver };
 }
 
-export function serializeReplayBundle(replay: SimReplay, stateHash: string): string {
+export function serializeReplayBundle(
+  replay: SimReplay,
+  stateHash: string,
+  balanceVersion = CURRENT_BALANCE_VERSION,
+): string {
   const bundle: ReplayBundle = {
     version: 1,
+    balanceVersion: resolveBalanceVersion(balanceVersion),
     stateHash,
     replay,
   };
   return JSON.stringify(bundle);
 }
 
+function attachBalanceVersionMeta(
+  res: ReplayVerifyResult,
+  balanceVersion: number,
+): ReplayJsonVerifyResult {
+  const resolved = resolveBalanceVersion(balanceVersion);
+  const notice = formatBalanceVersionNotice(resolved);
+  return {
+    ...res,
+    balanceVersion: resolved,
+    balanceMismatch: notice !== null,
+    ...(notice ? { balanceNotice: notice } : {}),
+  };
+}
+
 export function parseAndVerifyReplayJson(
   rawJson: string,
   overrideExpectedHash?: string,
-): ReplayVerifyResult {
+): ReplayJsonVerifyResult {
   try {
     const trimmed = rawJson.trim();
     if (isReplayShareCode(trimmed)) {
@@ -1077,7 +1114,10 @@ export function parseAndVerifyReplayJson(
       }
       const expected =
         overrideExpectedHash !== undefined ? overrideExpectedHash.trim() : decoded.bundle.stateHash;
-      return RunelineSim.verifyReplay(decoded.bundle.replay, expected);
+      return attachBalanceVersionMeta(
+        RunelineSim.verifyReplay(decoded.bundle.replay, expected),
+        decoded.bundle.balanceVersion ?? LEGACY_BALANCE_VERSION,
+      );
     }
 
     const parsed = JSON.parse(trimmed) as Partial<ReplayBundle & SimReplay>;
@@ -1112,6 +1152,19 @@ export function parseAndVerifyReplayJson(
           error: '回放包缺少有效 replay 字段',
         };
       }
+      if (parsed.balanceVersion !== undefined && !isValidBalanceVersion(parsed.balanceVersion)) {
+        return {
+          ok: false,
+          stateHash: '',
+          phase: 'prep',
+          wave: 0,
+          totalWaves: 0,
+          baseHp: 0,
+          victory: false,
+          hashMatched: false,
+          error: '回放包平衡版本号无效',
+        };
+      }
       if (
         overrideExpectedHash === undefined &&
         (typeof parsed.stateHash !== 'string' || parsed.stateHash.trim().length === 0)
@@ -1130,7 +1183,10 @@ export function parseAndVerifyReplayJson(
       }
       const expected =
         overrideExpectedHash !== undefined ? overrideExpectedHash : parsed.stateHash!.trim();
-      return RunelineSim.verifyReplay(parsed.replay, expected);
+      return attachBalanceVersionMeta(
+        RunelineSim.verifyReplay(parsed.replay, expected),
+        parsed.balanceVersion ?? LEGACY_BALANCE_VERSION,
+      );
     }
 
     // Raw SimReplay without ReplayBundle wrapper must provide an explicit expected hash
@@ -1218,6 +1274,7 @@ export function isValidRunRecord(r: unknown): r is RunRecord {
     typeof rec.perfectUlts === 'number' &&
     Number.isFinite(rec.perfectUlts) &&
     typeof rec.stateHash === 'string' &&
+    (rec.balanceVersion === undefined || isValidBalanceVersion(rec.balanceVersion)) &&
     Array.isArray(rec.heroes) &&
     rec.heroes.every(
       (h: unknown) =>
@@ -1316,6 +1373,7 @@ export function isValidWeeklyRecord(key: string, v: unknown): v is WeeklyBestRec
     w.perfectUlts >= 0 &&
     typeof w.stateHash === 'string' &&
     WEEKLY_STATE_HASH_PATTERN.test(w.stateHash) &&
+    (w.balanceVersion === undefined || isValidBalanceVersion(w.balanceVersion)) &&
     w.verified === true &&
     typeof w.updatedAt === 'number' &&
     Number.isFinite(w.updatedAt) &&
@@ -1372,6 +1430,7 @@ export function isValidPuzzleRecord(key: string, raw: unknown): raw is PuzzleBes
     r.totalTicks < 0 ||
     typeof r.stateHash !== 'string' ||
     !WEEKLY_STATE_HASH_PATTERN.test(r.stateHash) ||
+    (r.balanceVersion !== undefined && !isValidBalanceVersion(r.balanceVersion)) ||
     typeof r.updatedAt !== 'number' ||
     !Number.isFinite(r.updatedAt) ||
     !isValidReplayObject(r.replay) ||
@@ -1972,6 +2031,7 @@ export class MetaProgressStore {
       runes: [...snap.runes],
       synergies: activeSynergies,
       stateHash: input.stateHash,
+      balanceVersion: CURRENT_BALANCE_VERSION,
       replay: input.replay,
     };
 
@@ -2110,6 +2170,7 @@ export class MetaProgressStore {
           baseHp: verifiedBaseHp,
           perfectUlts: ver.perfectUlts ?? 0,
           stateHash: ver.stateHash,
+          balanceVersion: CURRENT_BALANCE_VERSION,
           replay: input.replay,
           verified: true,
           updatedAt: timestamp,
@@ -2368,6 +2429,7 @@ export class MetaProgressStore {
       perfectUlts: Math.max(0, ver.perfectUlts ?? 0),
       totalTicks: replay.totalTicks,
       stateHash: ver.stateHash,
+      balanceVersion: CURRENT_BALANCE_VERSION,
       replay: {
         seed: replay.seed,
         totalTicks: replay.totalTicks,
@@ -2535,6 +2597,7 @@ export class MetaProgressStore {
               baseHp: v.baseHp,
               perfectUlts: v.perfectUlts,
               stateHash: v.stateHash,
+              ...(v.balanceVersion !== undefined ? { balanceVersion: v.balanceVersion } : {}),
               replay: v.replay,
               verified: true,
               updatedAt: v.updatedAt,
@@ -2692,6 +2755,7 @@ export class MetaProgressStore {
               perfectUlts: v.perfectUlts,
               totalTicks: v.totalTicks,
               stateHash: v.stateHash,
+              ...(v.balanceVersion !== undefined ? { balanceVersion: v.balanceVersion } : {}),
               replay: v.replay,
               updatedAt: v.updatedAt,
             };

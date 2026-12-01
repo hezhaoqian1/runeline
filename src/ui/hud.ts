@@ -397,6 +397,7 @@ export class HudController {
   private readonly replayActionEl: HTMLElement;
   private readonly replayHashEl: HTMLElement;
   private readonly replayNoticeEl: HTMLElement;
+  private readonly replayVersionWarnEl: HTMLElement;
   private readonly replayTimeEl: HTMLElement;
   private readonly replayPauseBtn: HTMLButtonElement;
   private readonly replaySpeedBtn: HTMLButtonElement;
@@ -536,6 +537,7 @@ export class HudController {
           <span class="replay-bar-notice hidden" data-role="replay-notice"></span>
           <span class="replay-bar-time" data-role="replay-time">00:00 / 00:00</span>
         </div>
+        <div class="replay-version-warn hidden" data-role="replay-version-warn" role="status"></div>
         <div class="replay-bar-controls">
           <button class="hud-btn primary mini-btn" type="button" data-action="replay-toggle-pause">⏸ 暂停 [空格]</button>
           <button class="hud-btn mini-btn" type="button" data-action="replay-speed">1×</button>
@@ -834,6 +836,7 @@ export class HudController {
     this.replayActionEl = root.querySelector('[data-role="replay-action"]') as HTMLElement;
     this.replayHashEl = root.querySelector('[data-role="replay-hash"]') as HTMLElement;
     this.replayNoticeEl = root.querySelector('[data-role="replay-notice"]') as HTMLElement;
+    this.replayVersionWarnEl = root.querySelector('[data-role="replay-version-warn"]') as HTMLElement;
     this.replayTimeEl = root.querySelector('[data-role="replay-time"]') as HTMLElement;
     this.replayPauseBtn = root.querySelector('[data-action="replay-toggle-pause"]') as HTMLButtonElement;
     this.replaySpeedBtn = root.querySelector('[data-action="replay-speed"]') as HTMLButtonElement;
@@ -2473,13 +2476,16 @@ export class HudController {
       ? rs.hashMatched === true
         ? `ok:${rs.finalHash?.slice(0, 8) ?? ''}`
         : rs.hashMatched === false
-          ? 'fail'
+          ? rs.balanceVersionMismatch
+            ? 'warn'
+            : 'fail'
           : 'unverified'
       : 'running';
     const waveLabel = snapshot.endlessMode
       ? `无尽 W${snapshot.wave}`
       : `W${snapshot.wave}/${snapshot.totalWaves}`;
-    const key = `${rs.label}|${waveLabel}|${rs.lastActionLabel}|${rs.speed}|${rs.paused ? 1 : 0}|${rs.finished ? 1 : 0}|${pctTenths}|${elapsedWhole}/${totalWhole}|${hashState}|${options.replayTheaterNotice}|${options.replayAnalyticsOpen ? 1 : 0}`;
+    const versionWarn = rs.balanceVersionNotice ?? '';
+    const key = `${rs.label}|${waveLabel}|${rs.lastActionLabel}|${rs.speed}|${rs.paused ? 1 : 0}|${rs.finished ? 1 : 0}|${pctTenths}|${elapsedWhole}/${totalWhole}|${hashState}|${versionWarn}|${options.replayTheaterNotice}|${options.replayAnalyticsOpen ? 1 : 0}`;
     if (key !== this.lastReplayBarKey) {
       this.lastReplayBarKey = key;
 
@@ -2494,8 +2500,13 @@ export class HudController {
           this.replayHashEl.className = 'replay-bar-hash ok';
           this.replayHashEl.textContent = `✓ 哈希一致 #${rs.finalHash?.slice(0, 8) ?? ''}`;
         } else if (rs.hashMatched === false) {
-          this.replayHashEl.className = 'replay-bar-hash fail';
-          this.replayHashEl.textContent = '✗ 哈希不一致';
+          if (rs.balanceVersionMismatch) {
+            this.replayHashEl.className = 'replay-bar-hash warn';
+            this.replayHashEl.textContent = '⚠ 跨版本结果差异';
+          } else {
+            this.replayHashEl.className = 'replay-bar-hash fail';
+            this.replayHashEl.textContent = '✗ 哈希不一致';
+          }
         } else {
           this.replayHashEl.className = 'replay-bar-hash neutral';
           this.replayHashEl.textContent = `已播完 #${rs.finalHash?.slice(0, 8) ?? ''}`;
@@ -2503,6 +2514,11 @@ export class HudController {
       } else {
         this.replayHashEl.className = 'replay-bar-hash hidden';
         this.replayHashEl.textContent = '';
+      }
+
+      this.replayVersionWarnEl.classList.toggle('hidden', versionWarn.length === 0);
+      if (versionWarn.length > 0) {
+        this.replayVersionWarnEl.textContent = `⚠ ${versionWarn}`;
       }
 
       this.replayNoticeEl.classList.toggle('hidden', options.replayTheaterNotice.length === 0);

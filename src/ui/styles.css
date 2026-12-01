@@ -2604,6 +2604,10 @@ body {
   color: var(--danger-red);
 }
 
+.meta-verify-chip.warn {
+  color: #8a4b00;
+}
+
 .milestone-state {
   margin-left: auto;
   font-size: 0.84em;
@@ -2679,6 +2683,13 @@ body {
   background: rgba(31, 138, 140, 0.14);
   border: 1.5px solid var(--rune-cyan);
   color: #135c5e;
+}
+
+.verify-box.warn {
+  background: rgba(200, 138, 28, 0.16);
+  border: 1.5px solid #b87314;
+  color: #7c4500;
+  line-height: 1.45;
 }
 
 .verify-box.fail {
@@ -4116,10 +4127,31 @@ body {
   color: #135c5e;
 }
 
+.replay-bar-hash.warn {
+  background: rgba(200, 138, 28, 0.18);
+  border: 1px solid #b87314;
+  color: #7c4500;
+}
+
 .replay-bar-hash.fail {
   background: rgba(217, 38, 38, 0.12);
   border: 1px solid var(--danger-red);
   color: var(--danger-red);
+}
+
+.replay-version-warn {
+  padding: 3px 9px;
+  border-radius: 5px;
+  background: rgba(200, 138, 28, 0.17);
+  border: 1px solid rgba(184, 115, 20, 0.62);
+  color: #7a4200;
+  font-size: 0.78em;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.replay-version-warn.hidden {
+  display: none;
 }
 
 .replay-bar-hash.neutral {

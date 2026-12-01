@@ -27,6 +27,11 @@ import {
   type WeeklyMutatorId,
 } from '../sim';
 import type { ReplayBundle } from './storage';
+import {
+  CURRENT_BALANCE_VERSION,
+  LEGACY_BALANCE_VERSION,
+  isValidBalanceVersion,
+} from './balanceVersion';
 
 export const SHARE_CODE_PREFIX = 'RL2-';
 export const LEGACY_SHARE_CODE_PREFIX = 'RL1-';
@@ -76,7 +81,8 @@ const RL2_FLAG_VER_MASK = 0x03;
 const RL2_FLAG_HASH_U32 = 0x04;
 const RL2_FLAG_SEED_U32 = 0x08;
 const RL2_FLAG_HAS_OPTS = 0x10;
-const RL2_FLAG_RESERVED = 0xe0;
+const RL2_FLAG_HAS_BALANCE_VER = 0x20;
+const RL2_FLAG_RESERVED = 0xc0;
 
 export const RL2_WIRE_LIMITS = {
   maxHeroes: 255,
@@ -1399,10 +1405,17 @@ function readBinaryCommand(
  * Packs `(opcode 4-bit | arg 4-bit)` + LEB128 delta-ticks + raw 4-byte hash + hero/rune bitmasks
  * (~75% smaller than `RL1-` JSON and ~95% smaller than raw replay JSON).
  */
-export function encodeReplayShareCode(replay: SimReplay, stateHash: string): string {
+export function encodeReplayShareCode(
+  replay: SimReplay,
+  stateHash: string,
+  balanceVersion = CURRENT_BALANCE_VERSION,
+): string {
   const cleanHash = typeof stateHash === 'string' ? stateHash.trim() : '';
   if (cleanHash.length === 0 || cleanHash.length > 64) {
     throw new RangeError('stateHash must be a non-empty string (<= 64 chars)');
+  }
+  if (!isValidBalanceVersion(balanceVersion)) {
+    throw new RangeError(`Invalid replay balanceVersion: ${String(balanceVersion)}`);
   }
   if (typeof replay.seed !== 'number' || !Number.isFinite(replay.seed)) {
     throw new RangeError(`Invalid replay seed: ${String(replay.seed)}`);
@@ -1419,13 +1432,14 @@ export function encodeReplayShareCode(replay: SimReplay, stateHash: string): str
   const seedIsU32 = Number.isInteger(replay.seed) && replay.seed >= 0 && replay.seed <= 0xffffffff;
   const hasOpts = hasDefinedOptions(replay.options);
 
-  let flags = RL2_VERSION_EXT;
+  let flags = RL2_VERSION_EXT | RL2_FLAG_HAS_BALANCE_VER;
   if (hashIsU32) flags |= RL2_FLAG_HASH_U32;
   if (seedIsU32) flags |= RL2_FLAG_SEED_U32;
   if (hasOpts) flags |= RL2_FLAG_HAS_OPTS;
 
   const w = new BinaryWriter();
   w.writeByte(flags);
+  w.writeVarint(balanceVersion);
 
   if (hashIsU32) {
     for (let i = 0; i < 8; i += 2) {
@@ -1475,6 +1489,18 @@ function decodeReplayShareCodeV2(bytes: Uint8Array): DecodeReplayShareResult {
     return { ok: false, error: '分享码版本号或标志位不受支持' };
   }
   const ver: typeof RL2_VERSION_LEGACY | typeof RL2_VERSION_EXT = rawVer;
+  const hasBalanceVer = (flags & RL2_FLAG_HAS_BALANCE_VER) !== 0;
+  if (ver === RL2_VERSION_LEGACY && hasBalanceVer) {
+    return { ok: false, error: '分享码版本号或标志位不受支持' };
+  }
+  let balanceVersion = LEGACY_BALANCE_VERSION;
+  if (hasBalanceVer) {
+    const rawBv = r.readVarint();
+    if (rawBv === null || !isValidBalanceVersion(rawBv)) {
+      return { ok: false, error: '分享码平衡版本号无效' };
+    }
+    balanceVersion = rawBv;
+  }
 
   let stateHash: string;
   if (flags & RL2_FLAG_HASH_U32) {
@@ -1546,6 +1572,7 @@ function decodeReplayShareCodeV2(bytes: Uint8Array): DecodeReplayShareResult {
     format: 'share_code',
     bundle: {
       version: 1,
+      balanceVersion,
       stateHash,
       replay,
     },
@@ -1608,6 +1635,7 @@ function decodeReplayShareCodeV1(bytes: Uint8Array): DecodeReplayShareResult {
     format: 'share_code',
     bundle: {
       version: 1,
+      balanceVersion: LEGACY_BALANCE_VERSION,
       stateHash: p.h.trim(),
       replay,
     },
@@ -1666,6 +1694,13 @@ export function decodeReplayShareInput(rawInput: string): DecodeReplayShareResul
       return { ok: false, error: '回放 JSON 缺少有效 replay 字段' };
     }
     if (
+      parsed.balanceVersion !== undefined &&
+      !isValidBalanceVersion(parsed.balanceVersion)
+    ) {
+      return { ok: false, error: '回放 JSON 平衡版本号无效' };
+    }
+    const balanceVersion = parsed.balanceVersion ?? LEGACY_BALANCE_VERSION;
+    if (
       typeof parsed.stateHash !== 'string' ||
       parsed.stateHash.trim().length === 0 ||
       parsed.stateHash.length > 64
@@ -1713,6 +1748,7 @@ export function decodeReplayShareInput(rawInput: string): DecodeReplayShareResul
       format: 'json',
       bundle: {
         version: 1,
+        balanceVersion,
         stateHash: parsed.stateHash.trim(),
         replay: sanitizedReplay,
       },

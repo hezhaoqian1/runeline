@@ -8,6 +8,11 @@ import {
   type SimReplay,
   type SimSnapshot,
 } from '../sim';
+import {
+  CURRENT_BALANCE_VERSION,
+  formatBalanceVersionNotice,
+  resolveBalanceVersion,
+} from './balanceVersion';
 
 export type ReplaySpeed = 1 | 2 | 4;
 
@@ -27,6 +32,9 @@ export interface ReplayPlayerState {
   readonly finalHash: string | null;
   readonly hashMatched: boolean | null;
   readonly label: string;
+  readonly balanceVersion: number;
+  readonly balanceVersionMismatch: boolean;
+  readonly balanceVersionNotice: string | null;
 }
 
 export interface ReplayAdvanceResult {
@@ -77,6 +85,9 @@ export class ReplayPlayer {
   private readonly orderedCommands: readonly RecordedCommand[];
   private readonly expectedHash: string | null;
   private readonly label: string;
+  private readonly balanceVersion: number;
+  private readonly balanceVersionNotice: string | null;
+  private readonly balanceVersionMismatch: boolean;
   private sim!: RunelineSim;
   private cursor = 0;
   private currentTick = 0;
@@ -87,13 +98,21 @@ export class ReplayPlayer {
   private finalHash: string | null = null;
   private hashMatched: boolean | null = null;
 
-  constructor(replay: SimReplay, expectedHash?: string, label = '') {
+  constructor(
+    replay: SimReplay,
+    expectedHash?: string,
+    label = '',
+    balanceVersion = CURRENT_BALANCE_VERSION,
+  ) {
     if (!Number.isInteger(replay.totalTicks) || replay.totalTicks < 0) {
       throw new RangeError(`Invalid replay totalTicks: ${replay.totalTicks}`);
     }
     this.replay = replay;
     this.expectedHash = expectedHash === undefined ? null : expectedHash.trim();
     this.label = label;
+    this.balanceVersion = resolveBalanceVersion(balanceVersion);
+    this.balanceVersionNotice = formatBalanceVersionNotice(this.balanceVersion);
+    this.balanceVersionMismatch = this.balanceVersionNotice !== null;
     const ordered = [...replay.commands].sort((a, b) => a.tick - b.tick);
     for (let i = 0; i < ordered.length; i++) {
       const t = ordered[i]!.tick;
@@ -149,7 +168,11 @@ export class ReplayPlayer {
       return;
     }
     this.hashMatched = this.expectedHash.length > 0 && this.finalHash === this.expectedHash;
-    this.lastActionLabel = this.hashMatched ? '回放完毕 · 哈希校验一致 ✓' : '回放完毕 · 哈希不匹配 ✗';
+    this.lastActionLabel = this.hashMatched
+      ? '回放完毕 · 哈希校验一致 ✓'
+      : this.balanceVersionMismatch
+        ? '回放完毕 · 跨版本结果差异（非故障）'
+        : '回放完毕 · 哈希不匹配 ✗';
   }
 
   getSim(): RunelineSim {
@@ -182,6 +205,9 @@ export class ReplayPlayer {
       finalHash: this.finalHash,
       hashMatched: this.hashMatched,
       label: this.label,
+      balanceVersion: this.balanceVersion,
+      balanceVersionMismatch: this.balanceVersionMismatch,
+      balanceVersionNotice: this.balanceVersionNotice,
     };
   }
 
