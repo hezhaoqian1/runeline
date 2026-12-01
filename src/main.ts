@@ -28,6 +28,7 @@ import {
   type UltPreview,
 } from './sim';
 import { ProceduralAudio } from './audio/sfx';
+import { BGM_MOOD_LABELS, ProceduralBgm, resolveBgmMood, type BgmMood } from './audio/bgm';
 import {
   ActiveRunSaveStore,
   shouldSaveActiveRun,
@@ -104,6 +105,9 @@ function isStructuralHudEvent(ev: SimEvent): boolean {
 class RunelineApp {
   private sim: RunelineSim;
   private readonly audio = new ProceduralAudio();
+  private readonly bgm: ProceduralBgm;
+  private lastBgmSyncSig = '';
+  private currentBgmMood: BgmMood = 'prep';
   private readonly settingsStore = new SettingsStore();
   private readonly lowFpsMonitor = new LowFpsMonitor();
   private readonly onboarding = new OnboardingTracker();
@@ -222,7 +226,39 @@ class RunelineApp {
         if (!next.muted) {
           this.audio.unlock();
         }
-        this.settingsStatusMsg = next.muted ? '已静音全部音效' : `已取消静音（音量 ${next.sfxVolume}%）`;
+        this.settingsStatusMsg = next.muted ? '已静音全部战斗音效' : `已取消静音（音效音量 ${next.sfxVolume}%）`;
+        this.renderHudNow();
+      },
+      onSetBgmVolume: (volume) => {
+        const next = this.settingsStore.setBgmVolume(volume);
+        this.applyAudioSettings();
+        if (!next.bgmMuted) {
+          this.audio.unlock(true);
+        }
+        this.settingsStatusMsg = next.bgmMuted ? '背景配乐已调至 0%（已关闭）' : '';
+        this.renderHudNow();
+      },
+      onToggleBgmMute: () => {
+        const next = this.settingsStore.toggleBgmMute();
+        this.applyAudioSettings();
+        if (!next.bgmMuted) {
+          this.audio.unlock(true);
+        }
+        this.settingsStatusMsg = next.bgmMuted
+          ? '已关闭背景配乐（战斗音效不受影响）'
+          : `♪ 已开启国风动态配乐（音量 ${next.bgmVolume}%）`;
+        this.renderHudNow();
+      },
+      onTestBgm: () => {
+        let cur = this.settingsStore.get();
+        if (cur.bgmMuted || cur.bgmVolume === 0) {
+          cur = this.settingsStore.setBgmMuted(false);
+          this.applyAudioSettings();
+        }
+        this.audio.unlock(true, () => {
+          this.bgm.playTestPhrase();
+        });
+        this.settingsStatusMsg = `♪ 已试听国风五声古琴配乐（${BGM_MOOD_LABELS[this.currentBgmMood]} · ${cur.bgmVolume}%）`;
         this.renderHudNow();
       },
       onOpenSettings: () => {
@@ -237,7 +273,7 @@ class RunelineApp {
       onSetVolume: (volume) => {
         const next = this.settingsStore.setVolume(volume);
         this.applyAudioSettings();
-        this.settingsStatusMsg = next.muted ? '音量已调至 0%（静音）' : '';
+        this.settingsStatusMsg = next.muted ? '战斗音效已调至 0%（静音）' : '';
         this.renderHudNow();
       },
       onTestSfx: () => {
@@ -261,7 +297,9 @@ class RunelineApp {
         const cur = this.settingsStore.get();
         const next = this.settingsStore.setScreenShake(!cur.screenShake);
         this.applySceneSettings();
-        this.settingsStatusMsg = next.screenShake ? '✓ 已开启战斗镜头震动' : '✓ 已关闭战斗镜头震动';
+        this.settingsStatusMsg = next.screenShake
+          ? '已关闭「减少屏幕震动」（恢复战斗镜头晃动）'
+          : '✓ 已开启「减少屏幕震动」（关闭战斗镜头晃动）';
         this.renderHudNow();
       },
       onToggleShowFps: () => {
@@ -292,6 +330,7 @@ class RunelineApp {
         this.lowFpsMonitor.onQualityChanged(this.settingsStore.get().quality);
         this.capturingKeyAction = null;
         this.applySettingsToRuntime();
+        this.audio.unlock();
         this.settingsStatusMsg = '✓ 已恢复全部默认设置';
         this.renderHudNow();
       },
@@ -533,6 +572,8 @@ class RunelineApp {
       scene: [this.scene],
     });
 
+    this.bgm = new ProceduralBgm(() => this.audio.getContext());
+    this.audio.setOnContextReady(() => this.syncBgmState(undefined, true));
     this.applySettingsToRuntime();
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('pagehide', this.handlePageHide);
@@ -548,6 +589,47 @@ class RunelineApp {
     const s = this.settingsStore.get();
     this.audio.setVolume(s.sfxVolume / 100);
     this.audio.setMuted(s.muted);
+    this.audio.setExternalActive(!s.bgmMuted && s.bgmVolume > 0);
+    this.bgm.setVolume(s.bgmVolume / 100);
+    this.bgm.setMuted(s.bgmMuted);
+    this.syncBgmState(undefined, true);
+  }
+
+  private syncBgmState(snap?: SimSnapshot, force = false): void {
+    if (this.destroyed || !this.bgm) return;
+    const activeSnap =
+      snap ??
+      (this.replayPlayer !== null
+        ? (this.lastReplaySnap ?? this.replayPlayer.getSim().getSnapshot())
+        : (this.sim.getPhase() === 'wave'
+            ? (this.lastWaveSnap ?? this.sim.getSnapshot())
+            : (this.lastNonWaveSnap ?? this.sim.getSnapshot())));
+    const hasBoss =
+      activeSnap.phase === 'wave' &&
+      (activeSnap.anyBossTelegraph || activeSnap.enemies.some((e) => e.isBoss));
+    const mood = resolveBgmMood({
+      phase: activeSnap.phase,
+      hasBoss,
+      hasBossTelegraph: activeSnap.anyBossTelegraph,
+    });
+    this.currentBgmMood = mood;
+    const paused =
+      this.isBench400 ||
+      (typeof document !== 'undefined' && document.visibilityState === 'hidden');
+    const ducked =
+      this.settingsModalOpen ||
+      this.metaModalOpen ||
+      this.resumeWavePaused ||
+      Boolean(this.replayPlayer?.getState().paused);
+    const sig = `${mood}|${paused ? 1 : 0}|${ducked ? 1 : 0}|${activeSnap.anyBossTelegraph ? 1 : 0}`;
+    if (!force && sig === this.lastBgmSyncSig) return;
+    this.lastBgmSyncSig = sig;
+    this.bgm.syncState({
+      mood,
+      paused,
+      ducked,
+      bossTelegraph: activeSnap.anyBossTelegraph,
+    });
   }
 
   private applySceneSettings(): void {
@@ -682,6 +764,7 @@ class RunelineApp {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
       this.persistActiveRunNow();
     }
+    this.syncBgmState(undefined, true);
   };
 
   private clearSavedRunIfProgressed(snap?: SimSnapshot, commandCount?: number): void {
@@ -2105,12 +2188,15 @@ class RunelineApp {
       snap.phase === 'prep' &&
       snap.wave === 2 &&
       (this.selectedSlot !== null || this.selectedBench !== null);
+    this.syncBgmState(snap);
     return {
       selectedSlot: this.selectedSlot,
       selectedBench: isReplay ? null : this.selectedBench,
       hoveredSlot: this.hoveredSlot,
       speedMultiplier: this.speedMultiplier,
-      muted: settings.muted || settings.sfxVolume === 0,
+      muted:
+        (settings.muted || settings.sfxVolume === 0) &&
+        (settings.bgmMuted || settings.bgmVolume === 0),
       guideEnabled: this.onboarding.isEnabled(),
       guideTip:
         modalBlocking || hidePrepTipForSwap
@@ -2160,6 +2246,7 @@ class RunelineApp {
         capturingAction: this.capturingKeyAction,
         statusMessage: this.settingsStatusMsg,
         pwa: this.pwa.getState(),
+        bgmMood: this.currentBgmMood,
       },
       keybindings: settings.keybindings,
       ultPreviews,
@@ -2413,6 +2500,7 @@ class RunelineApp {
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     this.pwa.destroy();
     this.hud.destroy();
+    this.bgm.destroy();
     this.audio.destroy();
     this.game.destroy(true);
   }

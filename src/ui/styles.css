@@ -2960,6 +2960,41 @@ body {
   color: #7c4c00;
 }
 
+.settings-bgm-mood-badge {
+  background: rgba(31, 138, 140, 0.14);
+  border-color: rgba(31, 138, 140, 0.52);
+  color: #125859;
+}
+
+.settings-bgm-mood-badge.muted {
+  background: rgba(110, 102, 92, 0.14);
+  border-color: rgba(110, 102, 92, 0.45);
+  color: var(--ink-muted);
+}
+
+.settings-audio-track {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(235, 224, 200, 0.42);
+  border: 1px solid rgba(155, 141, 117, 0.35);
+}
+
+.settings-audio-track-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.settings-audio-label {
+  font-size: 0.8em;
+  font-weight: 700;
+  color: var(--ink);
+}
+
 .settings-volume-row {
   display: flex;
   align-items: center;

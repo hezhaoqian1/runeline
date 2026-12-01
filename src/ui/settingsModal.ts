@@ -7,6 +7,7 @@ import {
   type GraphicsQuality,
   type KeyAction,
 } from '../meta/settings';
+import { BGM_MOOD_LABELS, type BgmMood } from '../audio/bgm';
 import { formatPwaStatusBadge, type PwaViewState } from '../meta/pwa';
 import { escapeHtml } from './metaModal';
 
@@ -16,13 +17,19 @@ export interface SettingsModalViewState {
   readonly capturingAction: KeyAction | null;
   readonly statusMessage: string;
   readonly pwa?: PwaViewState;
+  readonly bgmMood?: BgmMood;
 }
 
 const QUALITY_ORDER: readonly GraphicsQuality[] = ['high', 'medium', 'low'];
 
 export function renderSettingsModalBody(state: SettingsModalViewState): string {
   const { settings, capturingAction, statusMessage } = state;
+  const effectiveBgmVolume = settings.bgmMuted ? 0 : settings.bgmVolume;
   const effectiveVolume = settings.muted ? 0 : settings.sfxVolume;
+  const moodLabel = settings.bgmMuted
+    ? '配乐已关'
+    : `♪ ${BGM_MOOD_LABELS[state.bgmMood ?? 'prep']}`;
+  const reducedShakeOn = !settings.screenShake;
 
   const qualityCardsHtml = QUALITY_ORDER.map((q) => {
     const def = QUALITY_DEFS[q];
@@ -52,38 +59,68 @@ export function renderSettingsModalBody(state: SettingsModalViewState): string {
     <div class="settings-grid">
       <section class="settings-section">
         <div class="settings-section-head">
-          <h3>音效与音量</h3>
-          <span class="settings-val-badge" data-role="settings-vol-val">${effectiveVolume}%${settings.muted ? '（静音）' : ''}</span>
+          <h3>声音与动态配乐</h3>
+          <span class="settings-val-badge settings-bgm-mood-badge${settings.bgmMuted ? ' muted' : ''}" data-role="settings-bgm-mood">${escapeHtml(moodLabel)}</span>
         </div>
-        <div class="settings-volume-row">
-          <input
-            class="settings-range"
-            type="range"
-            min="0"
-            max="100"
-            step="5"
-            value="${settings.sfxVolume}"
-            data-action="settings-volume"
-            aria-label="音效音量"
-          />
-          <button class="hud-btn mini-btn${settings.muted ? ' primary' : ''}" type="button" data-action="settings-toggle-mute">
-            ${settings.muted ? '取消静音' : '静音'}
-          </button>
-          <button class="hud-btn mini-btn" type="button" data-action="settings-test-sfx">试听</button>
+
+        <div class="settings-audio-track">
+          <div class="settings-audio-track-head">
+            <span class="settings-audio-label">背景配乐（国风五声）</span>
+            <span class="settings-val-badge" data-role="settings-bgm-val">${effectiveBgmVolume}%${settings.bgmMuted ? '（已关）' : ''}</span>
+          </div>
+          <div class="settings-volume-row">
+            <input
+              class="settings-range"
+              type="range"
+              min="0"
+              max="100"
+              step="5"
+              value="${settings.bgmVolume}"
+              data-action="settings-bgm-volume"
+              aria-label="背景配乐音量"
+            />
+            <button class="hud-btn mini-btn${settings.bgmMuted ? ' primary' : ''}" type="button" data-action="settings-toggle-bgm" aria-pressed="${settings.bgmMuted ? 'true' : 'false'}">
+              ${settings.bgmMuted ? '开启配乐' : '关闭配乐'}
+            </button>
+            <button class="hud-btn mini-btn" type="button" data-action="settings-test-bgm">试听</button>
+          </div>
+        </div>
+
+        <div class="settings-audio-track">
+          <div class="settings-audio-track-head">
+            <span class="settings-audio-label">战斗音效</span>
+            <span class="settings-val-badge" data-role="settings-vol-val">${effectiveVolume}%${settings.muted ? '（静音）' : ''}</span>
+          </div>
+          <div class="settings-volume-row">
+            <input
+              class="settings-range"
+              type="range"
+              min="0"
+              max="100"
+              step="5"
+              value="${settings.sfxVolume}"
+              data-action="settings-volume"
+              aria-label="战斗音效音量"
+            />
+            <button class="hud-btn mini-btn${settings.muted ? ' primary' : ''}" type="button" data-action="settings-toggle-mute" aria-pressed="${settings.muted ? 'true' : 'false'}">
+              ${settings.muted ? '取消静音' : '静音'}
+            </button>
+            <button class="hud-btn mini-btn" type="button" data-action="settings-test-sfx">试听</button>
+          </div>
         </div>
 
         <div class="settings-section-head spaced">
-          <h3>画质与性能</h3>
+          <h3>画质与舒适度</h3>
           <span class="settings-val-badge">${escapeHtml(QUALITY_DEFS[settings.quality].label)}</span>
         </div>
         <div class="settings-quality-row">
           ${qualityCardsHtml}
         </div>
         <div class="settings-toggles-row">
-          <button class="hud-btn mini-btn${settings.screenShake ? ' primary' : ''}" type="button" data-action="settings-toggle-shake">
-            镜头震动：${settings.screenShake ? '开' : '关'}
+          <button class="hud-btn mini-btn${reducedShakeOn ? ' primary' : ''}" type="button" data-action="settings-toggle-shake" aria-pressed="${reducedShakeOn ? 'true' : 'false'}" title="开启后将关闭战斗大招与首领镜头晃动">
+            减少屏幕震动：${reducedShakeOn ? '开' : '关'}
           </button>
-          <button class="hud-btn mini-btn${settings.showFps ? ' primary' : ''}" type="button" data-action="settings-toggle-fps">
+          <button class="hud-btn mini-btn${settings.showFps ? ' primary' : ''}" type="button" data-action="settings-toggle-fps" aria-pressed="${settings.showFps ? 'true' : 'false'}">
             帧率显示 (FPS)：${settings.showFps ? '开' : '关'}
           </button>
         </div>

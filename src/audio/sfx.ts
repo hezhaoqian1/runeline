@@ -10,9 +10,19 @@ export class ProceduralAudio {
   private ctx: AudioContext | null = null;
   private muted = false;
   private volume = 0.8;
+  private externalActive = false;
+  private onContextReady: (() => void) | null = null;
   private lastAttackAt = -1;
   private lastKillAt = -1;
   private lastLeakAt = -1;
+
+  setExternalActive(active: boolean): void {
+    this.externalActive = Boolean(active);
+  }
+
+  setOnContextReady(callback: (() => void) | null): void {
+    this.onContextReady = callback;
+  }
 
   isMuted(): boolean {
     return this.muted;
@@ -38,9 +48,13 @@ export class ProceduralAudio {
 
   playTestCue(): void {
     if (this.muted || this.volume <= 0) return;
+    const wasRunning = this.ctx !== null && this.ctx.state === 'running';
     const ctx = this.ensureContext();
     if (!ctx) return;
     const play = (): void => {
+      if (!wasRunning && ctx.state === 'running') {
+        this.onContextReady?.();
+      }
       if (!this.muted && this.volume > 0) {
         this.playArpeggio([392.0, 523.25, 659.25], 0.055, 0.075);
       }
@@ -52,15 +66,31 @@ export class ProceduralAudio {
     }
   }
 
-  unlock(): void {
-    if (this.muted) return;
+  getContext(): AudioContext | null {
+    return this.ctx;
+  }
+
+  unlock(force = false, onReady?: () => void): void {
+    if (this.muted && !this.externalActive && !force) return;
+    const wasRunning = this.ctx !== null && this.ctx.state === 'running';
     const ctx = this.ensureContext();
-    if (ctx && ctx.state === 'suspended') {
-      void ctx.resume().catch(() => {});
+    if (!ctx) return;
+    const finish = (): void => {
+      if (ctx.state !== 'running') return;
+      if (!wasRunning) {
+        this.onContextReady?.();
+      }
+      onReady?.();
+    };
+    if (ctx.state === 'suspended') {
+      void ctx.resume().then(finish).catch(() => {});
+    } else if (ctx.state === 'running') {
+      finish();
     }
   }
 
   destroy(): void {
+    this.onContextReady = null;
     if (this.ctx) {
       void this.ctx.close().catch(() => {});
       this.ctx = null;

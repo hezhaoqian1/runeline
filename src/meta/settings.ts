@@ -24,6 +24,8 @@ export type KeyBindings = Readonly<Record<KeyAction, string>>;
 
 export interface GameSettings {
   readonly version: 1;
+  readonly bgmVolume: number;
+  readonly bgmMuted: boolean;
   readonly sfxVolume: number;
   readonly muted: boolean;
   readonly quality: GraphicsQuality;
@@ -31,6 +33,9 @@ export interface GameSettings {
   readonly showFps: boolean;
   readonly keybindings: KeyBindings;
 }
+
+export const DEFAULT_BGM_VOLUME = 55;
+export const DEFAULT_SFX_VOLUME = 80;
 
 export const SLOT_KEY_ACTIONS: readonly KeyAction[] = [
   'slot1',
@@ -170,7 +175,9 @@ export function formatKeyCodeLabel(code: string): string {
 export function defaultSettings(): GameSettings {
   return {
     version: 1,
-    sfxVolume: 80,
+    bgmVolume: DEFAULT_BGM_VOLUME,
+    bgmMuted: false,
+    sfxVolume: DEFAULT_SFX_VOLUME,
     muted: false,
     quality: 'high',
     screenShake: true,
@@ -183,8 +190,8 @@ function getBindingGroup(action: KeyAction): readonly KeyAction[] {
   return REWARD_GROUP.includes(action) ? REWARD_GROUP : COMBAT_GROUP;
 }
 
-function clampVolume(v: unknown): number {
-  if (typeof v !== 'number' || !Number.isFinite(v)) return 80;
+function clampVolume(v: unknown, fallback = DEFAULT_SFX_VOLUME): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return fallback;
   return Math.max(0, Math.min(100, Math.round(v)));
 }
 
@@ -247,8 +254,35 @@ export class SettingsStore {
     return this.data;
   }
 
+  setBgmVolume(volume: number): GameSettings {
+    const nextVol = clampVolume(volume, DEFAULT_BGM_VOLUME);
+    this.data = {
+      ...this.data,
+      bgmVolume: nextVol,
+      bgmMuted: nextVol === 0,
+    };
+    this.save();
+    return this.data;
+  }
+
+  setBgmMuted(muted: boolean): GameSettings {
+    const nextMuted = Boolean(muted);
+    const nextVol = !nextMuted && this.data.bgmVolume === 0 ? 50 : this.data.bgmVolume;
+    this.data = {
+      ...this.data,
+      bgmVolume: nextVol,
+      bgmMuted: nextMuted,
+    };
+    this.save();
+    return this.data;
+  }
+
+  toggleBgmMute(): GameSettings {
+    return this.setBgmMuted(!this.data.bgmMuted);
+  }
+
   setVolume(volume: number): GameSettings {
-    const nextVol = clampVolume(volume);
+    const nextVol = clampVolume(volume, DEFAULT_SFX_VOLUME);
     this.data = {
       ...this.data,
       sfxVolume: nextVol,
@@ -353,11 +387,19 @@ export class SettingsStore {
       if (!parsed || typeof parsed !== 'object' || parsed.version !== 1) {
         return defaultSettings();
       }
-      const sfxVolume = clampVolume(parsed.sfxVolume);
+      const sfxVolume = clampVolume(parsed.sfxVolume, DEFAULT_SFX_VOLUME);
+      const sfxMuted = Boolean(parsed.muted) || sfxVolume === 0;
+      const bgmVolume = clampVolume(parsed.bgmVolume, DEFAULT_BGM_VOLUME);
+      const bgmMuted =
+        parsed.bgmMuted == null
+          ? bgmVolume === 0 || sfxMuted
+          : Boolean(parsed.bgmMuted) || bgmVolume === 0;
       return {
         version: 1,
+        bgmVolume,
+        bgmMuted,
         sfxVolume,
-        muted: Boolean(parsed.muted) || sfxVolume === 0,
+        muted: sfxMuted,
         quality: isValidQuality(parsed.quality) ? parsed.quality : 'high',
         screenShake: parsed.screenShake == null ? true : Boolean(parsed.screenShake),
         showFps: Boolean(parsed.showFps),

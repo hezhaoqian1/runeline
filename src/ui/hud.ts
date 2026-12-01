@@ -85,6 +85,7 @@ import {
   renderSettingsModalBody,
   type SettingsModalViewState,
 } from './settingsModal';
+import { BGM_MOOD_LABELS } from '../audio/bgm';
 import {
   computeDraftCandidatePreview,
   computeRewardDeltaChips,
@@ -109,6 +110,9 @@ export interface HudCallbacks {
   readonly onToggleMute: () => void;
   readonly onOpenSettings: () => void;
   readonly onCloseSettings: () => void;
+  readonly onSetBgmVolume: (volume: number) => void;
+  readonly onToggleBgmMute: () => void;
+  readonly onTestBgm: () => void;
   readonly onSetVolume: (volume: number) => void;
   readonly onTestSfx: () => void;
   readonly onSetQuality: (quality: GraphicsQuality) => void;
@@ -778,6 +782,8 @@ export class HudController {
         const target = e.target as HTMLInputElement;
         if (target.dataset.action === 'settings-volume') {
           callbacks.onSetVolume(Number(target.value));
+        } else if (target.dataset.action === 'settings-bgm-volume') {
+          callbacks.onSetBgmVolume(Number(target.value));
         }
       },
       { signal },
@@ -799,6 +805,12 @@ export class HudController {
         const actionBtn = target.closest<HTMLButtonElement>('[data-action]');
         if (!actionBtn) return;
         switch (actionBtn.dataset.action) {
+          case 'settings-toggle-bgm':
+            callbacks.onToggleBgmMute();
+            break;
+          case 'settings-test-bgm':
+            callbacks.onTestBgm();
+            break;
           case 'settings-toggle-mute':
             callbacks.onToggleMute();
             break;
@@ -2995,23 +3007,39 @@ export class HudController {
       ? `${state.pwa.offlineStatus}:${state.pwa.isOffline ? 1 : 0}:${state.pwa.canInstall ? 1 : 0}:${state.pwa.isInstalled ? 1 : 0}`
       : 'none';
     const structKey = `${s.quality}|${s.screenShake ? 1 : 0}|${s.showFps ? 1 : 0}|${kbKey}|${state.capturingAction ?? ''}|${pwaKey}`;
-    const key = `${s.sfxVolume}|${s.muted ? 1 : 0}|${structKey}|${state.statusMessage}`;
+    const key = `${s.bgmVolume}|${s.bgmMuted ? 1 : 0}|${state.bgmMood ?? 'prep'}|${s.sfxVolume}|${s.muted ? 1 : 0}|${structKey}|${state.statusMessage}`;
     if (key === this.lastSettingsKey) return;
     this.lastSettingsKey = key;
 
     // Preserve range slider pointer drag & keyboard focus when only audio / status values changed
     if (structKey === this.lastSettingsStructKey) {
+      const bgmRangeEl = this.settingsBodyEl.querySelector<HTMLInputElement>('[data-action="settings-bgm-volume"]');
+      const bgmValEl = this.settingsBodyEl.querySelector<HTMLElement>('[data-role="settings-bgm-val"]');
+      const bgmMoodEl = this.settingsBodyEl.querySelector<HTMLElement>('[data-role="settings-bgm-mood"]');
+      const bgmMuteBtn = this.settingsBodyEl.querySelector<HTMLButtonElement>('[data-action="settings-toggle-bgm"]');
       const rangeEl = this.settingsBodyEl.querySelector<HTMLInputElement>('[data-action="settings-volume"]');
       const valEl = this.settingsBodyEl.querySelector<HTMLElement>('[data-role="settings-vol-val"]');
       const muteBtn = this.settingsBodyEl.querySelector<HTMLButtonElement>('[data-action="settings-toggle-mute"]');
       const statusEl = this.settingsBodyEl.querySelector<HTMLElement>('[data-role="settings-status"]');
-      if (rangeEl && valEl && muteBtn && statusEl) {
+      if (bgmRangeEl && bgmValEl && bgmMoodEl && bgmMuteBtn && rangeEl && valEl && muteBtn && statusEl) {
+        const effectiveBgmVolume = s.bgmMuted ? 0 : s.bgmVolume;
+        const bgmVolStr = String(s.bgmVolume);
+        if (bgmRangeEl.value !== bgmVolStr) bgmRangeEl.value = bgmVolStr;
+        bgmValEl.textContent = `${effectiveBgmVolume}%${s.bgmMuted ? '（已关）' : ''}`;
+        bgmMoodEl.textContent = s.bgmMuted ? '配乐已关' : `♪ ${BGM_MOOD_LABELS[state.bgmMood ?? 'prep']}`;
+        bgmMoodEl.classList.toggle('muted', s.bgmMuted);
+        bgmMuteBtn.textContent = s.bgmMuted ? '开启配乐' : '关闭配乐';
+        bgmMuteBtn.classList.toggle('primary', s.bgmMuted);
+        bgmMuteBtn.setAttribute('aria-pressed', s.bgmMuted ? 'true' : 'false');
+
         const effectiveVolume = s.muted ? 0 : s.sfxVolume;
         const volStr = String(s.sfxVolume);
         if (rangeEl.value !== volStr) rangeEl.value = volStr;
         valEl.textContent = `${effectiveVolume}%${s.muted ? '（静音）' : ''}`;
         muteBtn.textContent = s.muted ? '取消静音' : '静音';
         muteBtn.classList.toggle('primary', s.muted);
+        muteBtn.setAttribute('aria-pressed', s.muted ? 'true' : 'false');
+
         statusEl.textContent = state.statusMessage;
         statusEl.classList.toggle('hidden', state.statusMessage.length === 0);
         return;
