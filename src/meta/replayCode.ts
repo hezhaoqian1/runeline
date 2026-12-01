@@ -22,7 +22,8 @@ import {
 } from '../sim';
 import type { ReplayBundle } from './storage';
 
-export const SHARE_CODE_PREFIX = 'RL1-';
+export const SHARE_CODE_PREFIX = 'RL2-';
+export const LEGACY_SHARE_CODE_PREFIX = 'RL1-';
 const MAX_SHARE_CODE_CHARS = 128_000;
 const MAX_DECODED_COMMANDS = 20_000; // Matches RunelineSim MAX_VERIFY_REPLAY_COMMANDS
 const MAX_DECODED_TICKS = TICK_RATE * 7200; // Matches RunelineSim MAX_VERIFY_REPLAY_TICKS (2h)
@@ -49,7 +50,44 @@ const DIFF_INDEX_MAP: Readonly<Record<string, number>> = Object.fromEntries(
 const WAVE_SET_INDEX_MAP: Readonly<Record<string, number>> = Object.fromEntries(
   WAVE_SET_IDS.map((id, i) => [id, i]),
 );
+const TAG_INDEX_MAP: Readonly<Record<string, number>> = Object.fromEntries(
+  ALL_TAGS.map((t, i) => [t, i]),
+);
 const VALID_TAG_SET = new Set<string>(ALL_TAGS);
+
+const HEX_8_PATTERN = /^[0-9a-f]{8}$/;
+
+// RL2 binary header flags
+const RL2_VERSION = 2;
+const RL2_FLAG_VER_MASK = 0x03;
+const RL2_FLAG_HASH_U32 = 0x04;
+const RL2_FLAG_SEED_U32 = 0x08;
+const RL2_FLAG_HAS_OPTS = 0x10;
+const RL2_FLAG_RESERVED = 0xe0;
+
+// RL2 options presence bitmask
+const OPT_MAP = 1 << 0;
+const OPT_DIFF = 1 << 1;
+const OPT_WAVESET = 1 << 2;
+const OPT_BOOLS = 1 << 3;
+const OPT_START_WAVE = 1 << 4;
+const OPT_UH_ALL = 1 << 5;
+const OPT_UH_MASK = 1 << 6;
+const OPT_UH_LIST = 1 << 7;
+const OPT_UR_ALL = 1 << 8;
+const OPT_UR_MASK = 1 << 9;
+const OPT_UR_LIST = 1 << 10;
+const OPT_STARTER_HEROES = 1 << 11;
+const OPT_STARTER_RUNES = 1 << 12;
+const OPT_FEATURED_HEROES = 1 << 13;
+const OPT_FEATURED_RUNES = 1 << 14;
+const OPT_BONUS_TAGS = 1 << 15;
+const OPT_ALL_VALID_MASK = 0xffff;
+
+export function isReplayShareCode(raw: string): boolean {
+  const trimmed = raw.trim();
+  return trimmed.startsWith(SHARE_CODE_PREFIX) || trimmed.startsWith(LEGACY_SHARE_CODE_PREFIX);
+}
 
 const enum CmdOp {
   PickDraftHero = 0,
@@ -180,69 +218,23 @@ function isFullRunePool(ids: readonly RuneId[]): boolean {
   return true;
 }
 
-function encodeOptions(opt: RunelineSimOptions | undefined): CompactOptions | undefined {
-  if (!opt) return undefined;
-  const out: Record<string, unknown> = {};
-  if (opt.mapId !== undefined) {
-    if (!isValidMapId(opt.mapId)) throw new RangeError(`Invalid mapId: ${String(opt.mapId)}`);
-    out.m = MAP_INDEX_MAP[opt.mapId];
-  }
-  if (opt.difficulty !== undefined) {
-    if (!isValidDifficultyId(opt.difficulty)) {
-      throw new RangeError(`Invalid difficulty: ${String(opt.difficulty)}`);
-    }
-    out.d = DIFF_INDEX_MAP[opt.difficulty];
-  }
-  if (opt.waveSet !== undefined) {
-    if (!hasOwn(WAVE_SET_INDEX_MAP, opt.waveSet)) {
-      throw new RangeError(`Invalid waveSet: ${String(opt.waveSet)}`);
-    }
-    out.w = WAVE_SET_INDEX_MAP[opt.waveSet];
-  }
-  if (opt.enableDraft !== undefined) out.df = opt.enableDraft ? 1 : 0;
-  if (opt.enableRewards !== undefined) out.rw = opt.enableRewards ? 1 : 0;
-  if (opt.startWave !== undefined) out.sw = opt.startWave;
-  if (opt.unlockedHeroes !== undefined) {
-    out.uh = isFullHeroPool(opt.unlockedHeroes) ? 'all' : encodeHeroList(opt.unlockedHeroes);
-  }
-  if (opt.unlockedRunes !== undefined) {
-    out.ur = isFullRunePool(opt.unlockedRunes) ? 'all' : encodeRuneList(opt.unlockedRunes);
-  }
-  if (opt.starterHeroes !== undefined) out.sh = encodeHeroList(opt.starterHeroes);
-  if (opt.starterRunes !== undefined) out.sr = encodeRuneList(opt.starterRunes);
-  if (opt.featuredHeroes !== undefined) out.fh = encodeHeroList(opt.featuredHeroes);
-  if (opt.featuredRunes !== undefined) out.fr = encodeRuneList(opt.featuredRunes);
-  if (opt.bonusTagCounts !== undefined) out.bt = { ...opt.bonusTagCounts };
-  return Object.keys(out).length > 0 ? (out as CompactOptions) : undefined;
-}
-
-function encodeCommandTuple(dt: number, cmd: SimCommand): number[] {
-  switch (cmd.type) {
-    case 'pick_draft_hero':
-      if (!hasOwn(HERO_INDEX_MAP, cmd.heroId)) throw new RangeError(`Unknown hero: ${cmd.heroId}`);
-      return [dt, CmdOp.PickDraftHero, HERO_INDEX_MAP[cmd.heroId]!];
-    case 'start_wave':
-      return [dt, CmdOp.StartWave];
-    case 'swap_slot':
-      return [dt, CmdOp.SwapSlot, cmd.fromSlot, cmd.toSlot];
-    case 'deploy_bench':
-      return [dt, CmdOp.DeployBench, cmd.benchIndex, cmd.slotIndex];
-    case 'move_to_bench':
-      return [dt, CmdOp.MoveToBench, cmd.slotIndex];
-    case 'recruit_hero':
-      if (!hasOwn(HERO_INDEX_MAP, cmd.heroId)) throw new RangeError(`Unknown hero: ${cmd.heroId}`);
-      return [dt, CmdOp.RecruitHero, HERO_INDEX_MAP[cmd.heroId]!];
-    case 'pick_reward':
-      return [dt, CmdOp.PickReward, cmd.choiceIndex];
-    case 'reroll_reward':
-      return [dt, CmdOp.RerollReward];
-    case 'skip_reward':
-      return [dt, CmdOp.SkipReward];
-    case 'enter_endless':
-      return [dt, CmdOp.EnterEndless];
-    case 'cast_ult':
-      return [dt, CmdOp.CastUlt, cmd.slotIndex];
-  }
+function hasDefinedOptions(opt: RunelineSimOptions | undefined): opt is RunelineSimOptions {
+  if (!opt) return false;
+  return (
+    opt.mapId !== undefined ||
+    opt.difficulty !== undefined ||
+    opt.waveSet !== undefined ||
+    opt.enableDraft !== undefined ||
+    opt.enableRewards !== undefined ||
+    opt.startWave !== undefined ||
+    opt.unlockedHeroes !== undefined ||
+    opt.unlockedRunes !== undefined ||
+    opt.starterHeroes !== undefined ||
+    opt.starterRunes !== undefined ||
+    opt.featuredHeroes !== undefined ||
+    opt.featuredRunes !== undefined ||
+    opt.bonusTagCounts !== undefined
+  );
 }
 
 function decodeHeroIndexList(
@@ -612,13 +604,595 @@ function sanitizeJsonOptions(
   };
 }
 
+class BinaryWriter {
+  private readonly buf: number[] = [];
+
+  writeByte(v: number): void {
+    this.buf.push(v & 0xff);
+  }
+
+  writeVarint(raw: number): void {
+    let v = raw >>> 0;
+    while (v >= 0x80) {
+      this.buf.push((v & 0x7f) | 0x80);
+      v >>>= 7;
+    }
+    this.buf.push(v);
+  }
+
+  writeFloat64(v: number): void {
+    const tmp = new Uint8Array(8);
+    new DataView(tmp.buffer).setFloat64(0, v, true);
+    for (let i = 0; i < 8; i++) this.buf.push(tmp[i]!);
+  }
+
+  writeBytes(bytes: Uint8Array): void {
+    for (let i = 0; i < bytes.length; i++) this.buf.push(bytes[i]!);
+  }
+
+  toUint8Array(): Uint8Array {
+    return new Uint8Array(this.buf);
+  }
+}
+
+class BinaryReader {
+  private offset = 0;
+  private readonly bytes: Uint8Array;
+
+  constructor(bytes: Uint8Array) {
+    this.bytes = bytes;
+  }
+
+  isAtEnd(): boolean {
+    return this.offset === this.bytes.length;
+  }
+
+  readByte(): number | null {
+    if (this.offset >= this.bytes.length) return null;
+    return this.bytes[this.offset++]!;
+  }
+
+  readVarint(): number | null {
+    let result = 0;
+    let mult = 1;
+    for (let i = 0; i < 5; i++) {
+      if (this.offset >= this.bytes.length) return null;
+      const b = this.bytes[this.offset++]!;
+      if (i === 4 && b > 0x0f) return null;
+      result += (b & 0x7f) * mult;
+      // Reject non-canonical (overlong) varint encodings with trailing zero high-byte
+      if ((b & 0x80) === 0) return i > 0 && b === 0 ? null : result;
+      mult *= 128;
+    }
+    return null;
+  }
+
+  readFloat64(): number | null {
+    if (this.offset + 8 > this.bytes.length) return null;
+    const view = new DataView(this.bytes.buffer, this.bytes.byteOffset + this.offset, 8);
+    this.offset += 8;
+    const val = view.getFloat64(0, true);
+    return Number.isFinite(val) ? val : null;
+  }
+
+  readBytes(len: number): Uint8Array | null {
+    if (len < 0 || this.offset + len > this.bytes.length) return null;
+    const slice = this.bytes.subarray(this.offset, this.offset + len);
+    this.offset += len;
+    return slice;
+  }
+}
+
+function isStrictlyIncreasingIndices(indices: readonly number[]): boolean {
+  for (let i = 1; i < indices.length; i++) {
+    if (indices[i]! <= indices[i - 1]!) return false;
+  }
+  return true;
+}
+
+function writeBinaryOptions(w: BinaryWriter, opt: RunelineSimOptions): void {
+  // RL2 wire invariant: 16-bit hero bitmask / 4-bit hero opcode arg & 40-bit rune bitmask
+  if (ALL_HERO_IDS.length > 16 || ALL_RUNE_IDS.length > 40) {
+    throw new RangeError('RL2 wire format exceeds supported hero (16) or rune (40) bitmask width');
+  }
+  let mask = 0;
+  let mapIdx = 0;
+  let diffIdx = 0;
+  let waveSetIdx = 0;
+  let boolFlags = 0;
+  let startWave = 1;
+  let uhIndices: number[] | null = null;
+  let uhMode: 'none' | 'all' | 'mask' | 'list' = 'none';
+  let urIndices: number[] | null = null;
+  let urMode: 'none' | 'all' | 'mask' | 'list' = 'none';
+  let shIndices: number[] | null = null;
+  let srIndices: number[] | null = null;
+  let fhIndices: number[] | null = null;
+  let frIndices: number[] | null = null;
+  let bonusTagPairs: [number, number][] | null = null;
+
+  if (opt.mapId !== undefined) {
+    if (!isValidMapId(opt.mapId)) throw new RangeError(`Invalid mapId: ${String(opt.mapId)}`);
+    mask |= OPT_MAP;
+    mapIdx = MAP_INDEX_MAP[opt.mapId]!;
+  }
+  if (opt.difficulty !== undefined) {
+    if (!isValidDifficultyId(opt.difficulty)) {
+      throw new RangeError(`Invalid difficulty: ${String(opt.difficulty)}`);
+    }
+    mask |= OPT_DIFF;
+    diffIdx = DIFF_INDEX_MAP[opt.difficulty]!;
+  }
+  if (opt.waveSet !== undefined) {
+    if (!hasOwn(WAVE_SET_INDEX_MAP, opt.waveSet)) {
+      throw new RangeError(`Invalid waveSet: ${String(opt.waveSet)}`);
+    }
+    mask |= OPT_WAVESET;
+    waveSetIdx = WAVE_SET_INDEX_MAP[opt.waveSet]!;
+  }
+  if (opt.enableDraft !== undefined || opt.enableRewards !== undefined) {
+    mask |= OPT_BOOLS;
+    if (opt.enableDraft !== undefined) {
+      boolFlags |= 0x01;
+      if (opt.enableDraft) boolFlags |= 0x02;
+    }
+    if (opt.enableRewards !== undefined) {
+      boolFlags |= 0x04;
+      if (opt.enableRewards) boolFlags |= 0x08;
+    }
+  }
+  if (opt.startWave !== undefined) {
+    if (!isBoundedInt(opt.startWave, 1, 999)) {
+      throw new RangeError(`Invalid startWave: ${String(opt.startWave)}`);
+    }
+    mask |= OPT_START_WAVE;
+    startWave = opt.startWave;
+  }
+  if (opt.unlockedHeroes !== undefined) {
+    if (opt.unlockedHeroes.length > ALL_HERO_IDS.length) {
+      throw new RangeError('unlockedHeroes exceeds maximum hero roster size');
+    }
+    if (isFullHeroPool(opt.unlockedHeroes)) {
+      mask |= OPT_UH_ALL;
+      uhMode = 'all';
+    } else {
+      uhIndices = encodeHeroList(opt.unlockedHeroes);
+      if (isStrictlyIncreasingIndices(uhIndices)) {
+        mask |= OPT_UH_MASK;
+        uhMode = 'mask';
+      } else {
+        mask |= OPT_UH_LIST;
+        uhMode = 'list';
+      }
+    }
+  }
+  if (opt.unlockedRunes !== undefined) {
+    if (opt.unlockedRunes.length > ALL_RUNE_IDS.length) {
+      throw new RangeError('unlockedRunes exceeds maximum rune pool size');
+    }
+    if (isFullRunePool(opt.unlockedRunes)) {
+      mask |= OPT_UR_ALL;
+      urMode = 'all';
+    } else {
+      urIndices = encodeRuneList(opt.unlockedRunes);
+      if (isStrictlyIncreasingIndices(urIndices)) {
+        mask |= OPT_UR_MASK;
+        urMode = 'mask';
+      } else {
+        mask |= OPT_UR_LIST;
+        urMode = 'list';
+      }
+    }
+  }
+  if (opt.starterHeroes !== undefined) {
+    if (opt.starterHeroes.length > ALL_HERO_IDS.length) {
+      throw new RangeError('starterHeroes exceeds maximum hero roster size');
+    }
+    shIndices = encodeHeroList(opt.starterHeroes);
+    mask |= OPT_STARTER_HEROES;
+  }
+  if (opt.starterRunes !== undefined) {
+    if (opt.starterRunes.length > ALL_RUNE_IDS.length) {
+      throw new RangeError('starterRunes exceeds maximum rune pool size');
+    }
+    srIndices = encodeRuneList(opt.starterRunes);
+    mask |= OPT_STARTER_RUNES;
+  }
+  if (opt.featuredHeroes !== undefined) {
+    fhIndices = encodeHeroList(opt.featuredHeroes);
+    if (
+      fhIndices.length === 0 ||
+      fhIndices.length > MAX_FEATURED_HEROES ||
+      new Set(fhIndices).size !== fhIndices.length
+    ) {
+      throw new RangeError('Invalid featuredHeroes list in replay options');
+    }
+    mask |= OPT_FEATURED_HEROES;
+  }
+  if (opt.featuredRunes !== undefined) {
+    frIndices = encodeRuneList(opt.featuredRunes);
+    if (
+      frIndices.length === 0 ||
+      frIndices.length > MAX_FEATURED_RUNES ||
+      new Set(frIndices).size !== frIndices.length
+    ) {
+      throw new RangeError('Invalid featuredRunes list in replay options');
+    }
+    mask |= OPT_FEATURED_RUNES;
+  }
+  if (opt.bonusTagCounts !== undefined) {
+    bonusTagPairs = [];
+    const keys = Object.getOwnPropertyNames(opt.bonusTagCounts);
+    for (let i = 0; i < keys.length; i++) {
+      const tag = keys[i]!;
+      const count = opt.bonusTagCounts[tag as Tag];
+      if (!hasOwn(TAG_INDEX_MAP, tag) || !isBoundedInt(count, 0, 20)) {
+        throw new RangeError(`Invalid bonusTagCounts entry: ${tag}=${String(count)}`);
+      }
+      bonusTagPairs.push([TAG_INDEX_MAP[tag]!, count]);
+    }
+    mask |= OPT_BONUS_TAGS;
+  }
+
+  w.writeVarint(mask);
+  if (mask & OPT_MAP) w.writeByte(mapIdx);
+  if (mask & OPT_DIFF) w.writeByte(diffIdx);
+  if (mask & OPT_WAVESET) w.writeByte(waveSetIdx);
+  if (mask & OPT_BOOLS) w.writeByte(boolFlags);
+  if (mask & OPT_START_WAVE) w.writeVarint(startWave);
+  if (uhMode === 'mask' && uhIndices) {
+    let bits = 0;
+    for (let i = 0; i < uhIndices.length; i++) bits |= 1 << uhIndices[i]!;
+    w.writeByte(bits & 0xff);
+    w.writeByte((bits >>> 8) & 0xff);
+  } else if (uhMode === 'list' && uhIndices) {
+    w.writeByte(uhIndices.length);
+    for (let i = 0; i < uhIndices.length; i++) w.writeByte(uhIndices[i]!);
+  }
+  if (urMode === 'mask' && urIndices) {
+    const bitBytes = new Uint8Array(5);
+    for (let i = 0; i < urIndices.length; i++) {
+      const idx = urIndices[i]!;
+      bitBytes[idx >> 3]! |= 1 << (idx & 7);
+    }
+    w.writeBytes(bitBytes);
+  } else if (urMode === 'list' && urIndices) {
+    w.writeByte(urIndices.length);
+    for (let i = 0; i < urIndices.length; i++) w.writeByte(urIndices[i]!);
+  }
+  if (shIndices) {
+    w.writeByte(shIndices.length);
+    for (let i = 0; i < shIndices.length; i++) w.writeByte(shIndices[i]!);
+  }
+  if (srIndices) {
+    w.writeByte(srIndices.length);
+    for (let i = 0; i < srIndices.length; i++) w.writeByte(srIndices[i]!);
+  }
+  if (fhIndices) {
+    w.writeByte(fhIndices.length);
+    for (let i = 0; i < fhIndices.length; i++) w.writeByte(fhIndices[i]!);
+  }
+  if (frIndices) {
+    w.writeByte(frIndices.length);
+    for (let i = 0; i < frIndices.length; i++) w.writeByte(frIndices[i]!);
+  }
+  if (bonusTagPairs) {
+    w.writeByte(bonusTagPairs.length);
+    for (let i = 0; i < bonusTagPairs.length; i++) {
+      w.writeByte(bonusTagPairs[i]![0]);
+      w.writeByte(bonusTagPairs[i]![1]);
+    }
+  }
+}
+
+function readBinaryHeroList(
+  r: BinaryReader,
+  maxLen: number,
+  requireNonEmpty: boolean,
+  requireUnique: boolean,
+): HeroId[] | null {
+  const len = r.readByte();
+  if (len === null || len > maxLen || (requireNonEmpty && len === 0)) return null;
+  const out: HeroId[] = [];
+  const seen = requireUnique ? new Set<HeroId>() : null;
+  for (let i = 0; i < len; i++) {
+    const idx = r.readByte();
+    if (idx === null || idx >= ALL_HERO_IDS.length) return null;
+    const id = ALL_HERO_IDS[idx]!;
+    if (seen) {
+      if (seen.has(id)) return null;
+      seen.add(id);
+    }
+    out.push(id);
+  }
+  return out;
+}
+
+function readBinaryRuneList(
+  r: BinaryReader,
+  maxLen: number,
+  requireNonEmpty: boolean,
+  requireUnique: boolean,
+): RuneId[] | null {
+  const len = r.readByte();
+  if (len === null || len > maxLen || (requireNonEmpty && len === 0)) return null;
+  const out: RuneId[] = [];
+  const seen = requireUnique ? new Set<RuneId>() : null;
+  for (let i = 0; i < len; i++) {
+    const idx = r.readByte();
+    if (idx === null || idx >= ALL_RUNE_IDS.length) return null;
+    const id = ALL_RUNE_IDS[idx]!;
+    if (seen) {
+      if (seen.has(id)) return null;
+      seen.add(id);
+    }
+    out.push(id);
+  }
+  return out;
+}
+
+function readBinaryOptions(
+  r: BinaryReader,
+): { ok: true; options: RunelineSimOptions } | { ok: false; error: string } {
+  const mask = r.readVarint();
+  if (mask === null || mask === 0 || (mask & ~OPT_ALL_VALID_MASK) !== 0) {
+    return { ok: false, error: '分享码配置位图损坏或含未知字段' };
+  }
+  const uhBits =
+    ((mask & OPT_UH_ALL) !== 0 ? 1 : 0) +
+    ((mask & OPT_UH_MASK) !== 0 ? 1 : 0) +
+    ((mask & OPT_UH_LIST) !== 0 ? 1 : 0);
+  const urBits =
+    ((mask & OPT_UR_ALL) !== 0 ? 1 : 0) +
+    ((mask & OPT_UR_MASK) !== 0 ? 1 : 0) +
+    ((mask & OPT_UR_LIST) !== 0 ? 1 : 0);
+  if (uhBits > 1 || urBits > 1) {
+    return { ok: false, error: '分享码卡池配置冲突' };
+  }
+
+  const out: Record<string, unknown> = {};
+  if (mask & OPT_MAP) {
+    const idx = r.readByte();
+    if (idx === null || idx >= ALL_MAP_IDS.length) {
+      return { ok: false, error: '分享码包含无效山道编号' };
+    }
+    out.mapId = ALL_MAP_IDS[idx]!;
+  }
+  if (mask & OPT_DIFF) {
+    const idx = r.readByte();
+    if (idx === null || idx >= ALL_DIFFICULTY_IDS.length) {
+      return { ok: false, error: '分享码包含无效飞升难度编号' };
+    }
+    out.difficulty = ALL_DIFFICULTY_IDS[idx]!;
+  }
+  if (mask & OPT_WAVESET) {
+    const idx = r.readByte();
+    if (idx === null || idx >= WAVE_SET_IDS.length) {
+      return { ok: false, error: '分享码包含无效波次配置编号' };
+    }
+    out.waveSet = WAVE_SET_IDS[idx]!;
+  }
+  if (mask & OPT_BOOLS) {
+    const b = r.readByte();
+    if (b === null || (b & 0xf0) !== 0) {
+      return { ok: false, error: '分享码布尔配置损坏' };
+    }
+    const hasDraft = (b & 0x01) !== 0;
+    const draftVal = (b & 0x02) !== 0;
+    const hasRewards = (b & 0x04) !== 0;
+    const rewardsVal = (b & 0x08) !== 0;
+    if ((!hasDraft && draftVal) || (!hasRewards && rewardsVal) || (!hasDraft && !hasRewards)) {
+      return { ok: false, error: '分享码布尔配置标志异常' };
+    }
+    if (hasDraft) out.enableDraft = draftVal;
+    if (hasRewards) out.enableRewards = rewardsVal;
+  }
+  if (mask & OPT_START_WAVE) {
+    const sw = r.readVarint();
+    if (sw === null || sw < 1 || sw > 999) {
+      return { ok: false, error: '分享码起始波次无效' };
+    }
+    out.startWave = sw;
+  }
+  if (mask & OPT_UH_ALL) {
+    out.unlockedHeroes = [...ALL_HERO_IDS];
+  } else if (mask & OPT_UH_MASK) {
+    const lo = r.readByte();
+    const hi = r.readByte();
+    if (lo === null || hi === null) return { ok: false, error: '分享码英雄池位图截断' };
+    const bits = lo | (hi << 8);
+    const list: HeroId[] = [];
+    for (let i = 0; i < ALL_HERO_IDS.length; i++) {
+      if ((bits & (1 << i)) !== 0) list.push(ALL_HERO_IDS[i]!);
+    }
+    out.unlockedHeroes = list;
+  } else if (mask & OPT_UH_LIST) {
+    const list = readBinaryHeroList(r, ALL_HERO_IDS.length, false, false);
+    if (!list) return { ok: false, error: '分享码解锁英雄列表无效' };
+    out.unlockedHeroes = list;
+  }
+  if (mask & OPT_UR_ALL) {
+    out.unlockedRunes = [...ALL_RUNE_IDS];
+  } else if (mask & OPT_UR_MASK) {
+    const bitBytes = r.readBytes(5);
+    if (!bitBytes) return { ok: false, error: '分享码符文池位图截断' };
+    const list: RuneId[] = [];
+    for (let i = 0; i < ALL_RUNE_IDS.length; i++) {
+      if ((bitBytes[i >> 3]! & (1 << (i & 7))) !== 0) list.push(ALL_RUNE_IDS[i]!);
+    }
+    out.unlockedRunes = list;
+  } else if (mask & OPT_UR_LIST) {
+    const list = readBinaryRuneList(r, ALL_RUNE_IDS.length, false, false);
+    if (!list) return { ok: false, error: '分享码解锁符文列表无效' };
+    out.unlockedRunes = list;
+  }
+  if (mask & OPT_STARTER_HEROES) {
+    const list = readBinaryHeroList(r, ALL_HERO_IDS.length, false, false);
+    if (!list) return { ok: false, error: '分享码初始英雄列表无效' };
+    out.starterHeroes = list;
+  }
+  if (mask & OPT_STARTER_RUNES) {
+    const list = readBinaryRuneList(r, ALL_RUNE_IDS.length, false, false);
+    if (!list) return { ok: false, error: '分享码初始符文列表无效' };
+    out.starterRunes = list;
+  }
+  if (mask & OPT_FEATURED_HEROES) {
+    const list = readBinaryHeroList(r, MAX_FEATURED_HEROES, true, true);
+    if (!list) return { ok: false, error: '分享码置顶英雄列表无效' };
+    out.featuredHeroes = list;
+  }
+  if (mask & OPT_FEATURED_RUNES) {
+    const list = readBinaryRuneList(r, MAX_FEATURED_RUNES, true, true);
+    if (!list) return { ok: false, error: '分享码置顶符文列表无效' };
+    out.featuredRunes = list;
+  }
+  if (mask & OPT_BONUS_TAGS) {
+    const len = r.readByte();
+    if (len === null || len > ALL_TAGS.length) {
+      return { ok: false, error: '分享码羁绊加层数量无效' };
+    }
+    const clean: Partial<Record<Tag, number>> = {};
+    const seen = new Set<number>();
+    for (let i = 0; i < len; i++) {
+      const tagIdx = r.readByte();
+      const count = r.readByte();
+      if (
+        tagIdx === null ||
+        count === null ||
+        tagIdx >= ALL_TAGS.length ||
+        count > 20 ||
+        seen.has(tagIdx)
+      ) {
+        return { ok: false, error: '分享码羁绊加层含非法值' };
+      }
+      seen.add(tagIdx);
+      clean[ALL_TAGS[tagIdx]!] = count;
+    }
+    out.bonusTagCounts = clean;
+  }
+
+  return { ok: true, options: out as RunelineSimOptions };
+}
+
+function writeBinaryCommand(w: BinaryWriter, dt: number, cmd: SimCommand): void {
+  w.writeVarint(dt);
+  switch (cmd.type) {
+    case 'pick_draft_hero':
+      if (!hasOwn(HERO_INDEX_MAP, cmd.heroId)) throw new RangeError(`Unknown hero: ${cmd.heroId}`);
+      w.writeByte((CmdOp.PickDraftHero << 4) | HERO_INDEX_MAP[cmd.heroId]!);
+      return;
+    case 'start_wave':
+      w.writeByte(CmdOp.StartWave << 4);
+      return;
+    case 'swap_slot':
+      if (!isBoundedInt(cmd.fromSlot, 0, MAX_SLOTS - 1) || !isBoundedInt(cmd.toSlot, 0, MAX_SLOTS - 1)) {
+        throw new RangeError(`Invalid swap_slot args: ${cmd.fromSlot}->${cmd.toSlot}`);
+      }
+      w.writeByte((CmdOp.SwapSlot << 4) | cmd.fromSlot);
+      w.writeByte(cmd.toSlot);
+      return;
+    case 'deploy_bench':
+      if (
+        !isBoundedInt(cmd.benchIndex, 0, MAX_BENCH_INDEX) ||
+        !isBoundedInt(cmd.slotIndex, 0, MAX_SLOTS - 1)
+      ) {
+        throw new RangeError(`Invalid deploy_bench args: ${cmd.benchIndex}->${cmd.slotIndex}`);
+      }
+      w.writeByte((CmdOp.DeployBench << 4) | cmd.slotIndex);
+      w.writeByte(cmd.benchIndex);
+      return;
+    case 'move_to_bench':
+      if (!isBoundedInt(cmd.slotIndex, 0, MAX_SLOTS - 1)) {
+        throw new RangeError(`Invalid move_to_bench slotIndex: ${cmd.slotIndex}`);
+      }
+      w.writeByte((CmdOp.MoveToBench << 4) | cmd.slotIndex);
+      return;
+    case 'recruit_hero':
+      if (!hasOwn(HERO_INDEX_MAP, cmd.heroId)) throw new RangeError(`Unknown hero: ${cmd.heroId}`);
+      w.writeByte((CmdOp.RecruitHero << 4) | HERO_INDEX_MAP[cmd.heroId]!);
+      return;
+    case 'pick_reward':
+      if (!isBoundedInt(cmd.choiceIndex, 0, MAX_CHOICE_INDEX)) {
+        throw new RangeError(`Invalid pick_reward choiceIndex: ${cmd.choiceIndex}`);
+      }
+      w.writeByte((CmdOp.PickReward << 4) | cmd.choiceIndex);
+      return;
+    case 'reroll_reward':
+      w.writeByte(CmdOp.RerollReward << 4);
+      return;
+    case 'skip_reward':
+      w.writeByte(CmdOp.SkipReward << 4);
+      return;
+    case 'enter_endless':
+      w.writeByte(CmdOp.EnterEndless << 4);
+      return;
+    case 'cast_ult':
+      if (!isBoundedInt(cmd.slotIndex, 0, MAX_SLOTS - 1)) {
+        throw new RangeError(`Invalid cast_ult slotIndex: ${cmd.slotIndex}`);
+      }
+      w.writeByte((CmdOp.CastUlt << 4) | cmd.slotIndex);
+      return;
+  }
+}
+
+function readBinaryCommand(r: BinaryReader): { dt: number; command: SimCommand } | null {
+  const dt = r.readVarint();
+  if (dt === null || dt > MAX_DECODED_TICKS) return null;
+  const opArg = r.readByte();
+  if (opArg === null) return null;
+  const op = opArg >> 4;
+  const arg = opArg & 0x0f;
+  switch (op) {
+    case CmdOp.PickDraftHero:
+      return arg < ALL_HERO_IDS.length
+        ? { dt, command: { type: 'pick_draft_hero', heroId: ALL_HERO_IDS[arg]! } }
+        : null;
+    case CmdOp.StartWave:
+      return arg === 0 ? { dt, command: { type: 'start_wave' } } : null;
+    case CmdOp.SwapSlot: {
+      if (arg >= MAX_SLOTS) return null;
+      const toSlot = r.readByte();
+      if (toSlot === null || toSlot >= MAX_SLOTS) return null;
+      return { dt, command: { type: 'swap_slot', fromSlot: arg, toSlot } };
+    }
+    case CmdOp.DeployBench: {
+      if (arg >= MAX_SLOTS) return null;
+      const benchIndex = r.readByte();
+      if (benchIndex === null || benchIndex > MAX_BENCH_INDEX) return null;
+      return { dt, command: { type: 'deploy_bench', benchIndex, slotIndex: arg } };
+    }
+    case CmdOp.MoveToBench:
+      return arg < MAX_SLOTS ? { dt, command: { type: 'move_to_bench', slotIndex: arg } } : null;
+    case CmdOp.RecruitHero:
+      return arg < ALL_HERO_IDS.length
+        ? { dt, command: { type: 'recruit_hero', heroId: ALL_HERO_IDS[arg]! } }
+        : null;
+    case CmdOp.PickReward:
+      return arg <= MAX_CHOICE_INDEX
+        ? { dt, command: { type: 'pick_reward', choiceIndex: arg } }
+        : null;
+    case CmdOp.RerollReward:
+      return arg === 0 ? { dt, command: { type: 'reroll_reward' } } : null;
+    case CmdOp.SkipReward:
+      return arg === 0 ? { dt, command: { type: 'skip_reward' } } : null;
+    case CmdOp.EnterEndless:
+      return arg === 0 ? { dt, command: { type: 'enter_endless' } } : null;
+    case CmdOp.CastUlt:
+      return arg < MAX_SLOTS ? { dt, command: { type: 'cast_ult', slotIndex: arg } } : null;
+    default:
+      return null;
+  }
+}
+
 /**
- * Encodes a deterministic SimReplay + stateHash into a compact, URL-safe `RL1-...` share code.
- * Delta-encodes ticks and packs command types & hero/rune IDs into numeric indices (~70-80% smaller than raw JSON).
+ * Encodes a deterministic SimReplay + stateHash into an ultra-compact binary bit-packed `RL2-...` share code.
+ * Packs `(opcode 4-bit | arg 4-bit)` + LEB128 delta-ticks + raw 4-byte hash + hero/rune bitmasks
+ * (~75% smaller than `RL1-` JSON and ~95% smaller than raw replay JSON).
  */
 export function encodeReplayShareCode(replay: SimReplay, stateHash: string): string {
-  if (typeof stateHash !== 'string' || stateHash.trim().length === 0) {
-    throw new RangeError('stateHash must be a non-empty string');
+  const cleanHash = typeof stateHash === 'string' ? stateHash.trim() : '';
+  if (cleanHash.length === 0 || cleanHash.length > 64) {
+    throw new RangeError('stateHash must be a non-empty string (<= 64 chars)');
   }
   if (typeof replay.seed !== 'number' || !Number.isFinite(replay.seed)) {
     throw new RangeError(`Invalid replay seed: ${String(replay.seed)}`);
@@ -629,8 +1203,45 @@ export function encodeReplayShareCode(replay: SimReplay, stateHash: string): str
   if (!Array.isArray(replay.commands) || replay.commands.length > MAX_DECODED_COMMANDS) {
     throw new RangeError('Invalid or oversized replay commands list');
   }
+
   const ordered = [...replay.commands].sort((a, b) => a.tick - b.tick);
-  const compactCommands: number[][] = [];
+  const hashIsU32 = HEX_8_PATTERN.test(cleanHash);
+  const seedIsU32 = Number.isInteger(replay.seed) && replay.seed >= 0 && replay.seed <= 0xffffffff;
+  const hasOpts = hasDefinedOptions(replay.options);
+
+  let flags = RL2_VERSION;
+  if (hashIsU32) flags |= RL2_FLAG_HASH_U32;
+  if (seedIsU32) flags |= RL2_FLAG_SEED_U32;
+  if (hasOpts) flags |= RL2_FLAG_HAS_OPTS;
+
+  const w = new BinaryWriter();
+  w.writeByte(flags);
+
+  if (hashIsU32) {
+    for (let i = 0; i < 8; i += 2) {
+      w.writeByte(parseInt(cleanHash.slice(i, i + 2), 16));
+    }
+  } else {
+    const hashBytes = new TextEncoder().encode(cleanHash);
+    if (hashBytes.length > 64) {
+      throw new RangeError('stateHash UTF-8 byte length exceeds 64');
+    }
+    w.writeVarint(hashBytes.length);
+    w.writeBytes(hashBytes);
+  }
+
+  if (seedIsU32) {
+    w.writeVarint(replay.seed);
+  } else {
+    w.writeFloat64(replay.seed);
+  }
+
+  w.writeVarint(replay.totalTicks);
+  if (hasOpts && replay.options) {
+    writeBinaryOptions(w, replay.options);
+  }
+
+  w.writeVarint(ordered.length);
   let prevTick = 0;
   for (let i = 0; i < ordered.length; i++) {
     const entry = ordered[i]!;
@@ -639,41 +1250,97 @@ export function encodeReplayShareCode(replay: SimReplay, stateHash: string): str
     }
     const dt = entry.tick - prevTick;
     prevTick = entry.tick;
-    compactCommands.push(encodeCommandTuple(dt, entry.command));
+    writeBinaryCommand(w, dt, entry.command);
   }
-  const compactOptions = encodeOptions(replay.options);
-  const payload: CompactSharePayload = {
-    v: 1,
-    h: stateHash.trim(),
-    s: replay.seed,
-    t: replay.totalTicks,
-    ...(compactOptions ? { o: compactOptions } : {}),
-    c: compactCommands,
-  };
-  const bytes = new TextEncoder().encode(JSON.stringify(payload));
-  return `${SHARE_CODE_PREFIX}${bytesToBase64Url(bytes)}`;
+
+  return `${SHARE_CODE_PREFIX}${bytesToBase64Url(w.toUint8Array())}`;
 }
 
-export function decodeReplayShareCode(rawCode: string): DecodeReplayShareResult {
-  if (rawCode.length > MAX_SHARE_CODE_CHARS * 2) {
-    return { ok: false, error: '分享码长度超出安全上限' };
+function decodeReplayShareCodeV2(bytes: Uint8Array): DecodeReplayShareResult {
+  const r = new BinaryReader(bytes);
+  const flags = r.readByte();
+  if (flags === null) return { ok: false, error: '分享码头部不完整' };
+  if ((flags & RL2_FLAG_VER_MASK) !== RL2_VERSION || (flags & RL2_FLAG_RESERVED) !== 0) {
+    return { ok: false, error: '分享码版本号或标志位不受支持' };
   }
-  // Strip whitespace/newlines so chat-wrapped share codes paste cleanly
-  const compact = rawCode.replace(/\s+/g, '');
-  if (!compact.startsWith(SHARE_CODE_PREFIX)) {
-    return { ok: false, error: `分享码须以 ${SHARE_CODE_PREFIX} 开头` };
+
+  let stateHash: string;
+  if (flags & RL2_FLAG_HASH_U32) {
+    const hb = r.readBytes(4);
+    if (!hb) return { ok: false, error: '分享码校验摘要被截断' };
+    stateHash = Array.from(hb, (b) => b.toString(16).padStart(2, '0')).join('');
+  } else {
+    const hLen = r.readVarint();
+    if (hLen === null || hLen < 1 || hLen > 64) {
+      return { ok: false, error: '分享码校验摘要长度无效' };
+    }
+    const hb = r.readBytes(hLen);
+    if (!hb) return { ok: false, error: '分享码校验摘要被截断' };
+    try {
+      stateHash = new TextDecoder('utf-8', { fatal: true }).decode(hb).trim();
+    } catch {
+      return { ok: false, error: '分享码校验摘要编码损坏' };
+    }
+    if (!stateHash) return { ok: false, error: '分享码缺少有效 stateHash 校验摘要' };
   }
-  if (compact.length > MAX_SHARE_CODE_CHARS) {
-    return { ok: false, error: '分享码长度超出安全上限' };
+
+  const seed = (flags & RL2_FLAG_SEED_U32) !== 0 ? r.readVarint() : r.readFloat64();
+  if (seed === null) return { ok: false, error: '分享码种子字段损坏' };
+
+  const totalTicks = r.readVarint();
+  if (totalTicks === null || totalTicks > MAX_DECODED_TICKS) {
+    return { ok: false, error: '分享码总帧数无效或超限' };
   }
-  const body = compact.slice(SHARE_CODE_PREFIX.length);
-  if (body.length < 8) {
-    return { ok: false, error: '分享码内容不完整' };
+
+  let options: RunelineSimOptions | undefined;
+  if (flags & RL2_FLAG_HAS_OPTS) {
+    const optRes = readBinaryOptions(r);
+    if (!optRes.ok) return optRes;
+    options = optRes.options;
   }
-  const bytes = base64UrlToBytes(body);
-  if (!bytes) {
-    return { ok: false, error: '分享码编码损坏（含非法 Base64 字符）' };
+
+  const cmdCount = r.readVarint();
+  if (cmdCount === null || cmdCount > MAX_DECODED_COMMANDS) {
+    return { ok: false, error: '分享码指令数量无效或超限' };
   }
+
+  const commands: RecordedCommand[] = [];
+  let accTick = 0;
+  for (let i = 0; i < cmdCount; i++) {
+    const decoded = readBinaryCommand(r);
+    if (!decoded) {
+      return { ok: false, error: `分享码第 ${i + 1} 条操作指令损坏或截断` };
+    }
+    accTick += decoded.dt;
+    if (accTick > totalTicks) {
+      return { ok: false, error: `分享码第 ${i + 1} 条指令时间戳超出总帧数` };
+    }
+    commands.push({ tick: accTick, command: decoded.command });
+  }
+
+  if (!r.isAtEnd()) {
+    return { ok: false, error: '分享码末尾含多余字节（可能粘贴混入了其他字符）' };
+  }
+
+  const replay: SimReplay = {
+    seed,
+    totalTicks,
+    commands,
+    ...(options ? { options } : {}),
+  };
+
+  return {
+    ok: true,
+    format: 'share_code',
+    bundle: {
+      version: 1,
+      stateHash,
+      replay,
+    },
+  };
+}
+
+function decodeReplayShareCodeV1(bytes: Uint8Array): DecodeReplayShareResult {
   let parsed: unknown;
   try {
     const jsonStr = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -735,10 +1402,36 @@ export function decodeReplayShareCode(rawCode: string): DecodeReplayShareResult 
   };
 }
 
+export function decodeReplayShareCode(rawCode: string): DecodeReplayShareResult {
+  if (rawCode.length > MAX_SHARE_CODE_CHARS * 2) {
+    return { ok: false, error: '分享码长度超出安全上限' };
+  }
+  // Strip whitespace/newlines so chat-wrapped share codes paste cleanly
+  const compact = rawCode.replace(/\s+/g, '');
+  const isV2 = compact.startsWith(SHARE_CODE_PREFIX);
+  const isV1 = !isV2 && compact.startsWith(LEGACY_SHARE_CODE_PREFIX);
+  if (!isV2 && !isV1) {
+    return { ok: false, error: `分享码须以 ${SHARE_CODE_PREFIX} 或 ${LEGACY_SHARE_CODE_PREFIX} 开头` };
+  }
+  if (compact.length > MAX_SHARE_CODE_CHARS) {
+    return { ok: false, error: '分享码长度超出安全上限' };
+  }
+  const prefixLen = isV2 ? SHARE_CODE_PREFIX.length : LEGACY_SHARE_CODE_PREFIX.length;
+  const body = compact.slice(prefixLen);
+  if (body.length < 8) {
+    return { ok: false, error: '分享码内容不完整' };
+  }
+  const bytes = base64UrlToBytes(body);
+  if (!bytes) {
+    return { ok: false, error: '分享码编码损坏（含非法 Base64 字符）' };
+  }
+  return isV2 ? decodeReplayShareCodeV2(bytes) : decodeReplayShareCodeV1(bytes);
+}
+
 /**
- * Universal replay share parser accepting BOTH compact `RL1-...` share codes
- * and legacy `{"version":1,"stateHash":"...","replay":{...}}` JSON bundles.
- * Both paths enforce identical structural, bounds, and prototype-pollution sanitization
+ * Universal replay share parser accepting compact `RL2-...` binary share codes,
+ * legacy `RL1-...` share codes, and `{"version":1,"stateHash":"...","replay":{...}}` JSON bundles.
+ * All paths enforce identical structural, bounds, and prototype-pollution sanitization
  * so any returned `{ ok: true }` bundle is guaranteed safe for `new ReplayPlayer(...)`.
  */
 export function decodeReplayShareInput(rawInput: string): DecodeReplayShareResult {
@@ -747,9 +1440,9 @@ export function decodeReplayShareInput(rawInput: string): DecodeReplayShareResul
   }
   const trimmed = rawInput.trim();
   if (!trimmed) {
-    return { ok: false, error: '请先粘贴 RL1-... 回放分享码或回放 JSON' };
+    return { ok: false, error: '请先粘贴 RL2-... / RL1-... 回放分享码或回放 JSON' };
   }
-  if (trimmed.startsWith(SHARE_CODE_PREFIX)) {
+  if (isReplayShareCode(trimmed)) {
     return decodeReplayShareCode(trimmed);
   }
   try {

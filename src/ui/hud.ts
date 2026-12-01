@@ -50,6 +50,7 @@ import {
   getNextAscensionGoal,
   isDifficultyUnlocked,
   type RecordRunOutcome,
+  type ReplayPlayerState,
   type RunMode,
 } from '../meta/storage';
 import {
@@ -126,10 +127,24 @@ export interface HudCallbacks {
   readonly onToggleUnlockAll: () => void;
   readonly onApplyPoolRestart: () => void;
   readonly onVerifyRecordedRun: (runId: string) => void;
+  readonly onWatchRecordedRun: (runId: string) => void;
+  readonly onCopyRecordedRunCode: (runId: string) => void;
   readonly onVerifyReplayJson: (rawJson: string) => void;
-  readonly onLoadCurrentReplay: () => string;
+  readonly onWatchReplayInput: (rawInput: string) => void;
+  readonly onLoadCurrentShareCode: () => string;
+  readonly onCopyReplayInput: (rawText: string) => void;
+  readonly onExportReplayFile: (rawInput: string) => void;
+  readonly onImportReplayFileContent: (content: string, fileName: string) => string | null;
+  readonly onWatchCurrentReplay: () => void;
   readonly onCopyCurrentReplay: () => void;
   readonly onVerifyCurrentRun: () => void;
+  readonly onReplayTogglePause: () => void;
+  readonly onReplayCycleSpeed: () => void;
+  readonly onReplayNextWave: () => void;
+  readonly onReplayRestart: () => void;
+  readonly onReplaySeekRatio: (ratio: number) => void;
+  readonly onReplayCopyCode: () => void;
+  readonly onReplayExit: () => void;
   readonly onEnterEndless: () => void;
   readonly onSelectMap: (mapId: MapId) => void;
   readonly onSelectDifficulty: (difficulty: DifficultyId) => void;
@@ -175,6 +190,8 @@ export interface HudViewOptions {
   readonly resumeWavePaused: boolean;
   readonly lastRunOutcome: RecordRunOutcome | null;
   readonly endReplayStatus: string;
+  readonly replayState: ReplayPlayerState | null;
+  readonly replayTheaterNotice: string;
   readonly metaModal: MetaModalViewState;
   readonly settingsModal: SettingsModalViewState;
   readonly keybindings: KeyBindings;
@@ -288,6 +305,19 @@ export class HudController {
 
   private readonly settingsBackdropEl: HTMLElement;
   private readonly settingsBodyEl: HTMLElement;
+  private readonly replayBarEl: HTMLElement;
+  private readonly replayLabelEl: HTMLElement;
+  private readonly replayActionEl: HTMLElement;
+  private readonly replayHashEl: HTMLElement;
+  private readonly replayNoticeEl: HTMLElement;
+  private readonly replayTimeEl: HTMLElement;
+  private readonly replayPauseBtn: HTMLButtonElement;
+  private readonly replaySpeedBtn: HTMLButtonElement;
+  private readonly replayNextWaveBtn: HTMLButtonElement;
+  private readonly replayTimelineEl: HTMLElement;
+  private readonly replayTimelineFillEl: HTMLElement;
+  private readonly replayTimelineThumbEl: HTMLElement;
+  private readonly replayFileInputEl: HTMLInputElement;
 
   private lastTopKey = '';
   private lastGuideKey = '';
@@ -308,6 +338,7 @@ export class HudController {
   private lastModalKey = '';
   private lastMetaKey = '';
   private lastSettingsKey = '';
+  private lastReplayBarKey = '';
   private lastSettingsStructKey = '';
   private isSettingsCapturing = false;
 
@@ -395,6 +426,29 @@ export class HudController {
       </aside>
 
       <div class="bench-bar hud-panel hidden" data-role="bench"></div>
+      <div class="replay-theater-bar hud-panel hidden" data-role="replay-theater-bar">
+        <div class="replay-bar-top">
+          <span class="replay-seal">回放观战</span>
+          <span class="replay-bar-label" data-role="replay-label"></span>
+          <span class="replay-bar-action" data-role="replay-action"></span>
+          <span class="replay-bar-hash hidden" data-role="replay-hash"></span>
+          <span class="replay-bar-notice hidden" data-role="replay-notice"></span>
+          <span class="replay-bar-time" data-role="replay-time">00:00 / 00:00</span>
+        </div>
+        <div class="replay-bar-controls">
+          <button class="hud-btn primary mini-btn" type="button" data-action="replay-toggle-pause">⏸ 暂停 [空格]</button>
+          <button class="hud-btn mini-btn" type="button" data-action="replay-speed">1×</button>
+          <button class="hud-btn mini-btn" type="button" data-action="replay-next-wave" title="跳至下一波开战 [→ / N]">⏭ 下一波</button>
+          <button class="hud-btn mini-btn" type="button" data-action="replay-restart" title="从头播放 [R]">↻ 重播</button>
+          <div class="replay-timeline" data-role="replay-timeline" role="slider" aria-label="回放进度条" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0" title="点击进度条任意位置跳转">
+            <div class="replay-timeline-fill" data-role="replay-timeline-fill"></div>
+            <div class="replay-timeline-thumb" data-role="replay-timeline-thumb"></div>
+          </div>
+          <button class="hud-btn mini-btn" type="button" data-action="replay-copy-code" title="复制本局紧凑 RL2 分享码">📋 分享码</button>
+          <button class="hud-btn mini-btn danger-btn" type="button" data-action="replay-exit" title="退出回放观战返回当前对局 [Esc]">✕ 退出</button>
+        </div>
+      </div>
+      <input class="replay-file-input" type="file" accept=".runeline,.json,.txt" data-role="replay-file-input" hidden />
       <div class="hud-bottom" data-role="slots"></div>
 
       <div class="resume-pause-overlay hidden" data-role="resume-pause-overlay">
@@ -485,7 +539,8 @@ export class HudController {
           <div class="modal-stats" data-role="modal-stats"></div>
           <div class="modal-heroes" data-role="modal-heroes"></div>
           <div class="modal-replay-bar">
-            <button class="hud-btn mini-btn" type="button" data-action="copy-replay">复制回放码</button>
+            <button class="hud-btn primary mini-btn" type="button" data-action="watch-current-replay">▶ 观看回放</button>
+            <button class="hud-btn mini-btn" type="button" data-action="copy-replay">复制分享码</button>
             <button class="hud-btn mini-btn" type="button" data-action="verify-current">校验本局回放</button>
             <span class="modal-replay-status" data-role="modal-replay-status"></span>
           </div>
@@ -504,12 +559,12 @@ export class HudController {
           <div class="choice-header">
             <div>
               <h2>山径纪略 · 战绩与图鉴</h2>
-              <div class="choice-sub">本地存档 · 局外渐进解锁 · 每日固定种子与 60Hz 确定性回放校验</div>
+              <div class="choice-sub">本地存档 · 局外渐进解锁 · 每日固定种子与 60Hz 确定性回放观战</div>
             </div>
             <div class="choice-actions-inline">
               <button class="hud-btn" type="button" data-meta-tab="records">总览与战绩</button>
               <button class="hud-btn" type="button" data-meta-tab="unlocks">图鉴与成就</button>
-              <button class="hud-btn" type="button" data-meta-tab="replay">回放校验</button>
+              <button class="hud-btn" type="button" data-meta-tab="replay">回放与分享</button>
               <button class="hud-btn" type="button" data-action="close-meta">关闭 [Esc]</button>
             </div>
           </div>
@@ -620,6 +675,19 @@ export class HudController {
 
     this.settingsBackdropEl = root.querySelector('[data-role="settings-modal"]') as HTMLElement;
     this.settingsBodyEl = root.querySelector('[data-role="settings-body"]') as HTMLElement;
+    this.replayBarEl = root.querySelector('[data-role="replay-theater-bar"]') as HTMLElement;
+    this.replayLabelEl = root.querySelector('[data-role="replay-label"]') as HTMLElement;
+    this.replayActionEl = root.querySelector('[data-role="replay-action"]') as HTMLElement;
+    this.replayHashEl = root.querySelector('[data-role="replay-hash"]') as HTMLElement;
+    this.replayNoticeEl = root.querySelector('[data-role="replay-notice"]') as HTMLElement;
+    this.replayTimeEl = root.querySelector('[data-role="replay-time"]') as HTMLElement;
+    this.replayPauseBtn = root.querySelector('[data-action="replay-toggle-pause"]') as HTMLButtonElement;
+    this.replaySpeedBtn = root.querySelector('[data-action="replay-speed"]') as HTMLButtonElement;
+    this.replayNextWaveBtn = root.querySelector('[data-action="replay-next-wave"]') as HTMLButtonElement;
+    this.replayTimelineEl = root.querySelector('[data-role="replay-timeline"]') as HTMLElement;
+    this.replayTimelineFillEl = root.querySelector('[data-role="replay-timeline-fill"]') as HTMLElement;
+    this.replayTimelineThumbEl = root.querySelector('[data-role="replay-timeline-thumb"]') as HTMLElement;
+    this.replayFileInputEl = root.querySelector('[data-role="replay-file-input"]') as HTMLInputElement;
 
     const slotsHost = root.querySelector('[data-role="slots"]') as HTMLElement;
     for (let i = 0; i < RUNE_SLOTS.length; i++) {
@@ -754,6 +822,11 @@ export class HudController {
         { signal },
       );
     }
+    (root.querySelector('[data-action="watch-current-replay"]') as HTMLButtonElement).addEventListener(
+      'click',
+      callbacks.onWatchCurrentReplay,
+      { signal },
+    );
     (root.querySelector('[data-action="copy-replay"]') as HTMLButtonElement).addEventListener(
       'click',
       callbacks.onCopyCurrentReplay,
@@ -762,6 +835,73 @@ export class HudController {
     (root.querySelector('[data-action="verify-current"]') as HTMLButtonElement).addEventListener(
       'click',
       callbacks.onVerifyCurrentRun,
+      { signal },
+    );
+    this.replayBarEl.addEventListener(
+      'click',
+      (e) => {
+        const target = e.target as HTMLElement;
+        const btn = target.closest<HTMLButtonElement>('[data-action]');
+        if (btn) {
+          switch (btn.dataset.action) {
+            case 'replay-toggle-pause':
+              callbacks.onReplayTogglePause();
+              return;
+            case 'replay-speed':
+              callbacks.onReplayCycleSpeed();
+              return;
+            case 'replay-next-wave':
+              callbacks.onReplayNextWave();
+              return;
+            case 'replay-restart':
+              callbacks.onReplayRestart();
+              return;
+            case 'replay-copy-code':
+              callbacks.onReplayCopyCode();
+              return;
+            case 'replay-exit':
+              callbacks.onReplayExit();
+              return;
+          }
+        }
+        const timeline = target.closest<HTMLElement>('[data-role="replay-timeline"]');
+        if (timeline) {
+          const rect = timeline.getBoundingClientRect();
+          const ratio =
+            rect.width > 0 ? Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) : 0;
+          callbacks.onReplaySeekRatio(ratio);
+        }
+      },
+      { signal },
+    );
+    this.replayFileInputEl.addEventListener(
+      'change',
+      () => {
+        const file = this.replayFileInputEl.files?.[0];
+        this.replayFileInputEl.value = '';
+        if (!file) return;
+        if (file.size > 512 * 1024) {
+          callbacks.onImportReplayFileContent('', file.name);
+          return;
+        }
+        void file
+          .text()
+          .then((text) => {
+            if (signal.aborted) return;
+            const normalized = callbacks.onImportReplayFileContent(text, file.name);
+            if (normalized !== null) {
+              const area = this.metaBodyEl.querySelector<HTMLTextAreaElement>(
+                '[data-role="replay-input"]',
+              );
+              if (area) area.value = normalized;
+            }
+          })
+          .catch(() => {
+            if (!signal.aborted) {
+              callbacks.onImportReplayFileContent('', file.name);
+            }
+          });
+      },
       { signal },
     );
     (root.querySelector('[data-action="end-open-unlocks"]') as HTMLButtonElement).addEventListener(
@@ -1029,18 +1169,51 @@ export class HudController {
           }
           return;
         }
+        const watchRunBtn = target.closest<HTMLButtonElement>('[data-watch-run]');
+        if (watchRunBtn && watchRunBtn.dataset.watchRun) {
+          this.callbacks.onWatchRecordedRun(watchRunBtn.dataset.watchRun);
+          return;
+        }
+        const copyRunBtn = target.closest<HTMLButtonElement>('[data-copy-run-code]');
+        if (copyRunBtn && copyRunBtn.dataset.copyRunCode) {
+          this.callbacks.onCopyRecordedRunCode(copyRunBtn.dataset.copyRunCode);
+          return;
+        }
         const verifyRunBtn = target.closest<HTMLButtonElement>('[data-verify-run]');
         if (verifyRunBtn && verifyRunBtn.dataset.verifyRun) {
           this.callbacks.onVerifyRecordedRun(verifyRunBtn.dataset.verifyRun);
           return;
         }
-        const loadCurBtn = target.closest<HTMLButtonElement>('[data-action="load-current-replay"]');
+        const watchInputBtn = target.closest<HTMLButtonElement>('[data-action="watch-replay-input"]');
+        if (watchInputBtn) {
+          const area = this.metaBodyEl.querySelector<HTMLTextAreaElement>('[data-role="replay-input"]');
+          this.callbacks.onWatchReplayInput(area?.value ?? '');
+          return;
+        }
+        const loadCurBtn = target.closest<HTMLButtonElement>('[data-action="load-current-share-code"]');
         if (loadCurBtn) {
-          const json = this.callbacks.onLoadCurrentReplay();
+          const code = this.callbacks.onLoadCurrentShareCode();
           const area = this.metaBodyEl.querySelector<HTMLTextAreaElement>('[data-role="replay-input"]');
           if (area) {
-            area.value = json;
+            area.value = code;
           }
+          return;
+        }
+        const copyInputBtn = target.closest<HTMLButtonElement>('[data-action="copy-replay-input"]');
+        if (copyInputBtn) {
+          const area = this.metaBodyEl.querySelector<HTMLTextAreaElement>('[data-role="replay-input"]');
+          this.callbacks.onCopyReplayInput(area?.value ?? '');
+          return;
+        }
+        const exportFileBtn = target.closest<HTMLButtonElement>('[data-action="export-replay-file"]');
+        if (exportFileBtn) {
+          const area = this.metaBodyEl.querySelector<HTMLTextAreaElement>('[data-role="replay-input"]');
+          this.callbacks.onExportReplayFile(area?.value ?? '');
+          return;
+        }
+        const importFileBtn = target.closest<HTMLButtonElement>('[data-action="import-replay-file"]');
+        if (importFileBtn) {
+          this.replayFileInputEl.click();
           return;
         }
         const runVerifyBtn = target.closest<HTMLButtonElement>('[data-action="run-replay-verify"]');
@@ -1073,21 +1246,25 @@ export class HudController {
   }
 
   render(snapshot: SimSnapshot, options: HudViewOptions): void {
+    const isReplay = options.replayState !== null;
+    const hasActiveBoss = snapshot.phase === 'wave' && snapshot.enemies.some((e) => e.isBoss);
     this.renderTopBar(snapshot, options);
     this.renderGuideBanner(options.guideTip);
-    this.renderLiveUnlockToast(options.liveUnlockToast);
+    this.renderLiveUnlockToast(options.liveUnlockToast, hasActiveBoss);
     this.renderBossBar(snapshot, options.ultPreviews);
-    this.renderResonancePill(snapshot);
+    this.renderResonancePill(snapshot, isReplay);
     this.renderSynergies(snapshot);
     this.renderRunes(snapshot);
-    this.renderInspector(snapshot, options.selectedSlot ?? options.hoveredSlot);
-    this.renderBench(snapshot, options.selectedBench);
+    this.renderInspector(snapshot, options.selectedSlot ?? options.hoveredSlot, isReplay);
+    this.renderBench(snapshot, options.selectedBench, isReplay);
+    this.renderReplayTheaterBar(snapshot, options);
     this.renderSlots(
       snapshot,
       options.selectedSlot,
       options.selectedBench,
       options.ultPreviews,
       options.keybindings,
+      isReplay,
     );
     this.renderResumePauseOverlay(snapshot, options);
     this.renderWelcomeModal(snapshot, options);
@@ -1176,8 +1353,9 @@ export class HudController {
     const startKeyLabel = formatKeyCodeLabel(options.keybindings.startWave);
     const speedKeyLabel = formatKeyCodeLabel(options.keybindings.toggleSpeed);
     const slotKeysSig = SLOT_KEY_ACTIONS.map((a) => options.keybindings[a]).join(',');
+    const isReplay = options.replayState !== null;
     const endlessAffixKey = `${snapshot.endlessAffixes.join(',')}>${snapshot.nextEndlessAffixes.join(',')}`;
-    const topKey = `${snapshot.phase}|${snapshot.mapId}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${endlessAffixKey}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.welcomeOpen ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${startKeyLabel}|${speedKeyLabel}|${slotKeysSig}|${options.selectedSlot}|${options.selectedBench}|${prepHoverKey}|${prepMismatchCount}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
+    const topKey = `${isReplay ? 1 : 0}|${snapshot.phase}|${snapshot.mapId}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${endlessAffixKey}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.welcomeOpen ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${startKeyLabel}|${speedKeyLabel}|${slotKeysSig}|${options.selectedSlot}|${options.selectedBench}|${prepHoverKey}|${prepMismatchCount}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
     if (topKey === this.lastTopKey) return;
     this.lastTopKey = topKey;
 
@@ -1227,11 +1405,11 @@ export class HudController {
             .join('\n')}`
         : '';
     this.tierPillEl.title = `当前山道：${mapName} · 飞升 ${diffDef.tier}/3 · ${diffDef.shortDesc}${affixTooltip}`;
-    this.seedEl.textContent =
-      options.runMode === 'daily'
-        ? `每日 ${options.activeRunDailyDate.slice(5)} · #${snapshot.seed}`
-        : `种子 ${snapshot.seed}`;
-    this.seedEl.classList.toggle('daily-seed', options.runMode === 'daily');
+    const showDailySeed = options.runMode === 'daily' && !isReplay;
+    this.seedEl.textContent = showDailySeed
+      ? `每日 ${options.activeRunDailyDate.slice(5)} · #${snapshot.seed}`
+      : `种子 ${snapshot.seed}`;
+    this.seedEl.classList.toggle('daily-seed', showDailySeed);
     this.speedBtn.textContent = `${options.speedMultiplier}×`;
     this.speedBtn.title = `切换倍速 [${speedKeyLabel}]`;
     this.settingsBtn.textContent = options.muted ? '设置·静' : '设置';
@@ -1297,11 +1475,24 @@ export class HudController {
       this.endlessStripEl.innerHTML = `<span class="endless-cycle-label">${cycleBadge}</span>${activeChipsHtml}${nextForecastHtml}`;
     }
 
+    this.speedBtn.disabled = isReplay;
+    this.guideBtn.disabled = isReplay;
+    this.dailyBtn.disabled = isReplay;
+    this.metaBtn.disabled = isReplay;
+    this.restartBtn.disabled = isReplay;
     this.startWaveBtn.classList.toggle(
       'cta-pulse',
-      snapshot.phase === 'prep' && snapshot.wave === 1 && options.guideEnabled && !options.welcomeOpen,
+      !isReplay &&
+        snapshot.phase === 'prep' &&
+        snapshot.wave === 1 &&
+        options.guideEnabled &&
+        !options.welcomeOpen,
     );
-    if (snapshot.phase === 'prep') {
+    if (isReplay) {
+      this.startWaveBtn.disabled = true;
+      this.startWaveBtn.textContent = '回放观战中';
+      this.prepStripEl.style.display = 'none';
+    } else if (snapshot.phase === 'prep') {
       this.startWaveBtn.disabled = false;
       this.startWaveBtn.textContent = snapshot.endlessMode
         ? `开始无尽第 ${snapshot.wave} 波 [${startKeyLabel}]`
@@ -1381,10 +1572,12 @@ export class HudController {
     }
   }
 
-  private renderLiveUnlockToast(message: string): void {
-    if (message === this.lastUnlockToastKey) return;
-    this.lastUnlockToastKey = message;
+  private renderLiveUnlockToast(message: string, hasActiveBoss: boolean): void {
+    const key = `${message}|${hasActiveBoss ? 1 : 0}`;
+    if (key === this.lastUnlockToastKey) return;
+    this.lastUnlockToastKey = key;
     this.liveUnlockToastEl.classList.toggle('hidden', !message);
+    this.liveUnlockToastEl.classList.toggle('below-boss', Boolean(message) && hasActiveBoss);
     this.liveUnlockToastEl.textContent = message;
   }
 
@@ -1440,15 +1633,16 @@ export class HudController {
     }
   }
 
-  private renderResonancePill(snapshot: SimSnapshot): void {
+  private renderResonancePill(snapshot: SimSnapshot, isReplay: boolean): void {
     const maxWindow = getDifficultyDef(snapshot.difficulty).ultResonanceWindowSec;
     const active = snapshot.phase === 'wave' && maxWindow > 0 && snapshot.ultResonanceTimer > 0;
     const tenths = active ? Math.max(1, Math.ceil(snapshot.ultResonanceTimer * 10)) : 0;
-    const key = active ? `${snapshot.difficulty}:${tenths}` : 'off';
+    const key = active ? `${snapshot.difficulty}:${tenths}:${isReplay ? 1 : 0}` : 'off';
     if (key === this.lastResonanceKey) return;
     this.lastResonanceKey = key;
 
     this.resonancePillEl.classList.toggle('hidden', !active);
+    this.resonancePillEl.classList.toggle('above-replay', active && isReplay);
     if (!active) return;
 
     this.resonanceTimeEl.textContent = `${(tenths / 10).toFixed(1)}s`;
@@ -1537,7 +1731,11 @@ export class HudController {
     this.runeTrayEl.innerHTML = `${pactsHtml}${runesHtml}`;
   }
 
-  private renderInspector(snapshot: SimSnapshot, focusSlot: number | null): void {
+  private renderInspector(
+    snapshot: SimSnapshot,
+    focusSlot: number | null,
+    isReplay: boolean,
+  ): void {
     const mapSlots = getMapDef(snapshot.mapId).slots;
     const slotIndex =
       focusSlot !== null && focusSlot >= 0 && focusSlot < mapSlots.length
@@ -1546,7 +1744,8 @@ export class HudController {
     const slotDef = mapSlots[slotIndex]!;
     const terrain = getTerrainBonus(slotDef.terrain);
     const hero = snapshot.slots[slotIndex];
-    const canMoveBench = snapshot.phase === 'prep' && snapshot.heroes.length > 1 && snapshot.bench.length < 6;
+    const canMoveBench =
+      !isReplay && snapshot.phase === 'prep' && snapshot.heroes.length > 1 && snapshot.bench.length < 6;
 
     const key = hero
       ? `${snapshot.mapId}:${snapshot.difficulty}:${slotIndex}:${hero.id}:${hero.star}:${Math.round(hero.effectiveRange)}:${canMoveBench ? 1 : 0}`
@@ -1602,8 +1801,12 @@ export class HudController {
     this.lastInspectorStatsText = statsText;
   }
 
-  private renderBench(snapshot: SimSnapshot, selectedBench: number | null): void {
-    const show = snapshot.bench.length > 0;
+  private renderBench(
+    snapshot: SimSnapshot,
+    selectedBench: number | null,
+    isReplay: boolean,
+  ): void {
+    const show = !isReplay && snapshot.bench.length > 0;
     this.benchBarEl.classList.toggle('hidden', !show);
     if (!show) {
       this.lastBenchKey = '';
@@ -1627,15 +1830,90 @@ export class HudController {
     this.benchBarEl.innerHTML = `<span class="bench-label">备战席 (${snapshot.bench.length}/6)</span><div class="bench-items">${chips}</div>`;
   }
 
+  private formatReplayClock(sec: number): string {
+    const whole = Math.max(0, Math.floor(sec));
+    const m = Math.floor(whole / 60);
+    const s = whole % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+
+  private renderReplayTheaterBar(snapshot: SimSnapshot, options: HudViewOptions): void {
+    const rs = options.replayState;
+    if (!rs) {
+      if (this.lastReplayBarKey !== '') {
+        this.lastReplayBarKey = '';
+        this.replayBarEl.classList.add('hidden');
+      }
+      return;
+    }
+
+    const pctTenths = Math.round(rs.progressRatio * 1000);
+    const elapsedWhole = Math.floor(rs.elapsedSec);
+    const totalWhole = Math.floor(rs.totalSec);
+    const hashState = rs.finished
+      ? rs.hashMatched === true
+        ? `ok:${rs.finalHash?.slice(0, 8) ?? ''}`
+        : rs.hashMatched === false
+          ? 'fail'
+          : 'unverified'
+      : 'running';
+    const waveLabel = snapshot.endlessMode
+      ? `无尽 W${snapshot.wave}`
+      : `W${snapshot.wave}/${snapshot.totalWaves}`;
+    const key = `${rs.label}|${waveLabel}|${rs.lastActionLabel}|${rs.speed}|${rs.paused ? 1 : 0}|${rs.finished ? 1 : 0}|${pctTenths}|${elapsedWhole}/${totalWhole}|${hashState}|${options.replayTheaterNotice}`;
+    if (key === this.lastReplayBarKey) return;
+    this.lastReplayBarKey = key;
+
+    this.replayBarEl.classList.remove('hidden');
+    this.replayLabelEl.textContent = rs.label ? `${rs.label} · ${waveLabel}` : waveLabel;
+    this.replayActionEl.textContent = rs.lastActionLabel;
+    this.replayTimeEl.textContent = `${this.formatReplayClock(rs.elapsedSec)} / ${this.formatReplayClock(rs.totalSec)}`;
+
+    if (rs.finished) {
+      this.replayHashEl.classList.remove('hidden');
+      if (rs.hashMatched === true) {
+        this.replayHashEl.className = 'replay-bar-hash ok';
+        this.replayHashEl.textContent = `✓ 哈希一致 #${rs.finalHash?.slice(0, 8) ?? ''}`;
+      } else if (rs.hashMatched === false) {
+        this.replayHashEl.className = 'replay-bar-hash fail';
+        this.replayHashEl.textContent = '✗ 哈希不一致';
+      } else {
+        this.replayHashEl.className = 'replay-bar-hash neutral';
+        this.replayHashEl.textContent = `已播完 #${rs.finalHash?.slice(0, 8) ?? ''}`;
+      }
+    } else {
+      this.replayHashEl.className = 'replay-bar-hash hidden';
+      this.replayHashEl.textContent = '';
+    }
+
+    this.replayNoticeEl.classList.toggle('hidden', options.replayTheaterNotice.length === 0);
+    if (options.replayTheaterNotice.length > 0) {
+      this.replayNoticeEl.textContent = options.replayTheaterNotice;
+    }
+
+    this.replayPauseBtn.textContent = rs.finished
+      ? '↻ 重播 [空格]'
+      : rs.paused
+        ? '▶ 继续 [空格]'
+        : '⏸ 暂停 [空格]';
+    this.replaySpeedBtn.textContent = `${rs.speed}×`;
+    this.replayNextWaveBtn.disabled = rs.finished;
+    const pct = Math.max(0, Math.min(100, rs.progressRatio * 100));
+    this.replayTimelineFillEl.style.width = `${pct.toFixed(2)}%`;
+    this.replayTimelineThumbEl.style.left = `${pct.toFixed(2)}%`;
+    this.replayTimelineEl.setAttribute('aria-valuenow', String(Math.round(pct)));
+  }
+
   private renderSlots(
     snapshot: SimSnapshot,
     selectedSlot: number | null,
     selectedBench: number | null,
     ultPreviews: readonly (UltPreview | null)[],
     keybindings: KeyBindings,
+    isReplay: boolean,
   ): void {
     const mapSlots = getMapDef(snapshot.mapId).slots;
-    const isPrepPhase = snapshot.phase === 'prep';
+    const isPrepPhase = !isReplay && snapshot.phase === 'prep';
     const selectedHeroId: HeroId | null = isPrepPhase
       ? selectedSlot !== null
         ? (snapshot.slots[selectedSlot]?.id ?? null)
@@ -1659,7 +1937,7 @@ export class HudController {
       const swapKey = swapBadge ? `${swapBadge.tone}:${swapBadge.label}` : 'none';
 
       if (!hero) {
-        const emptyKey = `empty|${snapshot.mapId}|${slotKeyLabel}|${isSelected ? 1 : 0}|${snapshot.phase}|${swapKey}`;
+        const emptyKey = `empty|${snapshot.mapId}|${slotKeyLabel}|${isSelected ? 1 : 0}|${snapshot.phase}|${isReplay ? 1 : 0}|${swapKey}`;
         if (emptyKey === refs.lastRenderKey) continue;
         refs.lastRenderKey = emptyKey;
 
@@ -1678,7 +1956,7 @@ export class HudController {
           refs.statusEl.textContent = swapBadge.label;
         } else {
           refs.statusEl.className = '';
-          refs.statusEl.textContent = snapshot.phase === 'prep' ? '点击调位' : '未部署';
+          refs.statusEl.textContent = isPrepPhase ? '点击调位' : '未部署';
         }
         refs.pctEl.textContent = '';
         continue;
@@ -1821,7 +2099,7 @@ export class HudController {
   }
 
   private renderResumePauseOverlay(snapshot: SimSnapshot, options: HudViewOptions): void {
-    const show = options.resumeWavePaused && snapshot.phase === 'wave';
+    const show = options.replayState === null && options.resumeWavePaused && snapshot.phase === 'wave';
     const startKeyLabel = formatKeyCodeLabel(options.keybindings.startWave);
     const key = show
       ? `on|${snapshot.mapId}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${snapshot.baseHp}/${snapshot.maxBaseHp}|${snapshot.enemies.length}|${startKeyLabel}`
@@ -1847,7 +2125,12 @@ export class HudController {
   }
 
   private renderWelcomeModal(snapshot: SimSnapshot, options: HudViewOptions): void {
-    const show = options.welcomeOpen && snapshot.phase === 'draft' && !options.settingsModal.open && !options.metaModal.open;
+    const show =
+      options.replayState === null &&
+      options.welcomeOpen &&
+      snapshot.phase === 'draft' &&
+      !options.settingsModal.open &&
+      !options.metaModal.open;
     const startKeyLabel = formatKeyCodeLabel(options.keybindings.startWave);
     const key = show ? `on|${startKeyLabel}` : 'off';
     if (key === this.lastWelcomeKey) return;
@@ -1859,7 +2142,11 @@ export class HudController {
   }
 
   private renderDraftModal(snapshot: SimSnapshot, options: HudViewOptions): void {
-    const isDraft = !options.welcomeOpen && snapshot.phase === 'draft' && snapshot.draft !== null;
+    const isDraft =
+      options.replayState === null &&
+      !options.welcomeOpen &&
+      snapshot.phase === 'draft' &&
+      snapshot.draft !== null;
     this.draftBackdropEl.classList.toggle('hidden', !isDraft);
     if (!isDraft || !snapshot.draft) {
       this.lastDraftKey = '';
@@ -2196,7 +2483,8 @@ export class HudController {
   }
 
   private renderRewardModal(snapshot: SimSnapshot, options: HudViewOptions): void {
-    const isReward = snapshot.phase === 'reward' && snapshot.rewardChoices.length > 0;
+    const isReward =
+      options.replayState === null && snapshot.phase === 'reward' && snapshot.rewardChoices.length > 0;
     this.rewardBackdropEl.classList.toggle('hidden', !isReward);
     if (!isReward) {
       this.lastRewardKey = '';
@@ -2344,7 +2632,8 @@ export class HudController {
   }
 
   private renderEndModal(snapshot: SimSnapshot, options: HudViewOptions): void {
-    const isEnd = snapshot.phase === 'victory' || snapshot.phase === 'defeat';
+    const isEnd =
+      options.replayState === null && (snapshot.phase === 'victory' || snapshot.phase === 'defeat');
     this.modalEl.classList.toggle('hidden', !isEnd);
     if (!isEnd) {
       this.lastModalKey = '';
@@ -2527,7 +2816,7 @@ export class HudController {
     const dailyRecKey = `${Object.keys(state.metaData.dailyRecords).length}:${todayRec?.victory ? 1 : 0}:${todayRec?.waveReached ?? -1}:${todayRec?.baseHp ?? -1}:${formatTimeUntilNextDailyReset()}`;
     const tierEndlessKey = ALL_DIFFICULTY_IDS.map((d) => `${d}:${state.metaData.bestEndlessByDifficulty?.[d] ?? 0}`).join(',');
     const codexKey = `${state.metaData.discoveredHeroes.join(',')}|${state.metaData.discoveredRunes.join(',')}|${state.metaData.discoveredEnemies.join(',')}|${state.metaData.discoveredPacts.join(',')}|${state.metaData.unlockedAchievements.join(',')}:${state.metaData.bestVictoryHp}:${state.metaData.totalBossInterrupts}:${state.metaData.bestRunPerfectUlts}:${state.metaData.bestRunPacts}`;
-    const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.bestEndlessWave}:${tierEndlessKey}:${state.metaData.totalPerfectUlts}:${state.metaData.inkShards}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.activeHeroPoolCount}/${state.activeRunePoolCount}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.manualUnlockedHeroes.join(',')}:${state.metaData.pendingSpotlightHeroes.join(',')}:${state.metaData.manualUnlockedRunes.join(',')}:${state.metaData.pendingSpotlightRunes.join(',')}:${state.metaData.clearedDifficulties.join(',')}:${codexKey}:${state.metaData.recentRuns.length}:${state.metaData.recentRuns[0]?.id ?? ''}:${dailyRecKey}:${state.unlockFeedback ?? ''}`;
+    const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.bestEndlessWave}:${tierEndlessKey}:${state.metaData.totalPerfectUlts}:${state.metaData.inkShards}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.activeHeroPoolCount}/${state.activeRunePoolCount}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.manualUnlockedHeroes.join(',')}:${state.metaData.pendingSpotlightHeroes.join(',')}:${state.metaData.manualUnlockedRunes.join(',')}:${state.metaData.pendingSpotlightRunes.join(',')}:${state.metaData.clearedDifficulties.join(',')}:${codexKey}:${state.metaData.recentRuns.length}:${state.metaData.recentRuns[0]?.id ?? ''}:${dailyRecKey}:${state.unlockFeedback ?? ''}:${state.replayActionNotice ?? ''}`;
     const key = `${state.activeTab}|${state.codexSubTab}|${state.runeFilter}|${state.achievementFilter ?? 'all'}|${state.runMode}|${state.todayDailyDate}|${dKey}|${vKey}|${rKey}`;
     if (key === this.lastMetaKey) return;
     this.lastMetaKey = key;

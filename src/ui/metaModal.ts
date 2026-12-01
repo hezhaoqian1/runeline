@@ -105,6 +105,7 @@ export interface MetaModalViewState {
   readonly activeHeroPoolCount: number;
   readonly activeRunePoolCount: number;
   readonly unlockFeedback?: string;
+  readonly replayActionNotice?: string;
   readonly verifiedRunStatuses: Readonly<Record<string, VerifiedRunBadge>>;
   readonly replayVerifyResult: ReplayVerifyResult | null;
 }
@@ -202,10 +203,12 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
                   <div class="meta-run-comp">${escapeHtml(synStr)} ｜ ${escapeHtml(heroStr || '无英雄')}</div>
                 </div>
                 <div class="meta-run-actions">
+                  <button class="hud-btn primary mini-btn" type="button" data-watch-run="${escapeHtml(run.id)}">▶ 观看</button>
+                  <button class="hud-btn mini-btn" type="button" data-copy-run-code="${escapeHtml(run.id)}">分享码</button>
                   ${
                     verified
                       ? `<span class="meta-verify-chip${verified.ok ? '' : ' fail'}">${escapeHtml(verified.text)}</span>`
-                      : `<button class="hud-btn mini-btn" type="button" data-verify-run="${escapeHtml(run.id)}">校验回放</button>`
+                      : `<button class="hud-btn mini-btn" type="button" data-verify-run="${escapeHtml(run.id)}">校验</button>`
                   }
                 </div>
               </div>`;
@@ -286,6 +289,11 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
       </div>
 
       <div class="meta-section-title">最近战绩与回放校验（最近 ${metaData.recentRuns.length} 局）</div>
+      ${
+        state.replayActionNotice
+          ? `<div class="meta-unlock-feedback" data-role="records-replay-notice">${escapeHtml(state.replayActionNotice)}</div>`
+          : ''
+      }
       <div class="meta-run-list">${runsHtml}</div>
     `;
   }
@@ -775,7 +783,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
     `;
   }
 
-  // Tab 3: replay verification
+  // Tab 3: replay theater, compact RL2 share codes & .runeline file export/import
   const v = state.replayVerifyResult;
   const rulesTag = v && v.ok && v.isStandardRules === false ? '（调试配置回放）' : '';
   const waveText = v && v.ok ? (v.endlessMode ? `无尽第 ${v.wave} 波` : `第 ${v.wave}/${v.totalWaves} 波`) : '';
@@ -783,16 +791,24 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
     v && v.ok ? (v.endlessMode ? '无尽余潮' : v.victory ? '通关胜利' : v.phase) : '';
   const resultHtml = v
     ? v.ok
-      ? `<div class="verify-box ok">✓ 比特级确定性重放一致${rulesTag}！阶段：${phaseText} · ${waveText} · 剩余阵眼 ${v.baseHp} · 哈希 <code>${escapeHtml(v.stateHash)}</code></div>`
-      : `<div class="verify-box fail">✗ 校验失败：${escapeHtml(v.error ?? '哈希不一致或数据损坏')}</div>`
-    : '<div class="verify-box idle">点击「载入当前对局回放」或粘贴含 stateHash 的回放 JSON，以 60Hz 确定性内核重新演算核验。</div>';
+      ? `<div class="verify-box ok" data-role="replay-verify-box">✓ 比特级确定性重放一致${rulesTag}！阶段：${phaseText} · ${waveText} · 剩余阵眼 ${v.baseHp} · 哈希 <code>${escapeHtml(v.stateHash)}</code></div>`
+      : `<div class="verify-box fail" data-role="replay-verify-box">✗ 校验失败：${escapeHtml(v.error ?? '哈希不一致或数据损坏')}</div>`
+    : '<div class="verify-box idle" data-role="replay-verify-box">粘贴以 <code>RL2-</code>（或旧版 <code>RL1-</code> / JSON）开头的紧凑分享码，点击「▶ 立即观看回放」即可原帧重演；超长无尽局亦支持直接导出 / 导入 <code>.runeline</code> 回放文件。</div>';
+  const noticeHtml = state.replayActionNotice
+    ? `<div class="meta-unlock-feedback" data-role="replay-action-notice">${escapeHtml(state.replayActionNotice)}</div>`
+    : '';
 
   return `
-    <div class="meta-section-title">确定性战绩回放校验（60Hz 比特级重放）</div>
-    <textarea class="replay-textarea" data-role="replay-input" placeholder='粘贴导出的回放 JSON（{"version":1,"stateHash":"...","replay":{...}}）'></textarea>
+    <div class="meta-section-title">确定性回放观战与分享码（60Hz 原帧重演 · 支持 RL2 紧凑分享码与 .runeline 文件）</div>
+    ${noticeHtml}
+    <textarea class="replay-textarea" data-role="replay-input" placeholder='粘贴 RL2-... 紧凑分享码（或旧版 RL1-... / JSON），点击下方按钮观战或校验'></textarea>
     <div class="replay-actions">
-      <button class="hud-btn primary" type="button" data-action="run-replay-verify">立即重放校验</button>
-      <button class="hud-btn" type="button" data-action="load-current-replay">载入当前对局回放</button>
+      <button class="hud-btn primary" type="button" data-action="watch-replay-input">▶ 立即观看回放</button>
+      <button class="hud-btn" type="button" data-action="run-replay-verify">校验哈希</button>
+      <button class="hud-btn" type="button" data-action="load-current-share-code">生成当前局分享码</button>
+      <button class="hud-btn" type="button" data-action="copy-replay-input">一键复制</button>
+      <button class="hud-btn" type="button" data-action="export-replay-file" title="将当前局或文本框中的回放导出为 .runeline 文件（适合超长无尽局分享）">导出 .runeline</button>
+      <button class="hud-btn" type="button" data-action="import-replay-file" title="从本地导入 .runeline 或 .json 回放文件">导入文件</button>
     </div>
     ${resultHtml}
   `;

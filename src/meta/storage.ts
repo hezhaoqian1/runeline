@@ -37,7 +37,7 @@ import {
   type AchievementEvalContext,
   type AchievementId,
 } from './codex';
-import { SHARE_CODE_PREFIX, decodeReplayShareCode } from './replayCode';
+import { decodeReplayShareCode, isReplayShareCode } from './replayCode';
 
 export * from './codex';
 export * from './replayCode';
@@ -808,7 +808,7 @@ export function parseAndVerifyReplayJson(
 ): ReplayVerifyResult {
   try {
     const trimmed = rawJson.trim();
-    if (trimmed.startsWith(SHARE_CODE_PREFIX)) {
+    if (isReplayShareCode(trimmed)) {
       const decoded = decodeReplayShareCode(trimmed);
       if (!decoded.ok) {
         return {

@@ -8,6 +8,7 @@ import {
   ENDLESS_PACT_DEFS,
   ENEMY_DEFS,
   HERO_DEFS,
+  MAP_DEFS,
   RUNE_DEFS,
   RUNE_SLOTS,
   RunelineSim,
@@ -19,6 +20,7 @@ import {
   type ReplayVerifyResult,
   type RuneId,
   type SimEvent,
+  type SimReplay,
   type SimSnapshot,
   type UltPreview,
 } from './sim';
@@ -41,13 +43,15 @@ import {
 } from './meta/settings';
 import {
   MetaProgressStore,
+  ReplayPlayer,
+  decodeReplayShareInput,
+  encodeReplayShareCode,
   evaluateLiveMilestones,
   getDailyChallengeConfig,
   getDailyChallengeDateKey,
   getDailyChallengeSeed,
   isDifficultyUnlocked,
   parseAndVerifyReplayJson,
-  serializeReplayBundle,
   type EndlessContinuationBase,
   type MilestoneId,
   type RecordRunOutcome,
@@ -142,6 +146,13 @@ class RunelineApp {
   private achievementFilter: AchievementFilter = 'all';
   private verifiedRunStatuses: Record<string, VerifiedRunBadge> = {};
   private replayVerifyResult: ReplayVerifyResult | null = null;
+  private replayActionNotice = '';
+
+  private replayPlayer: ReplayPlayer | null = null;
+  private replayAccumulator = 0;
+  private replayTheaterNotice = '';
+  private replayTheaterNoticeTimer = 0;
+  private lastReplaySnap: SimSnapshot | null = null;
 
   private settingsModalOpen = false;
   private capturingKeyAction: KeyAction | null = null;
@@ -292,6 +303,7 @@ class RunelineApp {
         });
       },
       onToggleGuide: () => {
+        if (this.replayPlayer !== null) return;
         if (this.onboarding.isEnabled()) {
           this.onboarding.dismiss();
           this.firstRunGuidedDraft = false;
@@ -301,6 +313,7 @@ class RunelineApp {
         this.renderHudNow();
       },
       onDismissGuide: () => {
+        if (this.replayPlayer !== null) return;
         this.onboarding.dismiss();
         this.firstRunGuidedDraft = false;
         this.renderHudNow();
@@ -308,6 +321,7 @@ class RunelineApp {
       onToggleDaily: () => this.toggleDailyMode(),
       onStartDaily: () => this.startDailyChallenge(),
       onOpenMeta: (tab, codexSubTab) => {
+        if (this.replayPlayer !== null) return;
         this.blurActiveElement();
         if (tab) this.metaTab = tab;
         if (codexSubTab) this.codexSubTab = codexSubTab;
@@ -321,6 +335,7 @@ class RunelineApp {
       onSwitchMetaTab: (tab) => {
         this.metaTab = tab;
         this.metaUnlockNotice = '';
+        this.replayActionNotice = '';
         this.replayVerifyResult = null;
         this.renderHudNow();
       },
@@ -337,6 +352,7 @@ class RunelineApp {
         this.renderHudNow();
       },
       onUnlockHero: (heroId) => {
+        if (this.replayPlayer !== null) return;
         this.audio.unlock();
         const res = this.meta.unlockHeroWithShards(heroId);
         if (res.ok) {
@@ -352,6 +368,7 @@ class RunelineApp {
         this.renderHudNow();
       },
       onUnlockRune: (runeId) => {
+        if (this.replayPlayer !== null) return;
         this.audio.unlock();
         const res = this.meta.unlockRuneWithShards(runeId);
         if (res.ok) {
@@ -367,6 +384,7 @@ class RunelineApp {
         this.renderHudNow();
       },
       onToggleUnlockAll: () => {
+        if (this.replayPlayer !== null) return;
         const next = !this.meta.getData().unlockAllOverride;
         this.meta.setUnlockAllOverride(next);
         this.lockedDiffNotice = '';
@@ -389,6 +407,7 @@ class RunelineApp {
         }
       },
       onApplyPoolRestart: () => {
+        if (this.replayPlayer !== null) return;
         this.metaModalOpen = false;
         this.recordProgressBeforeAbandon();
         this.runMode = 'standard';
@@ -412,15 +431,20 @@ class RunelineApp {
         this.verifiedRunStatuses = pruned;
         this.renderHudNow();
       },
+      onWatchRecordedRun: (runId) => this.watchRecordedRun(runId),
+      onCopyRecordedRunCode: (runId) => this.copyRecordedRunShareCode(runId),
       onVerifyReplayJson: (rawJson) => {
+        this.replayActionNotice = '';
         this.replayVerifyResult = parseAndVerifyReplayJson(rawJson);
         this.renderHudNow();
       },
-      onLoadCurrentReplay: () => {
-        this.replayVerifyResult = null;
-        this.renderHudNow();
-        return serializeReplayBundle(this.sim.exportReplay(), this.sim.getStateHash());
-      },
+      onWatchReplayInput: (rawInput) => this.watchReplayInput(rawInput),
+      onLoadCurrentShareCode: () => this.loadCurrentShareCode(),
+      onCopyReplayInput: (rawText) => this.copyReplayInput(rawText),
+      onExportReplayFile: (rawInput) => this.exportReplayFile(rawInput),
+      onImportReplayFileContent: (content, fileName) =>
+        this.importReplayFileContent(content, fileName),
+      onWatchCurrentReplay: () => this.watchCurrentReplay(),
       onCopyCurrentReplay: () => this.copyCurrentReplay(),
       onVerifyCurrentRun: () => {
         const hash = this.sim.getStateHash();
@@ -430,6 +454,13 @@ class RunelineApp {
           : `✗ 校验失败：${res.error ?? ''}`;
         this.renderHudNow();
       },
+      onReplayTogglePause: () => this.toggleReplayPause(),
+      onReplayCycleSpeed: () => this.cycleReplaySpeed(),
+      onReplayNextWave: () => this.jumpReplayNextWave(),
+      onReplayRestart: () => this.restartReplay(),
+      onReplaySeekRatio: (ratio) => this.seekReplayRatio(ratio),
+      onReplayCopyCode: () => this.copyActiveReplayShareCode(),
+      onReplayExit: () => this.exitReplayPlayback(),
       onEnterEndless: () => this.enterEndless(),
       onSelectMap: (mapId) => this.selectMap(mapId),
       onSelectDifficulty: (difficulty) => this.selectDifficulty(difficulty),
@@ -452,6 +483,7 @@ class RunelineApp {
       onWelcomeStartGuided: () => this.dismissWelcome(true),
       onWelcomeStartFull: () => this.dismissWelcome(false),
       onExpandDraftSetup: () => {
+        if (this.replayPlayer !== null) return;
         this.audio.unlock();
         this.audio.playSwap();
         this.firstRunGuidedDraft = false;
@@ -514,7 +546,11 @@ class RunelineApp {
 
   private syncLowFpsBanner(): void {
     const state = this.lowFpsMonitor.getState();
-    const modalBlocking = this.metaModalOpen || this.settingsModalOpen || this.welcomeOpen;
+    const modalBlocking =
+      this.metaModalOpen ||
+      this.settingsModalOpen ||
+      this.welcomeOpen ||
+      this.replayPlayer !== null;
     this.hud.updateLowFpsSuggestion(state.suggestLowQuality && !modalBlocking, state.measuredFps);
   }
 
@@ -526,6 +562,7 @@ class RunelineApp {
   }
 
   private toggleSpeed(): void {
+    if (this.replayPlayer !== null) return;
     this.audio.unlock();
     this.speedMultiplier = this.speedMultiplier === 1 ? 2 : 1;
     this.renderHudNow();
@@ -538,6 +575,7 @@ class RunelineApp {
   }
 
   private dismissWelcome(guidedDraft: boolean): void {
+    if (this.replayPlayer !== null) return;
     this.blurActiveElement();
     this.audio.unlock();
     this.audio.playSwap();
@@ -655,6 +693,7 @@ class RunelineApp {
   }
 
   private resumeActiveRun(): void {
+    if (this.replayPlayer !== null) return;
     this.audio.unlock();
     const record = this.pendingActiveSave;
     if (!record) return;
@@ -724,6 +763,7 @@ class RunelineApp {
   }
 
   private discardActiveRun(): void {
+    if (this.replayPlayer !== null) return;
     this.audio.unlock();
     this.activeRunSave.clear();
     this.pendingActiveSave = null;
@@ -733,7 +773,7 @@ class RunelineApp {
   }
 
   private unpauseResumedWave(): void {
-    if (!this.resumeWavePaused) return;
+    if (this.replayPlayer !== null || !this.resumeWavePaused) return;
     this.audio.unlock();
     this.resumeWavePaused = false;
     this.accumulator = 0;
@@ -772,6 +812,7 @@ class RunelineApp {
   }
 
   private toggleDailyMode(): void {
+    if (this.replayPlayer !== null) return;
     this.audio.unlock();
     this.metaModalOpen = false;
     this.welcomeOpen = false;
@@ -786,6 +827,7 @@ class RunelineApp {
   }
 
   private startDailyChallenge(): void {
+    if (this.replayPlayer !== null) return;
     this.audio.unlock();
     this.metaModalOpen = false;
     this.welcomeOpen = false;
@@ -796,26 +838,433 @@ class RunelineApp {
     this.startFreshRun(getDailyChallengeSeed(this.activeRunDailyDate), 'daily');
   }
 
-  private copyCurrentReplay(): void {
-    const activeSim = this.sim;
-    const json = serializeReplayBundle(activeSim.exportReplay(), activeSim.getStateHash());
+  private copyTextToClipboard(text: string, onOk: () => void, onFail: () => void): void {
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       navigator.clipboard
-        .writeText(json)
+        .writeText(text)
         .then(() => {
-          if (this.sim !== activeSim) return;
-          this.endReplayStatus = '✓ 已复制回放 JSON（可在「战绩 → 回放校验」核验）';
-          this.renderHudNow();
+          if (this.destroyed) return;
+          onOk();
         })
         .catch(() => {
-          if (this.sim !== activeSim) return;
-          this.endReplayStatus = '剪贴板受限，请在「战绩 → 回放校验」点载入本局';
-          this.renderHudNow();
+          if (this.destroyed) return;
+          onFail();
         });
     } else {
-      this.endReplayStatus = '请在「战绩 → 回放校验」点载入本局回放';
+      onFail();
+    }
+  }
+
+  private formatReplayLabel(
+    replay: SimReplay,
+    prefix = '',
+    dailyDate?: string,
+  ): string {
+    const mapId = replay.options?.mapId ?? DEFAULT_MAP_ID;
+    const diffId = replay.options?.difficulty ?? DEFAULT_DIFFICULTY_ID;
+    const mapName = MAP_DEFS[mapId]?.name ?? mapId;
+    const diffLabel = DIFFICULTY_DEFS[diffId]?.tierLabel ?? diffId;
+    const head = dailyDate ? `每日 ${dailyDate.slice(5)}` : prefix;
+    return [head, mapName, diffLabel, `#${replay.seed}`].filter(Boolean).join(' · ');
+  }
+
+  private tryEncodeShareCode(
+    replay: SimReplay,
+    stateHash: string,
+  ): { ok: true; code: string } | { ok: false; error: string } {
+    try {
+      return { ok: true, code: encodeReplayShareCode(replay, stateHash) };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : '回放数据超出编码范围',
+      };
+    }
+  }
+
+  private copyCurrentReplay(): void {
+    const activeSim = this.sim;
+    const encoded = this.tryEncodeShareCode(activeSim.exportReplay(), activeSim.getStateHash());
+    if (!encoded.ok) {
+      this.audio.playInvalid();
+      this.endReplayStatus = `✗ 无法生成分享码：${encoded.error}`;
+      this.renderHudNow();
+      return;
+    }
+    const code = encoded.code;
+    this.copyTextToClipboard(
+      code,
+      () => {
+        if (this.sim !== activeSim) return;
+        this.endReplayStatus = `✓ 已复制紧凑分享码（${code.length} 字 · RL2），好友粘贴即可 60Hz 原帧观战`;
+        this.renderHudNow();
+      },
+      () => {
+        if (this.sim !== activeSim) return;
+        this.endReplayStatus = '剪贴板受限，请在「山径纪略 → 回放与分享」生成并复制';
+        this.renderHudNow();
+      },
+    );
+  }
+
+  private loadCurrentShareCode(): string {
+    const encoded = this.tryEncodeShareCode(this.sim.exportReplay(), this.sim.getStateHash());
+    this.replayVerifyResult = null;
+    if (!encoded.ok) {
+      this.audio.playInvalid();
+      this.replayActionNotice = `✗ 无法生成分享码：${encoded.error}`;
+      this.renderHudNow();
+      return '';
+    }
+    const code = encoded.code;
+    this.replayActionNotice = `✓ 已生成当前局紧凑分享码（${code.length} 字 · RL2），点「一键复制」或「导出 .runeline」即可分享`;
+    this.renderHudNow();
+    return code;
+  }
+
+  private copyReplayInput(rawText: string): void {
+    const trimmed = rawText.trim();
+    if (!trimmed) {
+      this.audio.playInvalid();
+      this.replayActionNotice = '文本框为空，请先点击「生成当前局分享码」或粘贴回放内容';
+      this.renderHudNow();
+      return;
+    }
+    this.copyTextToClipboard(
+      trimmed,
+      () => {
+        this.audio.playSwap();
+        this.replayActionNotice = `✓ 已复制到剪贴板（${trimmed.length} 字）`;
+        this.renderHudNow();
+      },
+      () => {
+        this.audio.playInvalid();
+        this.replayActionNotice = '剪贴板受限，请手动全选文本框内容复制（或导出 .runeline 文件）';
+        this.renderHudNow();
+      },
+    );
+  }
+
+  private exportReplayFile(rawInput: string): void {
+    let code: string;
+    let seed: number;
+    const trimmed = rawInput.trim();
+    if (trimmed) {
+      const decoded = decodeReplayShareInput(trimmed);
+      if (!decoded.ok) {
+        this.audio.playInvalid();
+        this.replayActionNotice = `✗ 无法导出：${decoded.error}`;
+        this.renderHudNow();
+        return;
+      }
+      const encoded = this.tryEncodeShareCode(decoded.bundle.replay, decoded.bundle.stateHash);
+      if (!encoded.ok) {
+        this.audio.playInvalid();
+        this.replayActionNotice = `✗ 无法导出：${encoded.error}`;
+        this.renderHudNow();
+        return;
+      }
+      code = encoded.code;
+      seed = decoded.bundle.replay.seed;
+    } else {
+      const rep = this.sim.exportReplay();
+      const encoded = this.tryEncodeShareCode(rep, this.sim.getStateHash());
+      if (!encoded.ok) {
+        this.audio.playInvalid();
+        this.replayActionNotice = `✗ 无法导出：${encoded.error}`;
+        this.renderHudNow();
+        return;
+      }
+      code = encoded.code;
+      seed = rep.seed;
+    }
+    if (typeof document === 'undefined' || typeof URL === 'undefined' || typeof Blob === 'undefined') {
+      return;
+    }
+    const blob = new Blob([`${code}\n`], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `runeline-replay-${seed}.runeline`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    this.audio.playSwap();
+    this.replayActionNotice = `✓ 已导出回放文件 runeline-replay-${seed}.runeline（${code.length} 字）`;
+    this.renderHudNow();
+  }
+
+  private importReplayFileContent(content: string, fileName: string): string | null {
+    const trimmed = content.trim();
+    if (!trimmed) {
+      this.audio.playInvalid();
+      this.replayActionNotice = `✗ 导入失败：文件「${fileName}」为空、无法读取或超出 512KB 体积上限`;
+      this.renderHudNow();
+      return null;
+    }
+    const decoded = decodeReplayShareInput(trimmed);
+    if (!decoded.ok) {
+      this.audio.playInvalid();
+      this.replayVerifyResult = null;
+      this.replayActionNotice = `✗ 导入「${fileName}」失败：${decoded.error}`;
+      this.renderHudNow();
+      return null;
+    }
+    const encoded = this.tryEncodeShareCode(decoded.bundle.replay, decoded.bundle.stateHash);
+    if (!encoded.ok) {
+      this.audio.playInvalid();
+      this.replayActionNotice = `✗ 导入「${fileName}」失败：${encoded.error}`;
+      this.renderHudNow();
+      return null;
+    }
+    const compactCode = encoded.code;
+    this.audio.playSwap();
+    this.replayVerifyResult = RunelineSim.verifyReplay(decoded.bundle.replay, decoded.bundle.stateHash);
+    this.replayActionNotice = `✓ 已导入「${fileName}」（${compactCode.length} 字 · ${decoded.bundle.replay.commands.length} 次操作），点击「▶ 立即观看回放」即可观战`;
+    this.renderHudNow();
+    return compactCode;
+  }
+
+  private copyRecordedRunShareCode(runId: string): void {
+    const run = this.meta.getData().recentRuns.find((r) => r.id === runId);
+    if (!run) return;
+    const encoded = this.tryEncodeShareCode(run.replay, run.stateHash);
+    if (!encoded.ok) {
+      this.audio.playInvalid();
+      this.replayActionNotice = `✗ 无法生成该局分享码：${encoded.error}`;
+      this.renderHudNow();
+      return;
+    }
+    const code = encoded.code;
+    this.copyTextToClipboard(
+      code,
+      () => {
+        this.audio.playSwap();
+        this.replayActionNotice = `✓ 已复制战绩分享码（种子 #${run.seed} · ${code.length} 字 · RL2），好友在「回放与分享」粘贴即可观战`;
+        this.renderHudNow();
+      },
+      () => {
+        this.audio.playInvalid();
+        this.replayActionNotice = '剪贴板受限，可切至「回放与分享」生成或导出 .runeline 文件';
+        this.renderHudNow();
+      },
+    );
+  }
+
+  private copyActiveReplayShareCode(): void {
+    if (!this.replayPlayer) return;
+    const st = this.replayPlayer.getState();
+    const hash = st.expectedHash ?? st.finalHash ?? this.replayPlayer.getSim().getStateHash();
+    const encoded = this.tryEncodeShareCode(this.replayPlayer.getReplay(), hash);
+    if (!encoded.ok) {
+      this.audio.playInvalid();
+      this.replayTheaterNotice = `✗ 编码失败：${encoded.error}`;
+      this.replayTheaterNoticeTimer = 3.5;
+      this.renderHudNow();
+      return;
+    }
+    const code = encoded.code;
+    this.copyTextToClipboard(
+      code,
+      () => {
+        this.audio.playSwap();
+        this.replayTheaterNotice = `✓ 已复制分享码 (${code.length}字)`;
+        this.replayTheaterNoticeTimer = 3.5;
+        this.renderHudNow();
+      },
+      () => {
+        this.audio.playInvalid();
+        this.replayTheaterNotice = '剪贴板受限，请在「回放与分享」导出';
+        this.replayTheaterNoticeTimer = 3.5;
+        this.renderHudNow();
+      },
+    );
+  }
+
+  private watchCurrentReplay(): void {
+    const rep = this.sim.exportReplay();
+    const hash = this.sim.getStateHash();
+    const label = this.formatReplayLabel(
+      rep,
+      '本局回放',
+      this.runMode === 'daily' ? this.activeRunDailyDate : undefined,
+    );
+    this.startReplayPlayback(rep, hash, label);
+  }
+
+  private watchRecordedRun(runId: string): void {
+    const run = this.meta.getData().recentRuns.find((r) => r.id === runId);
+    if (!run) return;
+    const label = this.formatReplayLabel(
+      run.replay,
+      run.victory ? '通关战绩' : '历史战绩',
+      run.mode === 'daily' ? run.dailyDate : undefined,
+    );
+    this.startReplayPlayback(run.replay, run.stateHash, label);
+  }
+
+  private watchReplayInput(rawInput: string): void {
+    const decoded = decodeReplayShareInput(rawInput);
+    if (!decoded.ok) {
+      this.audio.playInvalid();
+      this.replayActionNotice = '';
+      this.replayVerifyResult = {
+        ok: false,
+        stateHash: '',
+        phase: 'prep',
+        wave: 0,
+        totalWaves: 0,
+        baseHp: 0,
+        victory: false,
+        hashMatched: false,
+        isStandardRules: false,
+        error: decoded.error,
+      };
+      this.renderHudNow();
+      return;
+    }
+    const label = this.formatReplayLabel(decoded.bundle.replay, '分享回放');
+    this.startReplayPlayback(decoded.bundle.replay, decoded.bundle.stateHash, label);
+  }
+
+  private startReplayPlayback(
+    replay: SimReplay,
+    expectedHash: string | undefined,
+    label: string,
+  ): void {
+    this.blurActiveElement();
+    this.audio.unlock();
+    try {
+      const player = new ReplayPlayer(replay, expectedHash, label);
+      this.replayPlayer = player;
+      this.replayAccumulator = 0;
+      this.replayTheaterNotice = '';
+      this.replayTheaterNoticeTimer = 0;
+      this.replayActionNotice = '';
+      this.replayVerifyResult = null;
+      this.metaModalOpen = false;
+      this.settingsModalOpen = false;
+      this.welcomeOpen = false;
+      this.capturingKeyAction = null;
+      this.selectedSlot = null;
+      this.selectedBench = null;
+      this.hudDirtyCounter = 0;
+      this.ultPreviewDirtyCounter = 0;
+      this.lastFrameMs = performance.now();
+      this.scene.resetEffects();
+      this.scene.setSelection(null, this.hoveredSlot, null);
+      this.audio.playSwap();
+      const initEvents = player.getSim().drainEvents();
+      this.syncReplayVisuals(initEvents, 0);
+    } catch (err) {
+      this.audio.playInvalid();
+      this.replayActionNotice = `✗ 无法启动回放：${err instanceof Error ? err.message : '数据格式异常'}`;
       this.renderHudNow();
     }
+  }
+
+  private exitReplayPlayback(): void {
+    if (!this.replayPlayer) return;
+    this.blurActiveElement();
+    this.replayPlayer = null;
+    this.lastReplaySnap = null;
+    this.replayAccumulator = 0;
+    this.replayTheaterNotice = '';
+    this.replayTheaterNoticeTimer = 0;
+    this.selectedSlot = null;
+    this.selectedBench = null;
+    this.lastNonWaveSnap = null;
+    this.lastWaveSnap = null;
+    this.hudDirtyCounter = 0;
+    this.ultPreviewDirtyCounter = 0;
+    this.lastFrameMs = performance.now();
+    this.scene.resetEffects();
+    this.scene.setSelection(null, this.hoveredSlot, null);
+    this.audio.playSwap();
+    const snap = this.sim.getSnapshot();
+    const ultPreviews = this.computeUltPreviewsForSim(this.sim, snap);
+    this.lastUltPreviews = ultPreviews;
+    this.scene.syncState(snap, RunelineApp.EMPTY_EVENTS, 0, ultPreviews);
+    this.hud.render(snap, this.hudOptions(snap, ultPreviews));
+    this.syncLowFpsBanner();
+  }
+
+  private toggleReplayPause(): void {
+    if (!this.replayPlayer) return;
+    if (this.replayPlayer.getState().finished) {
+      this.restartReplay();
+      return;
+    }
+    this.blurActiveElement();
+    this.audio.unlock();
+    this.replayPlayer.togglePaused();
+    this.replayAccumulator = 0;
+    this.lastFrameMs = performance.now();
+    this.renderHudNow();
+  }
+
+  private cycleReplaySpeed(): void {
+    if (!this.replayPlayer) return;
+    this.blurActiveElement();
+    this.audio.unlock();
+    this.replayPlayer.cycleSpeed();
+    this.replayAccumulator = 0;
+    this.renderHudNow();
+  }
+
+  private jumpReplayNextWave(): void {
+    if (!this.replayPlayer) return;
+    this.blurActiveElement();
+    this.audio.unlock();
+    const res = this.replayPlayer.jumpToNextWave();
+    this.replayAccumulator = 0;
+    this.lastFrameMs = performance.now();
+    this.scene.resetEffects();
+    this.audio.playSwap();
+    this.syncReplayVisuals(res.events, 0);
+  }
+
+  private seekReplayRatio(ratio: number): void {
+    if (!this.replayPlayer) return;
+    this.blurActiveElement();
+    this.audio.unlock();
+    const totalTicks = this.replayPlayer.getState().totalTicks;
+    const targetTick = Math.round(Math.max(0, Math.min(1, ratio)) * totalTicks);
+    const res = this.replayPlayer.seekToTick(targetTick);
+    this.replayAccumulator = 0;
+    this.lastFrameMs = performance.now();
+    this.scene.resetEffects();
+    this.syncReplayVisuals(res.events, 0);
+  }
+
+  private restartReplay(): void {
+    if (!this.replayPlayer) return;
+    this.blurActiveElement();
+    this.audio.unlock();
+    const events = this.replayPlayer.restart();
+    this.replayAccumulator = 0;
+    this.lastFrameMs = performance.now();
+    this.scene.resetEffects();
+    this.audio.playSwap();
+    this.syncReplayVisuals(events, 0);
+  }
+
+  private syncReplayVisuals(events: readonly SimEvent[], dtSec: number): void {
+    if (!this.replayPlayer) return;
+    const rSim = this.replayPlayer.getSim();
+    const snap = rSim.getSnapshot();
+    this.lastReplaySnap = snap;
+    const ultPreviews = this.computeUltPreviewsForSim(rSim, snap);
+    this.lastUltPreviews = ultPreviews;
+    this.hudDirtyCounter = 0;
+    this.ultPreviewDirtyCounter = 0;
+    if (events.length > 0) {
+      this.audio.playEvents(events);
+    }
+    this.scene.syncState(snap, events, dtSec, ultPreviews);
+    this.hud.render(snap, this.hudOptions(snap, ultPreviews));
+    this.syncLowFpsBanner();
   }
 
   private maybeRecordFinishedRun(snap: SimSnapshot, events?: readonly SimEvent[]): void {
@@ -837,6 +1286,7 @@ class RunelineApp {
   }
 
   private selectMap(mapId: MapId): void {
+    if (this.replayPlayer !== null) return;
     this.audio.unlock();
     if (this.runMode !== 'standard' || this.isBench400) return;
     if (this.selectedMapId === mapId) return;
@@ -849,6 +1299,7 @@ class RunelineApp {
   }
 
   private selectDifficulty(difficulty: DifficultyId): void {
+    if (this.replayPlayer !== null) return;
     this.audio.unlock();
     if (this.runMode !== 'standard' || this.isBench400) return;
     const snap = this.sim.getSnapshot();
@@ -876,8 +1327,13 @@ class RunelineApp {
     this.blurActiveElement();
     this.metaModalOpen = false;
     this.metaUnlockNotice = '';
+    this.replayActionNotice = '';
     this.replayVerifyResult = null;
     this.lastFrameMs = performance.now();
+    if (this.replayPlayer !== null) {
+      this.renderHudNow();
+      return;
+    }
     const snap = this.sim.getSnapshot();
     const unlockedHeroCount = this.meta.getUnlockedHeroes().length;
     const unlockedRuneCount = this.meta.getUnlockedRunes().length;
@@ -897,6 +1353,7 @@ class RunelineApp {
   }
 
   private enterEndless(): void {
+    if (this.replayPlayer !== null) return;
     this.audio.unlock();
     if (this.runMode !== 'standard') return;
     const snap = this.sim.getSnapshot();
@@ -1046,6 +1503,29 @@ class RunelineApp {
       return;
     }
 
+    if (this.replayPlayer !== null) {
+      if (
+        event.target instanceof HTMLTextAreaElement ||
+        event.target instanceof HTMLInputElement
+      ) {
+        return;
+      }
+      if (event.code === 'Space') {
+        event.preventDefault();
+        this.toggleReplayPause();
+      } else if (event.code === 'ArrowRight' || event.code === 'KeyN') {
+        event.preventDefault();
+        this.jumpReplayNextWave();
+      } else if (event.code === 'KeyR') {
+        event.preventDefault();
+        this.restartReplay();
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        this.exitReplayPlayback();
+      }
+      return;
+    }
+
     const kb = this.settingsStore.get().keybindings;
 
     if (this.welcomeOpen) {
@@ -1143,6 +1623,7 @@ class RunelineApp {
   };
 
   private pickDraftHero(heroId: HeroId): void {
+    if (this.replayPlayer !== null) return;
     this.audio.unlock();
     const prevDraft = this.sim.getSnapshot().draft;
     const prevCandidates = prevDraft ? [...prevDraft.candidates] : [];
@@ -1165,6 +1646,7 @@ class RunelineApp {
   }
 
   private pickReward(choiceIndex: number): void {
+    if (this.replayPlayer !== null) return;
     this.audio.unlock();
     const offeredRunes = this.getOfferedRewardRunes();
     if (this.sim.issueCommand({ type: 'pick_reward', choiceIndex })) {
@@ -1179,6 +1661,7 @@ class RunelineApp {
   }
 
   private rerollReward(): void {
+    if (this.replayPlayer !== null) return;
     this.audio.unlock();
     const offeredRunes = this.getOfferedRewardRunes();
     if (this.sim.issueCommand({ type: 'reroll_reward' })) {
@@ -1193,6 +1676,7 @@ class RunelineApp {
   }
 
   private skipReward(): void {
+    if (this.replayPlayer !== null) return;
     this.audio.unlock();
     const offeredRunes = this.getOfferedRewardRunes();
     if (this.sim.issueCommand({ type: 'skip_reward' })) {
@@ -1208,7 +1692,11 @@ class RunelineApp {
       this.scene.setSelection(null, this.hoveredSlot, null);
       return;
     }
-    const curSnap = snap ?? this.lastNonWaveSnap ?? this.sim.getSnapshot();
+    const curSnap =
+      snap ??
+      (this.replayPlayer
+        ? this.replayPlayer.getSnapshot()
+        : (this.lastNonWaveSnap ?? this.sim.getSnapshot()));
     const selectedHeroId: HeroId | null =
       this.selectedSlot !== null
         ? (curSnap.slots[this.selectedSlot]?.id ?? null)
@@ -1219,6 +1707,7 @@ class RunelineApp {
   }
 
   private handleBenchClick(benchIndex: number): void {
+    if (this.replayPlayer !== null) return;
     this.audio.unlock();
     const snap = this.sim.getSnapshot();
     if (snap.phase !== 'prep') return;
@@ -1229,6 +1718,7 @@ class RunelineApp {
   }
 
   private moveToBench(slotIndex: number): void {
+    if (this.replayPlayer !== null) return;
     this.audio.unlock();
     if (this.sim.issueCommand({ type: 'move_to_bench', slotIndex })) {
       this.audio.playSwap();
@@ -1242,6 +1732,16 @@ class RunelineApp {
   }
 
   private handleCanvasSlotClick(slotIndex: number): void {
+    if (this.replayPlayer !== null) {
+      if (slotIndex < 0 || slotIndex >= RUNE_SLOTS.length) {
+        this.selectedSlot = null;
+      } else {
+        this.selectedSlot = this.selectedSlot === slotIndex ? null : slotIndex;
+      }
+      this.syncSceneSelection();
+      this.renderHudNow();
+      return;
+    }
     if (this.resumeWavePaused) return;
     this.audio.unlock();
     if (slotIndex < 0 || slotIndex >= RUNE_SLOTS.length) {
@@ -1271,6 +1771,12 @@ class RunelineApp {
   }
 
   private handleSlotButtonClick(slotIndex: number): void {
+    if (this.replayPlayer !== null) {
+      this.selectedSlot = this.selectedSlot === slotIndex ? null : slotIndex;
+      this.syncSceneSelection();
+      this.renderHudNow();
+      return;
+    }
     if (this.resumeWavePaused) return;
     this.audio.unlock();
     const snap = this.sim.getSnapshot();
@@ -1334,6 +1840,7 @@ class RunelineApp {
   }
 
   private startWave(): void {
+    if (this.replayPlayer !== null) return;
     this.audio.unlock();
     const ok = this.sim.issueCommand({ type: 'start_wave' });
     if (ok) {
@@ -1345,6 +1852,7 @@ class RunelineApp {
   }
 
   private tryCastUlt(slotIndex: number): void {
+    if (this.replayPlayer !== null) return;
     const ok = this.sim.issueCommand({ type: 'cast_ult', slotIndex });
     if (ok) {
       if (slotIndex >= 0 && slotIndex < this.lastUltPreviews.length) {
@@ -1370,6 +1878,7 @@ class RunelineApp {
   }
 
   private restart(newSeed: boolean): void {
+    if (this.replayPlayer !== null) return;
     this.audio.unlock();
     this.recordProgressBeforeAbandon();
     if (this.runMode === 'daily' && !newSeed) {
@@ -1410,16 +1919,23 @@ class RunelineApp {
     this.flushEventsAndRender(0);
   }
 
-  private computeUltPreviews(snap: SimSnapshot): (UltPreview | null)[] {
+  private computeUltPreviewsForSim(
+    sim: RunelineSim,
+    snap: SimSnapshot,
+  ): (UltPreview | null)[] {
     const previews: (UltPreview | null)[] = new Array(RUNE_SLOTS.length).fill(null);
     if (snap.phase !== 'wave' || snap.enemies.length === 0) return previews;
     for (let i = 0; i < RUNE_SLOTS.length; i++) {
       const h = snap.slots[i];
       if (h && h.energy >= h.maxEnergy) {
-        previews[i] = this.sim.previewUlt(i);
+        previews[i] = sim.previewUlt(i);
       }
     }
     return previews;
+  }
+
+  private computeUltPreviews(snap: SimSnapshot): (UltPreview | null)[] {
+    return this.computeUltPreviewsForSim(this.sim, snap);
   }
 
   private flushEventsAndRender(dtSec: number): void {
@@ -1449,6 +1965,16 @@ class RunelineApp {
   }
 
   private renderHudNow(): void {
+    if (this.replayPlayer !== null) {
+      const rSim = this.replayPlayer.getSim();
+      const snap = this.lastReplaySnap ?? (this.lastReplaySnap = rSim.getSnapshot());
+      const ultPreviews = this.computeUltPreviewsForSim(rSim, snap);
+      this.lastUltPreviews = ultPreviews;
+      this.ultPreviewDirtyCounter = 0;
+      this.hud.render(snap, this.hudOptions(snap, ultPreviews));
+      this.syncLowFpsBanner();
+      return;
+    }
     const snap = this.sim.getSnapshot();
     this.lastNonWaveSnap = snap.phase === 'wave' ? null : snap;
     this.lastWaveSnap = snap.phase === 'wave' ? snap : null;
@@ -1465,14 +1991,15 @@ class RunelineApp {
 
   private hudOptions(snap: SimSnapshot, ultPreviews: readonly (UltPreview | null)[]) {
     const settings = this.settingsStore.get();
-    const modalBlocking = this.metaModalOpen || this.settingsModalOpen || this.welcomeOpen;
+    const isReplay = this.replayPlayer !== null;
+    const modalBlocking = this.metaModalOpen || this.settingsModalOpen || this.welcomeOpen || isReplay;
     const hidePrepTipForSwap =
       snap.phase === 'prep' &&
       snap.wave === 2 &&
       (this.selectedSlot !== null || this.selectedBench !== null);
     return {
       selectedSlot: this.selectedSlot,
-      selectedBench: this.selectedBench,
+      selectedBench: isReplay ? null : this.selectedBench,
       hoveredSlot: this.hoveredSlot,
       speedMultiplier: this.speedMultiplier,
       muted: settings.muted || settings.sfxVolume === 0,
@@ -1496,6 +2023,8 @@ class RunelineApp {
       resumeWavePaused: this.resumeWavePaused,
       lastRunOutcome: this.lastRunOutcome,
       endReplayStatus: this.endReplayStatus,
+      replayState: this.replayPlayer ? this.replayPlayer.getState() : null,
+      replayTheaterNotice: this.replayTheaterNotice,
       metaModal: {
         open: this.metaModalOpen,
         activeTab: this.metaTab,
@@ -1511,6 +2040,7 @@ class RunelineApp {
         activeHeroPoolCount: this.activeHeroPoolCount,
         activeRunePoolCount: this.activeRunePoolCount,
         unlockFeedback: this.metaUnlockNotice,
+        replayActionNotice: this.replayActionNotice,
         verifiedRunStatuses: this.verifiedRunStatuses,
         replayVerifyResult: this.replayVerifyResult,
       },
@@ -1550,13 +2080,88 @@ class RunelineApp {
           !this.settingsModalOpen &&
           !this.welcomeOpen &&
           !this.resumeWavePaused &&
+          !this.replayPlayer &&
           this.sim.getPhase() === 'wave';
         this.lowFpsMonitor.sample(fps, inActiveWave, curSettings.quality);
         this.syncLowFpsBanner();
       }
     }
 
-    if (this.metaModalOpen || this.settingsModalOpen || this.welcomeOpen || this.resumeWavePaused) {
+    if (this.metaModalOpen || this.settingsModalOpen || this.welcomeOpen) {
+      this.rafId = requestAnimationFrame(this.loop);
+      return;
+    }
+
+    if (this.replayPlayer !== null) {
+      if (this.replayTheaterNoticeTimer > 0) {
+        this.replayTheaterNoticeTimer = Math.max(0, this.replayTheaterNoticeTimer - rawDt);
+        if (this.replayTheaterNoticeTimer === 0) {
+          this.replayTheaterNotice = '';
+          this.renderHudNow();
+        }
+      }
+      const rs = this.replayPlayer.getState();
+      if (rs.paused || rs.finished) {
+        this.replayAccumulator = 0;
+        const rSnap = this.lastReplaySnap ?? (this.lastReplaySnap = this.replayPlayer.getSnapshot());
+        this.scene.syncState(rSnap, RunelineApp.EMPTY_EVENTS, rawDt, this.lastUltPreviews);
+        this.rafId = requestAnimationFrame(this.loop);
+        return;
+      }
+
+      this.replayAccumulator += rawDt * rs.speed;
+      const maxCatchup = rs.speed === 4 ? 6 : rs.speed === 2 ? 3 : 2;
+      const wantedSteps = Math.min(maxCatchup, Math.floor(this.replayAccumulator / DT));
+      if (wantedSteps <= 0) {
+        if (curSettings.quality !== 'low') {
+          const rSnap =
+            this.lastReplaySnap ?? (this.lastReplaySnap = this.replayPlayer.getSnapshot());
+          this.scene.syncState(rSnap, RunelineApp.EMPTY_EVENTS, rawDt, this.lastUltPreviews);
+        }
+        this.rafId = requestAnimationFrame(this.loop);
+        return;
+      }
+      this.replayAccumulator -= wantedSteps * DT;
+      if (wantedSteps >= maxCatchup && this.replayAccumulator >= DT) {
+        this.replayAccumulator = 0;
+      }
+
+      const res = this.replayPlayer.advanceTicks(wantedSteps);
+      const rSim = this.replayPlayer.getSim();
+      const rSnap = rSim.getSnapshot();
+      this.lastReplaySnap = rSnap;
+      const periodicTicks = getPeriodicUpdateTicks(curSettings.quality);
+      this.hudDirtyCounter += Math.max(1, res.stepsRun);
+      this.ultPreviewDirtyCounter += Math.max(1, res.stepsRun);
+      let hasStructural = res.commandsExecuted > 0 || res.justFinished;
+      for (let i = 0; i < res.events.length; i++) {
+        if (isStructuralHudEvent(res.events[i]!)) {
+          hasStructural = true;
+          break;
+        }
+      }
+      if (
+        this.ultPreviewDirtyCounter >= periodicTicks ||
+        hasStructural ||
+        rSnap.phase !== 'wave'
+      ) {
+        this.ultPreviewDirtyCounter = 0;
+        this.lastUltPreviews = this.computeUltPreviewsForSim(rSim, rSnap);
+      }
+      if (res.events.length > 0) {
+        this.audio.playEvents(res.events);
+      }
+      const visualDt = res.stepsRun > 0 ? res.stepsRun * DT : rawDt;
+      this.scene.syncState(rSnap, res.events, visualDt, this.lastUltPreviews);
+      if (hasStructural || this.hudDirtyCounter >= periodicTicks) {
+        this.hudDirtyCounter = 0;
+        this.hud.render(rSnap, this.hudOptions(rSnap, this.lastUltPreviews));
+      }
+      this.rafId = requestAnimationFrame(this.loop);
+      return;
+    }
+
+    if (this.resumeWavePaused) {
       this.rafId = requestAnimationFrame(this.loop);
       return;
     }

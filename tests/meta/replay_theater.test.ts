@@ -14,6 +14,8 @@ import {
   performRewardPick,
 } from '../../src/headless/bots';
 import {
+  LEGACY_SHARE_CODE_PREFIX,
+  MetaProgressStore,
   ReplayPlayer,
   SHARE_CODE_PREFIX,
   decodeReplayShareCode,
@@ -22,6 +24,7 @@ import {
   parseAndVerifyReplayJson,
   serializeReplayBundle,
 } from '../../src/meta/storage';
+import { renderMetaModalBody } from '../../src/ui/metaModal';
 
 function recordSampleMatch(opts?: {
   seed?: number;
@@ -65,8 +68,8 @@ function recordSampleMatch(opts?: {
   return { replay: sim.exportReplay(), hash: sim.getStateHash(), sim };
 }
 
-describe('M11-1: Compact RL1 share codes and deterministic ReplayPlayer', () => {
-  it('encodes multi-wave Map 4 replays into compact RL1 share codes with bit-exact decode & verification', () => {
+describe('M11-1 & M11-2: Compact RL2/RL1 share codes, deterministic ReplayPlayer & Replay UI', () => {
+  it('encodes multi-wave Map 4 replays into ultra-compact RL2 binary share codes with bit-exact decode & verification', () => {
     const { replay, hash } = recordSampleMatch({
       seed: 11021,
       waves: 5,
@@ -78,12 +81,14 @@ describe('M11-1: Compact RL1 share codes and deterministic ReplayPlayer', () => 
     const code = encodeReplayShareCode(replay, hash);
 
     expect(code.startsWith(SHARE_CODE_PREFIX)).toBe(true);
+    expect(SHARE_CODE_PREFIX).toBe('RL2-');
     expect(/\s/.test(code)).toBe(false);
-    // Compact delta+index share code must be dramatically smaller than raw JSON bundle
-    expect(code.length).toBeLessThan(Math.floor(rawJson.length * 0.45));
+    // Binary bit-packed RL2 share code must be dramatically smaller than raw JSON (< 15% for multi-wave)
+    expect(code.length).toBeLessThan(Math.floor(rawJson.length * 0.2));
+    expect(code.length).toBeLessThan(220);
 
     // Survives chat line-wrapping & whitespace
-    const wrapped = `  ${code.slice(0, 60)}\n  ${code.slice(60, 140)}\r\n${code.slice(140)}  `;
+    const wrapped = `  ${code.slice(0, 32)}\n  ${code.slice(32, 64)}\r\n${code.slice(64)}  `;
     const decoded = decodeReplayShareInput(wrapped);
     expect(decoded.ok).toBe(true);
     if (!decoded.ok) return;
@@ -94,7 +99,7 @@ describe('M11-1: Compact RL1 share codes and deterministic ReplayPlayer', () => 
     expect(decoded.bundle.replay.options?.mapId).toBe('ink_spiral');
     expect(decoded.bundle.replay.options?.difficulty).toBe('ink_tribulation');
 
-    // Universal parseAndVerifyReplayJson accepts BOTH RL1 share code AND legacy JSON bundle
+    // Universal parseAndVerifyReplayJson accepts RL2 binary code, legacy RL1 code, AND legacy JSON bundle
     const verCode = parseAndVerifyReplayJson(wrapped);
     expect(verCode.ok).toBe(true);
     expect(verCode.hashMatched).toBe(true);
@@ -104,26 +109,130 @@ describe('M11-1: Compact RL1 share codes and deterministic ReplayPlayer', () => 
     expect(verJson.ok).toBe(true);
     expect(verJson.hashMatched).toBe(true);
     expect(verJson.stateHash).toBe(hash);
+
+    // Legacy RL1- code still decodes & verifies identically
+    const legacyPayload = {
+      v: 1,
+      h: hash,
+      s: replay.seed,
+      t: replay.totalTicks,
+      o: { m: 3, d: 1, w: 2, df: 1, rw: 1, uh: 'all', ur: 'all' },
+      c: [] as number[][],
+    };
+    const zeroSim = new RunelineSim(replay.seed, {
+      mapId: 'ink_spiral',
+      difficulty: 'ink_tribulation',
+      waveSet: 'm1_full',
+      enableDraft: true,
+      enableRewards: true,
+      unlockedHeroes: [...ALL_HERO_IDS],
+      unlockedRunes: [...ALL_RUNE_IDS],
+    });
+    legacyPayload.h = zeroSim.getStateHash();
+    legacyPayload.t = 0;
+    const legacyBytes = new TextEncoder().encode(JSON.stringify(legacyPayload));
+    let bin = '';
+    for (let i = 0; i < legacyBytes.length; i++) bin += String.fromCharCode(legacyBytes[i]!);
+    const legacyCode = `${LEGACY_SHARE_CODE_PREFIX}${btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')}`;
+    const verLegacy = parseAndVerifyReplayJson(legacyCode);
+    expect(verLegacy.ok).toBe(true);
+    expect(verLegacy.hashMatched).toBe(true);
   });
 
-  it('rejects malformed, tampered, prototype-polluting, and oversized share codes cleanly', () => {
-    expect(decodeReplayShareCode('NOT_RL1').ok).toBe(false);
+  it('rejects malformed, tampered, truncated RL2 binary, prototype-polluting RL1/JSON, and oversized inputs cleanly', () => {
+    expect(decodeReplayShareCode('NOT_RL').ok).toBe(false);
+    expect(decodeReplayShareCode('RL2-!!!invalid-base64!!!').ok).toBe(false);
     expect(decodeReplayShareCode('RL1-!!!invalid-base64!!!').ok).toBe(false);
-    expect(decodeReplayShareCode(`RL1-${'A'.repeat(130_000)}`).ok).toBe(false);
+    expect(decodeReplayShareCode(`RL2-${'A'.repeat(130_000)}`).ok).toBe(false);
+
+    const encodeRawV2Bytes = (arr: number[]): string => {
+      let bin = '';
+      for (const b of arr) bin += String.fromCharCode(b & 0xff);
+      return `${SHARE_CODE_PREFIX}${btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')}`;
+    };
+    // RL2 invalid version / reserved flags / truncated / trailing garbage / conflicting pool mask bits
+    expect(decodeReplayShareCode(encodeRawV2Bytes([0x01, 0, 0, 0, 0, 0, 0])).ok).toBe(false);
+    expect(decodeReplayShareCode(encodeRawV2Bytes([0x22, 0, 0, 0, 0, 0, 0])).ok).toBe(false);
+    const { replay: sampleRep, hash: sampleHash } = recordSampleMatch({ seed: 11033, waves: 2 });
+    const goodV2 = encodeReplayShareCode(sampleRep, sampleHash);
+    // Truncated RL2
+    expect(decodeReplayShareCode(goodV2.slice(0, goodV2.length - 4)).ok).toBe(false);
+    // Trailing garbage byte appended to RL2
+    expect(decodeReplayShareCode(`${goodV2}AA`).ok).toBe(false);
+    // Conflicting unlockedHeroes mask bits (OPT_UH_ALL | OPT_UH_MASK) in RL2 options
+    expect(
+      decodeReplayShareCode(
+        encodeRawV2Bytes([
+          0x1e, // ver=2 | hashU32 | seedU32 | hasOpts
+          0xab, 0xcd, 0x12, 0x34, // hash
+          1, // seed
+          0, // totalTicks
+          0x60, // optMask = OPT_UH_ALL (0x20) | OPT_UH_MASK (0x40)
+          0, 0, // mask bytes
+          0, // cmdCount
+        ]),
+      ).ok,
+    ).toBe(false);
+    // Non-canonical (overlong) varint encodings rejected cleanly ([0x80, 0x00] for seed = 0)
+    expect(
+      decodeReplayShareCode(
+        encodeRawV2Bytes([
+          0x0e, // ver=2 | hashU32 | seedU32
+          0xab, 0xcd, 0x12, 0x34,
+          0x80, 0x00, // overlong 0
+          0, // totalTicks
+          0, // cmdCount
+        ]),
+      ).ok,
+    ).toBe(false);
+    expect(
+      decodeReplayShareCode(
+        encodeRawV2Bytes([
+          0x0e,
+          0xab, 0xcd, 0x12, 0x34,
+          0x81, 0x00, // overlong 1
+          0,
+          0,
+        ]),
+      ).ok,
+    ).toBe(false);
+    // Encoder enforces max option list sizes (prevents >16 heroes / >40 runes silent truncation)
+    expect(() =>
+      encodeReplayShareCode(
+        {
+          seed: 1,
+          totalTicks: 0,
+          options: { starterHeroes: new Array(17).fill(ALL_HERO_IDS[0]!) },
+          commands: [],
+        },
+        'abcd1234',
+      ),
+    ).toThrow(RangeError);
+    expect(() =>
+      encodeReplayShareCode(
+        {
+          seed: 1,
+          totalTicks: 0,
+          options: { unlockedRunes: new Array(41).fill(ALL_RUNE_IDS[0]!) },
+          commands: [],
+        },
+        'abcd1234',
+      ),
+    ).toThrow(RangeError);
 
     const makeRawCode = (obj: unknown): string => {
       const bytes = new TextEncoder().encode(JSON.stringify(obj));
       let bin = '';
       for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!);
       const b64 = btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
-      return `${SHARE_CODE_PREFIX}${b64}`;
+      return `${LEGACY_SHARE_CODE_PREFIX}${b64}`;
     };
     const makeRawJsonStrCode = (jsonStr: string): string => {
       const bytes = new TextEncoder().encode(jsonStr);
       let bin = '';
       for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!);
       const b64 = btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
-      return `${SHARE_CODE_PREFIX}${b64}`;
+      return `${LEGACY_SHARE_CODE_PREFIX}${b64}`;
     };
 
     // Invalid base64url length mod 4 === 1
@@ -248,6 +357,23 @@ describe('M11-1: Compact RL1 share codes and deterministic ReplayPlayer', () => 
     if (!decoded.ok) return;
     expect(decoded.bundle.replay).toEqual(richReplay);
     expect(decoded.bundle.stateHash).toBe('abcd1234');
+
+    // Also verify canonical partial pools (bitmask path) + non-hex hash + float seed round-trip cleanly
+    const canonicalPartialReplay: SimReplay = {
+      seed: 1234.5,
+      totalTicks: 120,
+      options: {
+        unlockedHeroes: [ALL_HERO_IDS[0]!, ALL_HERO_IDS[3]!, ALL_HERO_IDS[15]!],
+        unlockedRunes: [ALL_RUNE_IDS[0]!, ALL_RUNE_IDS[17]!, ALL_RUNE_IDS[39]!],
+      },
+      commands: [{ tick: 10, command: { type: 'start_wave' } }],
+    };
+    const partialCode = encodeReplayShareCode(canonicalPartialReplay, 'custom_hash_xyz');
+    const partialDec = decodeReplayShareCode(partialCode);
+    expect(partialDec.ok).toBe(true);
+    if (!partialDec.ok) return;
+    expect(partialDec.bundle.replay).toEqual(canonicalPartialReplay);
+    expect(partialDec.bundle.stateHash).toBe('custom_hash_xyz');
 
     // Also verify totalTicks === 0 replay initializes finished immediately
     const zeroSim = new RunelineSim(11056, { waveSet: 'm1_full', enableDraft: true, enableRewards: true });
@@ -376,5 +502,47 @@ describe('M11-1: Compact RL1 share codes and deterministic ReplayPlayer', () => 
     prepPlayer.jumpToNextWave();
     expect(prepPlayer.getState().finished).toBe(true);
     expect(prepPlayer.getState().hashMatched).toBe(true);
+  });
+
+  it('renders M11-2 replay watch/share actions in records tab and RL2/.runeline controls in replay tab', () => {
+    const store = new MetaProgressStore(null);
+    const { replay, hash, sim } = recordSampleMatch({ seed: 11099, waves: 2, mapId: 'ink_spiral' });
+    store.recordCompletedRun({
+      mode: 'standard',
+      snapshot: { ...sim.getSnapshot(), phase: 'defeat', baseHp: 0 },
+      stateHash: hash,
+      replay,
+    });
+    const baseState = {
+      open: true,
+      codexSubTab: 'heroes' as const,
+      runeFilter: 'all' as const,
+      runMode: 'standard' as const,
+      todayDailyDate: '2026-12-01',
+      dailySeed: 20261201,
+      metaData: store.getData(),
+      unlockedHeroCount: 10,
+      unlockedRuneCount: 24,
+      activeHeroPoolCount: 10,
+      activeRunePoolCount: 24,
+      replayActionNotice: '✓ 已复制紧凑分享码（RL2）',
+      verifiedRunStatuses: {},
+      replayVerifyResult: null,
+    };
+
+    const recordsHtml = renderMetaModalBody({ ...baseState, activeTab: 'records' });
+    expect(recordsHtml).toContain('data-watch-run=');
+    expect(recordsHtml).toContain('data-copy-run-code=');
+    expect(recordsHtml).toContain('data-verify-run=');
+    expect(recordsHtml).toContain('data-role="records-replay-notice"');
+
+    const replayHtml = renderMetaModalBody({ ...baseState, activeTab: 'replay' });
+    expect(replayHtml).toContain('data-action="watch-replay-input"');
+    expect(replayHtml).toContain('data-action="load-current-share-code"');
+    expect(replayHtml).toContain('data-action="copy-replay-input"');
+    expect(replayHtml).toContain('data-action="export-replay-file"');
+    expect(replayHtml).toContain('data-action="import-replay-file"');
+    expect(replayHtml).toContain('data-role="replay-action-notice"');
+    expect(replayHtml).toContain('RL2-');
   });
 });
