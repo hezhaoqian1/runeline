@@ -75,14 +75,14 @@ function makeBaseSnapshot(seed = 10101): { sim: RunelineSim; snap: SimSnapshot }
   return { sim, snap: sim.getSnapshot() };
 }
 
-describe('M10-1: Full 77-item discovery codex & 16 achievements data layer', () => {
-  it('covers all 77 codex items (16 heroes + 40 runes + 16 enemies + 5 pacts) and 16 achievements with complete metadata', () => {
+describe('M10-1: Full 80-item discovery codex & 16 achievements data layer', () => {
+  it('covers all 80 codex items (16 heroes + 40 runes + 16 enemies + 8 pacts) and 16 achievements with complete metadata', () => {
     expect(ALL_HERO_IDS.length).toBe(16);
     expect(ALL_RUNE_IDS.length).toBe(40);
     expect(ALL_ENEMY_IDS.length).toBe(16);
     expect(REGULAR_ENEMY_IDS.length).toBe(10);
     expect(BOSS_ENEMY_IDS.length).toBe(6);
-    expect(ALL_ENDLESS_PACT_IDS.length).toBe(5);
+    expect(ALL_ENDLESS_PACT_IDS.length).toBe(8);
     expect(ACHIEVEMENTS.length).toBe(16);
     expect(new Set(ALL_ACHIEVEMENT_IDS).size).toBe(16);
 
@@ -108,7 +108,7 @@ describe('M10-1: Full 77-item discovery codex & 16 achievements data layer', () 
 
     const store = new MetaProgressStore(new CountingMemoryStorage());
     const summary = getCodexProgressSummary(store.getData());
-    expect(summary.totalItems).toBe(77);
+    expect(summary.totalItems).toBe(80);
     expect(summary.totalDiscovered).toBe(0);
     expect(summary.achievementsTotal).toBe(16);
     expect(summary.achievementsUnlocked).toBe(0);
@@ -542,10 +542,10 @@ describe('M10-1: Full 77-item discovery codex & 16 achievements data layer', () 
       replayVerifyResult: null,
     });
 
-    // Heroes subtab: 77-item overview + explicit discovery hint on unlocked-but-undiscovered heroes
+    // Heroes subtab: 80-item overview + explicit discovery hint on unlocked-but-undiscovered heroes
     const heroesHtml = renderMetaModalBody(buildView('heroes'));
-    expect(heroesHtml).toContain('全收集图鉴点亮：7 / 77');
-    expect(heroesHtml).toContain('还差 70 项待点亮');
+    expect(heroesHtml).toContain('全收集图鉴点亮：7 / 80');
+    expect(heroesHtml).toContain('还差 73 项待点亮');
     expect(heroesHtml).toContain('★ 已点亮');
     expect(heroesHtml).toContain('点亮条件：开局点将或波后招募上阵 1 次');
 

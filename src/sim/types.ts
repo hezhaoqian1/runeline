@@ -473,7 +473,10 @@ export type EndlessPactId =
   | 'pact_tag_imprint'
   | 'pact_overdrive_ult'
   | 'pact_gate_fortify'
-  | 'pact_spirit_reforge';
+  | 'pact_spirit_reforge'
+  | 'pact_ember_frenzy'
+  | 'pact_frost_shatter'
+  | 'pact_terrain_resonance';
 
 export type WeeklyMutatorId =
   | 'mut_turbo_energy'
@@ -481,7 +484,9 @@ export type WeeklyMutatorId =
   | 'mut_choke_mastery'
   | 'mut_overclock_boss'
   | 'mut_rich_reroll'
-  | 'mut_horde_surge';
+  | 'mut_horde_surge'
+  | 'mut_resonance_surge'
+  | 'mut_iron_vanguard';
 
 export type PuzzleTrialId =
   | 'pz_01_highland_antiair'

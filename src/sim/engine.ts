@@ -449,11 +449,15 @@ export class RunelineSim {
   private endlessGateShieldCapBonus = 0;
   private endlessWaveStartShieldBonus = 0;
   private endlessEnergyRateBonus = 0;
+  private endlessEmberFrenzyStacks = 0;
+  private endlessFrostShatterStacks = 0;
+  private endlessTerrainResonanceStacks = 0;
   private endlessSymbiosisTimer = 0;
   private waveTime = 0;
   private baseHp: number;
-  private readonly maxBaseHp: number;
+  private maxBaseHp: number;
   private gateShield = 0;
+  private ironVanguardOpeningPending = false;
   private ultResonanceTimer = 0;
   private ultResonanceComboUsed = false;
   private normalComboPayoffCooldown = 0;
@@ -689,6 +693,11 @@ export class RunelineSim {
 
     this.recomputeSynergies();
     this.syncEndlessAffixCache();
+    if (!puzzleDef && this.hasWeeklyMutator('mut_iron_vanguard')) {
+      const openingCap = this.getEffectiveMaxGateShield(true);
+      this.gateShield = Math.min(openingCap, 3);
+      this.ironVanguardOpeningPending = true;
+    }
   }
 
   private syncEndlessAffixCache(): void {
@@ -719,12 +728,7 @@ export class RunelineSim {
     }
 
     // Refresh range for deployed heroes if highlandExtraRange or globalRangeMult changed
-    for (let i = 0; i < this.slots.length; i++) {
-      const h = this.slots[i];
-      if (h) {
-        h.effectiveRange = this.computeEffectiveRange(h.id, h.terrain);
-      }
-    }
+    this.refreshDeployedHeroRanges();
 
     if (emitEvent) {
       this.events.push({
@@ -737,20 +741,61 @@ export class RunelineSim {
     return true;
   }
 
+  private refreshDeployedHeroRanges(): void {
+    for (let i = 0; i < this.slots.length; i++) {
+      const h = this.slots[i];
+      if (h) {
+        h.effectiveRange = this.computeEffectiveRange(h.id, h.terrain);
+      }
+    }
+  }
+
   private hasWeeklyMutator(id: WeeklyMutatorId): boolean {
     return this.weeklyMutatorSet.size > 0 && this.weeklyMutatorSet.has(id);
   }
 
   private getEffectiveTerrainBonus(terrain: TerrainType): TerrainBonus {
-    return getTerrainBonus(terrain, this.weeklyMutators);
+    return getTerrainBonus(terrain, this.weeklyMutators, this.endlessTerrainResonanceStacks * 0.5);
   }
 
   private computeEffectiveRange(heroId: HeroId, terrain: TerrainType): number {
-    return computeProjectedHeroRange(heroId, terrain, this.cachedRuneBonuses, this.weeklyMutators);
+    return computeProjectedHeroRange(
+      heroId,
+      terrain,
+      this.cachedRuneBonuses,
+      this.weeklyMutators,
+      this.endlessTerrainResonanceStacks * 0.5,
+    );
   }
 
   private scaleGateShieldForMutators(amount: number): number {
-    return this.hasWeeklyMutator('mut_glass_cannon') ? Math.floor(amount / 2) : amount;
+    if (amount <= 0) return 0;
+    let scaled = amount;
+    if (this.hasWeeklyMutator('mut_iron_vanguard')) {
+      scaled *= 2;
+    }
+    if (this.hasWeeklyMutator('mut_glass_cannon')) {
+      scaled = Math.floor(scaled / 2);
+    }
+    return scaled;
+  }
+
+  private getEffectiveMaxGateShield(includeUltBaseFloor = false): number {
+    const rawCap =
+      (includeUltBaseFloor
+        ? Math.max(4, this.cachedBonuses.maxGateShield)
+        : this.cachedBonuses.maxGateShield) +
+      this.cachedRuneBonuses.maxGateShield +
+      this.endlessGateShieldCapBonus;
+    if (rawCap <= 0) return 0;
+    return Math.max(1, this.scaleGateShieldForMutators(rawCap));
+  }
+
+  private computeBossInterruptRefundBonus(maxEnergy: number): number {
+    const overclockBonus = this.hasWeeklyMutator('mut_overclock_boss') ? maxEnergy * 0.5 : 0;
+    const pactBonus =
+      this.endlessFrostShatterStacks > 0 ? maxEnergy * 0.35 * this.endlessFrostShatterStacks : 0;
+    return overclockBonus + pactBonus;
   }
 
   private getMaxOvercharge(hero: HeroInternal): number {
@@ -1332,6 +1377,19 @@ export class RunelineSim {
       h = mixFnvInt(h, this.endlessWaveStartShieldBonus);
       h = mixFnvFloat(h, this.endlessEnergyRateBonus);
       h = mixFnvFloat(h, this.endlessSymbiosisTimer);
+      if (this.endlessEmberFrenzyStacks > 0) {
+        h = mixFnvInt(h, 0x454d4252);
+        h = mixFnvInt(h, this.endlessEmberFrenzyStacks);
+        h = mixFnvInt(h, this.maxBaseHp);
+      }
+      if (this.endlessFrostShatterStacks > 0) {
+        h = mixFnvInt(h, 0x46525348);
+        h = mixFnvInt(h, this.endlessFrostShatterStacks);
+      }
+      if (this.endlessTerrainResonanceStacks > 0) {
+        h = mixFnvInt(h, 0x54455252);
+        h = mixFnvInt(h, this.endlessTerrainResonanceStacks);
+      }
     }
     if (this.mapDef.id !== DEFAULT_MAP_ID) {
       h = mixFnvStr(h, this.mapDef.id);
@@ -1360,6 +1418,9 @@ export class RunelineSim {
     h = mixFnvStr(h, this.options.waveSet ?? 'm0');
     h = mixFnvInt(h, this.baseHp);
     h = mixFnvInt(h, this.gateShield);
+    if (this.ironVanguardOpeningPending) {
+      h = mixFnvInt(h, 0x4952564e);
+    }
     if (this.ultResonanceTimer > 0) {
       h = mixFnvFloat(h, this.ultResonanceTimer);
     }
@@ -2133,6 +2194,23 @@ export class RunelineSim {
         this.endlessEnergyRateBonus = Number((this.endlessEnergyRateBonus + 0.15).toFixed(4));
         break;
       }
+      case 'pact_ember_frenzy': {
+        this.endlessEmberFrenzyStacks += 1;
+        if (this.maxBaseHp > 5) {
+          this.maxBaseHp = Math.max(5, this.maxBaseHp - 3);
+        }
+        this.baseHp = Math.min(this.baseHp, this.maxBaseHp);
+        break;
+      }
+      case 'pact_frost_shatter': {
+        this.endlessFrostShatterStacks += 1;
+        break;
+      }
+      case 'pact_terrain_resonance': {
+        this.endlessTerrainResonanceStacks += 1;
+        this.refreshDeployedHeroRanges();
+        break;
+      }
     }
     return true;
   }
@@ -2452,11 +2530,18 @@ export class RunelineSim {
     this.ultResonanceTimer = 0;
     this.ultResonanceComboUsed = false;
     this.normalComboPayoffCooldown = 0;
-    this.gateShield = this.scaleGateShieldForMutators(
+    const waveShield = this.scaleGateShieldForMutators(
       this.cachedBonuses.waveStartShield +
         this.cachedRuneBonuses.waveStartShield +
         this.endlessWaveStartShieldBonus,
     );
+    if (this.ironVanguardOpeningPending) {
+      this.ironVanguardOpeningPending = false;
+      const openingCap = this.getEffectiveMaxGateShield(true);
+      this.gateShield = Math.min(openingCap, Math.max(this.gateShield, waveShield));
+    } else {
+      this.gateShield = waveShield;
+    }
 
     const waveStartEnergy = this.cachedRuneBonuses.waveStartEnergy;
     for (let i = 0; i < this.slots.length; i++) {
@@ -2582,10 +2667,9 @@ export class RunelineSim {
       hero.maxEnergy,
       evalRes.grade,
     );
-    const bossInterruptRefund =
-      evalRes.hasBossTelegraph && this.hasWeeklyMutator('mut_overclock_boss')
-        ? hero.maxEnergy * 0.5
-        : 0;
+    const bossInterruptRefund = evalRes.hasBossTelegraph
+      ? this.computeBossInterruptRefundBonus(hero.maxEnergy)
+      : 0;
     const rawRefund = baseRawRefund + bossInterruptRefund;
     const postCastCap =
       bossInterruptRefund > 0 ? MAX_POST_REFUND_HARD_CAP : MAX_POST_CAST_ENERGY_WITH_REFUND;
@@ -2619,11 +2703,7 @@ export class RunelineSim {
   }
 
   private grantUltTeamUtility(heroInstanceId: number, allowShield = true, allowAllyEnergy = true): void {
-    const shieldCap = this.scaleGateShieldForMutators(
-      this.cachedBonuses.maxGateShield +
-        this.cachedRuneBonuses.maxGateShield +
-        this.endlessGateShieldCapBonus,
-    );
+    const shieldCap = this.getEffectiveMaxGateShield(false);
     if (allowShield && this.cachedBonuses.ultGateShieldGain > 0 && shieldCap > 0 && this.gateShield < shieldCap) {
       const remainingBudget = Math.max(0, 2 - this.ultGateShieldGainedThisCast);
       const grant = Math.min(this.cachedBonuses.ultGateShieldGain, remainingBudget, shieldCap - this.gateShield);
@@ -2729,11 +2809,7 @@ export class RunelineSim {
   }
 
   private addGateShield(amount: number): void {
-    const cap = this.scaleGateShieldForMutators(
-      Math.max(4, this.cachedBonuses.maxGateShield) +
-        this.cachedRuneBonuses.maxGateShield +
-        this.endlessGateShieldCapBonus,
-    );
+    const cap = this.getEffectiveMaxGateShield(true);
     if (this.gateShield < cap) {
       this.gateShield = Math.min(cap, this.gateShield + amount);
     }
@@ -2902,10 +2978,12 @@ export class RunelineSim {
       this.difficultyDef.earlyUltDamageMult === 1
         ? ULT_EARLY_DAMAGE_MULT
         : ULT_EARLY_DAMAGE_MULT * this.difficultyDef.earlyUltDamageMult;
-    const earlyDamageMult =
+    const rawEarlyMult =
       this.endlessEarlyUltPenaltyMult === 1
         ? baseEarlyMult
         : baseEarlyMult * this.endlessEarlyUltPenaltyMult;
+    const hasResonanceSurge = this.hasWeeklyMutator('mut_resonance_surge');
+    const earlyDamageMult = hasResonanceSurge ? rawEarlyMult * 0.8 : rawEarlyMult;
 
     // Ascension Resonance Shock (灵脉震荡): blindly overlapping non-combo, non-interrupt ults inside the
     // shock window triggers 灵脉冲突 (steep damage cut & 0 refund); at most 1 combo follow-up (>=2 or setup Boss) per
@@ -2949,10 +3027,11 @@ export class RunelineSim {
     if (grade === 'perfect') {
       const basePerfectMult =
         ULT_PERFECT_DAMAGE_MULT + this.cachedRuneBonuses.perfectUltExtraMult + this.endlessPerfectUltBonus;
-      const damageMult =
+      const preSurgeMult =
         this.difficultyDef.perfectUltBonusMult === 0
           ? basePerfectMult
           : basePerfectMult + this.difficultyDef.perfectUltBonusMult;
+      const damageMult = hasResonanceSurge ? preSurgeMult * 1.3 : preSurgeMult;
       return {
         hitCount,
         effectiveHitCount,
@@ -3004,7 +3083,8 @@ export class RunelineSim {
       hasBossTelegraph,
       usedResonanceCombo,
       grade,
-      damageMult: ULT_GOOD_DAMAGE_MULT,
+      damageMult:
+        hasResonanceSurge && visibleComboCount > 0 ? ULT_GOOD_DAMAGE_MULT * 1.3 : ULT_GOOD_DAMAGE_MULT,
       controlMult: 1.0,
       refundEnergy: 0,
       label: '常规施放',
@@ -3456,10 +3536,9 @@ export class RunelineSim {
       hero.maxEnergy,
       evalRes.grade,
     );
-    const bossRefundBonus =
-      interruptedBossTelegraph && this.hasWeeklyMutator('mut_overclock_boss')
-        ? hero.maxEnergy * 0.5
-        : 0;
+    const bossRefundBonus = interruptedBossTelegraph
+      ? this.computeBossInterruptRefundBonus(hero.maxEnergy)
+      : 0;
     const actualRefund = this.applyPostCastRefund(
       hero,
       baseRawRefund + bossRefundBonus,
@@ -3747,6 +3826,9 @@ export class RunelineSim {
     if (!def.isBoss && this.hasWeeklyMutator('mut_horde_surge')) {
       rawHp *= 0.9;
     }
+    if (this.endlessMode && this.endlessTerrainResonanceStacks > 0) {
+      rawHp *= 1 + 0.1 * this.endlessTerrainResonanceStacks;
+    }
     const maxHp = Math.max(1, Math.round(rawHp));
     let shieldRatio = def.shieldRatio ?? 0;
     if (
@@ -3763,6 +3845,9 @@ export class RunelineSim {
     if (!isSummon && this.hasEndlessAffix('shield_tide')) {
       shieldRatio = Math.min(0.65, shieldRatio + 0.3);
     }
+    if (!isSummon && this.hasWeeklyMutator('mut_iron_vanguard')) {
+      shieldRatio = Math.min(0.75, shieldRatio + 0.25);
+    }
     if (def.isBoss && this.hasWeeklyMutator('mut_overclock_boss')) {
       shieldRatio = Math.min(0.85, shieldRatio + 0.2);
     }
@@ -3771,11 +3856,16 @@ export class RunelineSim {
       this.difficultyDef.enemyArmorBonus > 0
         ? def.armor + this.difficultyDef.enemyArmorBonus
         : def.armor;
-    const baseArmor = this.hasWeeklyMutator('mut_rich_reroll')
-      ? preWeeklyArmor < 56
-        ? Math.min(56, preWeeklyArmor + 12)
-        : preWeeklyArmor
-      : preWeeklyArmor;
+    const endlessArmorBonus =
+      this.endlessMode && this.endlessFrostShatterStacks > 0
+        ? this.endlessFrostShatterStacks * 10
+        : 0;
+    const baseArmor =
+      (this.hasWeeklyMutator('mut_rich_reroll')
+        ? preWeeklyArmor < 56
+          ? Math.min(56, preWeeklyArmor + 12)
+          : preWeeklyArmor
+        : preWeeklyArmor) + endlessArmorBonus;
     let ccResist = def.ccResist ?? 0;
     if (this.difficultyDef.ccResistFloor > 0) {
       ccResist =
@@ -4103,10 +4193,9 @@ export class RunelineSim {
       HERO_DEFS[zone.heroId].maxEnergy,
       evalRes.grade,
     );
-    const bossRefundBonus =
-      interruptedBossTelegraph && this.hasWeeklyMutator('mut_overclock_boss')
-        ? HERO_DEFS[zone.heroId].maxEnergy * 0.5
-        : 0;
+    const bossRefundBonus = interruptedBossTelegraph
+      ? this.computeBossInterruptRefundBonus(HERO_DEFS[zone.heroId].maxEnergy)
+      : 0;
     const totalRawRefund = baseRawRefund + bossRefundBonus;
     let actualRefund = 0;
     if (totalRawRefund > 0) {
@@ -5047,11 +5136,15 @@ export class RunelineSim {
     duration: number,
     isUltSetup = false,
   ): void {
+    const effDuration =
+      this.endlessEmberFrenzyStacks > 0
+        ? duration * (1 + this.endlessEmberFrenzyStacks * 0.35)
+        : duration;
     if (enemy.basicVulnTimer <= 0) {
       enemy.basicVulnRatio = ratio;
-      enemy.basicVulnTimer = duration;
+      enemy.basicVulnTimer = effDuration;
     } else if (Math.abs(ratio - enemy.basicVulnRatio) <= EPS) {
-      enemy.basicVulnTimer = Math.max(enemy.basicVulnTimer, duration);
+      enemy.basicVulnTimer = Math.max(enemy.basicVulnTimer, effDuration);
     } else if (ratio > enemy.basicVulnRatio) {
       if (enemy.secondaryVulnTimer <= 0 || enemy.basicVulnRatio > enemy.secondaryVulnRatio + EPS) {
         enemy.secondaryVulnRatio = enemy.basicVulnRatio;
@@ -5060,17 +5153,17 @@ export class RunelineSim {
         enemy.secondaryVulnTimer = Math.max(enemy.secondaryVulnTimer, enemy.basicVulnTimer);
       }
       enemy.basicVulnRatio = ratio;
-      enemy.basicVulnTimer = duration;
+      enemy.basicVulnTimer = effDuration;
     } else {
       if (enemy.secondaryVulnTimer <= 0 || ratio > enemy.secondaryVulnRatio + EPS) {
         enemy.secondaryVulnRatio = ratio;
-        enemy.secondaryVulnTimer = duration;
+        enemy.secondaryVulnTimer = effDuration;
       } else if (Math.abs(ratio - enemy.secondaryVulnRatio) <= EPS) {
-        enemy.secondaryVulnTimer = Math.max(enemy.secondaryVulnTimer, duration);
+        enemy.secondaryVulnTimer = Math.max(enemy.secondaryVulnTimer, effDuration);
       }
     }
     if (isUltSetup) {
-      enemy.ultSetupTimer = Math.max(enemy.ultSetupTimer, duration);
+      enemy.ultSetupTimer = Math.max(enemy.ultSetupTimer, effDuration);
     }
     this.syncEnemyDerivedVuln(enemy);
   }
@@ -5081,21 +5174,28 @@ export class RunelineSim {
     duration: number,
     isUltSetup = false,
   ): void {
+    const effDuration =
+      this.endlessEmberFrenzyStacks > 0
+        ? duration * (1 + this.endlessEmberFrenzyStacks * 0.35)
+        : duration;
     if (enemy.auraVulnTimer <= 0 || ratio > enemy.auraVulnRatio + EPS) {
       enemy.auraVulnRatio = ratio;
-      enemy.auraVulnTimer = duration;
+      enemy.auraVulnTimer = effDuration;
     } else if (Math.abs(ratio - enemy.auraVulnRatio) <= EPS) {
-      enemy.auraVulnTimer = Math.max(enemy.auraVulnTimer, duration);
+      enemy.auraVulnTimer = Math.max(enemy.auraVulnTimer, effDuration);
     }
     if (isUltSetup) {
-      enemy.ultSetupTimer = Math.max(enemy.ultSetupTimer, duration);
+      enemy.ultSetupTimer = Math.max(enemy.ultSetupTimer, effDuration);
     }
     this.syncEnemyDerivedVuln(enemy);
   }
 
   private updateHeroes(): void {
     const rBonus = this.cachedRuneBonuses;
-    const teamAtkSpeedMult = this.cachedBonuses.attackSpeedMult * rBonus.attackSpeedMult;
+    const terrainResonanceAtkSpeed =
+      this.endlessTerrainResonanceStacks > 0 ? 1 + this.endlessTerrainResonanceStacks * 0.15 : 1;
+    const teamAtkSpeedMult =
+      this.cachedBonuses.attackSpeedMult * rBonus.attackSpeedMult * terrainResonanceAtkSpeed;
     const weeklyEnergyMult = this.hasWeeklyMutator('mut_turbo_energy') ? 1.35 : 1;
     const teamEnergyRateMult =
       this.cachedBonuses.energyRateMult *
@@ -5444,6 +5544,14 @@ export class RunelineSim {
         dmg *= ctrlDmgMult;
       }
 
+      // 无尽奇策·镇煞玄镜 (pact_frost_shatter): +25%/stack vs slowed, frozen, armor-broken, or shredded targets
+      if (
+        this.endlessFrostShatterStacks > 0 &&
+        (isControlled || enemy.armorBreakTimer > 0 || enemy.basicArmorShredTimer > 0)
+      ) {
+        dmg *= 1 + 0.25 * this.endlessFrostShatterStacks;
+      }
+
       // 焰(4/6) direct hit damage bonus against burning targets
       if (enemy.burnTimer > 0 && isDirectHit && syn.vsBurningDamageMult > 1) {
         dmg *= syn.vsBurningDamageMult;
@@ -5465,8 +5573,13 @@ export class RunelineSim {
         dmg *= syn.lowHpDamageMult;
       }
 
-      // Critical strike (锋6 / 影4 / 影6 / 影锋 passive / 破锋锐符 / 绝影会心符 / 暗影纹章符)
-      const totalCritChance = Math.min(0.95, syn.critChance + rBonus.critChance + extraCritChance);
+      // Critical strike (锋6 / 影4 / 影6 / 影锋 passive / 破锋锐符 / 绝影会心符 / 暗影纹章符 / 焚血灵引)
+      const pactCritBonus =
+        this.endlessEmberFrenzyStacks > 0 ? this.endlessEmberFrenzyStacks * 0.14 : 0;
+      const totalCritChance = Math.min(
+        0.95,
+        syn.critChance + rBonus.critChance + extraCritChance + pactCritBonus,
+      );
       if (canCrit && totalCritChance > 0 && this.rng.next() < totalCritChance) {
         isCrit = true;
         dmg *= Math.max(syn.critMult, minCritMult) + rBonus.critDamageBonus;
@@ -5814,15 +5927,19 @@ export class RunelineSim {
     heroInstanceId: number,
     starBurnMult = 1.0,
   ): void {
+    const effDuration =
+      this.endlessEmberFrenzyStacks > 0
+        ? duration * (1 + this.endlessEmberFrenzyStacks * 0.35)
+        : duration;
     if (layer === 'ult') {
       const dps = CHIZHU_ULT_BURN_DPS * starBurnMult;
       if (enemy.ultBurnTimer <= 0) {
         enemy.ultBurnDps = dps;
-        enemy.ultBurnTimer = duration;
+        enemy.ultBurnTimer = effDuration;
         enemy.ultBurnHeroId = heroId;
         enemy.ultBurnHeroInstanceId = heroInstanceId;
       } else if (Math.abs(dps - enemy.ultBurnDps) <= EPS) {
-        enemy.ultBurnTimer = Math.max(enemy.ultBurnTimer, duration);
+        enemy.ultBurnTimer = Math.max(enemy.ultBurnTimer, effDuration);
         enemy.ultBurnHeroId = heroId;
         enemy.ultBurnHeroInstanceId = heroInstanceId;
       } else if (dps > enemy.ultBurnDps) {
@@ -5835,17 +5952,17 @@ export class RunelineSim {
           enemy.secondaryUltBurnTimer = Math.max(enemy.secondaryUltBurnTimer, enemy.ultBurnTimer);
         }
         enemy.ultBurnDps = dps;
-        enemy.ultBurnTimer = duration;
+        enemy.ultBurnTimer = effDuration;
         enemy.ultBurnHeroId = heroId;
         enemy.ultBurnHeroInstanceId = heroInstanceId;
       } else {
         if (enemy.secondaryUltBurnTimer <= 0 || dps > enemy.secondaryUltBurnDps + EPS) {
           enemy.secondaryUltBurnDps = dps;
-          enemy.secondaryUltBurnTimer = duration;
+          enemy.secondaryUltBurnTimer = effDuration;
           enemy.secondaryUltBurnHeroId = heroId;
           enemy.secondaryUltBurnHeroInstanceId = heroInstanceId;
         } else if (Math.abs(dps - enemy.secondaryUltBurnDps) <= EPS) {
-          enemy.secondaryUltBurnTimer = Math.max(enemy.secondaryUltBurnTimer, duration);
+          enemy.secondaryUltBurnTimer = Math.max(enemy.secondaryUltBurnTimer, effDuration);
           enemy.secondaryUltBurnHeroId = heroId;
           enemy.secondaryUltBurnHeroInstanceId = heroInstanceId;
         }
@@ -5854,11 +5971,11 @@ export class RunelineSim {
       const dps = CHIZHU_BASIC_BURN_DPS * starBurnMult;
       if (enemy.basicBurnTimer <= 0) {
         enemy.basicBurnDps = dps;
-        enemy.basicBurnTimer = duration;
+        enemy.basicBurnTimer = effDuration;
         enemy.basicBurnHeroId = heroId;
         enemy.basicBurnHeroInstanceId = heroInstanceId;
       } else if (Math.abs(dps - enemy.basicBurnDps) <= EPS) {
-        enemy.basicBurnTimer = Math.max(enemy.basicBurnTimer, duration);
+        enemy.basicBurnTimer = Math.max(enemy.basicBurnTimer, effDuration);
         enemy.basicBurnHeroId = heroId;
         enemy.basicBurnHeroInstanceId = heroInstanceId;
       } else if (dps > enemy.basicBurnDps) {
@@ -5871,17 +5988,17 @@ export class RunelineSim {
           enemy.secondaryBasicBurnTimer = Math.max(enemy.secondaryBasicBurnTimer, enemy.basicBurnTimer);
         }
         enemy.basicBurnDps = dps;
-        enemy.basicBurnTimer = duration;
+        enemy.basicBurnTimer = effDuration;
         enemy.basicBurnHeroId = heroId;
         enemy.basicBurnHeroInstanceId = heroInstanceId;
       } else {
         if (enemy.secondaryBasicBurnTimer <= 0 || dps > enemy.secondaryBasicBurnDps + EPS) {
           enemy.secondaryBasicBurnDps = dps;
-          enemy.secondaryBasicBurnTimer = duration;
+          enemy.secondaryBasicBurnTimer = effDuration;
           enemy.secondaryBasicBurnHeroId = heroId;
           enemy.secondaryBasicBurnHeroInstanceId = heroInstanceId;
         } else if (Math.abs(dps - enemy.secondaryBasicBurnDps) <= EPS) {
-          enemy.secondaryBasicBurnTimer = Math.max(enemy.secondaryBasicBurnTimer, duration);
+          enemy.secondaryBasicBurnTimer = Math.max(enemy.secondaryBasicBurnTimer, effDuration);
           enemy.secondaryBasicBurnHeroId = heroId;
           enemy.secondaryBasicBurnHeroInstanceId = heroInstanceId;
         }

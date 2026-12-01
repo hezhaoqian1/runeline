@@ -311,6 +311,25 @@ export function scoreRewardChoice(
         return snapshot.baseHp <= Math.round(snapshot.maxBaseHp * 0.65) ? 56 : 34;
       case 'pact_spirit_reforge':
         return 42;
+      case 'pact_ember_frenzy': {
+        const hasFireOrShadow = snapshot.synergies.some(
+          (s) => (s.tag === '焰' || s.tag === '影') && s.activeTier >= 2,
+        );
+        if (snapshot.baseHp <= Math.round(snapshot.maxBaseHp * 0.5)) return 30;
+        return hasFireOrShadow ? 50 : 40;
+      }
+      case 'pact_frost_shatter': {
+        const hasFrost = snapshot.synergies.some((s) => s.tag === '霜' && s.activeTier >= 2);
+        const hasFrostHeart = snapshot.endlessAffixes.includes('frost_heart');
+        if (hasFrostHeart) return 34;
+        return hasFrost ? 52 : 42;
+      }
+      case 'pact_terrain_resonance': {
+        const idealCount = snapshot.heroes.filter(
+          (h) => getHeroTerrainFit(h.id, h.terrain).fit === 'ideal',
+        ).length;
+        return idealCount >= 5 ? 52 : idealCount >= 3 ? 45 : 36;
+      }
     }
   }
   return 0;
