@@ -5,15 +5,19 @@ import {
   MAP_DEFS,
   PUZZLE_TRIAL_DEFS,
   RUNE_DEFS,
+  TICK_RATE,
   type PuzzleTrialId,
 } from '../sim';
+import type { PuzzleBestRecord } from '../meta/storage';
 import { escapeHtml } from './metaModal';
 
 export interface PuzzleModalViewState {
   readonly open: boolean;
   readonly activePuzzleId: PuzzleTrialId | null;
   readonly completedPuzzles: readonly PuzzleTrialId[];
+  readonly puzzleRecords: Readonly<Partial<Record<PuzzleTrialId, PuzzleBestRecord>>>;
   readonly inkShards: number;
+  readonly statusNotice?: string;
 }
 
 export function renderPuzzleModalBody(state: PuzzleModalViewState): string {
@@ -37,10 +41,17 @@ export function renderPuzzleModalBody(state: PuzzleModalViewState): string {
       ? `剩余首通可领 +${remainingShards} 墨晶（已领 ${earnedShards}）`
       : `🏆 全 ${totalCount} 关破阵圆满（累计已领 +${earnedShards} 墨晶）`;
 
+  const noticeHtml = state.statusNotice
+    ? `<div class="meta-unlock-feedback" data-role="puzzle-status-notice">${escapeHtml(state.statusNotice)}</div>`
+    : '';
+
   const cardsHtml = ALL_PUZZLE_IDS.map((id) => {
     const def = PUZZLE_TRIAL_DEFS[id];
     const done = completedSet.has(id);
     const active = state.activePuzzleId === id;
+    const best = Object.prototype.hasOwnProperty.call(state.puzzleRecords, id)
+      ? state.puzzleRecords[id]
+      : undefined;
     const mapName = MAP_DEFS[def.mapId].name;
     const diffLabel = DIFFICULTY_DEFS[def.difficulty].tierLabel;
     const heroChips = def.placements
@@ -60,6 +71,16 @@ export function renderPuzzleModalBody(state: PuzzleModalViewState): string {
     const btnLabel = active ? '↻ 重开本关' : done ? '↻ 重演本关' : '▶ 开始演武';
     const btnCls = active || !done ? 'hud-btn primary mini-btn' : 'hud-btn mini-btn';
 
+    const bestStripHtml = best
+      ? `<div class="puzzle-best-row" data-puzzle-best="${def.id}">
+          <span class="puzzle-best-stats">最佳：阵眼 <b>${best.baseHp}/${best.maxBaseHp}</b> · 绝机 <b>${best.perfectUlts}</b> · <b>${(best.totalTicks / TICK_RATE).toFixed(1)}s</b></span>
+          <span class="puzzle-best-actions">
+            <button class="hud-btn mini-btn" type="button" data-puzzle-watch="${def.id}" title="在回放剧场原帧复播本关最佳通关">▶ 复播</button>
+            <button class="hud-btn mini-btn" type="button" data-puzzle-copy="${def.id}" title="复制本关最佳破阵紧凑 RL2 分享码">📋 分享码</button>
+          </span>
+        </div>`
+      : '';
+
     return `<article class="puzzle-card${done ? ' cleared' : ''}${active ? ' active' : ''}" data-puzzle-card="${def.id}">
       <div class="puzzle-card-head">
         <div class="puzzle-card-title-wrap">
@@ -77,6 +98,7 @@ export function renderPuzzleModalBody(state: PuzzleModalViewState): string {
       </div>
       <div class="puzzle-card-roster">${heroChips}${runeChips}</div>
       <div class="puzzle-card-objective"><b>目标：</b>${escapeHtml(def.objectiveText)}</div>
+      ${bestStripHtml}
       <div class="puzzle-card-foot">
         <span class="puzzle-card-hint" title="${escapeHtml(def.tacticalHint)}">💡 ${escapeHtml(def.tacticalHint)}</span>
         <button class="${btnCls}" type="button" data-puzzle-start="${def.id}">${btnLabel}</button>
@@ -95,8 +117,9 @@ export function renderPuzzleModalBody(state: PuzzleModalViewState): string {
         ${state.activePuzzleId ? '<button class="hud-btn mini-btn" type="button" data-action="puzzle-exit-standard">← 返回标准模式</button>' : ''}
       </div>
     </div>
+    ${noticeHtml}
     <div class="puzzle-isolation-note">
-      ⚔ 每关均为 60Hz 确定性精调残局：固定阵容、地形与波次，检验换位防空、连招绝机、红警破招与碎盾消爆。每关首通即盖印并获赠一次性局外墨晶（不污染正式榜/图鉴/断点续打），支持导出紧凑 RL2 分享码晒解。
+      ⚔ 每关均为 60Hz 确定性精调残局：固定阵容、地形与波次，检验换位防空、连招绝机、红警破招与碎盾消爆。每关首通即盖印并获赠一次性局外墨晶（不污染正式榜/图鉴/断点续打），最佳破阵回放自动归档可随时复播或复制 RL2 分享码晒解。
     </div>
     <div class="puzzle-grid">${cardsHtml}</div>
   `;

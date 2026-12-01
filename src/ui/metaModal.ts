@@ -1,8 +1,10 @@
 import {
   ALL_DIFFICULTY_IDS,
+  ALL_PUZZLE_IDS,
   DIFFICULTY_DEFS,
   HERO_DEFS,
   MAP_DEFS,
+  PUZZLE_TRIAL_DEFS,
   RUNE_DEFS,
   WEEKLY_MUTATOR_DEFS,
   getWeeklyChallengeConfig,
@@ -103,6 +105,7 @@ export interface MetaModalViewState {
   readonly achievementFilter?: AchievementFilter;
   readonly runMode: RunMode;
   readonly isCustomMode?: boolean;
+  readonly isPuzzleMode?: boolean;
   readonly todayDailyDate: string;
   readonly dailySeed: number;
   readonly currentWeeklyKey?: string;
@@ -345,6 +348,26 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
         </button>
       </div>
 
+      ${(() => {
+        const doneSet = new Set(metaData.completedPuzzles);
+        const doneCount = ALL_PUZZLE_IDS.filter((id) => doneSet.has(id)).length;
+        const sealsHtml = ALL_PUZZLE_IDS.map((id) => {
+          const def = PUZZLE_TRIAL_DEFS[id];
+          const done = doneSet.has(id);
+          return `<span class="meta-puzzle-seal${done ? ' cleared' : ''}" title="${escapeHtml(`#${def.index} ${def.title}（${def.tagLabel}）· ${done ? '已破阵' : `首通 +${def.rewardShards} 墨晶`}`)}">#${def.index} ${escapeHtml(def.title)}${done ? ' ✓' : ''}</span>`;
+        }).join('');
+        return `<div class="meta-puzzle-card" data-role="meta-puzzle-card">
+          <div class="meta-daily-main">
+            <div class="meta-daily-head">
+              <span class="meta-puzzle-title">⚔ 残局演武 · 战术破阵印章（${doneCount} / ${ALL_PUZZLE_IDS.length}）</span>
+              <span class="meta-puzzle-sub">${doneCount === ALL_PUZZLE_IDS.length ? '🏆 八关圆满破阵！' : '1–2 波精调残局 · 首通赠墨晶并归档最佳复播'}</span>
+            </div>
+            <div class="meta-puzzle-seals">${sealsHtml}</div>
+          </div>
+          <button class="hud-btn primary" type="button" data-action="meta-open-puzzles">进入残局演武</button>
+        </div>`;
+      })()}
+
       <div class="meta-section-title">最近战绩与回放校验（最近 ${metaData.recentRuns.length} 局）</div>
       ${
         state.replayActionNotice
@@ -365,6 +388,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
     const poolDiffers =
       runMode === 'standard' &&
       !state.isCustomMode &&
+      !state.isPuzzleMode &&
       (state.activeHeroPoolCount !== state.unlockedHeroCount ||
         state.activeRunePoolCount !== state.unlockedRuneCount);
 
@@ -826,9 +850,11 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
             <span class="meta-shards-pill" data-role="meta-shards-balance">墨晶余额：${metaData.inkShards}</span>
           </div>
           <div class="meta-daily-sub">${
-            state.isCustomMode
-              ? '当前为沙盒奇局公平池（16/16 英雄 · 40/40 符文）；局外解锁仅作用于标准模式'
-              : `本局卡池：${state.activeHeroPoolCount}/16 英雄 · ${state.activeRunePoolCount}/40 符文；解锁新英雄或符文后重开一局即可亮相`
+            state.isPuzzleMode
+              ? '当前为残局演武预设阵容；局外解锁的新英雄与符文将在返回标准模式后生效'
+              : state.isCustomMode
+                ? '当前为沙盒奇局公平池（16/16 英雄 · 40/40 符文）；局外解锁仅作用于标准模式'
+                : `本局卡池：${state.activeHeroPoolCount}/16 英雄 · ${state.activeRunePoolCount}/40 符文；解锁新英雄或符文后重开一局即可亮相`
           }</div>
         </div>
         <div class="choice-actions-inline">

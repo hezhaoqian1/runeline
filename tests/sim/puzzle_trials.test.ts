@@ -499,12 +499,18 @@ describe('M13-3a: Curated Tactical Puzzle Trials (残局演武)', () => {
     const wrongHash = meta.recordPuzzleClear(def.id, solved.replay, 'deadbeef');
     expect(wrongHash.ok).toBe(false);
 
-    // Full save backup export/import round-trip preserves completedPuzzles
+    // Full save backup export/import round-trip preserves completedPuzzles & puzzleRecords
+    expect(first.isNewBest).toBe(true);
+    expect(repeat.isNewBest).toBe(false);
+    expect(meta.getData().puzzleRecords[def.id]?.stateHash).toBe(solved.stateHash);
+    expect(meta.getData().puzzleRecords[def.id]?.baseHp).toBe(solved.snapshot.baseHp);
+
     const exportedJson = exportSaveBackupJson(meta.getData(), settings.get(), 1_760_000_000_000);
     const parsed = validateAndParseSaveBackup(exportedJson);
     expect(parsed.ok).toBe(true);
     if (parsed.ok) {
       expect(parsed.backup.meta.completedPuzzles).toEqual(['pz_01_highland_antiair']);
+      expect(parsed.backup.meta.puzzleRecords[def.id]?.stateHash).toBe(solved.stateHash);
     }
 
     const storage2 = createMemoryStorage();
@@ -513,10 +519,12 @@ describe('M13-3a: Curated Tactical Puzzle Trials (残局演武)', () => {
     const imported = importSaveBackupAtomic(exportedJson, meta2, settings2);
     expect(imported.ok).toBe(true);
     expect(meta2.getData().completedPuzzles).toEqual(['pz_01_highland_antiair']);
+    expect(meta2.getData().puzzleRecords[def.id]?.stateHash).toBe(solved.stateHash);
 
-    // Backward-compatible import of pre-M13-3 v1 backup missing completedPuzzles
+    // Backward-compatible import of pre-M13-3 v1 backup missing completedPuzzles & puzzleRecords
     const legacyMeta = { ...meta.getData() } as Record<string, unknown>;
     delete legacyMeta.completedPuzzles;
+    delete legacyMeta.puzzleRecords;
     const legacyJson = exportSaveBackupJson(
       legacyMeta as unknown as ReturnType<MetaProgressStore['getData']>,
       settings.get(),
@@ -526,14 +534,24 @@ describe('M13-3a: Curated Tactical Puzzle Trials (残局演武)', () => {
     expect(legacyParsed.ok).toBe(true);
     if (legacyParsed.ok) {
       expect(legacyParsed.backup.meta.completedPuzzles).toEqual([]);
+      expect(legacyParsed.backup.meta.puzzleRecords).toEqual({});
     }
+
+    // Inconsistent backup (puzzleRecords entry not in completedPuzzles) is rejected
+    const mismatchMeta = { ...meta.getData(), completedPuzzles: [] };
+    const mismatchJson = exportSaveBackupJson(
+      mismatchMeta as unknown as ReturnType<MetaProgressStore['getData']>,
+      settings.get(),
+      1_760_000_000_002,
+    );
+    expect(validateAndParseSaveBackup(mismatchJson).ok).toBe(false);
 
     // Corrupted completedPuzzles in backup is rejected
     const badMeta = { ...meta.getData(), completedPuzzles: ['pz_99_fake'] };
     const badJson = exportSaveBackupJson(
       badMeta as unknown as ReturnType<MetaProgressStore['getData']>,
       settings.get(),
-      1_760_000_000_002,
+      1_760_000_000_003,
     );
     const badParsed = validateAndParseSaveBackup(badJson);
     expect(badParsed.ok).toBe(false);

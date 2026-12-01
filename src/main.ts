@@ -205,6 +205,7 @@ class RunelineApp {
   private customModalStatus = '';
   private activePuzzleId: PuzzleTrialId | null = null;
   private puzzleModalOpen = false;
+  private puzzleModalStatus = '';
   private lastPuzzleOutcome: PuzzleClearOutcome | null = null;
   private welcomeOpen = false;
   private firstRunGuidedDraft = false;
@@ -504,6 +505,8 @@ class RunelineApp {
       onStartPuzzleTrial: (puzzleId) => this.startPuzzleTrial(puzzleId),
       onStartNextPuzzle: () => this.startNextPuzzleTrial(),
       onExitPuzzleMode: () => this.exitPuzzleMode(),
+      onWatchPuzzleBest: (puzzleId) => this.watchPuzzleBest(puzzleId),
+      onCopyPuzzleBestCode: (puzzleId) => this.copyPuzzleBestCode(puzzleId),
       onOpenMeta: (tab, codexSubTab) => {
         if (this.replayPlayer !== null) return;
         this.blurActiveElement();
@@ -799,6 +802,7 @@ class RunelineApp {
       this.metaModalOpen ||
       this.settingsModalOpen ||
       this.customModalOpen ||
+      this.puzzleModalOpen ||
       this.welcomeOpen ||
       this.replayPlayer !== null;
     this.hud.updateLowFpsSuggestion(state.suggestLowQuality && !modalBlocking, state.measuredFps);
@@ -1285,6 +1289,7 @@ class RunelineApp {
     this.customModalOpen = false;
     this.welcomeOpen = false;
     this.capturingKeyAction = null;
+    this.puzzleModalStatus = '';
     this.puzzleModalOpen = true;
     this.renderHudNow();
   }
@@ -1292,6 +1297,7 @@ class RunelineApp {
   private closePuzzleModal(): void {
     this.blurActiveElement();
     this.puzzleModalOpen = false;
+    this.puzzleModalStatus = '';
     this.lastFrameMs = performance.now();
     this.renderHudNow();
   }
@@ -1336,9 +1342,49 @@ class RunelineApp {
     this.activePuzzleId = null;
     this.isCustomMode = false;
     this.puzzleModalOpen = false;
+    this.puzzleModalStatus = '';
     this.runMode = 'standard';
     this.audio.playSwap();
     this.startFreshRun(DEFAULT_SEED, 'standard');
+  }
+
+  private watchPuzzleBest(puzzleId: PuzzleTrialId): void {
+    if (this.replayPlayer !== null || !isValidPuzzleId(puzzleId)) return;
+    const records = this.meta.getData().puzzleRecords;
+    if (!records || !Object.prototype.hasOwnProperty.call(records, puzzleId)) return;
+    const rec = records[puzzleId];
+    if (!rec) return;
+    const label = this.formatReplayLabel(rec.replay, '最佳破阵');
+    this.startReplayPlayback(rec.replay, rec.stateHash, label);
+  }
+
+  private copyPuzzleBestCode(puzzleId: PuzzleTrialId): void {
+    if (!isValidPuzzleId(puzzleId)) return;
+    const records = this.meta.getData().puzzleRecords;
+    if (!records || !Object.prototype.hasOwnProperty.call(records, puzzleId)) return;
+    const rec = records[puzzleId];
+    const def = getPuzzleDef(puzzleId);
+    if (!rec || !def) return;
+    const encoded = this.tryEncodeShareCode(rec.replay, rec.stateHash);
+    if (!encoded.ok) {
+      this.audio.playInvalid();
+      this.puzzleModalStatus = `✗ 无法生成 #${def.index} 分享码：${encoded.error}`;
+      this.renderHudNow();
+      return;
+    }
+    this.copyTextToClipboard(
+      encoded.code,
+      () => {
+        this.audio.playSwap();
+        this.puzzleModalStatus = `✓ 已复制残局 #${def.index}「${def.title}」最佳破阵分享码（${encoded.code.length} 字 RL2），可在「战绩 → 回放与分享」直接粘贴复播`;
+        this.renderHudNow();
+      },
+      () => {
+        this.audio.playInvalid();
+        this.puzzleModalStatus = `剪贴板受限，请通过结算页「复制分享码」导出（${encoded.code.length} 字）`;
+        this.renderHudNow();
+      },
+    );
   }
 
   private watchWeeklyBest(weekKey: string): void {
@@ -1602,6 +1648,8 @@ class RunelineApp {
     this.verifiedRunStatuses = {};
     this.metaUnlockNotice = '';
     this.lockedDiffNotice = '';
+    this.lastPuzzleOutcome = null;
+    this.puzzleModalStatus = '';
     this.activeRunSave.clear();
     this.pendingActiveSave = null;
     this.announcedLiveMilestones.clear();
@@ -1616,6 +1664,7 @@ class RunelineApp {
     const snap = this.sim.getSnapshot();
     if (
       !this.isCustomMode &&
+      this.activePuzzleId === null &&
       this.runMode === 'standard' &&
       snap.phase === 'draft' &&
       snap.draft &&
@@ -2854,13 +2903,14 @@ class RunelineApp {
         draftConfig: this.customDraftConfig,
         statusMessage: this.customModalStatus,
       },
-      activePuzzleId: this.activePuzzleId,
       lastPuzzleOutcome: this.lastPuzzleOutcome,
       puzzleModal: {
         open: this.puzzleModalOpen,
         activePuzzleId: this.activePuzzleId,
         completedPuzzles: this.meta.getData().completedPuzzles,
+        puzzleRecords: this.meta.getData().puzzleRecords,
         inkShards: this.meta.getData().inkShards,
+        statusNotice: this.puzzleModalStatus,
       },
       activeHeroPoolCount: this.activeHeroPoolCount,
       activeRunePoolCount: this.activeRunePoolCount,
@@ -2883,7 +2933,8 @@ class RunelineApp {
         runeFilter: this.runeFilter,
         achievementFilter: this.achievementFilter,
         runMode: this.runMode,
-        isCustomMode: this.isCustomMode || this.activePuzzleId !== null,
+        isCustomMode: this.isCustomMode,
+        isPuzzleMode: this.activePuzzleId !== null,
         todayDailyDate: this.todayDailyDate,
         dailySeed: getDailyChallengeSeed(this.todayDailyDate),
         currentWeeklyKey: this.currentWeeklyKey,

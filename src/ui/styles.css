@@ -5001,6 +5001,77 @@ body {
   flex-shrink: 0;
 }
 
+.puzzle-best-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 4px 7px;
+  border-radius: 5px;
+  background: rgba(31, 138, 140, 0.08);
+  border: 1px solid rgba(31, 138, 140, 0.34);
+  font-size: 0.75em;
+  color: #135c5e;
+}
+
+.puzzle-best-stats b {
+  color: #0e4749;
+}
+
+.puzzle-best-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.meta-puzzle-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 7px;
+  background: rgba(253, 246, 234, 0.94);
+  border: 1.5px solid rgba(183, 50, 34, 0.45);
+}
+
+.meta-puzzle-title {
+  font-weight: 800;
+  color: #8f2518;
+  font-size: 0.94em;
+}
+
+.meta-puzzle-sub {
+  font-size: 0.79em;
+  color: #6b5b47;
+}
+
+.meta-puzzle-seals {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.meta-puzzle-seal {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 0.74em;
+  font-weight: 700;
+  background: rgba(141, 128, 106, 0.12);
+  border: 1px dashed rgba(141, 128, 106, 0.48);
+  color: #6b5b47;
+}
+
+.meta-puzzle-seal.cleared {
+  background: rgba(31, 138, 140, 0.14);
+  border-style: solid;
+  border-color: rgba(31, 138, 140, 0.52);
+  color: #135c5e;
+}
+
 /* ============================================================
    M12-3: Touch Ergonomics & Narrow-Viewport Responsive PWA
    Desktop (>= 1081px, 1280x720) remains 100% untouched.
@@ -5466,7 +5537,8 @@ body {
     grid-template-columns: 1fr;
   }
 
-  .meta-weekly-card {
+  .meta-weekly-card,
+  .meta-puzzle-card {
     flex-direction: column;
     align-items: stretch;
   }

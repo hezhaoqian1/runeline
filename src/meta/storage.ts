@@ -161,6 +161,17 @@ export interface DailyChallengeStats {
   readonly recentRecords: readonly DailyBestRecord[];
 }
 
+export interface PuzzleBestRecord {
+  readonly puzzleId: PuzzleTrialId;
+  readonly baseHp: number;
+  readonly maxBaseHp: number;
+  readonly perfectUlts: number;
+  readonly totalTicks: number;
+  readonly stateHash: string;
+  readonly replay: SimReplay;
+  readonly updatedAt: number;
+}
+
 export interface MetaProgressData {
   readonly version: 1;
   readonly totalRuns: number;
@@ -192,6 +203,7 @@ export interface MetaProgressData {
   readonly discoveredPacts: readonly EndlessPactId[];
   readonly unlockedAchievements: readonly AchievementId[];
   readonly completedPuzzles: readonly PuzzleTrialId[];
+  readonly puzzleRecords: Readonly<Partial<Record<PuzzleTrialId, PuzzleBestRecord>>>;
   readonly recentRuns: readonly RunRecord[];
   readonly dailyRecords: Readonly<Record<string, DailyBestRecord>>;
   readonly weeklyRecords: Readonly<Record<string, WeeklyBestRecord>>;
@@ -261,9 +273,11 @@ export interface PuzzleClearOutcome {
   readonly ok: boolean;
   readonly puzzleId: PuzzleTrialId;
   readonly firstClear: boolean;
+  readonly isNewBest: boolean;
   readonly shardsEarned: number;
   readonly completedCount: number;
   readonly totalPuzzles: number;
+  readonly record?: PuzzleBestRecord;
   readonly error?: string;
 }
 
@@ -1336,6 +1350,50 @@ function isBetterWeeklyScore(
   return next.perfectUlts > prev.perfectUlts;
 }
 
+export function isValidPuzzleRecord(key: string, raw: unknown): raw is PuzzleBestRecord {
+  if (!isValidPuzzleId(key) || !raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return false;
+  }
+  const r = raw as Partial<PuzzleBestRecord>;
+  const def = getPuzzleDef(key);
+  if (!def) return false;
+  if (
+    r.puzzleId !== key ||
+    typeof r.baseHp !== 'number' ||
+    !Number.isInteger(r.baseHp) ||
+    r.baseHp < 1 ||
+    r.baseHp > def.baseHp ||
+    r.maxBaseHp !== def.baseHp ||
+    typeof r.perfectUlts !== 'number' ||
+    !Number.isInteger(r.perfectUlts) ||
+    r.perfectUlts < 0 ||
+    typeof r.totalTicks !== 'number' ||
+    !Number.isInteger(r.totalTicks) ||
+    r.totalTicks < 0 ||
+    typeof r.stateHash !== 'string' ||
+    !WEEKLY_STATE_HASH_PATTERN.test(r.stateHash) ||
+    typeof r.updatedAt !== 'number' ||
+    !Number.isFinite(r.updatedAt) ||
+    !isValidReplayObject(r.replay) ||
+    r.replay.seed !== def.seed ||
+    r.replay.options?.puzzleId !== key ||
+    r.replay.totalTicks !== r.totalTicks
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function isBetterPuzzleScore(
+  next: PuzzleBestRecord,
+  prev: PuzzleBestRecord | undefined,
+): boolean {
+  if (!prev) return true;
+  if (next.baseHp !== prev.baseHp) return next.baseHp > prev.baseHp;
+  if (next.perfectUlts !== prev.perfectUlts) return next.perfectUlts > prev.perfectUlts;
+  return next.totalTicks < prev.totalTicks;
+}
+
 function defaultMetaData(): MetaProgressData {
   return {
     version: 1,
@@ -1368,6 +1426,7 @@ function defaultMetaData(): MetaProgressData {
     discoveredPacts: [],
     unlockedAchievements: [],
     completedPuzzles: [],
+    puzzleRecords: {},
     recentRuns: [],
     dailyRecords: {},
     weeklyRecords: {},
@@ -2176,6 +2235,7 @@ export class MetaProgressStore {
       discoveredPacts: ALL_ENDLESS_PACT_IDS.filter((id) => nextDiscoveredPacts.has(id)),
       unlockedAchievements: this.data.unlockedAchievements,
       completedPuzzles: this.data.completedPuzzles,
+      puzzleRecords: this.data.puzzleRecords,
       recentRuns: [record, ...baseRuns].slice(0, MAX_RECENT_RUNS),
       dailyRecords: pruneDailyRecords(nextDailyRecords),
       weeklyRecords: pruneWeeklyRecords(nextWeeklyRecords),
@@ -2235,6 +2295,7 @@ export class MetaProgressStore {
     puzzleId: PuzzleTrialId,
     replay: SimReplay,
     stateHash: string,
+    nowMs = Date.now(),
   ): PuzzleClearOutcome {
     const totalPuzzles = ALL_PUZZLE_IDS.length;
     const completedCount = this.data.completedPuzzles.length;
@@ -2243,6 +2304,7 @@ export class MetaProgressStore {
         ok: false,
         puzzleId,
         firstClear: false,
+        isNewBest: false,
         shardsEarned: 0,
         completedCount,
         totalPuzzles,
@@ -2255,6 +2317,7 @@ export class MetaProgressStore {
         ok: false,
         puzzleId,
         firstClear: false,
+        isNewBest: false,
         shardsEarned: 0,
         completedCount,
         totalPuzzles,
@@ -2266,6 +2329,7 @@ export class MetaProgressStore {
         ok: false,
         puzzleId,
         firstClear: false,
+        isNewBest: false,
         shardsEarned: 0,
         completedCount,
         totalPuzzles,
@@ -2278,6 +2342,7 @@ export class MetaProgressStore {
         ok: false,
         puzzleId,
         firstClear: false,
+        isNewBest: false,
         shardsEarned: 0,
         completedCount,
         totalPuzzles,
@@ -2289,38 +2354,67 @@ export class MetaProgressStore {
         ok: false,
         puzzleId,
         firstClear: false,
+        isNewBest: false,
         shardsEarned: 0,
         completedCount,
         totalPuzzles,
         error: '残局尚未破阵通关，无法领取首通赏赐',
       };
     }
-    if (this.data.completedPuzzles.includes(puzzleId)) {
+    const candidate: PuzzleBestRecord = {
+      puzzleId,
+      baseHp: Math.max(1, Math.min(def.baseHp, ver.baseHp)),
+      maxBaseHp: def.baseHp,
+      perfectUlts: Math.max(0, ver.perfectUlts ?? 0),
+      totalTicks: replay.totalTicks,
+      stateHash: ver.stateHash,
+      replay: {
+        seed: replay.seed,
+        totalTicks: replay.totalTicks,
+        commands: replay.commands.map((c) => ({ tick: c.tick, command: { ...c.command } })),
+        options: { puzzleId },
+      },
+      updatedAt: Number.isFinite(nowMs) ? Math.floor(nowMs) : Date.now(),
+    };
+    const alreadyCleared = this.data.completedPuzzles.includes(puzzleId);
+    const prevRecord = this.data.puzzleRecords[puzzleId];
+    const isNewBest = isBetterPuzzleScore(candidate, prevRecord);
+    if (alreadyCleared && !isNewBest) {
       return {
         ok: true,
         puzzleId,
         firstClear: false,
+        isNewBest: false,
         shardsEarned: 0,
         completedCount,
         totalPuzzles,
+        ...(prevRecord ? { record: prevRecord } : {}),
       };
     }
     const nextSet = new Set<PuzzleTrialId>(this.data.completedPuzzles);
     nextSet.add(puzzleId);
     const nextCompleted = ALL_PUZZLE_IDS.filter((id) => nextSet.has(id));
+    const nextRecords: Partial<Record<PuzzleTrialId, PuzzleBestRecord>> = {
+      ...this.data.puzzleRecords,
+      ...(isNewBest ? { [puzzleId]: candidate } : {}),
+    };
+    const shardsEarned = alreadyCleared ? 0 : def.rewardShards;
     this.data = {
       ...this.data,
-      inkShards: this.data.inkShards + def.rewardShards,
+      inkShards: this.data.inkShards + shardsEarned,
       completedPuzzles: nextCompleted,
+      puzzleRecords: nextRecords,
     };
     this.save();
     return {
       ok: true,
       puzzleId,
-      firstClear: true,
-      shardsEarned: def.rewardShards,
+      firstClear: !alreadyCleared,
+      isNewBest,
+      shardsEarned,
       completedCount: nextCompleted.length,
       totalPuzzles,
+      record: isNewBest ? candidate : prevRecord,
     };
   }
 
@@ -2587,7 +2681,28 @@ export class MetaProgressStore {
           if (isValidPuzzleId(id)) completedPuzzleSet.add(id);
         }
       }
+      const puzzleRecordsMap: Partial<Record<PuzzleTrialId, PuzzleBestRecord>> = Object.create(null);
+      if (parsed.puzzleRecords && typeof parsed.puzzleRecords === 'object' && !Array.isArray(parsed.puzzleRecords)) {
+        for (const [k, v] of Object.entries(parsed.puzzleRecords)) {
+          if (isValidPuzzleId(k) && isValidPuzzleRecord(k, v)) {
+            puzzleRecordsMap[k] = {
+              puzzleId: v.puzzleId,
+              baseHp: v.baseHp,
+              maxBaseHp: v.maxBaseHp,
+              perfectUlts: v.perfectUlts,
+              totalTicks: v.totalTicks,
+              stateHash: v.stateHash,
+              replay: v.replay,
+              updatedAt: v.updatedAt,
+            };
+            completedPuzzleSet.add(k);
+          }
+        }
+      }
       const validCompletedPuzzles = ALL_PUZZLE_IDS.filter((id) => completedPuzzleSet.has(id));
+      const puzzleRecords: Readonly<Partial<Record<PuzzleTrialId, PuzzleBestRecord>>> = {
+        ...puzzleRecordsMap,
+      };
 
       const loaded: MetaProgressData = {
         version: 1,
@@ -2620,6 +2735,7 @@ export class MetaProgressStore {
         discoveredPacts: ALL_ENDLESS_PACT_IDS.filter((id) => discoveredPactSet.has(id)),
         unlockedAchievements: validUnlockedAchievements,
         completedPuzzles: validCompletedPuzzles,
+        puzzleRecords,
         recentRuns,
         dailyRecords: pruneDailyRecords(dailyRecords),
         weeklyRecords: pruneWeeklyRecords(weeklyRecords),
@@ -2691,8 +2807,8 @@ export class MetaProgressStore {
       this.storage.setItem(META_STORAGE_KEY, JSON.stringify(minimal));
       this.data = minimal;
     } catch {
-      // Final fallback without embedded weekly replays
-      const bare: MetaProgressData = { ...minimal, weeklyRecords: {} };
+      // Final fallback without embedded weekly / puzzle replays (keeps completedPuzzles seals & inkShards!)
+      const bare: MetaProgressData = { ...minimal, weeklyRecords: {}, puzzleRecords: {} };
       try {
         this.storage.setItem(META_STORAGE_KEY, JSON.stringify(bare));
         this.data = bare;

@@ -172,6 +172,8 @@ export interface HudCallbacks {
   readonly onStartPuzzleTrial: (puzzleId: PuzzleTrialId) => void;
   readonly onStartNextPuzzle: () => void;
   readonly onExitPuzzleMode: () => void;
+  readonly onWatchPuzzleBest: (puzzleId: PuzzleTrialId) => void;
+  readonly onCopyPuzzleBestCode: (puzzleId: PuzzleTrialId) => void;
   readonly onOpenMeta: (tab?: MetaTab, codexSubTab?: CodexSubTab) => void;
   readonly onCloseMeta: () => void;
   readonly onSwitchMetaTab: (tab: MetaTab) => void;
@@ -246,7 +248,6 @@ export interface HudViewOptions {
   readonly isCustomMode: boolean;
   readonly activeCustomConfig: CustomChallengeConfig;
   readonly customModal: CustomModalViewState;
-  readonly activePuzzleId: PuzzleTrialId | null;
   readonly lastPuzzleOutcome: PuzzleClearOutcome | null;
   readonly puzzleModal: PuzzleModalViewState;
   readonly activeHeroPoolCount: number;
@@ -1073,6 +1074,16 @@ export class HudController {
           callbacks.onStartPuzzleTrial(startBtn.dataset.puzzleStart);
           return;
         }
+        const watchBtn = target.closest<HTMLButtonElement>('[data-puzzle-watch]');
+        if (watchBtn && isValidPuzzleId(watchBtn.dataset.puzzleWatch)) {
+          callbacks.onWatchPuzzleBest(watchBtn.dataset.puzzleWatch);
+          return;
+        }
+        const copyBtn = target.closest<HTMLButtonElement>('[data-puzzle-copy]');
+        if (copyBtn && isValidPuzzleId(copyBtn.dataset.puzzleCopy)) {
+          callbacks.onCopyPuzzleBestCode(copyBtn.dataset.puzzleCopy);
+          return;
+        }
         if (target.closest<HTMLButtonElement>('[data-action="puzzle-exit-standard"]')) {
           callbacks.onExitPuzzleMode();
         }
@@ -1510,6 +1521,11 @@ export class HudController {
         const applyRestartBtn = target.closest<HTMLButtonElement>('[data-action="apply-pool-restart"]');
         if (applyRestartBtn) {
           this.callbacks.onApplyPoolRestart();
+          return;
+        }
+        const openPuzzlesBtn = target.closest<HTMLButtonElement>('[data-action="meta-open-puzzles"]');
+        if (openPuzzlesBtn) {
+          this.callbacks.onOpenPuzzleModal();
           return;
         }
         const unlockHeroBtn = target.closest<HTMLButtonElement>('[data-unlock-hero]');
@@ -3432,7 +3448,7 @@ export class HudController {
       ? `${outcome.isNewBestWave ? 1 : 0}:${outcome.isNewBestEndlessWave ? 1 : 0}:${outcome.isNewDailyBest ? 1 : 0}:${outcome.isNewWeeklyBest ? 1 : 0}:${outcome.weeklyVerified ?? ''}:${outcome.weeklyVerifyError ?? ''}:${outcome.newlyUnlockedDifficulty ?? ''}:${outcome.inkShardsEarned}:${outcome.achievementShardsEarned}:${outcome.newlyUnlockedMilestones.map((m) => m.id).join(',')}:${outcome.newlyUnlockedAchievements.map((a) => a.id).join(',')}`
       : 'none';
     const puzzleOutcomeKey = puzzleOutcome
-      ? `${puzzleOutcome.ok ? 1 : 0}:${puzzleOutcome.firstClear ? 1 : 0}:${puzzleOutcome.shardsEarned}:${puzzleOutcome.completedCount}`
+      ? `${puzzleOutcome.ok ? 1 : 0}:${puzzleOutcome.firstClear ? 1 : 0}:${puzzleOutcome.isNewBest ? 1 : 0}:${puzzleOutcome.shardsEarned}:${puzzleOutcome.completedCount}:${puzzleOutcome.error ?? ''}`
       : 'none';
     const key = `${snapshot.phase}:${snapshot.puzzleId ?? ''}:${puzzleOutcomeKey}:${endMeta.completedPuzzles.length}:${snapshot.endlessMode ? 1 : 0}:${snapshot.nextEndlessAffixes.join(',')}:${snapshot.mapId}:${snapshot.difficulty}:${snapshot.seed}:${snapshot.wave}:${snapshot.baseHp}:${snapshot.stats.ultCasts}:${snapshot.stats.enemiesKilled}:${options.runMode}:${options.isCustomMode ? 1 : 0}:${options.activeRunDailyDate}:${options.activeRunWeeklyKey}:${endMeta.inkShards}:${queuedHeroNames.join(',')}:${queuedRuneNames.join(',')}:${queuedDiffLabels.join(',')}:${unlockKey}:${nextAscensionGoal?.nextTier ?? ''}:${nextAscensionGoal?.progressText ?? ''}:${options.endReplayStatus}`;
     if (key === this.lastModalKey) return;
@@ -3517,9 +3533,15 @@ export class HudController {
     const badges: string[] = [];
     if (isPuzzle) {
       if (snapshot.phase === 'victory') {
-        if (puzzleOutcome?.ok && puzzleOutcome.firstClear) {
+        if (puzzleOutcome && !puzzleOutcome.ok) {
+          badges.push(`⚠ 残局回放复核未通过：${puzzleOutcome.error ?? '校验异常'}`);
+        } else if (puzzleOutcome?.ok && puzzleOutcome.firstClear) {
           badges.push(
             `🏆 首通破阵盖印（${puzzleOutcome.completedCount}/${puzzleOutcome.totalPuzzles}）！获赠一次性局外墨晶 +${puzzleOutcome.shardsEarned}（当前余额 ${endMeta.inkShards}）`,
+          );
+        } else if (puzzleOutcome?.ok && puzzleOutcome.isNewBest) {
+          badges.push(
+            `✨ 刷新本关最佳破阵纪录（剩余阵眼 ${snapshot.baseHp}/${snapshot.maxBaseHp} · 已归档可随时复播）`,
           );
         } else {
           badges.push(
@@ -3634,8 +3656,8 @@ export class HudController {
     const weeklyRecKey = `${curWeekKey}:${Object.keys(state.metaData.weeklyRecords ?? {}).length}:${curWeekRec?.victory ? 1 : 0}:${curWeekRec?.waveReached ?? -1}:${curWeekRec?.baseHp ?? -1}:${curWeekRec?.perfectUlts ?? -1}:${formatTimeUntilNextWeeklyReset()}`;
     const tierEndlessKey = ALL_DIFFICULTY_IDS.map((d) => `${d}:${state.metaData.bestEndlessByDifficulty?.[d] ?? 0}`).join(',');
     const codexKey = `${state.metaData.discoveredHeroes.join(',')}|${state.metaData.discoveredRunes.join(',')}|${state.metaData.discoveredEnemies.join(',')}|${state.metaData.discoveredPacts.join(',')}|${state.metaData.unlockedAchievements.join(',')}:${state.metaData.bestVictoryHp}:${state.metaData.totalBossInterrupts}:${state.metaData.bestRunPerfectUlts}:${state.metaData.bestRunPacts}`;
-    const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.bestEndlessWave}:${tierEndlessKey}:${state.metaData.totalPerfectUlts}:${state.metaData.inkShards}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.activeHeroPoolCount}/${state.activeRunePoolCount}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.manualUnlockedHeroes.join(',')}:${state.metaData.pendingSpotlightHeroes.join(',')}:${state.metaData.manualUnlockedRunes.join(',')}:${state.metaData.pendingSpotlightRunes.join(',')}:${state.metaData.clearedDifficulties.join(',')}:${codexKey}:${state.metaData.recentRuns.length}:${state.metaData.recentRuns[0]?.id ?? ''}:${dailyRecKey}:${weeklyRecKey}:${state.unlockFeedback ?? ''}:${state.replayActionNotice ?? ''}`;
-    const key = `${state.activeTab}|${state.codexSubTab}|${state.runeFilter}|${state.achievementFilter ?? 'all'}|${state.runMode}|${state.isCustomMode ? 1 : 0}|${state.todayDailyDate}|${dKey}|${vKey}|${rKey}`;
+    const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.bestEndlessWave}:${tierEndlessKey}:${state.metaData.totalPerfectUlts}:${state.metaData.inkShards}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.activeHeroPoolCount}/${state.activeRunePoolCount}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.manualUnlockedHeroes.join(',')}:${state.metaData.pendingSpotlightHeroes.join(',')}:${state.metaData.manualUnlockedRunes.join(',')}:${state.metaData.pendingSpotlightRunes.join(',')}:${state.metaData.clearedDifficulties.join(',')}:${state.metaData.completedPuzzles.join(',')}:${codexKey}:${state.metaData.recentRuns.length}:${state.metaData.recentRuns[0]?.id ?? ''}:${dailyRecKey}:${weeklyRecKey}:${state.unlockFeedback ?? ''}:${state.replayActionNotice ?? ''}`;
+    const key = `${state.activeTab}|${state.codexSubTab}|${state.runeFilter}|${state.achievementFilter ?? 'all'}|${state.runMode}|${state.isCustomMode ? 1 : 0}|${state.isPuzzleMode ? 1 : 0}|${state.todayDailyDate}|${dKey}|${vKey}|${rKey}`;
     if (key === this.lastMetaKey) return;
     this.lastMetaKey = key;
 
@@ -3761,7 +3783,11 @@ export class HudController {
       this.lastPuzzleKey = '';
       return;
     }
-    const key = `${state.activePuzzleId ?? ''}|${state.completedPuzzles.join(',')}|${state.inkShards}`;
+    const recSig = ALL_PUZZLE_IDS.map((id) => {
+      const r = state.puzzleRecords[id];
+      return r ? `${id}:${r.baseHp}:${r.perfectUlts}:${r.totalTicks}:${r.stateHash}` : '';
+    }).join(',');
+    const key = `${state.activePuzzleId ?? ''}|${state.completedPuzzles.join(',')}|${recSig}|${state.inkShards}|${state.statusNotice ?? ''}`;
     if (key === this.lastPuzzleKey) return;
     this.lastPuzzleKey = key;
     this.puzzleBodyEl.innerHTML = renderPuzzleModalBody(state);
