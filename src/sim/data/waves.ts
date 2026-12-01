@@ -301,7 +301,7 @@ function buildFull30Waves(): readonly WaveDef[] {
         { enemyId: 'ember_mite', count: 12, startTime: 0, interval: 0.32, hpScale: hp, ...speedOpt },
         { enemyId: 'mist_shade', count: 10, startTime: 1.0, interval: 0.38, hpScale: hp, ...speedOpt },
         { enemyId: 'boss_w25_ember_titan', count: 1, startTime: 2.2, interval: 1.0, hpScale: 3.15, ...bossSpeedOpt },
-        { enemyId: 'elite_warden', count: 4, startTime: 4.2, interval: 0.85, hpScale: hp, ...speedOpt },
+        { enemyId: 'elite_warden', count: 3, startTime: 4.2, interval: 0.85, hpScale: Number((hp * 0.74).toFixed(2)), ...speedOpt },
         { enemyId: 'scroll_summoner', count: 4, startTime: 6.5, interval: 0.8, hpScale: hp, ...speedOpt },
       );
     } else if (w === 30) {
@@ -310,7 +310,7 @@ function buildFull30Waves(): readonly WaveDef[] {
       groups.push(
         { enemyId: 'elite_warden', count: 3, startTime: 0, interval: 0.78, hpScale: w30WardenHp, ...speedOpt },
         { enemyId: 'ward_turtle', count: 5, startTime: 0.8, interval: 0.5, hpScale: hp, ...speedOpt },
-        { enemyId: 'boss_w30_ink_sovereign', count: 1, startTime: 2.2, interval: 1.0, hpScale: 3.05, ...bossSpeedOpt },
+        { enemyId: 'boss_w30_ink_sovereign', count: 1, startTime: 2.2, interval: 1.0, hpScale: 3.2, ...bossSpeedOpt },
         { enemyId: 'lotus_mender', count: 4, startTime: 3.5, interval: 0.75, hpScale: hp, ...speedOpt },
         { enemyId: 'gale_moth', count: 14, startTime: 4.8, interval: 0.28, hpScale: hp, ...speedOpt },
         { enemyId: 'ember_mite', count: 12, startTime: 6.8, interval: 0.32, hpScale: hp, ...speedOpt },
@@ -369,14 +369,22 @@ function buildFull30Waves(): readonly WaveDef[] {
         id === 'lotus_mender' ? Math.min(4, raw) : id === 'scroll_summoner' ? Math.min(5, raw) : raw;
 
       const heavyId: EnemyId = w >= 13 && w % 2 === 1 ? 'elite_warden' : 'stone_brute';
+      const effectiveHeavyCount =
+        heavyId === 'elite_warden'
+          ? Math.min(5, 2 + Math.floor((w - 11) * 0.22))
+          : heavyCount;
+      const heavyHpScale =
+        heavyId === 'elite_warden'
+          ? Number((hp * (w >= 21 ? 0.74 : 0.85)).toFixed(2))
+          : hp;
       const lateIntervalMult = isLate ? 0.8 : 1.0;
       groups.push(
         {
           enemyId: heavyId,
-          count: heavyCount,
+          count: effectiveHeavyCount,
           startTime: 0,
           interval: Number((Math.max(0.48, 1.25 - w * 0.025) * lateIntervalMult).toFixed(2)),
-          hpScale: hp,
+          hpScale: heavyHpScale,
           ...speedOpt,
         },
         {
@@ -415,12 +423,22 @@ function buildFull30Waves(): readonly WaveDef[] {
             break;
           }
         }
+        const tertiaryCount =
+          tertiarySpec === 'elite_warden'
+            ? Math.min(3, 1 + Math.floor((w - 14) / 6))
+            : isLate
+              ? Math.min(8, 3 + Math.floor((w - 12) * 0.3))
+              : Math.min(10, 3 + Math.floor((w - 12) * 0.4));
+        const tertiaryHpScale =
+          tertiarySpec === 'elite_warden'
+            ? Number((hp * 0.76).toFixed(2))
+            : Number((hp * 1.06).toFixed(2));
         groups.push({
           enemyId: tertiarySpec,
-          count: isLate ? Math.min(8, 3 + Math.floor((w - 12) * 0.3)) : Math.min(10, 3 + Math.floor((w - 12) * 0.4)),
+          count: tertiaryCount,
           startTime: isLate ? 7.5 : 11.5,
           interval: isLate ? 0.42 : 0.55,
-          hpScale: Number((hp * 1.06).toFixed(2)),
+          hpScale: tertiaryHpScale,
           ...speedOpt,
         });
       }

@@ -328,6 +328,8 @@ export interface SynergyBonuses {
   readonly burnDamageMult: number;
   readonly burnDeathExplodeRatio: number;
   readonly burnArmorIgnore: number;
+  readonly vsBurningDamageMult: number;
+  readonly burnMaxHpDpsRatio: number;
   // 霜
   readonly controlDurationMult: number;
   readonly vsControlledDamageMult: number;
@@ -348,6 +350,7 @@ export interface SynergyBonuses {
   readonly ultGateShieldGain: number;
   readonly maxGateShield: number;
   readonly nearGateDamageMult: number;
+  readonly shieldedTeamDamageMult: number;
   readonly halveLeakDamage: boolean;
   // 星
   readonly energyRateMult: number;

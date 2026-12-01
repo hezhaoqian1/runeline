@@ -115,19 +115,21 @@ const LINYAN_ULT_DAMAGE = 60;
 const LINYAN_ULT_FREEZE_SEC = 1.3;
 const LINYAN_ULT_ZONE_SEC = 3.8;
 const LINYAN_ULT_SLOW_RATIO = 0.6;
+const FROST_SEAL_MINOR_SLOW_RATIO = 0.3;
 const LINYAN_ULT_VULN_RATIO = 0.3;
 const LINYAN_ULT_LINGER_SEC = 0.4;
 
 const BURN_EVENT_INTERVAL_TICKS = 15;
+const BURN_MAX_HP_BASE_CAP_DPS = 24;
 const BURN_EXPLODE_RADIUS = 92;
 const BURN_EXPLODE_CAP = 75;
 const RUNE_BURN_EXPLODE_CAP = 55;
 const COMBINED_BURN_EXPLODE_CAP = 110;
 const MAX_BURN_EXPLOSIONS_PER_TICK = 16;
-const BLADE_FOURTH_CLEAVE_RADIUS = 82;
-const BLADE_FOURTH_CLEAVE_RATIO = 0.65;
-const BLADE_CRIT_CLEAVE_RADIUS = 76;
-const BLADE_CLEAVE_MAX_TARGETS = 3;
+const BLADE_FOURTH_CLEAVE_RADIUS = 100;
+const BLADE_FOURTH_CLEAVE_RATIO = 0.75;
+const BLADE_CRIT_CLEAVE_RADIUS = 92;
+const BLADE_CLEAVE_MAX_TARGETS = 4;
 const SPLASH_SECONDARY_MULT = 0.6;
 const ALLY_ULT_ENERGY_WINDOW_SEC = 2.0;
 const ALLY_ULT_ENERGY_WINDOW_CAP = 10;
@@ -270,6 +272,7 @@ interface EnemyInternal {
   secondarySlowTimer: number;
   ultSlowRatio: number;
   ultSlowTimer: number;
+  frostSlowRatio: number;
   frostSlowTimer: number;
   slowRatio: number;
   slowTimer: number;
@@ -350,6 +353,7 @@ interface ActiveZoneInternal {
   duration: number;
   aoeDamageMult: number;
   vulnRatio: number;
+  slowRatio?: number;
   starBurnMult: number;
   postCastEnergyBase?: number;
   resonanceActive?: boolean;
@@ -1508,6 +1512,9 @@ export class RunelineSim {
       h = mixFnvFloat(h, e.ultSlowRatio);
       h = mixFnvFloat(h, e.ultSlowTimer);
       h = mixFnvFloat(h, e.frostSlowTimer);
+      if (e.frostSlowTimer > 0) {
+        h = mixFnvFloat(h, e.frostSlowRatio);
+      }
       h = mixFnvFloat(h, e.slowRatio);
       h = mixFnvFloat(h, e.slowTimer);
       h = mixFnvFloat(h, e.freezeTimer);
@@ -1596,6 +1603,10 @@ export class RunelineSim {
       if (z.canSetup !== undefined) {
         h = mixFnvInt(h, 0x5a4353);
         h = mixFnvInt(h, z.canSetup ? 1 : 0);
+      }
+      if (z.slowRatio !== undefined) {
+        h = mixFnvInt(h, 0x5a534c);
+        h = mixFnvFloat(h, z.slowRatio);
       }
     }
 
@@ -2786,6 +2797,8 @@ export class RunelineSim {
     effectiveComboCount: number;
     maxDangerRatio: number;
     hasArmored: boolean;
+    hasBoss: boolean;
+    hasBossCombo: boolean;
     hasBossTelegraph: boolean;
     usedResonanceCombo: boolean;
     grade: UltTimingGrade;
@@ -2803,6 +2816,8 @@ export class RunelineSim {
     let effectiveComboCount = 0;
     let maxDangerRatio = 0;
     let hasArmored = false;
+    let hasBoss = false;
+    let hasBossCombo = false;
     let hasBossTelegraph = false;
 
     for (let i = 0; i < this.enemies.length; i++) {
@@ -2815,12 +2830,14 @@ export class RunelineSim {
       if (enemy.dangerRatio > maxDangerRatio) maxDangerRatio = enemy.dangerRatio;
       // Key off natural enemy armor so Ascension global armor bonuses don't relax timing thresholds on unarmored mobs
       if (ENEMY_DEFS[enemy.type].armor > 0) hasArmored = true;
+      if (enemy.isBoss) hasBoss = true;
       if (enemy.bossTelegraphTimer > minTelegraphSec) hasBossTelegraph = true;
       // True combo setup requires a prior team ULT setup debuff (ult freeze / ult armor-break / ult vuln), not passive basic debuffs;
       // for chizhu's 0.25s delayed fire ult, require setup to still be active at detonation!
       if (enemy.ultSetupTimer > minTelegraphSec) {
         comboCount += 1;
         effectiveComboCount += weight;
+        if (enemy.isBoss) hasBossCombo = true;
       }
     }
 
@@ -2829,6 +2846,7 @@ export class RunelineSim {
     const comboPayoffReady =
       this.difficultyDef.ultResonanceWindowSec > 0 || this.normalComboPayoffCooldown <= EPS;
     const rawComboCount = comboPayoffReady ? effectiveComboCount : 0;
+    const rawHasBossCombo = comboPayoffReady && hasBossCombo;
     const visibleComboCount = comboPayoffReady ? comboCount : 0;
 
     const leadingStyle = this.isLeadingUltHero(heroId);
@@ -2840,11 +2858,13 @@ export class RunelineSim {
       if (
         maxDangerRatio >= 0.58 ||
         (effectiveHitCount >= 2 && rawComboCount >= 2 && maxDangerRatio >= 0.28) ||
+        (rawHasBossCombo && maxDangerRatio >= 0.28) ||
         (hasArmored && maxDangerRatio >= 0.48)
       ) {
         grade = 'perfect';
       } else if (
         rawComboCount < 1 &&
+        !rawHasBossCombo &&
         ((maxDangerRatio < 0.45 && effectiveHitCount <= 4) ||
           (maxDangerRatio < 0.52 && effectiveHitCount <= 2))
       ) {
@@ -2860,17 +2880,19 @@ export class RunelineSim {
           (effectiveHitCount >= 3 && rawComboCount >= 2 && maxDangerRatio >= 0.28)
         ) {
           grade = 'perfect';
-        } else if (rawComboCount < 1 && maxDangerRatio < 0.4 && effectiveHitCount <= 4) {
+        } else if (rawComboCount < 1 && !rawHasBossCombo && maxDangerRatio < 0.4 && effectiveHitCount <= 4) {
           grade = 'early';
         }
       } else {
         if (
           (effectiveHitCount >= 3 && rawComboCount >= 2 && maxDangerRatio >= 0.28) ||
           (effectiveHitCount >= 6 && maxDangerRatio >= 0.48) ||
-          (effectiveHitCount >= 3 && maxDangerRatio >= 0.62)
+          (effectiveHitCount >= 3 && maxDangerRatio >= 0.62) ||
+          (hasBoss && maxDangerRatio >= 0.68) ||
+          (rawHasBossCombo && maxDangerRatio >= 0.28)
         ) {
           grade = 'perfect';
-        } else if (rawComboCount < 1 && maxDangerRatio < 0.45 && effectiveHitCount <= 4) {
+        } else if (rawComboCount < 1 && !rawHasBossCombo && maxDangerRatio < 0.45 && effectiveHitCount <= 4) {
           grade = 'early';
         }
       }
@@ -2886,9 +2908,9 @@ export class RunelineSim {
         : baseEarlyMult * this.endlessEarlyUltPenaltyMult;
 
     // Ascension Resonance Shock (灵脉震荡): blindly overlapping non-combo, non-interrupt ults inside the
-    // shock window triggers 灵脉冲突 (steep damage cut & 0 refund); at most 1 combo follow-up (>=2) per
+    // shock window triggers 灵脉冲突 (steep damage cut & 0 refund); at most 1 combo follow-up (>=2 or setup Boss) per
     // resonance window and any boss interrupt are exempt! Never let conflict raise damage above 'early'.
-    const comboExempt = effectiveComboCount >= 2 && !resonanceComboUsed;
+    const comboExempt = (effectiveComboCount >= 2 || hasBossCombo) && !resonanceComboUsed;
     const ultConflict =
       resonanceActive &&
       this.difficultyDef.ultConflictDamageMult < 1 &&
@@ -2911,6 +2933,8 @@ export class RunelineSim {
         effectiveComboCount,
         maxDangerRatio,
         hasArmored,
+        hasBoss,
+        hasBossCombo: false,
         hasBossTelegraph,
         usedResonanceCombo: false,
         grade: 'early',
@@ -2936,6 +2960,8 @@ export class RunelineSim {
         effectiveComboCount: rawComboCount,
         maxDangerRatio,
         hasArmored,
+        hasBoss,
+        hasBossCombo: rawHasBossCombo,
         hasBossTelegraph,
         usedResonanceCombo,
         grade,
@@ -2954,6 +2980,8 @@ export class RunelineSim {
         effectiveComboCount: rawComboCount,
         maxDangerRatio,
         hasArmored,
+        hasBoss,
+        hasBossCombo: rawHasBossCombo,
         hasBossTelegraph,
         usedResonanceCombo,
         grade,
@@ -2971,6 +2999,8 @@ export class RunelineSim {
       effectiveComboCount: rawComboCount,
       maxDangerRatio,
       hasArmored,
+      hasBoss,
+      hasBossCombo: rawHasBossCombo,
       hasBossTelegraph,
       usedResonanceCombo,
       grade,
@@ -3100,7 +3130,7 @@ export class RunelineSim {
     if (
       this.difficultyDef.ultResonanceWindowSec === 0 &&
       evalRes.grade === 'perfect' &&
-      evalRes.effectiveComboCount >= 2 &&
+      (evalRes.effectiveComboCount >= 2 || evalRes.hasBossCombo) &&
       !evalRes.hasBossTelegraph &&
       this.normalComboPayoffCooldown <= EPS
     ) {
@@ -3121,10 +3151,10 @@ export class RunelineSim {
     const rSq = radius * radius;
     let hitCount = 0;
 
-    // One combo payoff per setup: when a non-setup burst ult detonates a combo mark (>=2 effective enemies), consume ultSetupTimer on hit enemies
+    // One combo payoff per setup: when a non-setup burst ult detonates a combo mark (>=2 effective enemies or setup Boss), consume ultSetupTimer on hit enemies
     // so blindly mashing 6-8 ults on the same frame cannot harvest 7 free 破阵绝机s from a single setup cast.
     const consumesSetupCombo =
-      evalRes.effectiveComboCount >= 2 &&
+      (evalRes.effectiveComboCount >= 2 || evalRes.hasBossCombo) &&
       !evalRes.ultConflict &&
       (hero.id === 'xingren' ||
         hero.id === 'yingfeng' ||
@@ -3184,7 +3214,7 @@ export class RunelineSim {
             const baseLinger = enemy.isFlying ? LINYAN_ULT_ZONE_SEC * 0.5 * debuffCtrlMult : LINYAN_ULT_LINGER_SEC;
             const frostLinger = baseLinger * baseCtrlMult * (1 - enemy.ccResist);
             if (frostLinger > 0) {
-              enemy.frostSlowTimer = Math.max(enemy.frostSlowTimer, frostLinger);
+              this.applyFrostSlow(enemy, LINYAN_ULT_SLOW_RATIO, frostLinger);
             }
             this.applyAuraVuln(enemy, LINYAN_ULT_VULN_RATIO, baseLinger * baseCtrlMult, canSetup);
             this.syncEnemyDerivedSlow(enemy);
@@ -3280,8 +3310,8 @@ export class RunelineSim {
           if (enemy.hp > 0) {
             this.knockbackEnemy(enemy, 100 * kbMult);
             this.applyFreeze(enemy, 1.0 * ctrlMult, false, canSetup);
-            enemy.ultSlowRatio = Math.max(enemy.ultSlowRatio, 0.45);
-            enemy.ultSlowTimer = Math.max(enemy.ultSlowTimer, 2.5 * ctrlMult * (1 - enemy.ccResist));
+            enemy.ultSlowRatio = Math.max(enemy.ultSlowRatio, 0.35);
+            enemy.ultSlowTimer = Math.max(enemy.ultSlowTimer, 2.0 * ctrlMult * (1 - enemy.ccResist));
             this.syncEnemyDerivedSlow(enemy);
           }
           break;
@@ -3293,9 +3323,9 @@ export class RunelineSim {
             const baseLinger = enemy.isFlying ? 1.6 * debuffCtrlMult : LINYAN_ULT_LINGER_SEC;
             const frostLinger = baseLinger * baseCtrlMult * (1 - enemy.ccResist);
             if (frostLinger > 0) {
-              enemy.frostSlowTimer = Math.max(enemy.frostSlowTimer, frostLinger);
+              this.applyFrostSlow(enemy, FROST_SEAL_MINOR_SLOW_RATIO, frostLinger);
             }
-            this.applyAuraVuln(enemy, 0.25, baseLinger * baseCtrlMult, canSetup);
+            this.applyAuraVuln(enemy, 0.2, baseLinger * baseCtrlMult, canSetup);
             this.syncEnemyDerivedSlow(enemy);
           }
           break;
@@ -3341,7 +3371,7 @@ export class RunelineSim {
             if (enemy.isFlying) {
               const flyerSlow = 1.5 * debuffCtrlMult * baseCtrlMult * (1 - enemy.ccResist);
               if (flyerSlow > 0) {
-                enemy.frostSlowTimer = Math.max(enemy.frostSlowTimer, flyerSlow);
+                this.applyFrostSlow(enemy, FROST_SEAL_MINOR_SLOW_RATIO, flyerSlow);
                 this.syncEnemyDerivedSlow(enemy);
               }
             }
@@ -3443,7 +3473,8 @@ export class RunelineSim {
         hero.id === 'linyan' ? LINYAN_ULT_ZONE_SEC : hero.id === 'shuangxing' ? 3.2 : 3.0;
       const dur = baseDur * ctrlMult;
       const zoneVuln =
-        hero.id === 'linyan' ? LINYAN_ULT_VULN_RATIO : hero.id === 'shuangxing' ? 0.25 : 0;
+        hero.id === 'linyan' ? LINYAN_ULT_VULN_RATIO : hero.id === 'shuangxing' ? 0.2 : 0;
+      const zoneSlow = hero.id === 'linyan' ? LINYAN_ULT_SLOW_RATIO : FROST_SEAL_MINOR_SLOW_RATIO;
       this.zones.push({
         id: this.nextZoneId++,
         kind: 'frost_seal',
@@ -3458,6 +3489,7 @@ export class RunelineSim {
         duration: dur,
         aoeDamageMult: ultScale,
         vulnRatio: zoneVuln,
+        slowRatio: zoneSlow,
         starBurnMult,
         canSetup,
       });
@@ -3821,6 +3853,7 @@ export class RunelineSim {
       secondarySlowTimer: 0,
       ultSlowRatio: 0,
       ultSlowTimer: 0,
+      frostSlowRatio: 0,
       frostSlowTimer: 0,
       slowRatio: 0,
       slowTimer: 0,
@@ -3918,7 +3951,7 @@ export class RunelineSim {
           if (zone.kind === 'frost_seal') {
             const linger = LINYAN_ULT_LINGER_SEC * ctrlMult * (1 - enemy.ccResist);
             if (linger > 0) {
-              enemy.frostSlowTimer = Math.max(enemy.frostSlowTimer, linger);
+              this.applyFrostSlow(enemy, zone.slowRatio ?? LINYAN_ULT_SLOW_RATIO, linger);
             }
             if (zone.vulnRatio > 0) {
               this.applyAuraVuln(enemy, zone.vulnRatio, LINYAN_ULT_LINGER_SEC * ctrlMult, auraSetsCombo);
@@ -3962,7 +3995,7 @@ export class RunelineSim {
     if (
       this.difficultyDef.ultResonanceWindowSec === 0 &&
       evalRes.grade === 'perfect' &&
-      evalRes.effectiveComboCount >= 2 &&
+      (evalRes.effectiveComboCount >= 2 || evalRes.hasBossCombo) &&
       !evalRes.hasBossTelegraph &&
       this.normalComboPayoffCooldown <= EPS
     ) {
@@ -3983,7 +4016,8 @@ export class RunelineSim {
     const rawDamage = CHIZHU_ULT_DAMAGE * zone.aoeDamageMult * starUltMult * evalRes.damageMult;
     let hitCount = 0;
 
-    const consumesSetupCombo = evalRes.effectiveComboCount >= 2 && !evalRes.ultConflict;
+    const consumesSetupCombo =
+      (evalRes.effectiveComboCount >= 2 || evalRes.hasBossCombo) && !evalRes.ultConflict;
     const initialEnemyCount = this.enemies.length;
     const prevShieldShatterMult = this.activeUltShieldShatterMult;
     const prevUltCanSetup = this.activeUltCanSetup;
@@ -4138,11 +4172,23 @@ export class RunelineSim {
         const tickBurnHeroId = enemy.burnHeroId;
         const tickBurnHeroInstanceId = enemy.burnHeroInstanceId;
         const tickDur = Math.min(DT, enemy.burnTimer);
-        const burnRaw =
+        let burnRaw =
           enemy.burnDps *
           tickDur *
           this.cachedBonuses.burnDamageMult *
           this.cachedRuneBonuses.burnDamageMult;
+        if (this.cachedBonuses.burnMaxHpDpsRatio > 0) {
+          const effectiveScale = enemy.isBoss
+            ? Math.max(enemy.hpScale, enemy.maxHp / 250)
+            : enemy.hpScale;
+          const searingCapDps =
+            BURN_MAX_HP_BASE_CAP_DPS * Math.max(1, Math.pow(effectiveScale, 0.72) * 0.45);
+          const searingDps = Math.min(
+            searingCapDps,
+            enemy.maxHp * this.cachedBonuses.burnMaxHpDpsRatio,
+          );
+          burnRaw += searingDps * tickDur;
+        }
         const result = this.applyDamageCore(
           enemy,
           burnRaw,
@@ -4336,7 +4382,10 @@ export class RunelineSim {
       }
       if (enemy.frostSlowTimer > 0) {
         enemy.frostSlowTimer = Math.max(0, enemy.frostSlowTimer - DT);
-        if (enemy.frostSlowTimer <= EPS) enemy.frostSlowTimer = 0;
+        if (enemy.frostSlowTimer <= EPS) {
+          enemy.frostSlowTimer = 0;
+          enemy.frostSlowRatio = 0;
+        }
       }
       if (enemy.armorBreakTimer > 0) {
         enemy.armorBreakTimer = Math.max(0, enemy.armorBreakTimer - DT);
@@ -4498,6 +4547,7 @@ export class RunelineSim {
         boss.ultSlowTimer = 0;
         boss.ultSlowRatio = 0;
         boss.frostSlowTimer = 0;
+        boss.frostSlowRatio = 0;
         this.syncEnemyDerivedSlow(boss);
         break;
       }
@@ -4820,7 +4870,7 @@ export class RunelineSim {
       }
     } else if (proj.heroId === 'yanzhui') {
       if (target.burnTimer > 0) {
-        rawDamage *= 1.2;
+        rawDamage *= 1.25;
       }
     } else if (proj.heroId === 'hanfeng') {
       if (target.slowTimer > 0 || target.freezeTimer > 0) {
@@ -4946,7 +4996,7 @@ export class RunelineSim {
       this.applyBasicVuln(enemy, 0.15, 2.5);
     }
 
-    // 霜(4) synergy: 8% chance on primary basic hit to apply 0.5s brittle freeze (3s per-enemy cooldown)
+    // 霜(4) synergy: basicBrittleChance (4%) on primary basic hit to apply 0.5s brittle freeze (3s per-enemy cooldown)
     if (
       isPrimary &&
       enemy.shield <= 0 &&
@@ -5392,6 +5442,16 @@ export class RunelineSim {
       const ctrlDmgMult = syn.vsControlledDamageMult * rBonus.vsControlledDamageMult;
       if (isControlled && ctrlDmgMult > 1) {
         dmg *= ctrlDmgMult;
+      }
+
+      // 焰(4/6) direct hit damage bonus against burning targets
+      if (enemy.burnTimer > 0 && isDirectHit && syn.vsBurningDamageMult > 1) {
+        dmg *= syn.vsBurningDamageMult;
+      }
+
+      // 盾(4/6) team damage bonus while gate shield holds
+      if (this.gateShield > 0 && syn.shieldedTeamDamageMult > 1) {
+        dmg *= syn.shieldedTeamDamageMult;
       }
 
       // 盾(4/6) + 镇岳血誓符 / 前锋铁誓符 near-gate bonus damage
@@ -5849,24 +5909,42 @@ export class RunelineSim {
     }
   }
 
+  private applyFrostSlow(enemy: EnemyInternal, ratio: number, duration: number): void {
+    if (duration <= EPS || ratio <= EPS) return;
+    if (enemy.frostSlowTimer <= 0 || ratio > enemy.frostSlowRatio + EPS) {
+      enemy.frostSlowRatio = ratio;
+      enemy.frostSlowTimer = duration;
+    } else if (Math.abs(ratio - enemy.frostSlowRatio) <= EPS) {
+      enemy.frostSlowTimer = Math.max(enemy.frostSlowTimer, duration);
+    }
+  }
+
   private syncEnemyDerivedSlow(enemy: EnemyInternal): void {
     let bestRatio = 0;
     let bestTimer = 0;
-    if (enemy.frostSlowTimer > 0) {
-      bestRatio = LINYAN_ULT_SLOW_RATIO;
+    if (enemy.frostSlowTimer > 0 && enemy.frostSlowRatio > bestRatio) {
+      bestRatio = enemy.frostSlowRatio;
       bestTimer = enemy.frostSlowTimer;
     }
-    if (enemy.ultSlowTimer > 0 && enemy.ultSlowRatio > bestRatio) {
-      bestRatio = enemy.ultSlowRatio;
-      bestTimer = enemy.ultSlowTimer;
+    if (enemy.ultSlowTimer > 0) {
+      if (enemy.ultSlowRatio > bestRatio + EPS) {
+        bestRatio = enemy.ultSlowRatio;
+        bestTimer = enemy.ultSlowTimer;
+      } else if (Math.abs(enemy.ultSlowRatio - bestRatio) <= EPS && enemy.ultSlowTimer > bestTimer) {
+        bestTimer = enemy.ultSlowTimer;
+      }
     }
-    if (enemy.basicSlowTimer > 0 && enemy.basicSlowRatio > bestRatio) {
-      bestRatio = enemy.basicSlowRatio;
-      bestTimer = enemy.basicSlowTimer;
+    if (enemy.basicSlowTimer > 0) {
+      if (enemy.basicSlowRatio > bestRatio + EPS) {
+        bestRatio = enemy.basicSlowRatio;
+        bestTimer = enemy.basicSlowTimer;
+      } else if (Math.abs(enemy.basicSlowRatio - bestRatio) <= EPS && enemy.basicSlowTimer > bestTimer) {
+        bestTimer = enemy.basicSlowTimer;
+      }
     }
     // Boss ccResist also dampens slow magnitude (not just duration, which ground frost_seals refresh every tick)
     if (enemy.isBoss && bestRatio > 0 && enemy.ccResist > 0) {
-      bestRatio *= Math.max(0.42, 1 - enemy.ccResist * 0.48);
+      bestRatio *= Math.max(0.42, 1 - enemy.ccResist * 0.65);
     }
     enemy.slowRatio = bestRatio;
     enemy.slowTimer = bestTimer;

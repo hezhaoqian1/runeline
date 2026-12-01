@@ -1,11 +1,16 @@
 import {
+  ALL_MAP_IDS,
   ALL_RUNE_IDS,
+  DIFFICULTY_DEFS,
   HERO_DEFS,
+  MAP_DEFS,
   RUNE_DEFS,
   RunelineSim,
   TICK_RATE,
+  type DifficultyId,
   type HeroId,
   type HeroStar,
+  type MapId,
   type RuneId,
   type RunelineSimOptions,
   type Tag,
@@ -702,6 +707,261 @@ export function formatSuiteMarkdown(report: SuiteReport): string {
   lines.push('|---|---:|---:|---:|---:|');
   for (const c of topSynPairs) {
     lines.push(`| ${c.name} | ${c.picks} | ${pct(c.pickRate)} | ${pct(c.winRate)} | ${signedPct(c.lift)} |`);
+  }
+
+  return lines.join('\n');
+}
+
+export interface BalanceMatrixOptions {
+  readonly baseSeed?: number;
+  readonly runsPerCell?: number;
+  readonly difficulty?: DifficultyId;
+  readonly ultPolicy?: UltPolicy;
+  readonly placementPolicy?: PlacementPolicy;
+  readonly waveSet?: WaveSetId;
+  readonly maps?: readonly MapId[];
+  readonly archetypes?: readonly BuildArchetypeId[];
+}
+
+export interface BalanceMatrixCell {
+  readonly mapId: MapId;
+  readonly mapName: string;
+  readonly archetype: BuildArchetypeId;
+  readonly archetypeName: string;
+  readonly runs: number;
+  readonly wins: number;
+  readonly winRate: number;
+  readonly avgWave: number;
+  readonly avgBaseHp: number;
+  readonly avgUltsPerWave: number;
+  readonly perfectUltRate: number;
+}
+
+export interface BalanceMatrixSummaryRow {
+  readonly id: string;
+  readonly name: string;
+  readonly runs: number;
+  readonly wins: number;
+  readonly winRate: number;
+  readonly avgWave: number;
+  readonly avgBaseHp: number;
+  readonly avgUltsPerWave: number;
+  readonly perfectUltRate: number;
+}
+
+export interface BalanceMatrixReport {
+  readonly baseSeed: number;
+  readonly runsPerCell: number;
+  readonly difficulty: DifficultyId;
+  readonly ultPolicy: UltPolicy;
+  readonly placementPolicy: PlacementPolicy;
+  readonly waveSet: WaveSetId;
+  readonly maps: readonly MapId[];
+  readonly archetypes: readonly BuildArchetypeId[];
+  readonly totalRuns: number;
+  readonly totalWins: number;
+  readonly overallWinRate: number;
+  readonly avgWave: number;
+  readonly avgUltsPerWave: number;
+  readonly perfectUltRate: number;
+  readonly cells: readonly BalanceMatrixCell[];
+  readonly byMap: readonly BalanceMatrixSummaryRow[];
+  readonly byArchetype: readonly BalanceMatrixSummaryRow[];
+  readonly heroStats: readonly StatBucket[];
+  readonly runeStats: readonly StatBucket[];
+  readonly synergyStats: readonly StatBucket[];
+}
+
+function summarizeRuns(id: string, name: string, results: readonly SimRunResult[]): BalanceMatrixSummaryRow {
+  const runs = results.length;
+  let wins = 0;
+  let sumWave = 0;
+  let sumHp = 0;
+  let sumUlts = 0;
+  let sumPerfect = 0;
+  let sumImpacts = 0;
+  for (let i = 0; i < runs; i++) {
+    const r = results[i]!;
+    if (r.victory) wins += 1;
+    sumWave += r.finalWave;
+    sumHp += r.baseHp;
+    sumUlts += r.ultsPerWave;
+    sumPerfect += r.perfectUlts;
+    sumImpacts += r.perfectUlts + r.goodUlts + r.earlyUlts;
+  }
+  return {
+    id,
+    name,
+    runs,
+    wins,
+    winRate: runs > 0 ? wins / runs : 0,
+    avgWave: runs > 0 ? sumWave / runs : 0,
+    avgBaseHp: runs > 0 ? sumHp / runs : 0,
+    avgUltsPerWave: runs > 0 ? sumUlts / runs : 0,
+    perfectUltRate: sumImpacts > 0 ? sumPerfect / sumImpacts : 0,
+  };
+}
+
+/**
+ * Runs a deterministic cross-map × archetype balance matrix on the chosen difficulty and ult policy.
+ */
+export function runBalanceMatrix(opts: BalanceMatrixOptions = {}): BalanceMatrixReport {
+  const baseSeed = opts.baseSeed ?? 202611;
+  const rawRuns = opts.runsPerCell ?? 10;
+  const runsPerCell = Number.isFinite(rawRuns) ? Math.max(1, Math.floor(rawRuns)) : 10;
+  const difficulty: DifficultyId = opts.difficulty ?? 'normal';
+  const ultPolicy: UltPolicy = opts.ultPolicy ?? 'smart_ult';
+  const placementPolicy: PlacementPolicy = opts.placementPolicy ?? 'optimal';
+  const waveSet: WaveSetId = opts.waveSet ?? 'm1_full';
+  const maps: readonly MapId[] =
+    opts.maps && opts.maps.length > 0 ? Array.from(new Set(opts.maps)) : [...ALL_MAP_IDS];
+  const archetypes: readonly BuildArchetypeId[] =
+    opts.archetypes && opts.archetypes.length > 0
+      ? Array.from(new Set(opts.archetypes))
+      : [...ALL_ARCHETYPE_IDS];
+  const seeds = makeSeedList(baseSeed, runsPerCell);
+
+  const cells: BalanceMatrixCell[] = [];
+  const allResults: SimRunResult[] = [];
+  const resultsByMap = new Map<MapId, SimRunResult[]>();
+  const resultsByArch = new Map<BuildArchetypeId, SimRunResult[]>();
+
+  for (let m = 0; m < maps.length; m++) {
+    const mapId = maps[m]!;
+    resultsByMap.set(mapId, []);
+  }
+  for (let a = 0; a < archetypes.length; a++) {
+    const arch = archetypes[a]!;
+    resultsByArch.set(arch, []);
+  }
+
+  for (let m = 0; m < maps.length; m++) {
+    const mapId = maps[m]!;
+    for (let a = 0; a < archetypes.length; a++) {
+      const arch = archetypes[a]!;
+      const batch = runBatchSimulation({
+        label: `${MAP_DEFS[mapId].name} × ${BUILD_ARCHETYPES[arch].name}`,
+        seeds,
+        archetype: arch,
+        ultPolicy,
+        placementPolicy,
+        simOptions: {
+          enableDraft: true,
+          enableRewards: true,
+          waveSet,
+          mapId,
+          difficulty,
+        },
+      });
+      cells.push({
+        mapId,
+        mapName: MAP_DEFS[mapId].name,
+        archetype: arch,
+        archetypeName: BUILD_ARCHETYPES[arch].name,
+        runs: batch.summary.runs,
+        wins: batch.summary.wins,
+        winRate: batch.summary.winRate,
+        avgWave: batch.summary.avgWave,
+        avgBaseHp: batch.summary.avgBaseHp,
+        avgUltsPerWave: batch.summary.avgUltsPerWave,
+        perfectUltRate: batch.summary.perfectUltRate,
+      });
+      allResults.push(...batch.results);
+      resultsByMap.get(mapId)!.push(...batch.results);
+      resultsByArch.get(arch)!.push(...batch.results);
+    }
+  }
+
+  const overall = summarizeRuns('overall', '总计', allResults);
+  const byMap = maps.map((mapId) => summarizeRuns(mapId, MAP_DEFS[mapId].name, resultsByMap.get(mapId)!));
+  const byArchetype = archetypes.map((arch) =>
+    summarizeRuns(arch, BUILD_ARCHETYPES[arch].name, resultsByArch.get(arch)!),
+  );
+  const agg = aggregateTelemetry(allResults);
+
+  return {
+    baseSeed,
+    runsPerCell,
+    difficulty,
+    ultPolicy,
+    placementPolicy,
+    waveSet,
+    maps,
+    archetypes,
+    totalRuns: overall.runs,
+    totalWins: overall.wins,
+    overallWinRate: overall.winRate,
+    avgWave: overall.avgWave,
+    avgUltsPerWave: overall.avgUltsPerWave,
+    perfectUltRate: overall.perfectUltRate,
+    cells,
+    byMap,
+    byArchetype,
+    heroStats: agg.heroStats,
+    runeStats: agg.runeStats,
+    synergyStats: agg.synergyStats,
+  };
+}
+
+export function formatBalanceMatrixMarkdown(report: BalanceMatrixReport): string {
+  const diffLabel = DIFFICULTY_DEFS[report.difficulty].name;
+  const lines: string[] = [];
+  lines.push(
+    `# Runeline Balance Matrix (${diffLabel} / ${report.difficulty} · ${report.ultPolicy} · ${report.waveSet} · n=${report.runsPerCell}/cell · total=${report.totalRuns})`,
+  );
+  lines.push('');
+  lines.push(
+    `Overall WR: **${pct(report.overallWinRate)}** (${report.totalWins}/${report.totalRuns}) | avgWave: W${report.avgWave.toFixed(1)} | avgUlts/W: ${report.avgUltsPerWave.toFixed(2)} | perfectRate: ${pct(report.perfectUltRate)}`,
+  );
+  lines.push('');
+
+  const cellMap = new Map<string, BalanceMatrixCell>();
+  for (let i = 0; i < report.cells.length; i++) {
+    const c = report.cells[i]!;
+    cellMap.set(`${c.mapId}::${c.archetype}`, c);
+  }
+
+  const header = ['山道 \\ 流派', ...report.archetypes.map((a) => BUILD_ARCHETYPES[a].name), '山道均值'];
+  lines.push(`| ${header.join(' | ')} |`);
+  lines.push(`|${header.map((_, idx) => (idx === 0 ? '---' : '---:')).join('|')}|`);
+  for (let m = 0; m < report.maps.length; m++) {
+    const mapId = report.maps[m]!;
+    const mapRow = report.byMap[m]!;
+    const vals = report.archetypes.map((arch) => {
+      const c = cellMap.get(`${mapId}::${arch}`);
+      return c ? `${pct(c.winRate)} (W${c.avgWave.toFixed(1)})` : '-';
+    });
+    lines.push(`| ${mapRow.name} | ${vals.join(' | ')} | ${pct(mapRow.winRate)} (W${mapRow.avgWave.toFixed(1)}) |`);
+  }
+  const archVals = report.byArchetype.map((a) => `${pct(a.winRate)} (W${a.avgWave.toFixed(1)})`);
+  lines.push(`| **流派均值** | ${archVals.join(' | ')} | **${pct(report.overallWinRate)}** |`);
+
+  lines.push('');
+  lines.push('## 英雄胜率（按胜率排序）');
+  lines.push('| 英雄 | 登场 | 出场率 | 胜率 |');
+  lines.push('|---|---:|---:|---:|');
+  for (const h of report.heroStats) {
+    lines.push(`| ${h.name} | ${h.picks} | ${pct(h.pickRate)} | ${pct(h.winRate)} |`);
+  }
+
+  lines.push('');
+  lines.push('## 羁绊胜率');
+  lines.push('| 羁绊阶 | 激活 | 出场率 | 胜率 |');
+  lines.push('|---|---:|---:|---:|');
+  for (const s of report.synergyStats) {
+    lines.push(`| ${s.name} | ${s.picks} | ${pct(s.pickRate)} | ${pct(s.winRate)} |`);
+  }
+
+  const pickedRunes = report.runeStats.filter((r) => r.picks > 0);
+  if (pickedRunes.length > 0) {
+    lines.push('');
+    lines.push('## 符文 Top / Bottom');
+    lines.push('| 符文 | 选取 | 出场率 | 胜率 |');
+    lines.push('|---|---:|---:|---:|');
+    const shown = pickedRunes.length <= 16 ? pickedRunes : [...pickedRunes.slice(0, 8), ...pickedRunes.slice(-8)];
+    for (const r of shown) {
+      lines.push(`| ${r.name} | ${r.picks} | ${pct(r.pickRate)} | ${pct(r.winRate)} |`);
+    }
   }
 
   return lines.join('\n');

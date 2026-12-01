@@ -142,12 +142,20 @@ export const ALL_ARCHETYPE_IDS: readonly BuildArchetypeId[] = Object.keys(
 ) as BuildArchetypeId[];
 
 const SETUP_ULT_HEROES: ReadonlySet<HeroId> = new Set([
+  'jinge',
   'linyan',
+  'hanfeng',
   'shuangxing',
   'bingzhang',
   'shuangzhu',
   'moyu',
   'yexing',
+]);
+
+const SHIELD_ULT_HEROES: ReadonlySet<HeroId> = new Set([
+  'xuanpan',
+  'luodun',
+  'bingzhang',
 ]);
 
 // Per-map lane slot priorities reflecting each mountain trail's killzone geometry
@@ -514,12 +522,17 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
   const hasReadyBurstAlly = snap.heroes.some(
     (h) => !SETUP_ULT_HEROES.has(h.id) && h.energy >= h.maxEnergy * 0.88,
   );
+  const hasReadySetup = snap.heroes.some(
+    (h) => SETUP_ULT_HEROES.has(h.id) && h.energy >= h.maxEnergy,
+  );
+  const hasShieldTier6 = snap.synergies.some((s) => s.tag === '盾' && s.activeTier >= 6);
   let leadingDanger = 0;
   for (let i = 0; i < snap.enemies.length; i++) {
     const dr = snap.enemies[i]!.dangerRatio;
     if (dr > leadingDanger) leadingDanger = dr;
   }
-  const waveEmergency = leadingDanger >= 0.72;
+  const waveEmergency = leadingDanger >= 0.64;
+  const hasActiveBoss = snap.activeBoss !== null && snap.activeBoss !== undefined;
 
   let bestSlot = -1;
   let bestPriority = -Infinity;
@@ -532,8 +545,12 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
 
     const isSetup = SETUP_ULT_HEROES.has(h.id);
     const isLastDitch = preview.maxDangerRatio >= 0.86;
+    const isConflictEmergency = preview.maxDangerRatio >= 0.95;
 
-    if ((preview.grade === 'early' || preview.ultConflict) && !isLastDitch) {
+    if (preview.ultConflict && !isConflictEmergency) {
+      continue;
+    }
+    if (preview.grade === 'early' && !isLastDitch) {
       continue;
     }
 
@@ -544,6 +561,15 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
       if (preview.willInterruptBoss) {
         priority += 200;
       }
+      // Cleanly exploit combo-exempt follow-ups during Ascension resonance windows
+      const isResonanceFollowUp = snap.ultResonanceTimer > 0 && !preview.ultConflict;
+      if (isResonanceFollowUp) {
+        priority += 25;
+      }
+      // Immediately cash in active setup debuffs with burst payoffs before setup timers tick down
+      if (!isSetup && preview.comboCount > 0) {
+        priority += 20;
+      }
       // Fire control/vuln/armor-break setup ults first so burst allies immediately hit frozen/debuffed packs
       if (isSetup && hasReadyBurstAlly) priority += 30;
       // When holding 蓄势待发符, let burst ults build overcharge briefly while the lane is safe
@@ -552,6 +578,7 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
         !isSetup &&
         !waveEmergency &&
         !preview.willInterruptBoss &&
+        !isResonanceFollowUp &&
         preview.maxDangerRatio < 0.62 &&
         h.energy < h.maxOvercharge - 10
       ) {
@@ -560,13 +587,38 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
     } else if (preview.grade === 'good') {
       if (waveEmergency) {
         priority = 92 + (isSetup ? 12 : 0) + preview.maxDangerRatio * 22;
-      } else if (isSetup && hasReadyBurstAlly && preview.hitCount >= 3) {
-        priority = 96 + preview.hitCount * 5;
+      } else if (
+        snap.gateShield <= 0 &&
+        hasShieldTier6 &&
+        SHIELD_ULT_HEROES.has(h.id) &&
+        preview.maxDangerRatio >= 0.35
+      ) {
+        priority = 96 + preview.hitCount * 4;
+      } else if (isSetup && hasReadyBurstAlly && (preview.hitCount >= 3 || hasActiveBoss)) {
+        priority = 95 + preview.hitCount * 5;
+      } else if (
+        !hasOverchargeAmp &&
+        snap.ultResonanceTimer === 0 &&
+        hasActiveBoss &&
+        !hasReadySetup &&
+        preview.maxDangerRatio >= 0.42 &&
+        h.energy >= h.maxEnergy + 8
+      ) {
+        priority = 84 + preview.hitCount * 4 + preview.maxDangerRatio * 10;
+      } else if (
+        !hasOverchargeAmp &&
+        snap.ultResonanceTimer === 0 &&
+        preview.maxDangerRatio >= 0.5 &&
+        h.energy >= h.maxEnergy + 14
+      ) {
+        priority = 78 + preview.hitCount * 4;
       } else if (h.energy >= h.maxOvercharge - 4) {
         priority = 65 + preview.hitCount * 4;
       }
-    } else if (isLastDitch) {
+    } else if (!preview.ultConflict && isLastDitch) {
       priority = 98 + preview.maxDangerRatio * 20;
+    } else if (preview.ultConflict && isConflictEmergency) {
+      priority = 90 + preview.maxDangerRatio * 20;
     }
 
     if (priority > bestPriority) {
