@@ -5,15 +5,16 @@
  * History:
  * - v1 (LEGACY_BALANCE_VERSION): M0–M14-3 pre-Block-1 baseline (any legacy code/record without an explicit tag).
  * - v2: Block 1 balance tuning (9520347 / 14dd5e4 — Flame/Shield/Frost synergies, Boss ult timing, W13-30 tuning).
- * - v3 (CURRENT_BALANCE_VERSION): Block 2B balance tuning (084ab60 — Ascension frost control-chain resonance fix,
+ * - v3: Block 2B balance tuning (084ab60 — Ascension frost control-chain resonance fix,
  *   Shield/Flame/Blade/Star retuning & setup-gated shield melt).
+ * - v4 (CURRENT_BALANCE_VERSION): Block 3 Hero #17 `qingsuo` (617c86e — 17-hero roster expansion).
  *
  * IMPORTANT: Whenever `src/sim/` combat balance or mechanics change in a way that alters deterministic replay
  * outcomes, increment `CURRENT_BALANCE_VERSION` by +1 so older shared replays automatically display the
  * version-mismatch notice instead of looking like a verification bug.
  */
 export const LEGACY_BALANCE_VERSION = 1;
-export const CURRENT_BALANCE_VERSION = 3;
+export const CURRENT_BALANCE_VERSION = 4;
 export const MAX_BALANCE_VERSION = 65535;
 
 export type BalanceVersionRelation = 'match' | 'older' | 'newer';

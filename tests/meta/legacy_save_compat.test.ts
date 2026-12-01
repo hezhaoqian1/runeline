@@ -141,6 +141,7 @@ function makeStandardLegacyRun(seed: number) {
 function makeLegacy6WeeklyRecord(
   weekKey: string,
   legacyMutators: readonly [WeeklyMutatorId, WeeklyMutatorId],
+  useLegacy16HeroPool = false,
 ) {
   const cfg = getWeeklyChallengeConfig(weekKey);
   const sim = new RunelineSim(cfg.seed, {
@@ -149,8 +150,8 @@ function makeLegacy6WeeklyRecord(
     waveSet: 'm1_full',
     enableDraft: true,
     enableRewards: true,
-    unlockedHeroes: [...ALL_HERO_IDS],
-    unlockedRunes: [...ALL_RUNE_IDS],
+    unlockedHeroes: useLegacy16HeroPool ? ALL_HERO_IDS.slice(0, 16) : [...ALL_HERO_IDS],
+    unlockedRunes: useLegacy16HeroPool ? ALL_RUNE_IDS.slice(0, 40) : [...ALL_RUNE_IDS],
     weeklyMutators: legacyMutators,
   });
   for (const h of sim.getSnapshot().draft!.candidates.slice(0, 3)) {
@@ -293,7 +294,9 @@ describe('Legacy save & backup backward compatibility across M3 -> M15-1B', () =
     const { weekKey, legacyMutators, currentMutators } = findWeekWhereLegacy6DiffersFromCurrent8();
     expect(legacyMutators).not.toEqual(currentMutators);
 
-    const legacyWeekly = makeLegacy6WeeklyRecord(weekKey, legacyMutators);
+    // Pin to the legacy 16-hero / 40-rune canonical fair pool (M11-3..M15-1) so 17+ hero expansion stays 100% backward-compatible
+    const legacyWeekly = makeLegacy6WeeklyRecord(weekKey, legacyMutators, true);
+    expect(legacyWeekly.replay.options?.unlockedHeroes).toHaveLength(16);
     const legacyDaily = {
       dateKey: legacyDate,
       seed: getDailyChallengeSeed(legacyDate),
