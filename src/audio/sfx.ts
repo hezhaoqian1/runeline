@@ -23,6 +23,7 @@ export class ProceduralAudio {
   private muted = false;
   private volume = 0.8;
   private externalActive = false;
+  private readyNotifiedForRunning = false;
   private onContextReady: (() => void) | null = null;
   private lastAttackAt = -1;
   private lastKillAt = -1;
@@ -59,22 +60,30 @@ export class ProceduralAudio {
     return this.muted;
   }
 
+  private isResumableState(state: AudioContextState | string): boolean {
+    return state !== 'running' && state !== 'closed';
+  }
+
+  private notifyContextReadyIfNeeded(ctx: AudioContext): void {
+    if (this.ctx !== ctx || ctx.state !== 'running' || this.readyNotifiedForRunning) return;
+    this.readyNotifiedForRunning = true;
+    this.onContextReady?.();
+  }
+
   playTestCue(): void {
     if (this.muted || this.volume <= 0) return;
-    const wasRunning = this.ctx !== null && this.ctx.state === 'running';
     const ctx = this.ensureContext();
     if (!ctx) return;
     const play = (): void => {
-      if (!wasRunning && ctx.state === 'running') {
-        this.onContextReady?.();
-      }
+      if (this.ctx !== ctx || ctx.state !== 'running') return;
+      this.notifyContextReadyIfNeeded(ctx);
       if (!this.muted && this.volume > 0) {
         this.playArpeggio([392.0, 523.25, 659.25], 0.055, 0.075);
       }
     };
-    if (ctx.state === 'suspended') {
+    if (this.isResumableState(ctx.state)) {
       void ctx.resume().then(play).catch(() => {});
-    } else {
+    } else if (ctx.state === 'running') {
       play();
     }
   }
@@ -85,17 +94,14 @@ export class ProceduralAudio {
 
   unlock(force = false, onReady?: () => void): void {
     if (this.muted && !this.externalActive && !force) return;
-    const wasRunning = this.ctx !== null && this.ctx.state === 'running';
     const ctx = this.ensureContext();
     if (!ctx) return;
     const finish = (): void => {
-      if (ctx.state !== 'running') return;
-      if (!wasRunning) {
-        this.onContextReady?.();
-      }
+      if (this.ctx !== ctx || ctx.state !== 'running') return;
+      this.notifyContextReadyIfNeeded(ctx);
       onReady?.();
     };
-    if (ctx.state === 'suspended') {
+    if (this.isResumableState(ctx.state)) {
       void ctx.resume().then(finish).catch(() => {});
     } else if (ctx.state === 'running') {
       finish();
@@ -104,11 +110,26 @@ export class ProceduralAudio {
 
   destroy(): void {
     this.onContextReady = null;
+    this.readyNotifiedForRunning = false;
     if (this.ctx) {
+      if (typeof this.ctx.removeEventListener === 'function') {
+        this.ctx.removeEventListener('statechange', this.handleContextStateChange);
+      }
       void this.ctx.close().catch(() => {});
       this.ctx = null;
     }
   }
+
+  private readonly handleContextStateChange = (): void => {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    // Automatically resync BGM when the OS interrupts/suspends and later auto-resumes AudioContext
+    if (ctx.state === 'running') {
+      this.notifyContextReadyIfNeeded(ctx);
+    } else {
+      this.readyNotifiedForRunning = false;
+    }
+  };
 
   playSwap(): void {
     this.tone(330, 440, 0.075, 'triangle', 0.08);
@@ -126,11 +147,22 @@ export class ProceduralAudio {
     const now = ctx.currentTime;
     let hasUltImpact = false;
     let hasBossInterrupt = false;
+    let hasGameOver = false;
     for (let i = 0; i < events.length; i++) {
       const t = events[i]!.type;
       if (t === 'ult_impact') hasUltImpact = true;
       else if (t === 'boss_interrupted') hasBossInterrupt = true;
+      else if (t === 'game_over') hasGameOver = true;
     }
+    let playedUltCast = false;
+    let playedUltImpact = false;
+    let playedWaveStart = false;
+    let playedWaveClear = false;
+    let playedGameOver = false;
+    let playedStarUp = false;
+    let playedRune = false;
+    let playedBossSkill = false;
+    let playedBossInterrupt = false;
     for (let i = 0; i < events.length; i++) {
       const ev = events[i]!;
       switch (ev.type) {
@@ -143,16 +175,20 @@ export class ProceduralAudio {
           break;
         case 'ult_cast':
           // Instant ults emit ult_cast + ult_impact in the same tick; play cast cue standalone only for delayed fire ults
-          if (!hasUltImpact) {
+          if (!hasUltImpact && !playedUltCast) {
+            playedUltCast = true;
             this.playUltCast(ev.color);
           }
           break;
         case 'ult_impact':
-          if (hasBossInterrupt) {
-            // Keep sub-impact punch only so boss_interrupted's heroic triad carries the climax cleanly (<=4 voices total)
-            this.tone(RUNE_BASE_FREQ[ev.color] * 0.48, 84, 0.24, 'sawtooth', 0.095);
-          } else {
-            this.playUltImpact(ev.color, ev.timingGrade, Boolean(ev.ultConflict));
+          if (!playedUltImpact) {
+            playedUltImpact = true;
+            if (hasBossInterrupt) {
+              // Keep sub-impact punch only so boss_interrupted's heroic triad carries the climax cleanly (<=4 voices total)
+              this.tone(RUNE_BASE_FREQ[ev.color] * 0.48, 84, 0.24, 'sawtooth', 0.095);
+            } else {
+              this.playUltImpact(ev.color, ev.timingGrade, Boolean(ev.ultConflict));
+            }
           }
           break;
         case 'enemy_killed':
@@ -172,30 +208,52 @@ export class ProceduralAudio {
           }
           break;
         case 'wave_started':
-          this.playChord([293.66, 440, 587.33], 0.22, 'triangle', 0.065);
+          if (!playedWaveStart) {
+            playedWaveStart = true;
+            this.playChord([293.66, 440, 587.33], 0.22, 'triangle', 0.065);
+          }
           break;
         case 'wave_cleared':
-          this.playArpeggio([392.0, 493.88, 587.33, 783.99], 0.075, 0.06);
+          // Suppress wave_cleared arpeggio when same-tick game_over fires (avoids clashing chords on Wave 30 victory)
+          if (!hasGameOver && !playedWaveClear) {
+            playedWaveClear = true;
+            this.playArpeggio([392.0, 493.88, 587.33, 783.99], 0.075, 0.06);
+          }
           break;
         case 'game_over':
-          if (ev.victory) {
-            this.playArpeggio([392.0, 493.88, 587.33, 783.99, 987.77], 0.09, 0.08);
-          } else {
-            this.playArpeggio([329.63, 293.66, 220.0, 164.81], 0.12, 0.08);
+          if (!playedGameOver) {
+            playedGameOver = true;
+            if (ev.victory) {
+              this.playArpeggio([392.0, 493.88, 587.33, 783.99, 987.77], 0.09, 0.08);
+            } else {
+              this.playArpeggio([329.63, 293.66, 220.0, 164.81], 0.12, 0.08);
+            }
           }
           break;
         case 'hero_starred_up':
-          this.playArpeggio([523.25, 659.25, 783.99, 1046.5], 0.06, 0.08);
+          if (!playedStarUp) {
+            playedStarUp = true;
+            this.playArpeggio([523.25, 659.25, 783.99, 1046.5], 0.06, 0.08);
+          }
           break;
         case 'rune_acquired':
-          this.playArpeggio([440, 554.37, 659.25], 0.055, 0.065);
+          if (!playedRune) {
+            playedRune = true;
+            this.playArpeggio([440, 554.37, 659.25], 0.055, 0.065);
+          }
           break;
         case 'boss_skill':
-          this.tone(180, 92, 0.3, 'sawtooth', 0.11);
+          if (!playedBossSkill) {
+            playedBossSkill = true;
+            this.tone(180, 92, 0.3, 'sawtooth', 0.11);
+          }
           break;
         case 'boss_interrupted':
-          // Crisp heroic ascending-fifth jade chime for Boss telegraph break
-          this.playArpeggio([587.33, 880.0, 1174.66], 0.038, 0.095);
+          if (!playedBossInterrupt) {
+            playedBossInterrupt = true;
+            // Crisp heroic ascending-fifth jade chime for Boss telegraph break
+            this.playArpeggio([587.33, 880.0, 1174.66], 0.038, 0.095);
+          }
           break;
         case 'deathward_pulse':
           if (!hasUltImpact && !hasBossInterrupt && now - this.lastDeathwardAt >= 0.25) {
@@ -216,8 +274,13 @@ export class ProceduralAudio {
       window.AudioContext ??
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return null;
-    this.ctx = new AudioCtx();
-    return this.ctx;
+    const created = new AudioCtx();
+    this.ctx = created;
+    this.readyNotifiedForRunning = false;
+    if (typeof created.addEventListener === 'function') {
+      created.addEventListener('statechange', this.handleContextStateChange);
+    }
+    return created;
   }
 
   private playUltCast(color: RuneColor): void {

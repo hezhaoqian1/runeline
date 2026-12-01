@@ -15,7 +15,10 @@ import {
   type SimSnapshot,
   type UltPreview,
 } from '../sim';
-import { pickSpotlightUltSlot } from '../ui/tacticalFeedback';
+import {
+  getTerrainResonanceExtraRatio,
+  pickSpotlightUltSlot,
+} from '../ui/tacticalFeedback';
 import type { GraphicsQuality } from '../meta/settings';
 import {
   RUNE_PALETTE,
@@ -116,6 +119,8 @@ export class BattleScene extends Phaser.Scene {
   private mapStaticObjects: Phaser.GameObjects.GameObject[] = [];
 
   private slotImages: Phaser.GameObjects.Image[] = [];
+  private slotHotkeyTexts: Phaser.GameObjects.Text[] = [];
+  private slotHotkeyLabels: string[] = ['1', '2', '3', '4', '5', '6', '7', '8'];
   private heroSprites = new Map<number, Phaser.GameObjects.Image>();
   private heroAttackKick = new Map<number, number>();
 
@@ -192,6 +197,24 @@ export class BattleScene extends Phaser.Scene {
   constructor(callbacks: BattleSceneCallbacks) {
     super('battle');
     this.callbacks = callbacks;
+  }
+
+  setSlotHotkeyLabels(labels: readonly string[]): void {
+    let changed = false;
+    for (let i = 0; i < 8; i++) {
+      const next = labels[i]?.trim() || String(i + 1);
+      if (this.slotHotkeyLabels[i] !== next) {
+        this.slotHotkeyLabels[i] = next;
+        changed = true;
+      }
+      const txt = this.slotHotkeyTexts[i];
+      if (txt && txt.scene && txt.text !== next) {
+        txt.setText(next);
+      }
+    }
+    if (changed) {
+      this.lastReticleMetaKey = '';
+    }
   }
 
   setRenderSettings(quality: GraphicsQuality, screenShake: boolean): void {
@@ -396,6 +419,7 @@ export class BattleScene extends Phaser.Scene {
       this.barShieldBuf = [];
       this.setupMarkBuf = [];
       this.slotImages = [];
+      this.slotHotkeyTexts = [];
       this.mapStaticObjects = [];
     });
 
@@ -563,6 +587,7 @@ export class BattleScene extends Phaser.Scene {
     }
     this.mapStaticObjects = [];
     this.slotImages = [];
+    this.slotHotkeyTexts = [];
     for (const sprite of this.heroSprites.values()) {
       sprite.destroy();
     }
@@ -582,6 +607,7 @@ export class BattleScene extends Phaser.Scene {
   private createRuneSlots(mapId: MapId): void {
     const slots = getMapDef(mapId).slots;
     this.slotImages = [];
+    this.slotHotkeyTexts = [];
     for (let i = 0; i < slots.length; i++) {
       const slot = slots[i]!;
       const img = this.add
@@ -595,8 +621,9 @@ export class BattleScene extends Phaser.Scene {
       this.slotImages.push(img);
       this.mapStaticObjects.push(img);
 
+      const hkLabel = this.slotHotkeyLabels[i] ?? `${slot.hotkey}`;
       const hk = this.add
-        .text(slot.x - 35, slot.y - 33, `${slot.hotkey}`, {
+        .text(slot.x - 35, slot.y - 33, hkLabel, {
           fontFamily: '"Noto Serif SC", monospace',
           fontSize: '12px',
           fontStyle: 'bold',
@@ -606,6 +633,7 @@ export class BattleScene extends Phaser.Scene {
         })
         .setOrigin(0.5, 0.5)
         .setDepth(26);
+      this.slotHotkeyTexts.push(hk);
 
       const labelColor =
         slot.terrain === 'highland' ? '#8c6115' : slot.terrain === 'choke' ? '#9c3623' : '#186b6a';
@@ -1408,6 +1436,7 @@ export class BattleScene extends Phaser.Scene {
           targetSlot.terrain,
           snapshot.runeBonuses,
           snapshot.weeklyMutators,
+          getTerrainResonanceExtraRatio(snapshot.endlessPacts),
         );
         const baseRange = HERO_DEFS[activePrepHeroId].range * snapshot.runeBonuses.globalRangeMult;
 
@@ -1990,17 +2019,18 @@ export class BattleScene extends Phaser.Scene {
       g.strokePath();
     }
 
+    const hotkeyLabel = this.slotHotkeyLabels[previewSlot] ?? String(previewSlot + 1);
     const labelText = isInterrupt
-      ? `[${previewSlot + 1}] ${def.name} · ⚡ 破招打断! ×${preview.hitCount}`
+      ? `[${hotkeyLabel}] ${def.name} · ⚡ 破招打断! ×${preview.hitCount}`
       : isComboPerfect
-        ? `[${previewSlot + 1}] ${def.name} · ✦ 连招绝机 ×${preview.hitCount}`
+        ? `[${hotkeyLabel}] ${def.name} · ✦ 连招绝机 ×${preview.hitCount}`
         : isPerfect
-          ? `[${previewSlot + 1}] ${def.name} · 破阵绝机 ×${preview.hitCount}`
+          ? `[${hotkeyLabel}] ${def.name} · 破阵绝机 ×${preview.hitCount}`
           : preview.ultConflict
-            ? `[${previewSlot + 1}] ${def.name} · 灵脉冲突 ×${preview.hitCount}`
+            ? `[${hotkeyLabel}] ${def.name} · 灵脉冲突 ×${preview.hitCount}`
             : isEarly
-              ? `[${previewSlot + 1}] ${def.name} · 过早散阵 ×${preview.hitCount}`
-              : `[${previewSlot + 1}] ${def.name} · 常规 ×${preview.hitCount}`;
+              ? `[${hotkeyLabel}] ${def.name} · 过早散阵 ×${preview.hitCount}`
+              : `[${hotkeyLabel}] ${def.name} · 常规 ×${preview.hitCount}`;
 
     const labelColor = isInterrupt
       ? '#b81d18'
@@ -2011,7 +2041,7 @@ export class BattleScene extends Phaser.Scene {
           : isEarly
             ? '#6e6559'
             : pal.css;
-    const metaKey = `${previewSlot}|${preview.grade}|${preview.willInterruptBoss ? 1 : 0}|${isComboPerfect ? 1 : 0}|${preview.ultConflict ? 1 : 0}`;
+    const metaKey = `${previewSlot}|${hotkeyLabel}|${preview.grade}|${preview.willInterruptBoss ? 1 : 0}|${isComboPerfect ? 1 : 0}|${preview.ultConflict ? 1 : 0}`;
     const metaChanged = metaKey !== this.lastReticleMetaKey;
     const minReticleUploadGap = snapshot.enemies.length > 60 ? 0.25 : 0.12;
     const canUploadHitDelta =

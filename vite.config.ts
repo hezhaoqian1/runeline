@@ -146,11 +146,14 @@ self.addEventListener('fetch', (event) => {
         .then((res) => {
           const ct = (res.headers.get('content-type') || '').toLowerCase();
           if (isCacheableBasic200(res) && ct.includes('text/html')) {
-            const copy = res.clone();
+            const copyIndex = res.clone();
+            const copyRoot = res.clone();
             event.waitUntil(
               caches
                 .open(CACHE_NAME)
-                .then((cache) => cache.put('./index.html', copy))
+                .then((cache) =>
+                  Promise.all([cache.put('./index.html', copyIndex), cache.put('./', copyRoot)]),
+                )
                 .catch(() => {}),
             );
           }
@@ -158,9 +161,10 @@ self.addEventListener('fetch', (event) => {
         })
         .catch(async () => {
           const cache = await caches.open(CACHE_NAME);
+          const matchIndex = await cache.match('./index.html');
+          if (matchIndex && !matchIndex.redirected) return matchIndex;
           const matchRoot = await cache.match('./');
           if (matchRoot && !matchRoot.redirected) return matchRoot;
-          const matchIndex = await cache.match('./index.html');
           if (matchIndex) return toCleanResponse(matchIndex);
           if (matchRoot) return toCleanResponse(matchRoot);
           return Response.error();

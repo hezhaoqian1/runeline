@@ -400,6 +400,7 @@ class RunelineApp {
       onResetKeybindings: () => {
         this.settingsStore.resetKeybindings();
         this.capturingKeyAction = null;
+        this.applySceneSettings();
         this.settingsStatusMsg = '✓ 已恢复全部默认快捷键';
         this.renderHudNow();
       },
@@ -828,6 +829,9 @@ class RunelineApp {
   private applySceneSettings(): void {
     const s = this.settingsStore.get();
     this.scene.setRenderSettings(s.quality, s.screenShake);
+    this.scene.setSlotHotkeyLabels(
+      SLOT_KEY_ACTIONS.map((a) => formatKeyCodeLabel(s.keybindings[a])),
+    );
     if (this.replayPlayer !== null) {
       this.replayPausedSynced = false;
     }
@@ -982,6 +986,10 @@ class RunelineApp {
   private readonly handleVisibilityChange = (): void => {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
       this.persistActiveRunNow();
+    } else if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      if (this.audio.getContext() !== null) {
+        this.audio.unlock();
+      }
     }
     this.syncBgmState(undefined, true);
   };
@@ -2438,6 +2446,7 @@ class RunelineApp {
         if (res.ok) {
           this.audio.unlock();
           this.audio.playSwap();
+          this.applySceneSettings();
           const newLabel = formatKeyCodeLabel(event.code);
           this.settingsStatusMsg = res.swappedWith
             ? `✓ 已将「${KEY_ACTION_LABELS[action]}」设为 [${newLabel}]（与「${KEY_ACTION_LABELS[res.swappedWith]}」自动互换）`

@@ -128,6 +128,7 @@ import {
   formatBossTelegraphBanner,
   formatPrepSwapHint,
   getBossBreakerHotkeys,
+  getTerrainResonanceExtraRatio,
 } from './tacticalFeedback';
 
 export interface HudCallbacks {
@@ -1664,7 +1665,7 @@ export class HudController {
     this.renderPrepWaveIntel(snapshot, isReplay);
     this.renderGuideBanner(options.guideTip);
     this.renderLiveUnlockToast(options.liveUnlockToast, hasActiveBoss);
-    this.renderBossBar(options.ultPreviews, activeBoss);
+    this.renderBossBar(options.ultPreviews, activeBoss, options.keybindings);
     this.renderResonancePill(snapshot, isReplay);
     this.renderSynergies(snapshot);
     this.renderRunes(snapshot);
@@ -2005,10 +2006,11 @@ export class HudController {
       );
       let selectedSlotTerrainHint = '';
       if (options.selectedSlot !== null && hoverSwapHint === null && options.selectedBench === null) {
-        const hlPct = Math.round((getTerrainBonus('highland', snapshot.weeklyMutators).rangeMult - 1) * 100);
-        const chPct = Math.round((getTerrainBonus('choke', snapshot.weeklyMutators).aoeDamageMult - 1) * 100);
-        const spPct = Math.round((getTerrainBonus('spring', snapshot.weeklyMutators).energyRateMult - 1) * 100);
-        selectedSlotTerrainHint = `已选 ${options.selectedSlot + 1} 号符位：悬停另一符位预览射程，点标金「绝配」换位（高台+${hlPct}%射程 / 隘口+${chPct}%范围伤 / 泉眼+${spPct}%回能）`;
+        const terrainResExtra = getTerrainResonanceExtraRatio(snapshot.endlessPacts);
+        const hlDesc = getTerrainBonus('highland', snapshot.weeklyMutators, terrainResExtra).desc;
+        const chDesc = getTerrainBonus('choke', snapshot.weeklyMutators, terrainResExtra).desc;
+        const spDesc = getTerrainBonus('spring', snapshot.weeklyMutators, terrainResExtra).desc;
+        selectedSlotTerrainHint = `已选 ${options.selectedSlot + 1} 号符位：悬停另一符位预览射程，点标金「绝配」换位（高台${hlDesc} / 隘口${chDesc} / 泉眼${spDesc}）`;
       }
       this.prepStripEl.textContent =
         hoverSwapHint !== null
@@ -2168,6 +2170,7 @@ export class HudController {
   private renderBossBar(
     ultPreviews: readonly (UltPreview | null)[],
     boss: ReturnType<HudController['getSnapshotActiveBoss']>,
+    keybindings: KeyBindings,
   ): void {
     if (!boss) {
       if (this.lastBossKey !== '') {
@@ -2181,7 +2184,15 @@ export class HudController {
     const hpInt = Math.ceil(boss.hp);
     const shInt = Math.ceil(boss.shield);
     const telTenths = Math.ceil(boss.bossTelegraphTimer * 10);
-    const breakerKey = telTenths > 0 ? getBossBreakerHotkeys(ultPreviews).join(',') : '';
+    const breakerKey =
+      telTenths > 0
+        ? getBossBreakerHotkeys(ultPreviews)
+            .map((k) => {
+              const action = SLOT_KEY_ACTIONS[k - 1];
+              return action ? formatKeyCodeLabel(keybindings[action]) : String(k);
+            })
+            .join(',')
+        : '';
     const key = `${boss.id}|${hpInt}/${boss.maxHp}|${shInt}/${boss.maxShield}|${telTenths}|${breakerKey}|${boss.isStealth ? 1 : 0}`;
     if (key === this.lastBossKey) return;
     this.lastBossKey = key;
@@ -2212,6 +2223,7 @@ export class HudController {
         boss.bossSkillName,
         boss.bossTelegraphTimer,
         ultPreviews,
+        keybindings,
       );
     }
   }
@@ -2325,15 +2337,16 @@ export class HudController {
         ? focusSlot
         : (snapshot.heroes[0]?.slotIndex ?? 0);
     const slotDef = mapSlots[slotIndex]!;
-    const terrain = getTerrainBonus(slotDef.terrain, snapshot.weeklyMutators);
+    const terrainResExtra = getTerrainResonanceExtraRatio(snapshot.endlessPacts);
+    const terrain = getTerrainBonus(slotDef.terrain, snapshot.weeklyMutators, terrainResExtra);
     const hero = snapshot.slots[slotIndex];
     const canMoveBench =
       !isReplay && snapshot.phase === 'prep' && snapshot.heroes.length > 1 && snapshot.bench.length < 6;
     const doubleTerrainBit = snapshot.weeklyMutators.includes('mut_choke_mastery') ? 1 : 0;
 
     const key = hero
-      ? `${snapshot.mapId}:${snapshot.difficulty}:${doubleTerrainBit}:${slotIndex}:${hero.id}:${hero.star}:${Math.round(hero.effectiveRange)}:${canMoveBench ? 1 : 0}`
-      : `${snapshot.mapId}:${snapshot.difficulty}:${doubleTerrainBit}:${slotIndex}:empty:${snapshot.phase}`;
+      ? `${snapshot.mapId}:${snapshot.difficulty}:${doubleTerrainBit}:${terrainResExtra}:${slotIndex}:${hero.id}:${hero.star}:${Math.round(hero.effectiveRange)}:${canMoveBench ? 1 : 0}`
+      : `${snapshot.mapId}:${snapshot.difficulty}:${doubleTerrainBit}:${terrainResExtra}:${slotIndex}:empty:${snapshot.phase}`;
     const statsText = hero
       ? `伤 ${Math.round(hero.totalDamage)} · 杀 ${hero.kills} · 招 ${hero.ultCasts}`
       : '';
@@ -2611,7 +2624,8 @@ export class HudController {
 
       if (!hero) {
         const doubleTerrainBit = snapshot.weeklyMutators.includes('mut_choke_mastery') ? 1 : 0;
-        const emptyKey = `empty|${snapshot.mapId}|${doubleTerrainBit}|${slotKeyLabel}|${isSelected ? 1 : 0}|${snapshot.phase}|${isReplay ? 1 : 0}|${swapKey}`;
+        const terrainResExtra = getTerrainResonanceExtraRatio(snapshot.endlessPacts);
+        const emptyKey = `empty|${snapshot.mapId}|${doubleTerrainBit}|${terrainResExtra}|${slotKeyLabel}|${isSelected ? 1 : 0}|${snapshot.phase}|${isReplay ? 1 : 0}|${swapKey}`;
         if (emptyKey === refs.lastRenderKey) continue;
         refs.lastRenderKey = emptyKey;
 
@@ -2623,7 +2637,11 @@ export class HudController {
         refs.nameEl.textContent = '空符位';
         refs.tagsEl.textContent = '';
         refs.tagsEl.style.display = 'none';
-        refs.ultEl.textContent = getTerrainBonus(slotDef.terrain, snapshot.weeklyMutators).desc;
+        refs.ultEl.textContent = getTerrainBonus(
+          slotDef.terrain,
+          snapshot.weeklyMutators,
+          terrainResExtra,
+        ).desc;
         refs.energyTrackEl.style.display = 'none';
         if (swapBadge) {
           refs.statusEl.className = `prep-fit-badge ${swapBadge.tone}`;

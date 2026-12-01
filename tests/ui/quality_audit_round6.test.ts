@@ -6,6 +6,7 @@ import {
   type MapId,
   type ProjectileState,
   type SimSnapshot,
+  type UltPreview,
 } from '../../src/sim';
 import {
   canRecordAbandonedRun,
@@ -17,11 +18,22 @@ import {
   MetaProgressStore,
   isDifficultyUnlocked,
 } from '../../src/meta/storage';
-import { SettingsStore } from '../../src/meta/settings';
+import { DEFAULT_KEYBINDINGS, SettingsStore } from '../../src/meta/settings';
 import {
   exportSaveBackupJson,
   importSaveBackupAtomic,
 } from '../../src/meta/backup';
+import {
+  buildPrepWaveIntel,
+  formatBossTelegraphBanner,
+  formatPrepSwapHint,
+  getTerrainResonanceExtraRatio,
+} from '../../src/ui/tacticalFeedback';
+import {
+  fitCanvasTextToWidth,
+  layoutMutatorChipRows,
+} from '../../src/meta/runCard';
+import { ProceduralAudio } from '../../src/audio/sfx';
 
 vi.mock('phaser', () => ({
   default: {
@@ -78,6 +90,10 @@ interface MockSprite {
   setTextureCalls: string[];
   clearTintCalls: number;
   destroyCalls: number;
+  text: string;
+  style: { color: string };
+  setText(t: string): MockSprite;
+  updateText(): MockSprite;
   setDepth(d: number): MockSprite;
   setOrigin(_ox?: number, _oy?: number): MockSprite;
   setInteractive(_opts?: unknown): MockSprite;
@@ -108,6 +124,15 @@ function createMockSprite(x: number, y: number, key: string, depth = 30): MockSp
     setTextureCalls: [],
     clearTintCalls: 0,
     destroyCalls: 0,
+    text: key,
+    style: { color: '#000' },
+    setText(t: string) {
+      this.text = t;
+      return this;
+    },
+    updateText() {
+      return this;
+    },
     setDepth(d: number) {
       this.depth = d;
       return this;
@@ -194,7 +219,7 @@ function createMinimalSceneHarness(): {
   const internal = scene as unknown as Record<string, unknown>;
   internal.add = {
     image: (x: number, y: number, key: string) => createMockSprite(x, y, key),
-    text: (x: number, y: number, _txt: string) => createMockSprite(x, y, '__text__'),
+    text: (x: number, y: number, txt: string) => createMockSprite(x, y, txt),
   };
   Object.assign(internal, graphics);
   internal.reticleLabel = createMockSprite(0, 0, '__reticle__');
@@ -543,5 +568,247 @@ describe('M15-1A: Sandbox mode isolation, backup reset & BattleScene pool hygien
     expect(internal.projectileFreePool).toContain(projSprite);
     expect(enemySprite.visible).toBe(false);
     expect(projSprite.visible).toBe(false);
+  });
+});
+
+describe('M15-1B-2: Custom hotkey sync, Block 2A UI hooks, RunCard wrapping & Audio hardening', () => {
+  it('P2-3: propagates custom slot1..slot8 keybindings into Boss telegraph banner, BattleScene plinth hotkeys, and reticle label', () => {
+    const customKb = {
+      ...DEFAULT_KEYBINDINGS,
+      slot1: 'KeyA',
+      slot2: 'KeyS',
+    };
+    const previews: (UltPreview | null)[] = new Array(8).fill(null);
+    previews[0] = {
+      slotIndex: 0,
+      heroId: 'jinge',
+      x: 420,
+      y: 260,
+      radius: 120,
+      hitCount: 3,
+      comboCount: 1,
+      maxDangerRatio: 0.6,
+      grade: 'perfect',
+      damageMult: 1.5,
+      refundEnergy: 20,
+      label: '破阵绝机',
+      willInterruptBoss: true,
+    };
+    previews[1] = { ...previews[0]!, slotIndex: 1, heroId: 'chizhu' };
+
+    const banner = formatBossTelegraphBanner('石甲震山', 0.8, previews, customKb);
+    expect(banner).toContain('[A][S]');
+    expect(banner).not.toContain('[1]');
+
+    const { scene } = createMinimalSceneHarness();
+    const internal = scene as unknown as {
+      rebuildMapStaticLayer: (mapId: MapId) => void;
+      slotHotkeyTexts: MockSprite[];
+      reticleLabel: MockSprite;
+      drawUltPreviewReticles: (snap: SimSnapshot, ultPreviews: readonly (UltPreview | null)[]) => void;
+      reticleGraphics: { fillStyle: () => void; fillCircle: () => void; beginPath: () => void; closePath: () => void; fillPath: () => void; strokePath: () => void; lineStyle: () => void; moveTo: () => void; lineTo: () => void; clear: () => void };
+    };
+    Object.assign(internal.reticleGraphics, {
+      fillStyle: () => {},
+      fillPath: () => {},
+      fillTriangle: () => {},
+      closePath: () => {},
+    });
+    internal.rebuildMapStaticLayer('qingya_trail');
+    expect(internal.slotHotkeyTexts[0]!.text).toBe('1');
+
+    scene.setSlotHotkeyLabels(['A', 'S', 'D', 'F', '5', '6', '7', '8']);
+    expect(internal.slotHotkeyTexts[0]!.text).toBe('A');
+    expect(internal.slotHotkeyTexts[1]!.text).toBe('S');
+
+    const waveSnap = makeFakeSnapshot({
+      phase: 'wave',
+      enemies: [makeFakeEnemy({ id: 1, type: 'boss_w5_rocklord', isBoss: true })],
+    });
+    internal.drawUltPreviewReticles(waveSnap, previews);
+    expect(internal.reticleLabel.text).toContain('[A]');
+    expect(internal.reticleLabel.text).not.toContain('[1]');
+  });
+
+  it('Block 2A UI hooks: reflects pact_terrain_resonance in prep swap range and mut_iron_vanguard in prep shield intel', () => {
+    expect(getTerrainResonanceExtraRatio([])).toBe(0);
+    expect(getTerrainResonanceExtraRatio(['pact_terrain_resonance', 'pact_terrain_resonance'])).toBe(1);
+
+    const baseSim = new RunelineSim(99100, {
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['jinge'],
+    });
+    const baseSnap = baseSim.getSnapshot();
+    const baseHint = formatPrepSwapHint(baseSnap, 0, null, 3)!;
+    const boostedSnap: SimSnapshot = {
+      ...baseSnap,
+      endlessPacts: ['pact_terrain_resonance'],
+    };
+    const boostedHint = formatPrepSwapHint(boostedSnap, 0, null, 3)!;
+    // Highland range boosts further with pact_terrain_resonance (+50% terrain bonus)
+    expect(boostedHint).not.toBe(baseHint);
+    const matchBase = baseHint.match(/(\d+)px/);
+    const matchBoost = boostedHint.match(/(\d+)px/);
+    expect(Number(matchBoost![1])).toBeGreaterThan(Number(matchBase![1]));
+
+    const ironSim = new RunelineSim(99101, {
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['jinge', 'chizhu', 'linyan'],
+      weeklyMutators: ['mut_iron_vanguard'],
+    });
+    const intel = buildPrepWaveIntel(ironSim.getSnapshot());
+    expect(intel?.traits.some((t) => t.key === 'shield')).toBe(true);
+  });
+
+  it('P2-3 RunCard layout: clamps long subtitle before vermilion seal and wraps 3 mutator chips across rows cleanly', () => {
+    const charW = (s: string) => s.length * 14;
+    const fitted = fitCanvasTextToWidth('自定义奇局 · RLC-XXXX-YYYY-ZZZZ · 3层·绝境 | 太极墨涡 | 种子 #999999999 | 60Hz 哈希 aabbccdd', 400, charW);
+    expect(charW(fitted)).toBeLessThanOrEqual(400);
+    expect(fitted.endsWith('…')).toBe(true);
+
+    const chips = [
+      '✦ 连携狂潮：绝机连携+30%/过早-20%',
+      '✦ 重甲铁壁：阵眼双倍盾/敌军+25%墨盾',
+      '✦ 隘口灵脉：三地形加成翻倍',
+    ];
+    const layout = layoutMutatorChipRows(chips, charW, 792, 884);
+    expect(layout.rowCount).toBe(2);
+    for (const p of layout.placements) {
+      const limit = p.row === 0 ? 792 : 884;
+      expect(p.xOffset + p.width).toBeLessThanOrEqual(limit);
+    }
+  });
+
+  it('P2-4 Audio hardening: resumes iOS interrupted AudioContext, auto-resyncs on OS statechange, suppresses wave_cleared on victory tick, and caps duplicate batch cues', async () => {
+    let resumeCalls = 0;
+    let oscCount = 0;
+    let ctxConstructs = 0;
+    let deferredResumeResolve: (() => void) | null = null;
+    const listeners = new Set<() => void>();
+    const mockCtx = {
+      state: 'interrupted' as string,
+      currentTime: 5,
+      destination: {},
+      addEventListener(evt: string, fn: () => void) {
+        if (evt === 'statechange') listeners.add(fn);
+      },
+      removeEventListener(evt: string, fn: () => void) {
+        if (evt === 'statechange') listeners.delete(fn);
+      },
+      emitStateChange(next: string) {
+        this.state = next;
+        for (const fn of listeners) fn();
+      },
+      resume() {
+        resumeCalls += 1;
+        if (deferredResumeResolve !== null) {
+          return new Promise<void>((resolve) => {
+            deferredResumeResolve = () => {
+              this.emitStateChange('running');
+              resolve();
+            };
+          });
+        }
+        // Emit statechange BEFORE Promise resolution, matching real browser Web Audio timing
+        this.emitStateChange('running');
+        return Promise.resolve();
+      },
+      close: () => Promise.resolve(),
+      createOscillator() {
+        oscCount += 1;
+        return {
+          type: 'sine',
+          onended: null,
+          frequency: { setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {} },
+          connect: () => {},
+          disconnect: () => {},
+          start: () => {},
+          stop: () => {},
+        };
+      },
+      createGain() {
+        return {
+          gain: {
+            value: 1,
+            setValueAtTime: () => {},
+            linearRampToValueAtTime: () => {},
+            exponentialRampToValueAtTime: () => {},
+          },
+          connect: () => {},
+          disconnect: () => {},
+        };
+      },
+    };
+    const origWin = (globalThis as Record<string, unknown>).window;
+    (globalThis as Record<string, unknown>).window = {
+      AudioContext: function MockAC() {
+        ctxConstructs += 1;
+        return mockCtx;
+      },
+    };
+    try {
+      const sfx = new ProceduralAudio();
+      sfx.setVolume(0.8);
+      sfx.setExternalActive(true);
+      let readyCallbacks = 0;
+      sfx.setOnContextReady(() => {
+        readyCallbacks += 1;
+      });
+
+      // iOS 'interrupted' state must trigger resume() and fire onContextReady EXACTLY ONCE
+      // even when statechange fires prior to resume() Promise resolution!
+      sfx.unlock();
+      await Promise.resolve();
+      expect(resumeCalls).toBe(1);
+      expect(readyCallbacks).toBe(1);
+
+      // Re-calling unlock() while already running does NOT double-fire onContextReady,
+      // while OS interrupt -> auto-resume statechange DOES fire onContextReady automatically!
+      sfx.unlock();
+      expect(readyCallbacks).toBe(1);
+      mockCtx.emitStateChange('interrupted');
+      mockCtx.emitStateChange('running');
+      expect(readyCallbacks).toBe(2);
+
+      // Same-tick wave_cleared + game_over(victory) suppresses wave_cleared arpeggio (only 5 victory notes, not 4+5=9)
+      oscCount = 0;
+      sfx.playEvents([
+        { type: 'wave_cleared', tick: 100, wave: 30, baseHp: 20 },
+        { type: 'game_over', tick: 100, victory: true, wave: 30, baseHp: 20 },
+      ]);
+      expect(oscCount).toBe(5);
+
+      // Duplicate major cues in one batch (e.g. 4x replay step) are capped to 1 playback per type
+      oscCount = 0;
+      sfx.playEvents([
+        { type: 'boss_skill', tick: 110, enemyId: 1, enemyType: 'boss_w5_rocklord', skillName: '石甲震山', x: 400, y: 200 },
+        { type: 'boss_skill', tick: 111, enemyId: 1, enemyType: 'boss_w5_rocklord', skillName: '石甲震山', x: 400, y: 200 },
+        { type: 'boss_skill', tick: 112, enemyId: 1, enemyType: 'boss_w5_rocklord', skillName: '石甲震山', x: 400, y: 200 },
+      ]);
+      expect(oscCount).toBe(1);
+
+      // Destroying while playTestCue() resume() is pending must NOT play or recreate AudioContext
+      mockCtx.emitStateChange('suspended');
+      deferredResumeResolve = () => {};
+      oscCount = 0;
+      sfx.playTestCue();
+      sfx.destroy();
+      sfx.destroy(); // idempotent double destroy
+      expect(listeners.size).toBe(0);
+      expect(sfx.getContext()).toBeNull();
+      deferredResumeResolve();
+      await Promise.resolve();
+      expect(oscCount).toBe(0);
+      expect(ctxConstructs).toBe(1);
+      expect(sfx.getContext()).toBeNull();
+    } finally {
+      if (origWin === undefined) {
+        delete (globalThis as Record<string, unknown>).window;
+      } else {
+        (globalThis as Record<string, unknown>).window = origWin;
+      }
+    }
   });
 });
