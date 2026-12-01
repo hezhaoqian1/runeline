@@ -200,6 +200,8 @@ function base64UrlToBytes(b64url: string): Uint8Array | null {
     for (let i = 0; i < bin.length; i++) {
       out[i] = bin.charCodeAt(i);
     }
+    // Enforce canonical Base64url encoding (rejects non-zero trailing padding bits)
+    if (bytesToBase64Url(out) !== b64url) return null;
     return out;
   } catch {
     return null;
@@ -309,6 +311,28 @@ function decodeBonusTagCounts(raw: unknown): Partial<Record<Tag, number>> | null
   return clean;
 }
 
+function validateFeaturedPoolSubsets(
+  opt: RunelineSimOptions,
+): { ok: true } | { ok: false; error: string } {
+  if (opt.featuredHeroes && opt.unlockedHeroes) {
+    const heroPool = new Set<HeroId>(opt.unlockedHeroes);
+    for (let i = 0; i < opt.featuredHeroes.length; i++) {
+      if (!heroPool.has(opt.featuredHeroes[i]!)) {
+        return { ok: false, error: '回放置顶英雄不在已解锁英雄池内' };
+      }
+    }
+  }
+  if (opt.featuredRunes && opt.unlockedRunes) {
+    const runePool = new Set<RuneId>(opt.unlockedRunes);
+    for (let i = 0; i < opt.featuredRunes.length; i++) {
+      if (!runePool.has(opt.featuredRunes[i]!)) {
+        return { ok: false, error: '回放置顶符文不在已解锁符文池内' };
+      }
+    }
+  }
+  return { ok: true };
+}
+
 function decodeCompactOptions(
   raw: unknown,
 ): { ok: true; options?: RunelineSimOptions } | { ok: false; error: string } {
@@ -415,9 +439,13 @@ function decodeCompactOptions(
     out.weeklyMutators = list;
   }
 
+  const opts = out as RunelineSimOptions;
+  const subsetCheck = validateFeaturedPoolSubsets(opts);
+  if (!subsetCheck.ok) return subsetCheck;
+
   return {
     ok: true,
-    ...(Object.keys(out).length > 0 ? { options: out as RunelineSimOptions } : {}),
+    ...(Object.keys(out).length > 0 ? { options: opts } : {}),
   };
 }
 
@@ -562,7 +590,7 @@ function sanitizeJsonCommand(raw: unknown): SimCommand | null {
   }
 }
 
-function sanitizeJsonOptions(
+export function sanitizeReplayOptions(
   raw: unknown,
 ): { ok: true; options?: RunelineSimOptions } | { ok: false; error: string } {
   if (raw === undefined) return { ok: true };
@@ -661,9 +689,12 @@ function sanitizeJsonOptions(
   if (out.puzzleId !== undefined && Object.keys(out).length > 1) {
     return { ok: false, error: '残局回放不允许混入其他自定义规则字段' };
   }
+  const opts = out as RunelineSimOptions;
+  const subsetCheck = validateFeaturedPoolSubsets(opts);
+  if (!subsetCheck.ok) return subsetCheck;
   return {
     ok: true,
-    ...(Object.keys(out).length > 0 ? { options: out as RunelineSimOptions } : {}),
+    ...(Object.keys(out).length > 0 ? { options: opts } : {}),
   };
 }
 
@@ -1159,6 +1190,9 @@ function readBinaryOptions(
   } else if (mask & OPT_UH_LIST) {
     const list = readBinaryHeroList(r, ALL_HERO_IDS.length, false, false);
     if (!list) return { ok: false, error: '分享码解锁英雄列表无效' };
+    if (ver === RL2_VERSION_EXT && isStrictlyIncreasingIndices(encodeHeroList(list))) {
+      return { ok: false, error: '分享码解锁英雄列表非规范编码' };
+    }
     out.unlockedHeroes = list;
   }
   if (mask & OPT_UR_ALL) {
@@ -1186,6 +1220,9 @@ function readBinaryOptions(
   } else if (mask & OPT_UR_LIST) {
     const list = readBinaryRuneList(r, ALL_RUNE_IDS.length, false, false);
     if (!list) return { ok: false, error: '分享码解锁符文列表无效' };
+    if (ver === RL2_VERSION_EXT && isStrictlyIncreasingIndices(encodeRuneList(list))) {
+      return { ok: false, error: '分享码解锁符文列表非规范编码' };
+    }
     out.unlockedRunes = list;
   }
   if (mask & OPT_STARTER_HEROES) {
@@ -1256,7 +1293,11 @@ function readBinaryOptions(
     out.puzzleId = ALL_PUZZLE_IDS[idx]! as PuzzleTrialId;
   }
 
-  return { ok: true, options: out as RunelineSimOptions };
+  const opts = out as RunelineSimOptions;
+  const subsetCheck = validateFeaturedPoolSubsets(opts);
+  if (!subsetCheck.ok) return subsetCheck;
+
+  return { ok: true, options: opts };
 }
 
 function writeBinaryCommand(w: BinaryWriter, dt: number, cmd: SimCommand): void {
@@ -1514,16 +1555,29 @@ function decodeReplayShareCodeV2(bytes: Uint8Array): DecodeReplayShareResult {
     }
     const hb = r.readBytes(hLen);
     if (!hb) return { ok: false, error: '分享码校验摘要被截断' };
+    let rawHash: string;
     try {
-      stateHash = new TextDecoder('utf-8', { fatal: true }).decode(hb).trim();
+      rawHash = new TextDecoder('utf-8', { fatal: true }).decode(hb);
     } catch {
       return { ok: false, error: '分享码校验摘要编码损坏' };
     }
+    stateHash = rawHash.trim();
     if (!stateHash) return { ok: false, error: '分享码缺少有效 stateHash 校验摘要' };
+    if (ver === RL2_VERSION_EXT && (rawHash !== stateHash || HEX_8_PATTERN.test(stateHash))) {
+      return { ok: false, error: '分享码校验摘要非规范编码' };
+    }
   }
 
-  const seed = (flags & RL2_FLAG_SEED_U32) !== 0 ? r.readVarint() : r.readFloat64();
+  const seedIsU32Flag = (flags & RL2_FLAG_SEED_U32) !== 0;
+  const seed = seedIsU32Flag ? r.readVarint() : r.readFloat64();
   if (seed === null) return { ok: false, error: '分享码种子字段损坏' };
+  if (
+    ver === RL2_VERSION_EXT &&
+    !seedIsU32Flag &&
+    (Object.is(seed, -0) || (Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff))
+  ) {
+    return { ok: false, error: '分享码种子字段非规范编码' };
+  }
 
   const totalTicks = r.readVarint();
   if (totalTicks === null || totalTicks > MAX_DECODED_TICKS) {
@@ -1717,7 +1771,7 @@ export function decodeReplayShareInput(rawInput: string): DecodeReplayShareResul
     if (!Array.isArray(rep.commands) || rep.commands.length > MAX_DECODED_COMMANDS) {
       return { ok: false, error: '回放 JSON 指令数组无效或超限' };
     }
-    const optRes = sanitizeJsonOptions(rep.options);
+    const optRes = sanitizeReplayOptions(rep.options);
     if (!optRes.ok) return optRes;
 
     const cleanCommands: RecordedCommand[] = [];

@@ -21,6 +21,7 @@ import {
 } from '../sim';
 import type { StorageLike } from '../ui/onboarding';
 import { ALL_ACHIEVEMENT_IDS, isValidAchievementId, type AchievementId } from './codex';
+import { sanitizeReplayOptions } from './replayCode';
 import {
   ALL_KEY_ACTIONS,
   SETTINGS_STORAGE_KEY,
@@ -303,7 +304,11 @@ function validateStrictMeta(raw: unknown): { ok: true; data: MetaProgressData } 
 
 function isValidReplayCommands(holder: unknown): boolean {
   if (!isPlainObject(holder) || !isPlainObject(holder.replay)) return false;
-  return RunelineSim.validateReplayPayload(holder.replay as unknown as SimReplay) === null;
+  const rep = holder.replay as unknown as SimReplay;
+  return (
+    sanitizeReplayOptions(rep.options).ok &&
+    RunelineSim.validateReplayPayload(rep) === null
+  );
 }
 
 function validateStrictSettings(raw: unknown): { ok: true; data: GameSettings } | { ok: false; error: string } {

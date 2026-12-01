@@ -181,6 +181,12 @@ export function decodeCustomChallengeCode(raw: string): DecodeCustomChallengeRes
     ) {
       return { ok: false, error: '奇局题面码数值超出范围' };
     }
+    if (
+      flagsStr !== packed.toString(36).toUpperCase() ||
+      seedStr !== seed.toString(36).toUpperCase()
+    ) {
+      return { ok: false, error: '奇局题面码含非规范前导零' };
+    }
 
     mapIdx = packed & 0x03;
     diffIdx = (packed >>> 2) & 0x03;
@@ -222,6 +228,13 @@ export function decodeCustomChallengeCode(raw: string): DecodeCustomChallengeRes
       seed > MAX_CUSTOM_SEED
     ) {
       return { ok: false, error: '奇局题面码数值超出范围' };
+    }
+    if (
+      metaStr !== metaPacked.toString(36).toUpperCase() ||
+      mutStr !== (mutMask >>> 0).toString(36).toUpperCase() ||
+      seedStr !== seed.toString(36).toUpperCase()
+    ) {
+      return { ok: false, error: '奇局题面码含非规范前导零' };
     }
 
     mapIdx = metaPacked & 0x07;

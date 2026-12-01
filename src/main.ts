@@ -44,7 +44,11 @@ import {
   shouldSaveActiveRun,
   type ActiveRunSaveRecord,
 } from './meta/activeRunSave';
-import { canRecordAbandonedRun, isOnboardingIsolated } from './meta/modeIsolation';
+import {
+  canRecordAbandonedRun,
+  classifyReplayRulesMode,
+  isOnboardingIsolated,
+} from './meta/modeIsolation';
 import { PwaController } from './meta/pwa';
 import {
   KEY_ACTION_LABELS,
@@ -1537,13 +1541,16 @@ class RunelineApp {
     const diffId = replay.options?.difficulty ?? DEFAULT_DIFFICULTY_ID;
     const mapName = MAP_DEFS[mapId]?.name ?? mapId;
     const diffLabel = DIFFICULTY_DEFS[diffId]?.tierLabel ?? diffId;
+    const inferred = classifyReplayRulesMode(replay, dailyDate, weeklyKey);
     const head = weeklyKey
       ? `周赛 ${weeklyKey.slice(5)}`
       : dailyDate
         ? `每日 ${dailyDate.slice(5)}`
-        : replay.options?.weeklyMutators && replay.options.weeklyMutators.length > 0
+        : inferred === 'weekly'
           ? `${prefix || '分享'}·周赛`
-          : prefix;
+          : inferred === 'custom'
+            ? `${prefix || '分享'}·奇局`
+            : prefix;
     return [head, mapName, diffLabel, `#${replay.seed}`].filter(Boolean).join(' · ');
   }
 
@@ -1815,11 +1822,7 @@ class RunelineApp {
       return;
     }
     const snap = this.lastReplaySnap ?? activePlayer.getSim().getSnapshot();
-    const inferredMode = snap.puzzleId
-      ? ('puzzle' as const)
-      : rep.options?.weeklyMutators && rep.options.weeklyMutators.length > 0
-        ? ('weekly' as const)
-        : ('standard' as const);
+    const inferredMode = classifyReplayRulesMode(rep);
     void renderRunCardPng({
       snapshot: snap,
       mode: inferredMode,

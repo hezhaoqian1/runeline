@@ -45,7 +45,11 @@ import {
   type AchievementEvalContext,
   type AchievementId,
 } from './codex';
-import { decodeReplayShareCode, isReplayShareCode } from './replayCode';
+import {
+  decodeReplayShareCode,
+  isReplayShareCode,
+  sanitizeReplayOptions,
+} from './replayCode';
 import {
   CURRENT_BALANCE_VERSION,
   LEGACY_BALANCE_VERSION,
@@ -936,6 +940,72 @@ function isCanonicalFullList<T>(list: unknown, canonical: readonly T[]): boolean
 }
 
 /**
+ * O(1) structural & ruleset guard shared by daily active-run saves and daily verification.
+ * Mirrors `validateWeeklyReplayConfig` except daily runs forbid weekly mutators.
+ */
+export function validateDailyReplayConfig(
+  dateKey: string,
+  replay: unknown,
+): { readonly ok: true } | { readonly ok: false; readonly error: string } {
+  if (!DATE_KEY_PATTERN.test(dateKey)) {
+    return { ok: false, error: '无效的每日挑战日期' };
+  }
+  if (!isValidReplayObject(replay)) {
+    return { ok: false, error: '每日挑战回放数据结构无效' };
+  }
+  if (
+    replay.options !== undefined &&
+    (!replay.options || typeof replay.options !== 'object' || Array.isArray(replay.options))
+  ) {
+    return { ok: false, error: '每日挑战回放配置字段无效' };
+  }
+  const cfg = getDailyChallengeConfig(dateKey);
+  if (replay.seed !== cfg.seed) {
+    return { ok: false, error: `每日挑战种子不匹配（应为 #${cfg.seed}）` };
+  }
+  const opt = replay.options;
+  const mapId = opt?.mapId ?? DEFAULT_MAP_ID;
+  if (mapId !== cfg.mapId) {
+    return { ok: false, error: '每日挑战山道地图与当日题面不符' };
+  }
+  const diffId = opt?.difficulty ?? DEFAULT_DIFFICULTY_ID;
+  if (diffId !== DEFAULT_DIFFICULTY_ID) {
+    return { ok: false, error: '每日挑战仅允许使用标准飞升层级' };
+  }
+  if (
+    opt?.puzzleId !== undefined ||
+    opt?.waveSet !== 'm1_full' ||
+    opt?.enableDraft !== true ||
+    opt?.enableRewards !== true ||
+    (opt?.startWave !== undefined && opt.startWave !== 1) ||
+    opt?.starterHeroes !== undefined ||
+    opt?.starterRunes !== undefined ||
+    opt?.bonusTagCounts !== undefined
+  ) {
+    return { ok: false, error: '每日挑战回放含非标准调试配置' };
+  }
+  if (opt.weeklyMutators !== undefined && opt.weeklyMutators.length > 0) {
+    return { ok: false, error: '每日挑战不允许携带每周特殊规则' };
+  }
+  if (opt.featuredHeroes !== undefined || opt.featuredRunes !== undefined) {
+    return { ok: false, error: '每日挑战不允许携带置顶卡池加权' };
+  }
+  if (
+    opt.unlockedHeroes !== undefined &&
+    !isCanonicalFullList(opt.unlockedHeroes, ALL_HERO_IDS)
+  ) {
+    return { ok: false, error: `每日挑战须使用全 ${ALL_HERO_IDS.length} 英雄标准顺序公平池` };
+  }
+  if (
+    opt.unlockedRunes !== undefined &&
+    !isCanonicalFullList(opt.unlockedRunes, ALL_RUNE_IDS)
+  ) {
+    return { ok: false, error: `每日挑战须使用全 ${ALL_RUNE_IDS.length} 符文标准顺序公平池` };
+  }
+  return { ok: true };
+}
+
+/**
  * O(1) structural & ruleset guard shared by weekly submission verification,
  * persisted weekly best validation, and mid-run active save validation.
  */
@@ -1090,11 +1160,27 @@ function attachBalanceVersionMeta(
   };
 }
 
+const MAX_REPLAY_JSON_CHARS = 512_000;
+
 export function parseAndVerifyReplayJson(
   rawJson: string,
   overrideExpectedHash?: string,
 ): ReplayJsonVerifyResult {
   try {
+    if (typeof rawJson !== 'string' || rawJson.length > MAX_REPLAY_JSON_CHARS) {
+      return {
+        ok: false,
+        stateHash: '',
+        phase: 'prep',
+        wave: 0,
+        totalWaves: 0,
+        baseHp: 0,
+        victory: false,
+        hashMatched: false,
+        isStandardRules: false,
+        error: '回放内容体积超出安全上限',
+      };
+    }
     const trimmed = rawJson.trim();
     if (isReplayShareCode(trimmed)) {
       const decoded = decodeReplayShareCode(trimmed);
@@ -1121,7 +1207,7 @@ export function parseAndVerifyReplayJson(
     }
 
     const parsed = JSON.parse(trimmed) as Partial<ReplayBundle & SimReplay>;
-    if (!parsed || typeof parsed !== 'object') {
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return {
         ok: false,
         stateHash: '',
@@ -1139,7 +1225,7 @@ export function parseAndVerifyReplayJson(
       Object.prototype.hasOwnProperty.call(parsed, 'replay') ||
       parsed.version !== undefined;
     if (isBundleShape) {
-      if (!parsed.replay || typeof parsed.replay !== 'object') {
+      if (!parsed.replay || typeof parsed.replay !== 'object' || Array.isArray(parsed.replay)) {
         return {
           ok: false,
           stateHash: '',
@@ -1167,7 +1253,9 @@ export function parseAndVerifyReplayJson(
       }
       if (
         overrideExpectedHash === undefined &&
-        (typeof parsed.stateHash !== 'string' || parsed.stateHash.trim().length === 0)
+        (typeof parsed.stateHash !== 'string' ||
+          parsed.stateHash.trim().length === 0 ||
+          parsed.stateHash.length > 64)
       ) {
         return {
           ok: false,
@@ -1181,10 +1269,31 @@ export function parseAndVerifyReplayJson(
           error: '回放包缺少非空 stateHash 校验摘要',
         };
       }
+      const optRes = sanitizeReplayOptions(parsed.replay.options);
+      if (!optRes.ok) {
+        return {
+          ok: false,
+          stateHash: '',
+          phase: 'prep',
+          wave: 0,
+          totalWaves: 0,
+          baseHp: 0,
+          victory: false,
+          hashMatched: false,
+          isStandardRules: false,
+          error: optRes.error,
+        };
+      }
+      const cleanReplay: SimReplay = {
+        seed: parsed.replay.seed,
+        totalTicks: parsed.replay.totalTicks,
+        commands: parsed.replay.commands,
+        ...(optRes.options ? { options: optRes.options } : {}),
+      };
       const expected =
-        overrideExpectedHash !== undefined ? overrideExpectedHash : parsed.stateHash!.trim();
+        overrideExpectedHash !== undefined ? overrideExpectedHash.trim() : parsed.stateHash!.trim();
       return attachBalanceVersionMeta(
-        RunelineSim.verifyReplay(parsed.replay, expected),
+        RunelineSim.verifyReplay(cleanReplay, expected),
         parsed.balanceVersion ?? LEGACY_BALANCE_VERSION,
       );
     }
@@ -1204,7 +1313,28 @@ export function parseAndVerifyReplayJson(
         error: '缺少 stateHash 校验摘要（请粘贴含 stateHash 的完整回放码）',
       };
     }
-    return RunelineSim.verifyReplay(parsed as SimReplay, overrideExpectedHash.trim());
+    const rawOptRes = sanitizeReplayOptions((parsed as Partial<SimReplay>).options);
+    if (!rawOptRes.ok) {
+      return {
+        ok: false,
+        stateHash: '',
+        phase: 'prep',
+        wave: 0,
+        totalWaves: 0,
+        baseHp: 0,
+        victory: false,
+        hashMatched: false,
+        isStandardRules: false,
+        error: rawOptRes.error,
+      };
+    }
+    const cleanRawReplay: SimReplay = {
+      seed: (parsed as SimReplay).seed,
+      totalTicks: (parsed as SimReplay).totalTicks,
+      commands: (parsed as SimReplay).commands,
+      ...(rawOptRes.options ? { options: rawOptRes.options } : {}),
+    };
+    return RunelineSim.verifyReplay(cleanRawReplay, overrideExpectedHash.trim());
   } catch (err) {
     return {
       ok: false,
@@ -1227,8 +1357,12 @@ function safeNonNegInt(v: unknown): number {
   return typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0;
 }
 
+function isNonNegInt(v: unknown): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0;
+}
+
 function isValidReplayObject(v: unknown): v is SimReplay {
-  if (!v || typeof v !== 'object') return false;
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
   const r = v as Partial<SimReplay>;
   return (
     typeof r.seed === 'number' &&
@@ -1236,15 +1370,18 @@ function isValidReplayObject(v: unknown): v is SimReplay {
     typeof r.totalTicks === 'number' &&
     Number.isInteger(r.totalTicks) &&
     r.totalTicks >= 0 &&
-    Array.isArray(r.commands)
+    Array.isArray(r.commands) &&
+    sanitizeReplayOptions(r.options).ok
   );
 }
 
 export function isValidRunRecord(r: unknown): r is RunRecord {
-  if (!r || typeof r !== 'object') return false;
+  if (!r || typeof r !== 'object' || Array.isArray(r)) return false;
   const rec = r as Partial<RunRecord>;
   return (
     typeof rec.id === 'string' &&
+    rec.id.trim().length > 0 &&
+    rec.id.length <= 128 &&
     typeof rec.timestamp === 'number' &&
     Number.isFinite(rec.timestamp) &&
     (rec.mode === 'standard' || rec.mode === 'daily' || rec.mode === 'weekly') &&
@@ -1261,19 +1398,16 @@ export function isValidRunRecord(r: unknown): r is RunRecord {
     typeof rec.seed === 'number' &&
     Number.isFinite(rec.seed) &&
     typeof rec.victory === 'boolean' &&
-    typeof rec.waveReached === 'number' &&
-    Number.isFinite(rec.waveReached) &&
-    typeof rec.totalWaves === 'number' &&
-    Number.isFinite(rec.totalWaves) &&
-    typeof rec.baseHp === 'number' &&
-    Number.isFinite(rec.baseHp) &&
-    typeof rec.enemiesKilled === 'number' &&
-    Number.isFinite(rec.enemiesKilled) &&
-    typeof rec.ultCasts === 'number' &&
-    Number.isFinite(rec.ultCasts) &&
-    typeof rec.perfectUlts === 'number' &&
-    Number.isFinite(rec.perfectUlts) &&
+    isNonNegInt(rec.waveReached) &&
+    isNonNegInt(rec.totalWaves) &&
+    rec.totalWaves >= 1 &&
+    isNonNegInt(rec.baseHp) &&
+    isNonNegInt(rec.enemiesKilled) &&
+    isNonNegInt(rec.ultCasts) &&
+    isNonNegInt(rec.perfectUlts) &&
     typeof rec.stateHash === 'string' &&
+    rec.stateHash.trim().length > 0 &&
+    rec.stateHash.length <= 64 &&
     (rec.balanceVersion === undefined || isValidBalanceVersion(rec.balanceVersion)) &&
     Array.isArray(rec.heroes) &&
     rec.heroes.every(
@@ -1304,24 +1438,25 @@ export function isValidRunRecord(r: unknown): r is RunRecord {
 }
 
 export function isValidDailyRecord(key: string, v: unknown): v is DailyBestRecord {
-  if (!DATE_KEY_PATTERN.test(key) || !v || typeof v !== 'object') return false;
+  if (!DATE_KEY_PATTERN.test(key) || !v || typeof v !== 'object' || Array.isArray(v)) return false;
   const d = v as Partial<DailyBestRecord>;
   return (
     d.dateKey === key &&
     typeof d.seed === 'number' &&
     Number.isFinite(d.seed) &&
     d.seed === getDailyChallengeSeed(key) &&
-    (d.mapId === undefined || isValidMapId(d.mapId)) &&
+    (d.mapId === undefined || d.mapId === getDailyChallengeMapId(key)) &&
     typeof d.victory === 'boolean' &&
-    typeof d.waveReached === 'number' &&
-    Number.isFinite(d.waveReached) &&
-    typeof d.totalWaves === 'number' &&
-    Number.isFinite(d.totalWaves) &&
-    typeof d.baseHp === 'number' &&
-    Number.isFinite(d.baseHp) &&
-    typeof d.perfectUlts === 'number' &&
-    Number.isFinite(d.perfectUlts) &&
+    isNonNegInt(d.totalWaves) &&
+    d.totalWaves >= 1 &&
+    isNonNegInt(d.waveReached) &&
+    d.waveReached >= 1 &&
+    d.waveReached <= d.totalWaves &&
+    isNonNegInt(d.baseHp) &&
+    isNonNegInt(d.perfectUlts) &&
     typeof d.stateHash === 'string' &&
+    d.stateHash.trim().length > 0 &&
+    d.stateHash.length <= 64 &&
     typeof d.updatedAt === 'number' &&
     Number.isFinite(d.updatedAt)
   );
@@ -2125,24 +2260,38 @@ export class MetaProgressStore {
       !isEndlessRun &&
       input.mode === 'daily' &&
       input.dailyDate &&
-      DATE_KEY_PATTERN.test(input.dailyDate) &&
-      snap.seed === getDailyChallengeSeed(input.dailyDate)
+      DATE_KEY_PATTERN.test(input.dailyDate)
     ) {
-      const candidate: DailyBestRecord = {
-        dateKey: input.dailyDate,
-        seed: snap.seed,
-        mapId: snap.mapId,
-        victory: campaignVictory,
-        waveReached: campaignWave,
-        totalWaves: snap.totalWaves,
-        baseHp: snap.baseHp,
-        perfectUlts: snap.stats.perfectUlts,
-        stateHash: input.stateHash,
-        updatedAt: timestamp,
-      };
-      if (isBetterDailyScore(candidate, nextDailyRecords[input.dailyDate])) {
-        nextDailyRecords[input.dailyDate] = candidate;
-        isNewDailyBest = true;
+      const dailyCfg = getDailyChallengeConfig(input.dailyDate);
+      const repOpt = input.replay.options;
+      const dailyMatchesRules =
+        snap.seed === dailyCfg.seed &&
+        input.replay.seed === dailyCfg.seed &&
+        snap.mapId === dailyCfg.mapId &&
+        (repOpt?.mapId ?? DEFAULT_MAP_ID) === dailyCfg.mapId &&
+        snap.difficulty === DEFAULT_DIFFICULTY_ID &&
+        (repOpt?.difficulty ?? DEFAULT_DIFFICULTY_ID) === DEFAULT_DIFFICULTY_ID &&
+        snap.weeklyMutators.length === 0 &&
+        (!repOpt?.weeklyMutators || repOpt.weeklyMutators.length === 0) &&
+        snap.puzzleId === undefined &&
+        repOpt?.puzzleId === undefined;
+      if (dailyMatchesRules) {
+        const candidate: DailyBestRecord = {
+          dateKey: input.dailyDate,
+          seed: snap.seed,
+          mapId: snap.mapId,
+          victory: campaignVictory,
+          waveReached: campaignWave,
+          totalWaves: snap.totalWaves,
+          baseHp: snap.baseHp,
+          perfectUlts: snap.stats.perfectUlts,
+          stateHash: input.stateHash,
+          updatedAt: timestamp,
+        };
+        if (isBetterDailyScore(candidate, nextDailyRecords[input.dailyDate])) {
+          nextDailyRecords[input.dailyDate] = candidate;
+          isNewDailyBest = true;
+        }
       }
     }
 

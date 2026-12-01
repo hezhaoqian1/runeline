@@ -239,6 +239,7 @@ describe('M3: Meta persistence, progressive unlocks, daily challenge, and replay
     const dailySim = new RunelineSim(dailySeedA, {
       starterHeroes: ['jinge', 'chizhu', 'linyan'],
       waveSet: 'm1_full',
+      mapId: getDailyChallengeMapId('2026-11-29'),
       startWave: 30,
     });
     const dailySnap = {
@@ -522,7 +523,10 @@ describe('M3: Meta persistence, progressive unlocks, daily challenge, and replay
     // Daily Challenge victory alone must NOT unlock standard 2层·墨劫
     const dailyOnlyStore = new MetaProgressStore(new MemoryStorage());
     const dailyDate = '2026-11-29';
-    const dailySim = new RunelineSim(getDailyChallengeSeed(dailyDate), { waveSet: 'm1_full' });
+    const dailySim = new RunelineSim(getDailyChallengeSeed(dailyDate), {
+      waveSet: 'm1_full',
+      mapId: getDailyChallengeMapId(dailyDate),
+    });
     const dailyOut = dailyOnlyStore.recordCompletedRun({
       mode: 'daily',
       dailyDate,
