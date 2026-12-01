@@ -37,8 +37,11 @@ import {
   type AchievementEvalContext,
   type AchievementId,
 } from './codex';
+import { SHARE_CODE_PREFIX, decodeReplayShareCode } from './replayCode';
 
 export * from './codex';
+export * from './replayCode';
+export * from './replayPlayer';
 
 export type RunMode = 'standard' | 'daily';
 
@@ -804,7 +807,29 @@ export function parseAndVerifyReplayJson(
   overrideExpectedHash?: string,
 ): ReplayVerifyResult {
   try {
-    const parsed = JSON.parse(rawJson.trim()) as Partial<ReplayBundle & SimReplay>;
+    const trimmed = rawJson.trim();
+    if (trimmed.startsWith(SHARE_CODE_PREFIX)) {
+      const decoded = decodeReplayShareCode(trimmed);
+      if (!decoded.ok) {
+        return {
+          ok: false,
+          stateHash: '',
+          phase: 'prep',
+          wave: 0,
+          totalWaves: 0,
+          baseHp: 0,
+          victory: false,
+          hashMatched: false,
+          isStandardRules: false,
+          error: decoded.error,
+        };
+      }
+      const expected =
+        overrideExpectedHash !== undefined ? overrideExpectedHash.trim() : decoded.bundle.stateHash;
+      return RunelineSim.verifyReplay(decoded.bundle.replay, expected);
+    }
+
+    const parsed = JSON.parse(trimmed) as Partial<ReplayBundle & SimReplay>;
     if (!parsed || typeof parsed !== 'object') {
       return {
         ok: false,
