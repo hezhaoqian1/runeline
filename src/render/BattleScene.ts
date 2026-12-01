@@ -436,7 +436,11 @@ export class BattleScene extends Phaser.Scene {
     this.updateFloatingLabels(dtSec);
 
     if (this.bannerRemaining > 0) {
-      const hasBoss = snapshot.phase === 'wave' && snapshot.enemies.some((e) => e.isBoss);
+      const hasBoss =
+        snapshot.phase === 'wave' &&
+        (snapshot.activeBoss !== undefined
+          ? snapshot.activeBoss !== null
+          : snapshot.enemies.some((e) => e.isBoss));
       const targetX = hasBoss ? 830 : 785;
       const targetY = hasBoss ? 92 : 78;
       if (this.bannerText.x !== targetX || this.bannerText.y !== targetY) {
@@ -1205,6 +1209,7 @@ export class BattleScene extends Phaser.Scene {
           activePrepHeroId,
           targetSlot.terrain,
           snapshot.runeBonuses,
+          snapshot.weeklyMutators,
         );
         const baseRange = HERO_DEFS[activePrepHeroId].range * snapshot.runeBonuses.globalRangeMult;
 

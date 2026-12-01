@@ -222,6 +222,22 @@ export class ProceduralAudio {
     }
   }
 
+  private bindVoiceCleanup(osc: OscillatorNode, gain: GainNode): void {
+    osc.onended = () => {
+      osc.onended = null;
+      try {
+        osc.disconnect();
+      } catch {
+        // ignore already-disconnected oscillator
+      }
+      try {
+        gain.disconnect();
+      } catch {
+        // ignore already-disconnected gain
+      }
+    };
+  }
+
   private playArpeggio(freqs: readonly number[], stepSec: number, gainPeak: number): void {
     if (this.muted || this.volume <= 0) return;
     const ctx = this.ensureContext();
@@ -239,6 +255,7 @@ export class ProceduralAudio {
       gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.24);
       osc.connect(gain);
       gain.connect(ctx.destination);
+      this.bindVoiceCleanup(osc, gain);
       osc.start(start);
       osc.stop(start + 0.26);
     }
@@ -268,6 +285,7 @@ export class ProceduralAudio {
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
     osc.connect(gain);
     gain.connect(ctx.destination);
+    this.bindVoiceCleanup(osc, gain);
     osc.start(now);
     osc.stop(now + duration + 0.02);
   }

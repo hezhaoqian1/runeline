@@ -401,6 +401,7 @@ export class HudController {
   private lastSettingsKey = '';
   private lastReplayBarKey = '';
   private lastReplayAnalyticsKey = '';
+  private lastReplayAnalyticsTick = -1;
   private lastSettingsStructKey = '';
   private lastCustomKey = '';
   private lastCustomStructKey = '';
@@ -1523,13 +1524,21 @@ export class HudController {
     this.lowFpsTextEl.textContent = `⚡ 帧率偏低 (${Math.max(1, Math.round(measuredFps))} FPS)`;
   }
 
+  private getSnapshotActiveBoss(snapshot: SimSnapshot) {
+    if (snapshot.phase !== 'wave') return null;
+    return snapshot.activeBoss !== undefined
+      ? snapshot.activeBoss
+      : (snapshot.enemies.find((e) => e.isBoss) ?? null);
+  }
+
   render(snapshot: SimSnapshot, options: HudViewOptions): void {
     const isReplay = options.replayState !== null;
-    const hasActiveBoss = snapshot.phase === 'wave' && snapshot.enemies.some((e) => e.isBoss);
-    this.renderTopBar(snapshot, options);
+    const activeBoss = this.getSnapshotActiveBoss(snapshot);
+    const hasActiveBoss = activeBoss !== null;
+    this.renderTopBar(snapshot, options, hasActiveBoss);
     this.renderGuideBanner(options.guideTip);
     this.renderLiveUnlockToast(options.liveUnlockToast, hasActiveBoss);
-    this.renderBossBar(snapshot, options.ultPreviews);
+    this.renderBossBar(options.ultPreviews, activeBoss);
     this.renderResonancePill(snapshot, isReplay);
     this.renderSynergies(snapshot);
     this.renderRunes(snapshot);
@@ -1554,7 +1563,11 @@ export class HudController {
     this.renderCustomModal(options.customModal);
   }
 
-  private renderTopBar(snapshot: SimSnapshot, options: HudViewOptions): void {
+  private renderTopBar(
+    snapshot: SimSnapshot,
+    options: HudViewOptions,
+    hasActiveBoss: boolean,
+  ): void {
     const remainingEnemies = snapshot.enemies.length + snapshot.pendingSpawns;
     const readySummary =
       snapshot.phase === 'wave'
@@ -1576,8 +1589,6 @@ export class HudController {
             .join(' ')
         : '';
 
-    const hasActiveBoss =
-      snapshot.phase === 'wave' && snapshot.enemies.some((e) => e.isBoss);
     const skyGuideActive = options.guideTip !== null && options.guideTip.placement === 'sky';
     const diffDef = getDifficultyDef(snapshot.difficulty);
     let prepMismatchCount = 0;
@@ -1826,13 +1837,20 @@ export class HudController {
         options.selectedBench,
         options.hoveredSlot,
       );
+      let selectedSlotTerrainHint = '';
+      if (options.selectedSlot !== null && hoverSwapHint === null && options.selectedBench === null) {
+        const hlPct = Math.round((getTerrainBonus('highland', snapshot.weeklyMutators).rangeMult - 1) * 100);
+        const chPct = Math.round((getTerrainBonus('choke', snapshot.weeklyMutators).aoeDamageMult - 1) * 100);
+        const spPct = Math.round((getTerrainBonus('spring', snapshot.weeklyMutators).energyRateMult - 1) * 100);
+        selectedSlotTerrainHint = `已选 ${options.selectedSlot + 1} 号符位：悬停另一符位预览射程，点标金「绝配」换位（高台+${hlPct}%射程 / 隘口+${chPct}%范围伤 / 泉眼+${spPct}%回能）`;
+      }
       this.prepStripEl.textContent =
         hoverSwapHint !== null
           ? hoverSwapHint
           : options.selectedBench !== null
             ? '已选备战英雄：悬停预览射程，点击标金「绝配」符位上阵/替换'
             : options.selectedSlot !== null
-              ? `已选 ${options.selectedSlot + 1} 号符位：悬停另一符位预览射程，点标金「绝配」换位（高台+25%射程 / 隘口+25%范围伤 / 泉眼+30%回能）`
+              ? selectedSlotTerrainHint
               : prepMismatchCount > 0
                 ? `备战中：${prepMismatchCount} 名英雄失位(-${misPct}%伤)，点下方标橙符位换位 · ${shardHint}`
                 : prepSpotlightRunes
@@ -1900,10 +1918,9 @@ export class HudController {
   }
 
   private renderBossBar(
-    snapshot: SimSnapshot,
     ultPreviews: readonly (UltPreview | null)[],
+    boss: ReturnType<HudController['getSnapshotActiveBoss']>,
   ): void {
-    const boss = snapshot.phase === 'wave' ? snapshot.enemies.find((e) => e.isBoss) ?? null : null;
     if (!boss) {
       if (this.lastBossKey !== '') {
         this.lastBossKey = '';
@@ -2060,14 +2077,15 @@ export class HudController {
         ? focusSlot
         : (snapshot.heroes[0]?.slotIndex ?? 0);
     const slotDef = mapSlots[slotIndex]!;
-    const terrain = getTerrainBonus(slotDef.terrain);
+    const terrain = getTerrainBonus(slotDef.terrain, snapshot.weeklyMutators);
     const hero = snapshot.slots[slotIndex];
     const canMoveBench =
       !isReplay && snapshot.phase === 'prep' && snapshot.heroes.length > 1 && snapshot.bench.length < 6;
+    const doubleTerrainBit = snapshot.weeklyMutators.includes('mut_choke_mastery') ? 1 : 0;
 
     const key = hero
-      ? `${snapshot.mapId}:${snapshot.difficulty}:${slotIndex}:${hero.id}:${hero.star}:${Math.round(hero.effectiveRange)}:${canMoveBench ? 1 : 0}`
-      : `${snapshot.mapId}:${snapshot.difficulty}:${slotIndex}:empty:${snapshot.phase}`;
+      ? `${snapshot.mapId}:${snapshot.difficulty}:${doubleTerrainBit}:${slotIndex}:${hero.id}:${hero.star}:${Math.round(hero.effectiveRange)}:${canMoveBench ? 1 : 0}`
+      : `${snapshot.mapId}:${snapshot.difficulty}:${doubleTerrainBit}:${slotIndex}:empty:${snapshot.phase}`;
     const statsText = hero
       ? `伤 ${Math.round(hero.totalDamage)} · 杀 ${hero.kills} · 招 ${hero.ultCasts}`
       : '';
@@ -2197,6 +2215,7 @@ export class HudController {
       }
       if (this.lastReplayAnalyticsKey !== '') {
         this.lastReplayAnalyticsKey = '';
+        this.lastReplayAnalyticsTick = -1;
         this.replayAnalyticsEl.classList.add('hidden');
       }
       return;
@@ -2263,25 +2282,36 @@ export class HudController {
     if (!options.replayAnalyticsOpen) {
       if (this.lastReplayAnalyticsKey !== '') {
         this.lastReplayAnalyticsKey = '';
+        this.lastReplayAnalyticsTick = -1;
         this.replayAnalyticsEl.classList.add('hidden');
       }
     } else {
-      const heroSig = snapshot.heroes
-        .map((h) => `${h.id}:${h.slotIndex}:${h.star}:${Math.round(h.totalDamage)}:${h.kills}:${h.ultCasts}`)
-        .join(',');
-      const benchSig = snapshot.bench
-        .filter((b) => (b.totalDamage ?? 0) > 0 || (b.kills ?? 0) > 0 || (b.ultCasts ?? 0) > 0)
-        .map((b) => `${b.id}:b:${b.star}:${Math.round(b.totalDamage ?? 0)}:${b.kills ?? 0}:${b.ultCasts ?? 0}`)
-        .join(',');
-      const synSig = snapshot.synergies
-        .filter((s) => s.activeTier > 0)
-        .map((s) => `${s.tag}:${s.activeTier}`)
-        .join(',');
-      const aKey = `${snapshot.wave}|${snapshot.stats.perfectUlts}/${snapshot.stats.ultCasts}|${snapshot.stats.enemiesLeaked}|${heroSig}|${benchSig}|${synSig}`;
-      if (aKey !== this.lastReplayAnalyticsKey) {
-        this.lastReplayAnalyticsKey = aKey;
-        this.replayAnalyticsEl.classList.remove('hidden');
-        this.replayAnalyticsEl.innerHTML = this.renderAnalyticsHtml(snapshot);
+      const needsImmediate =
+        this.lastReplayAnalyticsKey === '' ||
+        rs.paused ||
+        rs.finished ||
+        snapshot.phase !== 'wave' ||
+        this.lastReplayAnalyticsTick < 0 ||
+        Math.abs(snapshot.tick - this.lastReplayAnalyticsTick) >= 24;
+      if (needsImmediate) {
+        const heroSig = snapshot.heroes
+          .map((h) => `${h.id}:${h.slotIndex}:${h.star}:${Math.round(h.totalDamage)}:${h.kills}:${h.ultCasts}`)
+          .join(',');
+        const benchSig = snapshot.bench
+          .filter((b) => (b.totalDamage ?? 0) > 0 || (b.kills ?? 0) > 0 || (b.ultCasts ?? 0) > 0)
+          .map((b) => `${b.id}:b:${b.star}:${Math.round(b.totalDamage ?? 0)}:${b.kills ?? 0}:${b.ultCasts ?? 0}`)
+          .join(',');
+        const synSig = snapshot.synergies
+          .filter((s) => s.activeTier > 0)
+          .map((s) => `${s.tag}:${s.activeTier}`)
+          .join(',');
+        const aKey = `${snapshot.wave}|${snapshot.stats.perfectUlts}/${snapshot.stats.ultCasts}|${snapshot.stats.enemiesLeaked}|${heroSig}|${benchSig}|${synSig}`;
+        this.lastReplayAnalyticsTick = snapshot.tick;
+        if (aKey !== this.lastReplayAnalyticsKey) {
+          this.lastReplayAnalyticsKey = aKey;
+          this.replayAnalyticsEl.classList.remove('hidden');
+          this.replayAnalyticsEl.innerHTML = this.renderAnalyticsHtml(snapshot);
+        }
       }
     }
   }
@@ -2319,7 +2349,8 @@ export class HudController {
       const swapKey = swapBadge ? `${swapBadge.tone}:${swapBadge.label}` : 'none';
 
       if (!hero) {
-        const emptyKey = `empty|${snapshot.mapId}|${slotKeyLabel}|${isSelected ? 1 : 0}|${snapshot.phase}|${isReplay ? 1 : 0}|${swapKey}`;
+        const doubleTerrainBit = snapshot.weeklyMutators.includes('mut_choke_mastery') ? 1 : 0;
+        const emptyKey = `empty|${snapshot.mapId}|${doubleTerrainBit}|${slotKeyLabel}|${isSelected ? 1 : 0}|${snapshot.phase}|${isReplay ? 1 : 0}|${swapKey}`;
         if (emptyKey === refs.lastRenderKey) continue;
         refs.lastRenderKey = emptyKey;
 
@@ -2331,7 +2362,7 @@ export class HudController {
         refs.nameEl.textContent = '空符位';
         refs.tagsEl.textContent = '';
         refs.tagsEl.style.display = 'none';
-        refs.ultEl.textContent = getTerrainBonus(slotDef.terrain).desc;
+        refs.ultEl.textContent = getTerrainBonus(slotDef.terrain, snapshot.weeklyMutators).desc;
         refs.energyTrackEl.style.display = 'none';
         if (swapBadge) {
           refs.statusEl.className = `prep-fit-badge ${swapBadge.tone}`;

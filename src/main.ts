@@ -183,6 +183,7 @@ class RunelineApp {
   private replayTheaterNoticeTimer = 0;
   private replayAnalyticsOpen = false;
   private lastReplaySnap: SimSnapshot | null = null;
+  private replayPausedSynced = false;
 
   private settingsModalOpen = false;
   private capturingKeyAction: KeyAction | null = null;
@@ -207,6 +208,12 @@ class RunelineApp {
   private accumulator = 0;
   private lastFrameMs = 0;
   private static readonly EMPTY_EVENTS: readonly SimEvent[] = [];
+  private static readonly CLOSED_BACKUP_SUMMARY = {
+    totalRuns: 0,
+    codexDiscovered: 0,
+    codexTotal: 77,
+    achievementsUnlocked: 0,
+  } as const;
 
   private hudDirtyCounter = 0;
   private ultPreviewDirtyCounter = 0;
@@ -711,7 +718,10 @@ class RunelineApp {
             : (this.lastNonWaveSnap ?? this.sim.getSnapshot())));
     const hasBoss =
       activeSnap.phase === 'wave' &&
-      (activeSnap.anyBossTelegraph || activeSnap.enemies.some((e) => e.isBoss));
+      (activeSnap.anyBossTelegraph ||
+        (activeSnap.activeBoss !== undefined
+          ? activeSnap.activeBoss !== null
+          : activeSnap.enemies.some((e) => e.isBoss)));
     const mood = resolveBgmMood({
       phase: activeSnap.phase,
       hasBoss,
@@ -741,6 +751,9 @@ class RunelineApp {
   private applySceneSettings(): void {
     const s = this.settingsStore.get();
     this.scene.setRenderSettings(s.quality, s.screenShake);
+    if (this.replayPlayer !== null) {
+      this.replayPausedSynced = false;
+    }
   }
 
   private syncLowFpsBanner(): void {
@@ -1746,6 +1759,7 @@ class RunelineApp {
     this.blurActiveElement();
     this.replayPlayer = null;
     this.lastReplaySnap = null;
+    this.replayPausedSynced = false;
     this.replayAccumulator = 0;
     this.replayTheaterNotice = '';
     this.replayTheaterNoticeTimer = 0;
@@ -1777,6 +1791,7 @@ class RunelineApp {
     this.blurActiveElement();
     this.audio.unlock();
     this.replayPlayer.togglePaused();
+    this.replayPausedSynced = false;
     this.replayAccumulator = 0;
     this.lastFrameMs = performance.now();
     this.renderHudNow();
@@ -1833,6 +1848,7 @@ class RunelineApp {
     const rSim = this.replayPlayer.getSim();
     const snap = rSim.getSnapshot();
     this.lastReplaySnap = snap;
+    this.replayPausedSynced = false;
     const ultPreviews = this.computeUltPreviewsForSim(rSim, snap);
     this.lastUltPreviews = ultPreviews;
     this.hudDirtyCounter = 0;
@@ -1960,7 +1976,11 @@ class RunelineApp {
     }
   }
 
-  private syncLiveDiscoveries(snap: SimSnapshot, events: readonly SimEvent[] = []): boolean {
+  private syncLiveDiscoveries(
+    snap: SimSnapshot,
+    events: readonly SimEvent[] = [],
+    scanEnemies = true,
+  ): boolean {
     if (
       this.isBench400 ||
       this.isCustomMode ||
@@ -1972,6 +1992,7 @@ class RunelineApp {
     }
     const out = this.meta.recordLiveDiscovery(snap, events, {
       alreadyCountedPerfectUlts: this.endlessContinuationBase?.perfectUlts ?? 0,
+      scanEnemies,
     });
     if (!out.changed) {
       return false;
@@ -2288,6 +2309,9 @@ class RunelineApp {
   }
 
   private syncSceneSelection(snap?: SimSnapshot): void {
+    if (this.replayPlayer !== null) {
+      this.replayPausedSynced = false;
+    }
     if (this.selectedSlot === null && this.selectedBench === null) {
       this.scene.setSelection(null, this.hoveredSlot, null);
       return;
@@ -2663,8 +2687,8 @@ class RunelineApp {
         dailySeed: getDailyChallengeSeed(this.todayDailyDate),
         currentWeeklyKey: this.currentWeeklyKey,
         metaData: this.meta.getData(),
-        unlockedHeroCount: this.meta.getUnlockedHeroes().length,
-        unlockedRuneCount: this.meta.getUnlockedRunes().length,
+        unlockedHeroCount: this.meta.getUnlockedHeroCount(),
+        unlockedRuneCount: this.meta.getUnlockedRuneCount(),
         activeHeroPoolCount: this.activeHeroPoolCount,
         activeRunePoolCount: this.activeRunePoolCount,
         unlockFeedback: this.metaUnlockNotice,
@@ -2679,16 +2703,18 @@ class RunelineApp {
         statusMessage: this.settingsStatusMsg,
         pwa: this.pwa.getState(),
         bgmMood: this.currentBgmMood,
-        backupSummary: (() => {
-          const md = this.meta.getData();
-          const codex = getCodexProgressSummary(md);
-          return {
-            totalRuns: md.totalRuns,
-            codexDiscovered: codex.totalDiscovered,
-            codexTotal: codex.totalItems,
-            achievementsUnlocked: md.unlockedAchievements.length,
-          };
-        })(),
+        backupSummary: this.settingsModalOpen
+          ? (() => {
+              const md = this.meta.getData();
+              const codex = getCodexProgressSummary(md);
+              return {
+                totalRuns: md.totalRuns,
+                codexDiscovered: codex.totalDiscovered,
+                codexTotal: codex.totalItems,
+                achievementsUnlocked: md.unlockedAchievements.length,
+              };
+            })()
+          : RunelineApp.CLOSED_BACKUP_SUMMARY,
       },
       keybindings: settings.keybindings,
       ultPreviews,
@@ -2743,11 +2769,15 @@ class RunelineApp {
       const rs = this.replayPlayer.getState();
       if (rs.paused || rs.finished) {
         this.replayAccumulator = 0;
-        const rSnap = this.lastReplaySnap ?? (this.lastReplaySnap = this.replayPlayer.getSnapshot());
-        this.scene.syncState(rSnap, RunelineApp.EMPTY_EVENTS, rawDt, this.lastUltPreviews);
+        if (!this.replayPausedSynced) {
+          this.replayPausedSynced = true;
+          const rSnap = this.lastReplaySnap ?? (this.lastReplaySnap = this.replayPlayer.getSnapshot());
+          this.scene.syncState(rSnap, RunelineApp.EMPTY_EVENTS, 0, this.lastUltPreviews);
+        }
         this.rafId = requestAnimationFrame(this.loop);
         return;
       }
+      this.replayPausedSynced = false;
 
       this.replayAccumulator += rawDt * rs.speed;
       const maxCatchup = rs.speed === 4 ? 6 : rs.speed === 2 ? 3 : 2;
@@ -2856,11 +2886,9 @@ class RunelineApp {
     this.lastNonWaveSnap = snap.phase === 'wave' ? null : snap;
     this.lastWaveSnap = snap.phase === 'wave' ? snap : null;
     this.maybeRecordFinishedRun(snap, events);
-    const discoveryToastShown = this.syncLiveDiscoveries(snap, events);
-    this.checkLiveMilestoneToast(snap);
     this.onboarding.syncFromSnapshot(snap, events);
 
-    let hasStructural = discoveryToastShown;
+    let hasStructural = false;
     let hasWaveCleared = false;
     let hasUrgentUltPreviewTrigger = false;
     let hasSoftUltPreviewTrigger = false;
@@ -2889,6 +2917,16 @@ class RunelineApp {
     this.ultPreviewDirtyCounter += tickAdvance;
     const periodicHudTick = this.hudDirtyCounter >= periodicTicks;
     const periodicUltTick = this.ultPreviewDirtyCounter >= periodicTicks;
+
+    // Throttle live codex enemy-array scanning & milestone checks off 60Hz steady-state frames while
+    // still recording event-driven interrupts/achievements on the exact tick they occur.
+    if (periodicHudTick || hasStructural) {
+      if (this.syncLiveDiscoveries(snap, events, periodicHudTick)) {
+        hasStructural = true;
+      }
+      this.checkLiveMilestoneToast(snap);
+    }
+
     const refreshHudNow = hasStructural || periodicHudTick;
     const deferDenseUltPreview =
       hasSoftUltPreviewTrigger &&

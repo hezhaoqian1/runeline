@@ -278,7 +278,10 @@ export class OnboardingTracker {
           ? '[1~8]'
           : '对应符位键';
 
-      const activeBoss = snapshot.enemies.find((e) => e.isBoss);
+      const activeBoss =
+        snapshot.activeBoss !== undefined
+          ? snapshot.activeBoss
+          : snapshot.enemies.find((e) => e.isBoss);
       if (activeBoss && !this.completed.has('boss_interrupt')) {
         const slotKeysLabel = formatSlotKeys();
         return {

@@ -142,7 +142,12 @@ export function formatPrepSwapHint(
     const def = HERO_DEFS[benchHero.id];
     const badge = describeSwapFitBadge(benchHero.id, targetSlot.terrain, snapshot.difficulty, true);
     const projRange = Math.round(
-      computeProjectedHeroRange(benchHero.id, targetSlot.terrain, snapshot.runeBonuses),
+      computeProjectedHeroRange(
+        benchHero.id,
+        targetSlot.terrain,
+        snapshot.runeBonuses,
+        snapshot.weeklyMutators,
+      ),
     );
     const replaceSuffix = targetHero ? `（替换 ${HERO_DEFS[targetHero.id].name} 入备战）` : '';
     return `点击部署至 #${hoveredSlot + 1} ${targetSlot.label}：${def.name}「${badge.shortLabel}」· 射程 ${projRange}px${replaceSuffix}`;
@@ -156,7 +161,12 @@ export function formatPrepSwapHint(
     const srcBadge = describeSwapFitBadge(srcHero.id, targetSlot.terrain, snapshot.difficulty, false);
     const curRange = Math.round(srcHero.effectiveRange);
     const nextRange = Math.round(
-      computeProjectedHeroRange(srcHero.id, targetSlot.terrain, snapshot.runeBonuses),
+      computeProjectedHeroRange(
+        srcHero.id,
+        targetSlot.terrain,
+        snapshot.runeBonuses,
+        snapshot.weeklyMutators,
+      ),
     );
     const rangeDiff = nextRange - curRange;
     const rangePart =

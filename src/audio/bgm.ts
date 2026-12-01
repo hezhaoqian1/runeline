@@ -139,6 +139,7 @@ export class ProceduralBgm {
   private barIndex = 0;
   private nextStepTime = 0;
   private cadencePlayedForMood: 'victory' | 'defeat' | null = null;
+  private readonly activeDrones = new Set<{ osc: OscillatorNode; gain: GainNode }>();
   private destroyed = false;
 
   constructor(getContext: () => AudioContext | null) {
@@ -181,13 +182,16 @@ export class ProceduralBgm {
     this.bossTelegraph = Boolean(state.bossTelegraph);
 
     if (moodChanged) {
+      const ctx = this.getRunningContext();
+      if (ctx) {
+        this.fadeOutActiveDrones(ctx);
+      }
       if (state.mood !== 'victory' && state.mood !== 'defeat') {
         this.cadencePlayedForMood = null;
         this.stepIndex = 0;
         this.barIndex = 0;
-        const ctx = this.getRunningContext();
         if (ctx) {
-          this.nextStepTime = ctx.currentTime + 0.08;
+          this.nextStepTime = Math.max(this.nextStepTime, ctx.currentTime + 0.08);
         }
       } else {
         this.cadencePlayedForMood = null;
@@ -201,18 +205,31 @@ export class ProceduralBgm {
     if (this.destroyed || this.muted || this.volume <= 0) return;
     const ctx = this.getRunningContext();
     if (!ctx) return;
-    const master = this.ensureMasterGain(ctx);
-    if (!master) return;
     const now = ctx.currentTime + 0.02;
+    // Use an independent short-lived GainNode so testing BGM works audibly even when BGM is paused
+    const testGain = ctx.createGain();
+    testGain.gain.setValueAtTime(this.volume * MAX_BGM_GAIN, now);
+    testGain.connect(ctx.destination);
     const notes = [NOTE.D4, NOTE.Fs4, NOTE.A4, NOTE.D5];
     for (let i = 0; i < notes.length; i++) {
-      this.schedulePluck(ctx, master, notes[i]!, now + i * 0.13, 0.72, 0.42, 1900);
+      const isLast = i === notes.length - 1;
+      this.schedulePluck(
+        ctx,
+        testGain,
+        notes[i]!,
+        now + i * 0.13,
+        0.72,
+        0.42,
+        1900,
+        isLast ? testGain : undefined,
+      );
     }
   }
 
   destroy(): void {
     this.destroyed = true;
     this.stopScheduler();
+    this.activeDrones.clear();
     if (this.masterGain && this.boundCtx) {
       try {
         this.masterGain.gain.cancelScheduledValues(this.boundCtx.currentTime);
@@ -458,6 +475,21 @@ export class ProceduralBgm {
     };
   }
 
+  private fadeOutActiveDrones(ctx: AudioContext): void {
+    if (this.activeDrones.size === 0) return;
+    const now = ctx.currentTime;
+    for (const drone of this.activeDrones) {
+      try {
+        drone.gain.gain.cancelScheduledValues(now);
+        drone.gain.gain.setTargetAtTime(0.0001, now, 0.025);
+        drone.osc.stop(now + 0.09);
+      } catch {
+        // ignore already-stopped drone
+      }
+    }
+    this.activeDrones.clear();
+  }
+
   private schedulePluck(
     ctx: AudioContext,
     dest: GainNode,
@@ -466,6 +498,7 @@ export class ProceduralBgm {
     duration: number,
     peak: number,
     filterHz: number,
+    extraCleanup?: AudioNode,
   ): void {
     const osc = ctx.createOscillator();
     const filter = ctx.createBiquadFilter();
@@ -486,7 +519,11 @@ export class ProceduralBgm {
     osc.connect(filter);
     filter.connect(gain);
     gain.connect(dest);
-    this.bindVoiceCleanup(osc, osc, filter, gain);
+    if (extraCleanup) {
+      this.bindVoiceCleanup(osc, osc, filter, gain, extraCleanup);
+    } else {
+      this.bindVoiceCleanup(osc, osc, filter, gain);
+    }
 
     osc.start(start);
     osc.stop(start + duration + 0.025);
@@ -536,7 +573,22 @@ export class ProceduralBgm {
 
     osc.connect(gain);
     gain.connect(dest);
-    this.bindVoiceCleanup(osc, osc, gain);
+    const entry = { osc, gain };
+    this.activeDrones.add(entry);
+    osc.onended = () => {
+      osc.onended = null;
+      this.activeDrones.delete(entry);
+      try {
+        osc.disconnect();
+      } catch {
+        // ignore
+      }
+      try {
+        gain.disconnect();
+      } catch {
+        // ignore
+      }
+    };
     osc.start(start);
     osc.stop(start + duration + 0.03);
   }

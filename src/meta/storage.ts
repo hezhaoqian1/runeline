@@ -194,6 +194,7 @@ export interface MetaProgressData {
 
 export interface LiveDiscoveryOptions {
   readonly alreadyCountedPerfectUlts?: number;
+  readonly scanEnemies?: boolean;
 }
 
 export interface LiveDiscoveryOutcome {
@@ -1383,6 +1384,9 @@ export class MetaProgressStore {
   private discoveredEnemySet = new Set<EnemyId>();
   private discoveredPactSet = new Set<EndlessPactId>();
   private unlockedAchievementSet = new Set<AchievementId>();
+  private cachedUnlockedForData: MetaProgressData | null = null;
+  private cachedUnlockedHeroCount = 0;
+  private cachedUnlockedRuneCount = 0;
 
   constructor(storage: StorageLike | null = getDefaultStorage()) {
     this.storage = storage;
@@ -1441,6 +1445,28 @@ export class MetaProgressStore {
     if (this.data.unlockAllOverride) return ALL_HERO_IDS;
     const set = this.getPermanentlyUnlockedHeroSet();
     return ALL_HERO_IDS.filter((id) => set.has(id));
+  }
+
+  private ensureUnlockedCountsCached(): void {
+    if (this.cachedUnlockedForData === this.data) return;
+    this.cachedUnlockedForData = this.data;
+    if (this.data.unlockAllOverride) {
+      this.cachedUnlockedHeroCount = ALL_HERO_IDS.length;
+      this.cachedUnlockedRuneCount = ALL_RUNE_IDS.length;
+    } else {
+      this.cachedUnlockedHeroCount = this.getPermanentlyUnlockedHeroSet().size;
+      this.cachedUnlockedRuneCount = this.getPermanentlyUnlockedRuneSet().size;
+    }
+  }
+
+  getUnlockedHeroCount(): number {
+    this.ensureUnlockedCountsCached();
+    return this.cachedUnlockedHeroCount;
+  }
+
+  getUnlockedRuneCount(): number {
+    this.ensureUnlockedCountsCached();
+    return this.cachedUnlockedRuneCount;
   }
 
   isHeroPermanentlyUnlocked(heroId: HeroId): boolean {
@@ -1644,13 +1670,13 @@ export class MetaProgressStore {
     events: readonly SimEvent[] = [],
     options?: LiveDiscoveryOptions,
   ): LiveDiscoveryOutcome {
-    const newlyDiscoveredHeroes: HeroId[] = [];
+    let newlyDiscoveredHeroes: HeroId[] | null = null;
     let hasThreeStarNow = this.data.hasThreeStarHero;
     for (let i = 0; i < snapshot.heroes.length; i++) {
       const h = snapshot.heroes[i]!;
       if (!this.discoveredHeroSet.has(h.id) && hasOwn(HERO_DEFS, h.id)) {
         this.discoveredHeroSet.add(h.id);
-        newlyDiscoveredHeroes.push(h.id);
+        (newlyDiscoveredHeroes ??= []).push(h.id);
       }
       if (h.star === 3) hasThreeStarNow = true;
     }
@@ -1658,27 +1684,28 @@ export class MetaProgressStore {
       const b = snapshot.bench[i]!;
       if (!this.discoveredHeroSet.has(b.id) && hasOwn(HERO_DEFS, b.id)) {
         this.discoveredHeroSet.add(b.id);
-        newlyDiscoveredHeroes.push(b.id);
+        (newlyDiscoveredHeroes ??= []).push(b.id);
       }
       if (b.star === 3) hasThreeStarNow = true;
     }
 
-    const newlyDiscoveredRunes: RuneId[] = [];
+    let newlyDiscoveredRunes: RuneId[] | null = null;
     for (let i = 0; i < snapshot.runes.length; i++) {
       const r = snapshot.runes[i]!;
       if (!this.discoveredRuneSet.has(r) && hasOwn(RUNE_DEFS, r)) {
         this.discoveredRuneSet.add(r);
-        newlyDiscoveredRunes.push(r);
+        (newlyDiscoveredRunes ??= []).push(r);
       }
     }
 
-    const newlyDiscoveredEnemies: EnemyId[] = [];
-    if (this.discoveredEnemySet.size < ALL_ENEMY_IDS.length) {
+    let newlyDiscoveredEnemies: EnemyId[] | null = null;
+    const shouldScanEnemies = options?.scanEnemies !== false;
+    if (shouldScanEnemies && this.discoveredEnemySet.size < ALL_ENEMY_IDS.length) {
       for (let i = 0; i < snapshot.enemies.length; i++) {
         const eType = snapshot.enemies[i]!.type;
         if (!this.discoveredEnemySet.has(eType) && hasOwn(ENEMY_DEFS, eType)) {
           this.discoveredEnemySet.add(eType);
-          newlyDiscoveredEnemies.push(eType);
+          (newlyDiscoveredEnemies ??= []).push(eType);
         }
       }
     }
@@ -1698,16 +1725,16 @@ export class MetaProgressStore {
         hasOwn(ENEMY_DEFS, ev.enemyType)
       ) {
         this.discoveredEnemySet.add(ev.enemyType);
-        newlyDiscoveredEnemies.push(ev.enemyType);
+        (newlyDiscoveredEnemies ??= []).push(ev.enemyType);
       }
     }
 
-    const newlyDiscoveredPacts: EndlessPactId[] = [];
+    let newlyDiscoveredPacts: EndlessPactId[] | null = null;
     for (let i = 0; i < snapshot.endlessPacts.length; i++) {
       const p = snapshot.endlessPacts[i]!;
       if (!this.discoveredPactSet.has(p) && isValidEndlessPactId(p)) {
         this.discoveredPactSet.add(p);
-        newlyDiscoveredPacts.push(p);
+        (newlyDiscoveredPacts ??= []).push(p);
       }
     }
 
@@ -1724,10 +1751,10 @@ export class MetaProgressStore {
     const nextBestRunPacts = Math.max(this.data.bestRunPacts, snapshot.endlessPacts.length);
     const nextBossInterrupts = this.data.totalBossInterrupts + bossInterruptDelta;
     const baseStateChanged =
-      newlyDiscoveredHeroes.length > 0 ||
-      newlyDiscoveredRunes.length > 0 ||
-      newlyDiscoveredEnemies.length > 0 ||
-      newlyDiscoveredPacts.length > 0 ||
+      newlyDiscoveredHeroes !== null ||
+      newlyDiscoveredRunes !== null ||
+      newlyDiscoveredEnemies !== null ||
+      newlyDiscoveredPacts !== null ||
       bossInterruptDelta > 0 ||
       hasThreeStarNow !== this.data.hasThreeStarHero ||
       hasSixSynergyNow !== this.data.hasSixTierSynergy ||
@@ -1766,19 +1793,19 @@ export class MetaProgressStore {
           hasSixTierSynergy: hasSixSynergyNow,
           bestRunPacts: nextBestRunPacts,
           discoveredHeroes:
-            newlyDiscoveredHeroes.length > 0
+            newlyDiscoveredHeroes !== null
               ? ALL_HERO_IDS.filter((id) => this.discoveredHeroSet.has(id))
               : this.data.discoveredHeroes,
           discoveredRunes:
-            newlyDiscoveredRunes.length > 0
+            newlyDiscoveredRunes !== null
               ? ALL_RUNE_IDS.filter((id) => this.discoveredRuneSet.has(id))
               : this.data.discoveredRunes,
           discoveredEnemies:
-            newlyDiscoveredEnemies.length > 0
+            newlyDiscoveredEnemies !== null
               ? ALL_ENEMY_IDS.filter((id) => this.discoveredEnemySet.has(id))
               : this.data.discoveredEnemies,
           discoveredPacts:
-            newlyDiscoveredPacts.length > 0
+            newlyDiscoveredPacts !== null
               ? ALL_ENDLESS_PACT_IDS.filter((id) => this.discoveredPactSet.has(id))
               : this.data.discoveredPacts,
         }
@@ -1821,10 +1848,10 @@ export class MetaProgressStore {
     this.save();
 
     return {
-      newlyDiscoveredHeroes,
-      newlyDiscoveredRunes,
-      newlyDiscoveredEnemies,
-      newlyDiscoveredPacts,
+      newlyDiscoveredHeroes: newlyDiscoveredHeroes ?? EMPTY_LIVE_DISCOVERY.newlyDiscoveredHeroes,
+      newlyDiscoveredRunes: newlyDiscoveredRunes ?? EMPTY_LIVE_DISCOVERY.newlyDiscoveredRunes,
+      newlyDiscoveredEnemies: newlyDiscoveredEnemies ?? EMPTY_LIVE_DISCOVERY.newlyDiscoveredEnemies,
+      newlyDiscoveredPacts: newlyDiscoveredPacts ?? EMPTY_LIVE_DISCOVERY.newlyDiscoveredPacts,
       newlyUnlockedAchievements,
       achievementShardsEarned,
       changed: true,
