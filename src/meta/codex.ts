@@ -1,0 +1,586 @@
+import {
+  ALL_ENDLESS_PACT_IDS,
+  ALL_ENEMY_IDS,
+  ALL_HERO_IDS,
+  ALL_MAP_IDS,
+  ALL_RUNE_IDS,
+  ENDLESS_PACT_DEFS,
+  ENEMY_DEFS,
+  isValidMapId,
+  type EndlessPactDef,
+  type EndlessPactId,
+  type EnemyDef,
+  type EnemyId,
+  type MapId,
+} from '../sim';
+import type { MetaProgressData } from './storage';
+
+export interface EnemyCodexMeta {
+  readonly firstWaveHint: string;
+  readonly roleTag: string;
+  readonly mechanicSummary: string;
+  readonly counterTip: string;
+}
+
+export interface EnemyCodexEntry {
+  readonly id: EnemyId;
+  readonly def: EnemyDef;
+  readonly meta: EnemyCodexMeta;
+  readonly discovered: boolean;
+  readonly isBoss: boolean;
+  readonly discoverHint: string;
+}
+
+export interface PactCodexMeta {
+  readonly unlockHint: string;
+  readonly bestFor: string;
+}
+
+export interface PactCodexEntry {
+  readonly id: EndlessPactId;
+  readonly def: EndlessPactDef;
+  readonly meta: PactCodexMeta;
+  readonly discovered: boolean;
+  readonly discoverHint: string;
+}
+
+export type AchievementCategory = 'campaign' | 'collection' | 'mastery' | 'endless';
+
+export const ACHIEVEMENT_CATEGORY_LABELS: Readonly<Record<AchievementCategory, string>> = {
+  campaign: '战役征途',
+  collection: '收藏构筑',
+  mastery: '手操精进',
+  endless: '飞升无尽',
+};
+
+export type AchievementId =
+  | 'ach_first_blood'
+  | 'ach_clear_30'
+  | 'ach_flawless_clear'
+  | 'ach_all_maps_master'
+  | 'ach_three_star'
+  | 'ach_six_synergy'
+  | 'ach_codex_half'
+  | 'ach_bestiary_complete'
+  | 'ach_perfect_15_run'
+  | 'ach_boss_breaker'
+  | 'ach_perfect_100_total'
+  | 'ach_daily_clear'
+  | 'ach_ascension_2'
+  | 'ach_ascension_3'
+  | 'ach_endless_40'
+  | 'ach_pact_collector';
+
+export interface AchievementDef {
+  readonly id: AchievementId;
+  readonly category: AchievementCategory;
+  readonly title: string;
+  readonly desc: string;
+  readonly shardReward: number;
+  readonly icon: string;
+}
+
+export interface AchievementCodexEntry {
+  readonly def: AchievementDef;
+  readonly unlocked: boolean;
+  readonly progressText: string;
+  readonly progressRatio: number;
+}
+
+export interface AchievementEvalContext {
+  readonly liveWaveCleared?: number;
+  readonly liveRunPerfectUlts?: number;
+  readonly liveTotalPerfectUlts?: number;
+  readonly liveHasThreeStar?: boolean;
+  readonly liveHasSixSynergy?: boolean;
+  readonly liveRunPactCount?: number;
+  readonly liveEndlessWave?: number;
+}
+
+export interface CodexBucketCount {
+  readonly discovered: number;
+  readonly total: number;
+}
+
+export interface CodexProgressSummary {
+  readonly heroes: CodexBucketCount;
+  readonly runes: CodexBucketCount;
+  readonly enemies: CodexBucketCount;
+  readonly pacts: CodexBucketCount;
+  readonly totalDiscovered: number;
+  readonly totalItems: number;
+  readonly achievementsUnlocked: number;
+  readonly achievementsTotal: number;
+}
+
+export const ENEMY_CODEX_META: Readonly<Record<EnemyId, EnemyCodexMeta>> = {
+  ink_runner: {
+    firstWaveHint: '第 1 波起出没',
+    roleTag: '疾速先锋',
+    mechanicSummary: '移速极快、成群冲锋，漏关虽仅扣 1 血但极易靠数量压垮后段防线。',
+    counterTip: '在隘口放置范围溅射或减速英雄，一次群清成群墨行魅。',
+  },
+  stone_brute: {
+    firstWaveHint: '第 1 波起出没',
+    roleTag: '重甲肉盾',
+    mechanicSummary: '48 点高护甲大幅减免普通物理伤害，移速虽慢但会吸收大量前排火力。',
+    counterTip: '优先搭配锋/焰破甲、灼烧或星系直伤，避免纯低伤普攻刮痧。',
+  },
+  gale_moth: {
+    firstWaveHint: '第 3 波起出没',
+    roleTag: '飞行越障',
+    mechanicSummary: '空中飞行且免疫击退，普通近战难以拦阻，常与地面重甲同步夹击。',
+    counterTip: '高台位放置远程或霜/星系对空火力，提防风纸蛾成群穿线。',
+  },
+  mist_shade: {
+    firstWaveHint: '第 4 波起出没',
+    roleTag: '潜行偷袭',
+    mechanicSummary: '自带潜行且移速高达 94，未显形前无法被常规普攻直接锁定，漏关扣 3 血。',
+    counterTip: '凑出影(2)自动反隐，或用溅射、地面法阵与手动大招强制显形。',
+  },
+  scroll_summoner: {
+    firstWaveHint: '第 9 波起出没',
+    roleTag: '召唤增援',
+    mechanicSummary: '每 5.5 秒召唤 2 名墨行魅（单怪上限 6 名），放任不管会滚雪球淹没阵线。',
+    counterTip: '高台远程与爆发大招优先集火点杀，切勿拖入持久战。',
+  },
+  ink_slime: {
+    firstWaveHint: '第 7 波起出没',
+    roleTag: '亡语分裂',
+    mechanicSummary: '被击杀时立刻分裂出 3 名墨行魅，单体点杀极易在阵眼附近瞬间漏怪。',
+    counterTip: '在道中隘口提前用范围溅射或霜焰大招连同分裂体一并清空。',
+  },
+  lotus_mender: {
+    firstWaveHint: '第 8 波起出没',
+    roleTag: '范围治疗',
+    mechanicSummary: '每 2.9 秒为 135px 内友军回复 14% 生命，与重甲/护盾怪同行时极难突破。',
+    counterTip: '优先以大招或高台单点秒杀，避免敌群血线反复抬满。',
+  },
+  ward_turtle: {
+    firstWaveHint: '第 6 波起出没',
+    roleTag: '厚盾护体',
+    mechanicSummary: '入场自带 55% 最大生命墨盾；持盾期抵御普攻控场与影(6)斩杀。',
+    counterTip: '卡「破阵绝机」放手动大招享高额碎盾倍率，迅速撕开护盾再集火。',
+  },
+  ember_mite: {
+    firstWaveHint: '第 11 波起出没',
+    roleTag: '亡语自爆',
+    mechanicSummary: '未冰封状态下被击杀会自爆，加速 120px 内敌军并抽取最近英雄 8 点能量。',
+    counterTip: '先以霜系冰封再斩杀可完全免除自爆，或在高台远距离提前点清。',
+  },
+  elite_warden: {
+    firstWaveHint: '第 13 波起出没',
+    roleTag: '高甲精英',
+    mechanicSummary: '55 护甲 + 30% 墨盾 + 45% 控场抗性与 50% 退抗，漏关重伤 4 点阵眼生命。',
+    counterTip: '先破盾再挂破甲/易伤连招，留满能破阵绝机在密集段集中斩杀。',
+  },
+  boss_w5_rocklord: {
+    firstWaveHint: '第 5 波关底首领',
+    roleTag: '首领 · 厚盾净控',
+    mechanicSummary: '技能「石甲震山」：为自身叠加 20% 墨盾并清除减速，高甲耐打。',
+    counterTip: '见 1.2s 红警立刻按大招打断施法，破盾后趁易伤窗口集中灌伤。',
+  },
+  boss_w10_mistqueen: {
+    firstWaveHint: '第 10 波关底首领',
+    roleTag: '首领 · 隐身召魅',
+    mechanicSummary: '自带潜行；技能「千纸召魅」重新隐身并召唤 4 名墨行魅干扰火力。',
+    counterTip: '带影(2)反隐或留范围大招破隐兼断技，不让其反复隐身滚出怪群。',
+  },
+  boss_w15_frostgale: {
+    firstWaveHint: '第 15 波关底首领',
+    roleTag: '首领 · 飞行突进',
+    mechanicSummary: '全程飞行且免疫击退；技能「疾风掠径」瞬间沿道前冲 90px 直逼阵眼。',
+    counterTip: '高台布置主力对空输出，红警必断，否则两次突进就会逼近终点。',
+  },
+  boss_w20_healer_king: {
+    firstWaveHint: '第 20 波关底首领',
+    roleTag: '首领 · 群体回春',
+    mechanicSummary: '技能「墨莲回春」为 180px 内至多 8 名友军回复 22% 生命并附加 20% 墨盾（自身仅回 3% 生命），拖战极难突破。',
+    counterTip: '严守 1.2s 破招窗口打断回春与加盾，同时先清掉护卫青莲医魅。',
+  },
+  boss_w25_ember_titan: {
+    firstWaveHint: '第 25 波关底首领',
+    roleTag: '首领 · 夺灵召爆',
+    mechanicSummary: '技能「炭火夺灵」抽取能量最高 2 名英雄各 15 能量，并召唤 2 名爆炭魅。',
+    counterTip: '攒好至少 2 名满能英雄轮流破招，避免主力被抽空能量陷入断档。',
+  },
+  boss_w30_ink_sovereign: {
+    firstWaveHint: '第 30 波终战首领',
+    roleTag: '终战首领 · 三相',
+    mechanicSummary: '技能「墨潮覆岳」三相轮转：叠盾 / 召墨行魅 / 突进 70px，且漏关一击破阵（20 伤）。',
+    counterTip: '全员留绝机连招轮番破招，先清医魅与龟魅，压住三相节奏即可封山告捷。',
+  },
+};
+
+export const PACT_CODEX_META: Readonly<Record<EndlessPactId, PactCodexMeta>> = {
+  pact_star_ascend: {
+    unlockHint: '无尽第 35/40/45+ 波首领战后三选一点亮',
+    bestFor: '主力 2★ 冲 3★ 或全队满星时追极速破血，需注意敌速 +6% 的防线容错。',
+  },
+  pact_tag_imprint: {
+    unlockHint: '无尽第 35/40/45+ 波首领战后三选一点亮',
+    bestFor: '无副作用万能强化：冲刺双 6 阶神阵，或满阶后稳拿全队 +15% 伤害。',
+  },
+  pact_overdrive_ult: {
+    unlockHint: '无尽第 35/40/45+ 波首领战后三选一点亮',
+    bestFor: '玄盾潮轮次与手操达人首选，绝机 +35% 伤与 2.2× 碎盾大幅提速清场。',
+  },
+  pact_gate_fortify: {
+    unlockHint: '无尽第 35/40/45+ 波首领战后三选一点亮',
+    bestFor: '阵眼残血或高飞升冲高层保命神器，立刻回 5 血并永久抬高每波护盾底盘。',
+  },
+  pact_spirit_reforge: {
+    unlockHint: '无尽第 35/40/45+ 波首领战后三选一点亮',
+    bestFor: '重随耗尽或依赖高频大招连发时首选，+3 重随加全队 +15% 回能提速循环。',
+  },
+};
+
+export const ACHIEVEMENTS: readonly AchievementDef[] = [
+  // Campaign (4)
+  {
+    id: 'ach_first_blood',
+    category: 'campaign',
+    title: '初试锋芒',
+    desc: '成功击退第 1 波山魅（闯过第 1 波）',
+    shardReward: 25,
+    icon: '⚔',
+  },
+  {
+    id: 'ach_clear_30',
+    category: 'campaign',
+    title: '青崖问道',
+    desc: '通关第 30 波完整战役',
+    shardReward: 40,
+    icon: '⛰',
+  },
+  {
+    id: 'ach_flawless_clear',
+    category: 'campaign',
+    title: '金汤不破',
+    desc: '阵眼满血通关第 30 波完整战役',
+    shardReward: 60,
+    icon: '🛡',
+  },
+  {
+    id: 'ach_all_maps_master',
+    category: 'campaign',
+    title: '山河踏遍',
+    desc: `全部 ${ALL_MAP_IDS.length} 张山道各至少通关 1 次`,
+    shardReward: 80,
+    icon: '🗺',
+  },
+
+  // Collection & Build (4)
+  {
+    id: 'ach_three_star',
+    category: 'collection',
+    title: '三星登峰',
+    desc: '单局合出任意 1 名 3★ 英雄',
+    shardReward: 35,
+    icon: '★',
+  },
+  {
+    id: 'ach_six_synergy',
+    category: 'collection',
+    title: '六脉贯通',
+    desc: '单局激活任意 1 项 6 阶羁绊',
+    shardReward: 45,
+    icon: '✦',
+  },
+  {
+    id: 'ach_codex_half',
+    category: 'collection',
+    title: '墨卷过半',
+    desc: '全图鉴累计点亮达到 40 项（英雄/符文/敌怪/奇策）',
+    shardReward: 40,
+    icon: '📜',
+  },
+  {
+    id: 'ach_bestiary_complete',
+    category: 'collection',
+    title: '百魅尽览',
+    desc: `点亮全部 ${ALL_ENEMY_IDS.length} 种山魅与关底首领图鉴`,
+    shardReward: 50,
+    icon: '👹',
+  },
+
+  // Mastery (4)
+  {
+    id: 'ach_perfect_15_run',
+    category: 'mastery',
+    title: '绝机连珠',
+    desc: '单局触发至少 15 次「破阵绝机」',
+    shardReward: 40,
+    icon: '⚡',
+  },
+  {
+    id: 'ach_boss_breaker',
+    category: 'mastery',
+    title: '断势破招',
+    desc: '累计用手动大招打断首领红警技能 5 次',
+    shardReward: 35,
+    icon: '💥',
+  },
+  {
+    id: 'ach_perfect_100_total',
+    category: 'mastery',
+    title: '百发绝机',
+    desc: '累计触发 100 次「破阵绝机」',
+    shardReward: 50,
+    icon: '🔥',
+  },
+  {
+    id: 'ach_daily_clear',
+    category: 'mastery',
+    title: '日课圆满',
+    desc: '通关任意 1 次「每日挑战」第 30 波',
+    shardReward: 45,
+    icon: '📅',
+  },
+
+  // Ascension & Endless (4)
+  {
+    id: 'ach_ascension_2',
+    category: 'endless',
+    title: '渡墨劫',
+    desc: '通关任意山道飞升 2 层「墨劫」',
+    shardReward: 60,
+    icon: '🌑',
+  },
+  {
+    id: 'ach_ascension_3',
+    category: 'endless',
+    title: '破绝境',
+    desc: '通关任意山道飞升 3 层「绝境」',
+    shardReward: 80,
+    icon: '🌋',
+  },
+  {
+    id: 'ach_endless_40',
+    category: 'endless',
+    title: '余潮四十',
+    desc: '无尽余潮模式抵达第 40 波',
+    shardReward: 50,
+    icon: '∞',
+  },
+  {
+    id: 'ach_pact_collector',
+    category: 'endless',
+    title: '奇策宗师',
+    desc: '单局选用 2 项无尽奇策，或累计点亮 3 种不同奇策',
+    shardReward: 50,
+    icon: '🎴',
+  },
+];
+
+export const ALL_ACHIEVEMENT_IDS: readonly AchievementId[] = ACHIEVEMENTS.map((a) => a.id);
+
+export const ACHIEVEMENT_BY_ID: Readonly<Record<AchievementId, AchievementDef>> =
+  Object.fromEntries(ACHIEVEMENTS.map((a) => [a.id, a])) as Readonly<
+    Record<AchievementId, AchievementDef>
+  >;
+
+export function isValidAchievementId(val: unknown): val is AchievementId {
+  return typeof val === 'string' && Object.prototype.hasOwnProperty.call(ACHIEVEMENT_BY_ID, val);
+}
+
+function getClearedMapSet(data: MetaProgressData): Set<MapId> {
+  const set = new Set<MapId>();
+  for (const key of data.clearedDifficulties) {
+    const colon = key.indexOf(':');
+    if (colon <= 0) continue;
+    const mapId = key.slice(0, colon);
+    if (isValidMapId(mapId)) set.add(mapId);
+  }
+  return set;
+}
+
+export function getCodexProgressSummary(data: MetaProgressData): CodexProgressSummary {
+  const heroesDiscovered = data.discoveredHeroes.length;
+  const runesDiscovered = data.discoveredRunes.length;
+  const enemiesDiscovered = data.discoveredEnemies.length;
+  const pactsDiscovered = data.discoveredPacts.length;
+
+  const heroesTotal = ALL_HERO_IDS.length;
+  const runesTotal = ALL_RUNE_IDS.length;
+  const enemiesTotal = ALL_ENEMY_IDS.length;
+  const pactsTotal = ALL_ENDLESS_PACT_IDS.length;
+
+  return {
+    heroes: { discovered: heroesDiscovered, total: heroesTotal },
+    runes: { discovered: runesDiscovered, total: runesTotal },
+    enemies: { discovered: enemiesDiscovered, total: enemiesTotal },
+    pacts: { discovered: pactsDiscovered, total: pactsTotal },
+    totalDiscovered: heroesDiscovered + runesDiscovered + enemiesDiscovered + pactsDiscovered,
+    totalItems: heroesTotal + runesTotal + enemiesTotal + pactsTotal,
+    achievementsUnlocked: data.unlockedAchievements.length,
+    achievementsTotal: ACHIEVEMENTS.length,
+  };
+}
+
+export function getEnemyCodexEntries(data: MetaProgressData): EnemyCodexEntry[] {
+  const discoveredSet = new Set<EnemyId>(data.discoveredEnemies);
+  return ALL_ENEMY_IDS.map((id) => {
+    const def = ENEMY_DEFS[id];
+    const meta = ENEMY_CODEX_META[id];
+    const discovered = discoveredSet.has(id);
+    return {
+      id,
+      def,
+      meta,
+      discovered,
+      isBoss: Boolean(def.isBoss),
+      discoverHint: discovered
+        ? `已点亮 · ${meta.firstWaveHint}`
+        : `${meta.firstWaveHint} · 战中遭遇或击败 1 次点亮`,
+    };
+  });
+}
+
+export function getPactCodexEntries(data: MetaProgressData): PactCodexEntry[] {
+  const discoveredSet = new Set<EndlessPactId>(data.discoveredPacts);
+  const progressGap =
+    data.victories === 0
+      ? `需先通关第 30 波（当前最高第 ${Math.min(30, data.bestWave)}/30 波），再击破无尽第 35/40/45+ 波首领选用点亮`
+      : data.bestEndlessWave < 35
+        ? `已通关正战，击破无尽第 35/40/45+ 波首领后三选一选用点亮（当前无尽最高第 ${Math.max(30, data.bestEndlessWave)} 波）`
+        : '无尽第 35/40/45+ 波首领战后三选一选用 1 次点亮';
+  return ALL_ENDLESS_PACT_IDS.map((id) => {
+    const discovered = discoveredSet.has(id);
+    return {
+      id,
+      def: ENDLESS_PACT_DEFS[id],
+      meta: PACT_CODEX_META[id],
+      discovered,
+      discoverHint: discovered ? '已点亮 · 无尽奇策' : progressGap,
+    };
+  });
+}
+
+export function evaluateAchievements(
+  data: MetaProgressData,
+  ctx?: AchievementEvalContext,
+): AchievementDef[] {
+  const existing = new Set<AchievementId>(data.unlockedAchievements);
+  const summary = getCodexProgressSummary(data);
+  const clearedMaps = getClearedMapSet(data);
+  const hasDailyVictory = Object.values(data.dailyRecords).some((r) => r.victory);
+
+  const checks: Readonly<Record<AchievementId, boolean>> = {
+    ach_first_blood: data.bestWave >= 2 || data.victories >= 1 || (ctx?.liveWaveCleared ?? 0) >= 1,
+    ach_clear_30: data.victories >= 1,
+    ach_flawless_clear: data.hasFlawlessVictory || data.bestVictoryHp >= 20,
+    ach_all_maps_master: ALL_MAP_IDS.every((m) => clearedMaps.has(m)),
+    ach_three_star: data.hasThreeStarHero || Boolean(ctx?.liveHasThreeStar),
+    ach_six_synergy: data.hasSixTierSynergy || Boolean(ctx?.liveHasSixSynergy),
+    ach_codex_half: summary.totalDiscovered >= 40,
+    ach_bestiary_complete: summary.enemies.discovered >= ALL_ENEMY_IDS.length,
+    ach_perfect_15_run: Math.max(data.bestRunPerfectUlts, ctx?.liveRunPerfectUlts ?? 0) >= 15,
+    ach_boss_breaker: data.totalBossInterrupts >= 5,
+    ach_perfect_100_total: Math.max(data.totalPerfectUlts, ctx?.liveTotalPerfectUlts ?? 0) >= 100,
+    ach_daily_clear: hasDailyVictory,
+    ach_ascension_2: data.clearedDifficulties.some((k) => k.endsWith(':ink_tribulation')),
+    ach_ascension_3: data.clearedDifficulties.some((k) => k.endsWith(':abyss_seal')),
+    ach_endless_40: Math.max(data.bestEndlessWave, ctx?.liveEndlessWave ?? 0) >= 40,
+    ach_pact_collector:
+      Math.max(data.bestRunPacts, ctx?.liveRunPactCount ?? 0) >= 2 ||
+      summary.pacts.discovered >= 3,
+  };
+
+  return ACHIEVEMENTS.filter((def) => !existing.has(def.id) && checks[def.id]);
+}
+
+function computeAchievementProgress(
+  id: AchievementId,
+  data: MetaProgressData,
+  unlocked: boolean,
+  summary: CodexProgressSummary,
+  clearedMaps: Set<MapId>,
+): { readonly text: string; readonly ratio: number } {
+  if (unlocked) {
+    return { text: '已达成', ratio: 1 };
+  }
+  switch (id) {
+    case 'ach_first_blood':
+      return { text: '击退第 1 波山魅即可达成', ratio: 0 };
+    case 'ach_clear_30': {
+      const cur = Math.min(30, data.bestWave);
+      return { text: `最高抵达第 ${cur} / 30 波`, ratio: Math.min(0.95, cur / 30) };
+    }
+    case 'ach_flawless_clear':
+      return data.bestVictoryHp > 0
+        ? {
+            text: `最高通关血量 ${data.bestVictoryHp}（待满血通关）`,
+            ratio: Math.min(0.95, data.bestVictoryHp / 20),
+          }
+        : { text: '待阵眼满血通关第 30 波', ratio: 0 };
+    case 'ach_all_maps_master': {
+      const count = ALL_MAP_IDS.filter((m) => clearedMaps.has(m)).length;
+      return {
+        text: `已通关 ${count} / ${ALL_MAP_IDS.length} 张山道`,
+        ratio: ALL_MAP_IDS.length > 0 ? count / ALL_MAP_IDS.length : 0,
+      };
+    }
+    case 'ach_three_star':
+      return { text: '同英雄集齐 9 名自动合成 3★', ratio: 0 };
+    case 'ach_six_synergy':
+      return { text: '同标签英雄 + 纹章符文凑满 6 层', ratio: 0 };
+    case 'ach_codex_half': {
+      const cur = Math.min(40, summary.totalDiscovered);
+      return { text: `全图鉴点亮 ${cur} / 40 项`, ratio: cur / 40 };
+    }
+    case 'ach_bestiary_complete': {
+      const cur = summary.enemies.discovered;
+      const total = summary.enemies.total;
+      return { text: `已点亮 ${cur} / ${total} 种山魅`, ratio: total > 0 ? cur / total : 0 };
+    }
+    case 'ach_perfect_15_run': {
+      const cur = Math.min(15, data.bestRunPerfectUlts);
+      return { text: `单局最高 ${cur} / 15 次`, ratio: cur / 15 };
+    }
+    case 'ach_boss_breaker': {
+      const cur = Math.min(5, data.totalBossInterrupts);
+      return { text: `累计破招 ${cur} / 5 次`, ratio: cur / 5 };
+    }
+    case 'ach_perfect_100_total': {
+      const cur = Math.min(100, data.totalPerfectUlts);
+      return { text: `累计绝机 ${cur} / 100 次`, ratio: cur / 100 };
+    }
+    case 'ach_daily_clear':
+      return { text: '在每日挑战中通关第 30 波', ratio: 0 };
+    case 'ach_ascension_2':
+      return { text: '通关任意山道 2 层·墨劫', ratio: 0 };
+    case 'ach_ascension_3':
+      return { text: '通关任意山道 3 层·绝境', ratio: 0 };
+    case 'ach_endless_40': {
+      const cur = data.bestEndlessWave >= 31 ? Math.min(40, data.bestEndlessWave) : 0;
+      return cur > 0
+        ? { text: `无尽最高第 ${cur} / 40 波`, ratio: Math.min(0.95, (cur - 30) / 10) }
+        : { text: '通关第 30 波后挑战无尽第 40 波', ratio: 0 };
+    }
+    case 'ach_pact_collector': {
+      const curPacts = Math.min(3, summary.pacts.discovered);
+      const curRun = Math.min(2, data.bestRunPacts);
+      return {
+        text: `累计奇策 ${curPacts} / 3 种 · 单局最高 ${curRun} / 2`,
+        ratio: Math.max(curPacts / 3, curRun / 2),
+      };
+    }
+  }
+}
+
+export function getAchievementCodexEntries(data: MetaProgressData): AchievementCodexEntry[] {
+  const unlockedSet = new Set<AchievementId>(data.unlockedAchievements);
+  const summary = getCodexProgressSummary(data);
+  const clearedMaps = getClearedMapSet(data);
+  return ACHIEVEMENTS.map((def) => {
+    const unlocked = unlockedSet.has(def.id);
+    const prog = computeAchievementProgress(def.id, data, unlocked, summary, clearedMaps);
+    return {
+      def,
+      unlocked,
+      progressText: prog.text,
+      progressRatio: prog.ratio,
+    };
+  });
+}

@@ -627,8 +627,10 @@ describe('M3: Meta persistence, progressive unlocks, daily challenge, and replay
       replay: sim.exportReplay(),
       nowMs: 1795899000000,
     });
-    expect(out.inkShardsEarned).toBe(5 * 15 + 4 * 5 + 30); // 125 shards
-    expect(store.getData().inkShards).toBe(125);
+    expect(out.inkShardsEarned).toBe(5 * 15 + 4 * 5 + 30); // 125 run shards
+    expect(out.newlyUnlockedAchievements.map((a) => a.id)).toContain('ach_first_blood');
+    expect(out.achievementShardsEarned).toBe(25);
+    expect(store.getData().inkShards).toBe(125 + out.achievementShardsEarned);
     expect(out.newlyUnlockedHeroes).toEqual([]); // xingren already permanently unlocked!
     expect(out.newlyUnlockedRunes).toHaveLength(3); // milestone runes still granted!
 

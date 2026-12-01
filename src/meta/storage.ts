@@ -1,4 +1,6 @@
 import {
+  ALL_ENDLESS_PACT_IDS,
+  ALL_ENEMY_IDS,
   ALL_HERO_IDS,
   ALL_MAP_IDS,
   ALL_RUNE_IDS,
@@ -6,22 +8,37 @@ import {
   DEFAULT_DIFFICULTY_ID,
   DEFAULT_MAP_ID,
   DIFFICULTY_DEFS,
+  ENEMY_DEFS,
   HERO_DEFS,
   RUNE_DEFS,
   RunelineSim,
   isValidDifficultyId,
+  isValidEndlessPactId,
   isValidMapId,
   type DifficultyId,
+  type EndlessPactId,
+  type EnemyId,
   type HeroId,
   type HeroStar,
   type MapId,
   type ReplayVerifyResult,
   type RuneId,
+  type SimEvent,
   type SimReplay,
   type SimSnapshot,
   type Tag,
 } from '../sim';
 import type { StorageLike } from '../ui/onboarding';
+import {
+  ALL_ACHIEVEMENT_IDS,
+  evaluateAchievements,
+  isValidAchievementId,
+  type AchievementDef,
+  type AchievementEvalContext,
+  type AchievementId,
+} from './codex';
+
+export * from './codex';
 
 export type RunMode = 'standard' | 'daily';
 
@@ -112,6 +129,12 @@ export interface MetaProgressData {
   readonly bestVictoryHp: number;
   readonly totalKills: number;
   readonly totalPerfectUlts: number;
+  readonly totalBossInterrupts: number;
+  readonly hasThreeStarHero: boolean;
+  readonly hasSixTierSynergy: boolean;
+  readonly hasFlawlessVictory: boolean;
+  readonly bestRunPerfectUlts: number;
+  readonly bestRunPacts: number;
   readonly inkShards: number;
   readonly unlockAllOverride: boolean;
   readonly unlockedMilestones: readonly MilestoneId[];
@@ -121,9 +144,38 @@ export interface MetaProgressData {
   readonly pendingSpotlightRunes: readonly RuneId[];
   readonly pendingSpotlightDifficulties: readonly DifficultyId[];
   readonly clearedDifficulties: readonly string[];
+  readonly discoveredHeroes: readonly HeroId[];
+  readonly discoveredRunes: readonly RuneId[];
+  readonly discoveredEnemies: readonly EnemyId[];
+  readonly discoveredPacts: readonly EndlessPactId[];
+  readonly unlockedAchievements: readonly AchievementId[];
   readonly recentRuns: readonly RunRecord[];
   readonly dailyRecords: Readonly<Record<string, DailyBestRecord>>;
 }
+
+export interface LiveDiscoveryOptions {
+  readonly alreadyCountedPerfectUlts?: number;
+}
+
+export interface LiveDiscoveryOutcome {
+  readonly newlyDiscoveredHeroes: readonly HeroId[];
+  readonly newlyDiscoveredRunes: readonly RuneId[];
+  readonly newlyDiscoveredEnemies: readonly EnemyId[];
+  readonly newlyDiscoveredPacts: readonly EndlessPactId[];
+  readonly newlyUnlockedAchievements: readonly AchievementDef[];
+  readonly achievementShardsEarned: number;
+  readonly changed: boolean;
+}
+
+const EMPTY_LIVE_DISCOVERY: LiveDiscoveryOutcome = Object.freeze({
+  newlyDiscoveredHeroes: Object.freeze([]),
+  newlyDiscoveredRunes: Object.freeze([]),
+  newlyDiscoveredEnemies: Object.freeze([]),
+  newlyDiscoveredPacts: Object.freeze([]),
+  newlyUnlockedAchievements: Object.freeze([]),
+  achievementShardsEarned: 0,
+  changed: false,
+});
 
 export interface EndlessContinuationBase {
   readonly recordId: string;
@@ -147,7 +199,9 @@ export interface RecordRunOutcome {
   readonly newlyUnlockedHeroes: readonly HeroId[];
   readonly newlyUnlockedRunes: readonly RuneId[];
   readonly newlyUnlockedDifficulty: DifficultyId | null;
+  readonly newlyUnlockedAchievements: readonly AchievementDef[];
   readonly inkShardsEarned: number;
+  readonly achievementShardsEarned: number;
   readonly isNewBestWave: boolean;
   readonly isNewBestEndlessWave: boolean;
   readonly isNewDailyBest: boolean;
@@ -185,6 +239,7 @@ export interface ReplayBundle {
 export interface HeroCodexEntry {
   readonly id: HeroId;
   readonly unlocked: boolean;
+  readonly discovered: boolean;
   readonly source: 'starter' | 'milestone' | 'shards' | 'override';
   readonly milestone?: MilestoneDef;
   readonly unlockCost: number | null;
@@ -196,6 +251,7 @@ export interface HeroCodexEntry {
 export interface RuneCodexEntry {
   readonly id: RuneId;
   readonly unlocked: boolean;
+  readonly discovered: boolean;
   readonly source: 'starter' | 'milestone' | 'shards' | 'override';
   readonly milestone?: MilestoneDef;
   readonly unlockCost: number | null;
@@ -485,13 +541,16 @@ function computeMilestoneProgress(
 export function getHeroCodexEntries(data: MetaProgressData): HeroCodexEntry[] {
   const unlockedMilestoneSet = new Set<MilestoneId>(data.unlockedMilestones);
   const manualHeroSet = new Set<HeroId>(data.manualUnlockedHeroes);
+  const discoveredHeroSet = new Set<HeroId>(data.discoveredHeroes);
   return ALL_HERO_IDS.map((id) => {
     const milestone = HERO_MILESTONE_MAP[id];
     const unlockCost = getHeroUnlockCost(id);
+    const discovered = discoveredHeroSet.has(id);
     if (!milestone) {
       return {
         id,
         unlocked: true,
+        discovered,
         source: 'starter',
         unlockCost: null,
         canUnlockWithShards: false,
@@ -503,6 +562,7 @@ export function getHeroCodexEntries(data: MetaProgressData): HeroCodexEntry[] {
       return {
         id,
         unlocked: true,
+        discovered,
         source: 'milestone',
         milestone,
         unlockCost,
@@ -515,6 +575,7 @@ export function getHeroCodexEntries(data: MetaProgressData): HeroCodexEntry[] {
       return {
         id,
         unlocked: true,
+        discovered,
         source: 'shards',
         milestone,
         unlockCost,
@@ -527,6 +588,7 @@ export function getHeroCodexEntries(data: MetaProgressData): HeroCodexEntry[] {
       return {
         id,
         unlocked: true,
+        discovered,
         source: 'override',
         milestone,
         unlockCost,
@@ -539,6 +601,7 @@ export function getHeroCodexEntries(data: MetaProgressData): HeroCodexEntry[] {
     return {
       id,
       unlocked: false,
+      discovered,
       source: 'milestone',
       milestone,
       unlockCost,
@@ -552,13 +615,16 @@ export function getHeroCodexEntries(data: MetaProgressData): HeroCodexEntry[] {
 export function getRuneCodexEntries(data: MetaProgressData): RuneCodexEntry[] {
   const unlockedMilestoneSet = new Set<MilestoneId>(data.unlockedMilestones);
   const manualRuneSet = new Set<RuneId>(data.manualUnlockedRunes);
+  const discoveredRuneSet = new Set<RuneId>(data.discoveredRunes);
   return ALL_RUNE_IDS.map((id) => {
     const milestone = RUNE_MILESTONE_MAP[id];
     const unlockCost = getRuneUnlockCost(id);
+    const discovered = discoveredRuneSet.has(id);
     if (!milestone) {
       return {
         id,
         unlocked: true,
+        discovered,
         source: 'starter',
         unlockCost: null,
         canUnlockWithShards: false,
@@ -570,6 +636,7 @@ export function getRuneCodexEntries(data: MetaProgressData): RuneCodexEntry[] {
       return {
         id,
         unlocked: true,
+        discovered,
         source: 'milestone',
         milestone,
         unlockCost,
@@ -582,6 +649,7 @@ export function getRuneCodexEntries(data: MetaProgressData): RuneCodexEntry[] {
       return {
         id,
         unlocked: true,
+        discovered,
         source: 'shards',
         milestone,
         unlockCost,
@@ -594,6 +662,7 @@ export function getRuneCodexEntries(data: MetaProgressData): RuneCodexEntry[] {
       return {
         id,
         unlocked: true,
+        discovered,
         source: 'override',
         milestone,
         unlockCost,
@@ -606,6 +675,7 @@ export function getRuneCodexEntries(data: MetaProgressData): RuneCodexEntry[] {
     return {
       id,
       unlocked: false,
+      discovered,
       source: 'milestone',
       milestone,
       unlockCost,
@@ -944,6 +1014,12 @@ function defaultMetaData(): MetaProgressData {
     bestVictoryHp: 0,
     totalKills: 0,
     totalPerfectUlts: 0,
+    totalBossInterrupts: 0,
+    hasThreeStarHero: false,
+    hasSixTierSynergy: false,
+    hasFlawlessVictory: false,
+    bestRunPerfectUlts: 0,
+    bestRunPacts: 0,
     inkShards: STARTER_INK_SHARDS,
     unlockAllOverride: false,
     unlockedMilestones: [],
@@ -953,6 +1029,11 @@ function defaultMetaData(): MetaProgressData {
     pendingSpotlightRunes: [],
     pendingSpotlightDifficulties: [],
     clearedDifficulties: [],
+    discoveredHeroes: [],
+    discoveredRunes: [],
+    discoveredEnemies: [],
+    discoveredPacts: [],
+    unlockedAchievements: [],
     recentRuns: [],
     dailyRecords: {},
   };
@@ -980,10 +1061,24 @@ function isBetterDailyScore(next: DailyBestRecord, prev: DailyBestRecord | undef
 export class MetaProgressStore {
   private readonly storage: StorageLike | null;
   private data: MetaProgressData;
+  private discoveredHeroSet = new Set<HeroId>();
+  private discoveredRuneSet = new Set<RuneId>();
+  private discoveredEnemySet = new Set<EnemyId>();
+  private discoveredPactSet = new Set<EndlessPactId>();
+  private unlockedAchievementSet = new Set<AchievementId>();
 
   constructor(storage: StorageLike | null = getDefaultStorage()) {
     this.storage = storage;
     this.data = this.load();
+    this.syncDiscoveryCaches();
+  }
+
+  private syncDiscoveryCaches(): void {
+    this.discoveredHeroSet = new Set<HeroId>(this.data.discoveredHeroes);
+    this.discoveredRuneSet = new Set<RuneId>(this.data.discoveredRunes);
+    this.discoveredEnemySet = new Set<EnemyId>(this.data.discoveredEnemies);
+    this.discoveredPactSet = new Set<EndlessPactId>(this.data.discoveredPacts);
+    this.unlockedAchievementSet = new Set<AchievementId>(this.data.unlockedAchievements);
   }
 
   getData(): MetaProgressData {
@@ -1201,7 +1296,200 @@ export class MetaProgressStore {
 
   resetProgress(): void {
     this.data = defaultMetaData();
+    this.syncDiscoveryCaches();
     this.save();
+  }
+
+  recordLiveDiscovery(
+    snapshot: SimSnapshot,
+    events: readonly SimEvent[] = [],
+    options?: LiveDiscoveryOptions,
+  ): LiveDiscoveryOutcome {
+    const newlyDiscoveredHeroes: HeroId[] = [];
+    let hasThreeStarNow = this.data.hasThreeStarHero;
+    for (let i = 0; i < snapshot.heroes.length; i++) {
+      const h = snapshot.heroes[i]!;
+      if (!this.discoveredHeroSet.has(h.id) && hasOwn(HERO_DEFS, h.id)) {
+        this.discoveredHeroSet.add(h.id);
+        newlyDiscoveredHeroes.push(h.id);
+      }
+      if (h.star === 3) hasThreeStarNow = true;
+    }
+    for (let i = 0; i < snapshot.bench.length; i++) {
+      const b = snapshot.bench[i]!;
+      if (!this.discoveredHeroSet.has(b.id) && hasOwn(HERO_DEFS, b.id)) {
+        this.discoveredHeroSet.add(b.id);
+        newlyDiscoveredHeroes.push(b.id);
+      }
+      if (b.star === 3) hasThreeStarNow = true;
+    }
+
+    const newlyDiscoveredRunes: RuneId[] = [];
+    for (let i = 0; i < snapshot.runes.length; i++) {
+      const r = snapshot.runes[i]!;
+      if (!this.discoveredRuneSet.has(r) && hasOwn(RUNE_DEFS, r)) {
+        this.discoveredRuneSet.add(r);
+        newlyDiscoveredRunes.push(r);
+      }
+    }
+
+    const newlyDiscoveredEnemies: EnemyId[] = [];
+    if (this.discoveredEnemySet.size < ALL_ENEMY_IDS.length) {
+      for (let i = 0; i < snapshot.enemies.length; i++) {
+        const eType = snapshot.enemies[i]!.type;
+        if (!this.discoveredEnemySet.has(eType) && hasOwn(ENEMY_DEFS, eType)) {
+          this.discoveredEnemySet.add(eType);
+          newlyDiscoveredEnemies.push(eType);
+        }
+      }
+    }
+    let bossInterruptDelta = 0;
+    for (let i = 0; i < events.length; i++) {
+      const ev = events[i]!;
+      if (ev.type === 'boss_interrupted') {
+        bossInterruptDelta += 1;
+      }
+      if (
+        (ev.type === 'enemy_killed' ||
+          ev.type === 'enemy_leaked' ||
+          ev.type === 'boss_skill' ||
+          ev.type === 'boss_interrupted') &&
+        this.discoveredEnemySet.size < ALL_ENEMY_IDS.length &&
+        !this.discoveredEnemySet.has(ev.enemyType) &&
+        hasOwn(ENEMY_DEFS, ev.enemyType)
+      ) {
+        this.discoveredEnemySet.add(ev.enemyType);
+        newlyDiscoveredEnemies.push(ev.enemyType);
+      }
+    }
+
+    const newlyDiscoveredPacts: EndlessPactId[] = [];
+    for (let i = 0; i < snapshot.endlessPacts.length; i++) {
+      const p = snapshot.endlessPacts[i]!;
+      if (!this.discoveredPactSet.has(p) && isValidEndlessPactId(p)) {
+        this.discoveredPactSet.add(p);
+        newlyDiscoveredPacts.push(p);
+      }
+    }
+
+    let hasSixSynergyNow = this.data.hasSixTierSynergy;
+    if (!hasSixSynergyNow) {
+      for (let i = 0; i < snapshot.synergies.length; i++) {
+        if (snapshot.synergies[i]!.activeTier === 6) {
+          hasSixSynergyNow = true;
+          break;
+        }
+      }
+    }
+
+    const nextBestRunPacts = Math.max(this.data.bestRunPacts, snapshot.endlessPacts.length);
+    const nextBossInterrupts = this.data.totalBossInterrupts + bossInterruptDelta;
+    const baseStateChanged =
+      newlyDiscoveredHeroes.length > 0 ||
+      newlyDiscoveredRunes.length > 0 ||
+      newlyDiscoveredEnemies.length > 0 ||
+      newlyDiscoveredPacts.length > 0 ||
+      bossInterruptDelta > 0 ||
+      hasThreeStarNow !== this.data.hasThreeStarHero ||
+      hasSixSynergyNow !== this.data.hasSixTierSynergy ||
+      nextBestRunPacts !== this.data.bestRunPacts;
+
+    const alreadyCountedPerfect = safeNonNegInt(options?.alreadyCountedPerfectUlts);
+    const deltaRunPerfect = Math.max(0, snapshot.stats.perfectUlts - alreadyCountedPerfect);
+    // RunelineSim advances `wave` BEFORE transitioning into 'reward' (and into wave 31 on enter_endless),
+    // so cleared wave count is always `wave - 1` outside final 'victory'.
+    const liveWaveCleared =
+      snapshot.phase === 'victory' ? snapshot.totalWaves : Math.max(0, snapshot.wave - 1);
+    const liveTotalPerfectUlts = this.data.totalPerfectUlts + deltaRunPerfect;
+    const liveEndlessWave =
+      snapshot.endlessMode && snapshot.wave > snapshot.totalWaves ? snapshot.wave : 0;
+
+    // Zero-allocation fast path on no-op combat ticks: skip evaluateAchievements unless
+    // state mutated or one of the 4 live-only achievement thresholds is newly met.
+    if (!baseStateChanged) {
+      const mayUnlockLiveOnly =
+        (!this.unlockedAchievementSet.has('ach_first_blood') && liveWaveCleared >= 1) ||
+        (!this.unlockedAchievementSet.has('ach_perfect_15_run') &&
+          snapshot.stats.perfectUlts >= 15) ||
+        (!this.unlockedAchievementSet.has('ach_perfect_100_total') &&
+          liveTotalPerfectUlts >= 100) ||
+        (!this.unlockedAchievementSet.has('ach_endless_40') && liveEndlessWave >= 40);
+      if (!mayUnlockLiveOnly) {
+        return EMPTY_LIVE_DISCOVERY;
+      }
+    }
+
+    const candidateData: MetaProgressData = baseStateChanged
+      ? {
+          ...this.data,
+          totalBossInterrupts: nextBossInterrupts,
+          hasThreeStarHero: hasThreeStarNow,
+          hasSixTierSynergy: hasSixSynergyNow,
+          bestRunPacts: nextBestRunPacts,
+          discoveredHeroes:
+            newlyDiscoveredHeroes.length > 0
+              ? ALL_HERO_IDS.filter((id) => this.discoveredHeroSet.has(id))
+              : this.data.discoveredHeroes,
+          discoveredRunes:
+            newlyDiscoveredRunes.length > 0
+              ? ALL_RUNE_IDS.filter((id) => this.discoveredRuneSet.has(id))
+              : this.data.discoveredRunes,
+          discoveredEnemies:
+            newlyDiscoveredEnemies.length > 0
+              ? ALL_ENEMY_IDS.filter((id) => this.discoveredEnemySet.has(id))
+              : this.data.discoveredEnemies,
+          discoveredPacts:
+            newlyDiscoveredPacts.length > 0
+              ? ALL_ENDLESS_PACT_IDS.filter((id) => this.discoveredPactSet.has(id))
+              : this.data.discoveredPacts,
+        }
+      : this.data;
+
+    const evalCtx: AchievementEvalContext = {
+      liveWaveCleared,
+      liveRunPerfectUlts: snapshot.stats.perfectUlts,
+      liveTotalPerfectUlts,
+      liveHasThreeStar: hasThreeStarNow,
+      liveHasSixSynergy: hasSixSynergyNow,
+      liveRunPactCount: snapshot.endlessPacts.length,
+      liveEndlessWave,
+    };
+
+    const newlyUnlockedAchievements = evaluateAchievements(candidateData, evalCtx);
+    if (!baseStateChanged && newlyUnlockedAchievements.length === 0) {
+      return EMPTY_LIVE_DISCOVERY;
+    }
+
+    const achievementShardsEarned = newlyUnlockedAchievements.reduce(
+      (sum, a) => sum + a.shardReward,
+      0,
+    );
+    for (const a of newlyUnlockedAchievements) this.unlockedAchievementSet.add(a.id);
+    const nextBestRunPerfectUlts = newlyUnlockedAchievements.some(
+      (a) => a.id === 'ach_perfect_15_run',
+    )
+      ? Math.max(candidateData.bestRunPerfectUlts, snapshot.stats.perfectUlts)
+      : candidateData.bestRunPerfectUlts;
+
+    this.data = {
+      ...candidateData,
+      bestRunPerfectUlts: nextBestRunPerfectUlts,
+      inkShards: candidateData.inkShards + achievementShardsEarned,
+      unlockedAchievements: ALL_ACHIEVEMENT_IDS.filter((id) =>
+        this.unlockedAchievementSet.has(id),
+      ),
+    };
+    this.save();
+
+    return {
+      newlyDiscoveredHeroes,
+      newlyDiscoveredRunes,
+      newlyDiscoveredEnemies,
+      newlyDiscoveredPacts,
+      newlyUnlockedAchievements,
+      achievementShardsEarned,
+      changed: true,
+    };
   }
 
   recordCompletedRun(input: RecordRunInput): RecordRunOutcome {
@@ -1381,7 +1669,39 @@ export class MetaProgressStore {
       ? this.data.recentRuns.filter((r) => r.id !== base.recordId)
       : this.data.recentRuns;
 
-    this.data = {
+    const nextDiscoveredHeroes = new Set<HeroId>(this.data.discoveredHeroes);
+    for (const h of snap.heroes) {
+      if (hasOwn(HERO_DEFS, h.id)) nextDiscoveredHeroes.add(h.id);
+    }
+    for (const b of snap.bench) {
+      if (hasOwn(HERO_DEFS, b.id)) nextDiscoveredHeroes.add(b.id);
+    }
+    const nextDiscoveredRunes = new Set<RuneId>(this.data.discoveredRunes);
+    for (const r of snap.runes) {
+      if (hasOwn(RUNE_DEFS, r)) nextDiscoveredRunes.add(r);
+    }
+    const nextDiscoveredEnemies = new Set<EnemyId>(this.data.discoveredEnemies);
+    for (const e of snap.enemies) {
+      if (hasOwn(ENEMY_DEFS, e.type)) nextDiscoveredEnemies.add(e.type);
+    }
+    const nextDiscoveredPacts = new Set<EndlessPactId>(this.data.discoveredPacts);
+    for (const p of snap.endlessPacts) {
+      if (isValidEndlessPactId(p)) nextDiscoveredPacts.add(p);
+    }
+
+    const nextHasThreeStar =
+      this.data.hasThreeStarHero ||
+      snap.heroes.some((h) => h.star === 3) ||
+      snap.bench.some((b) => b.star === 3);
+    const nextHasSixSynergy =
+      this.data.hasSixTierSynergy || snap.synergies.some((s) => s.activeTier === 6);
+    const nextHasFlawless =
+      this.data.hasFlawlessVictory ||
+      (campaignVictory && !base && snap.maxBaseHp > 0 && snap.baseHp >= snap.maxBaseHp);
+    const nextBestRunPerfectUlts = Math.max(this.data.bestRunPerfectUlts, snap.stats.perfectUlts);
+    const nextBestRunPacts = Math.max(this.data.bestRunPacts, snap.endlessPacts.length);
+
+    const candidateData: MetaProgressData = {
       version: 1,
       totalRuns: nextTotalRuns,
       victories: nextVictories,
@@ -1391,6 +1711,12 @@ export class MetaProgressStore {
       bestVictoryHp: nextBestVictoryHp,
       totalKills: this.data.totalKills + deltaKills,
       totalPerfectUlts: nextTotalPerfectUlts,
+      totalBossInterrupts: this.data.totalBossInterrupts,
+      hasThreeStarHero: nextHasThreeStar,
+      hasSixTierSynergy: nextHasSixSynergy,
+      hasFlawlessVictory: nextHasFlawless,
+      bestRunPerfectUlts: nextBestRunPerfectUlts,
+      bestRunPacts: nextBestRunPacts,
       inkShards: this.data.inkShards + inkShardsEarned,
       unlockAllOverride: this.data.unlockAllOverride,
       unlockedMilestones: META_MILESTONES.map((m) => m.id).filter((id) => existingMilestones.has(id)),
@@ -1400,9 +1726,33 @@ export class MetaProgressStore {
       pendingSpotlightRunes: nextSpotlightRunes,
       pendingSpotlightDifficulties: nextSpotlightDifficulties,
       clearedDifficulties: nextClearedList,
+      discoveredHeroes: ALL_HERO_IDS.filter((id) => nextDiscoveredHeroes.has(id)),
+      discoveredRunes: ALL_RUNE_IDS.filter((id) => nextDiscoveredRunes.has(id)),
+      discoveredEnemies: ALL_ENEMY_IDS.filter((id) => nextDiscoveredEnemies.has(id)),
+      discoveredPacts: ALL_ENDLESS_PACT_IDS.filter((id) => nextDiscoveredPacts.has(id)),
+      unlockedAchievements: this.data.unlockedAchievements,
       recentRuns: [record, ...baseRuns].slice(0, MAX_RECENT_RUNS),
       dailyRecords: pruneDailyRecords(nextDailyRecords),
     };
+
+    const newlyUnlockedAchievements = evaluateAchievements(candidateData, {
+      liveWaveCleared: recordVictory ? snap.totalWaves : Math.max(0, waveReached - 1),
+    });
+    const achievementShardsEarned = newlyUnlockedAchievements.reduce(
+      (sum, a) => sum + a.shardReward,
+      0,
+    );
+    const nextUnlockedAchievementSet = new Set<AchievementId>(candidateData.unlockedAchievements);
+    for (const a of newlyUnlockedAchievements) nextUnlockedAchievementSet.add(a.id);
+
+    this.data = {
+      ...candidateData,
+      inkShards: candidateData.inkShards + achievementShardsEarned,
+      unlockedAchievements: ALL_ACHIEVEMENT_IDS.filter((id) =>
+        nextUnlockedAchievementSet.has(id),
+      ),
+    };
+    this.syncDiscoveryCaches();
     this.save();
 
     return {
@@ -1411,7 +1761,9 @@ export class MetaProgressStore {
       newlyUnlockedHeroes,
       newlyUnlockedRunes,
       newlyUnlockedDifficulty,
+      newlyUnlockedAchievements,
       inkShardsEarned,
+      achievementShardsEarned,
       isNewBestWave: nextBestWave > prevBestWave,
       isNewBestEndlessWave: nextBestEndlessWave > prevBestEndlessWave,
       isNewDailyBest,
@@ -1579,6 +1931,7 @@ export class MetaProgressStore {
       );
       const bestWave = safeNonNegInt(parsed.bestWave);
       const totalPerfectUlts = safeNonNegInt(parsed.totalPerfectUlts);
+      const bestVictoryHp = safeNonNegInt(parsed.bestVictoryHp);
       const hasExplicitShards =
         typeof parsed.inkShards === 'number' && Number.isFinite(parsed.inkShards);
       const inkShards = hasExplicitShards
@@ -1587,16 +1940,86 @@ export class MetaProgressStore {
           bestWave * 15 +
           Math.min(MAX_LEGACY_BACKFILL_PERFECT_ULT_SHARDS, totalPerfectUlts * 5) +
           victories * 100;
-      return {
+
+      const discoveredHeroSet = new Set<HeroId>();
+      if (Array.isArray(parsed.discoveredHeroes)) {
+        for (const id of parsed.discoveredHeroes) {
+          if (typeof id === 'string' && hasOwn(HERO_DEFS, id)) {
+            discoveredHeroSet.add(id as HeroId);
+          }
+        }
+      }
+      const discoveredRuneSet = new Set<RuneId>();
+      if (Array.isArray(parsed.discoveredRunes)) {
+        for (const id of parsed.discoveredRunes) {
+          if (typeof id === 'string' && hasOwn(RUNE_DEFS, id)) {
+            discoveredRuneSet.add(id as RuneId);
+          }
+        }
+      }
+      let hasThreeStarHero = Boolean(parsed.hasThreeStarHero);
+      let hasSixTierSynergy = Boolean(parsed.hasSixTierSynergy);
+      let hasFlawlessVictory = Boolean(parsed.hasFlawlessVictory) || bestVictoryHp >= 20;
+      let bestRunPerfectUlts = safeNonNegInt(parsed.bestRunPerfectUlts);
+      for (const run of recentRuns) {
+        for (const h of run.heroes) {
+          discoveredHeroSet.add(h.id);
+          if (h.star === 3) hasThreeStarHero = true;
+        }
+        for (const r of run.runes) {
+          discoveredRuneSet.add(r);
+        }
+        if (run.synergies.some((s) => s.tier === 6)) hasSixTierSynergy = true;
+        const runMaxHp = DIFFICULTY_DEFS[run.difficulty ?? DEFAULT_DIFFICULTY_ID].baseHp;
+        if (run.victory && !run.endless && run.baseHp >= runMaxHp) hasFlawlessVictory = true;
+        const runPerfect = safeNonNegInt(run.perfectUlts);
+        if (runPerfect > bestRunPerfectUlts) bestRunPerfectUlts = runPerfect;
+      }
+
+      const discoveredEnemySet = new Set<EnemyId>();
+      if (Array.isArray(parsed.discoveredEnemies)) {
+        for (const id of parsed.discoveredEnemies) {
+          if (typeof id === 'string' && hasOwn(ENEMY_DEFS, id)) {
+            discoveredEnemySet.add(id as EnemyId);
+          }
+        }
+      }
+      const discoveredPactSet = new Set<EndlessPactId>();
+      if (Array.isArray(parsed.discoveredPacts)) {
+        for (const id of parsed.discoveredPacts) {
+          if (isValidEndlessPactId(id)) {
+            discoveredPactSet.add(id);
+          }
+        }
+      }
+
+      const hasExplicitAchievements = Array.isArray(parsed.unlockedAchievements);
+      const validAchievementSet = new Set<AchievementId>();
+      if (hasExplicitAchievements) {
+        for (const id of parsed.unlockedAchievements as unknown[]) {
+          if (isValidAchievementId(id)) validAchievementSet.add(id);
+        }
+      }
+      const validUnlockedAchievements = hasExplicitAchievements
+        ? ALL_ACHIEVEMENT_IDS.filter((id) => validAchievementSet.has(id))
+        : [];
+
+      const loaded: MetaProgressData = {
         version: 1,
         totalRuns: safeNonNegInt(parsed.totalRuns),
         victories,
         bestWave,
         bestEndlessWave,
         bestEndlessByDifficulty,
-        bestVictoryHp: safeNonNegInt(parsed.bestVictoryHp),
+        bestVictoryHp,
         totalKills: safeNonNegInt(parsed.totalKills),
         totalPerfectUlts,
+        totalBossInterrupts: safeNonNegInt(parsed.totalBossInterrupts),
+        hasThreeStarHero,
+        hasSixTierSynergy,
+        hasFlawlessVictory,
+        bestRunPerfectUlts,
+        bestRunPacts: safeNonNegInt(parsed.bestRunPacts),
         inkShards,
         unlockAllOverride: Boolean(parsed.unlockAllOverride),
         unlockedMilestones: uniqueMilestones,
@@ -1606,9 +2029,27 @@ export class MetaProgressStore {
         pendingSpotlightRunes: validSpotlightRunes,
         pendingSpotlightDifficulties: validSpotlightDifficulties,
         clearedDifficulties: sortedClearedDifficulties,
+        discoveredHeroes: ALL_HERO_IDS.filter((id) => discoveredHeroSet.has(id)),
+        discoveredRunes: ALL_RUNE_IDS.filter((id) => discoveredRuneSet.has(id)),
+        discoveredEnemies: ALL_ENEMY_IDS.filter((id) => discoveredEnemySet.has(id)),
+        discoveredPacts: ALL_ENDLESS_PACT_IDS.filter((id) => discoveredPactSet.has(id)),
+        unlockedAchievements: validUnlockedAchievements,
         recentRuns,
         dailyRecords: pruneDailyRecords(dailyRecords),
       };
+
+      // Silently backfill already-satisfied achievements when migrating pre-M10 saves (no shard mutation on load)
+      if (!hasExplicitAchievements) {
+        const backfilled = evaluateAchievements(loaded);
+        if (backfilled.length > 0) {
+          const idSet = new Set<AchievementId>(backfilled.map((a) => a.id));
+          return {
+            ...loaded,
+            unlockedAchievements: ALL_ACHIEVEMENT_IDS.filter((id) => idSet.has(id)),
+          };
+        }
+      }
+      return loaded;
     } catch {
       return defaultMetaData();
     }
