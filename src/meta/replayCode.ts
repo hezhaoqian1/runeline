@@ -4,11 +4,13 @@ import {
   ALL_MAP_IDS,
   ALL_RUNE_IDS,
   ALL_TAGS,
+  ALL_WEEKLY_MUTATOR_IDS,
   HERO_DEFS,
   RUNE_DEFS,
   TICK_RATE,
   isValidDifficultyId,
   isValidMapId,
+  isValidWeeklyMutatorId,
   type DifficultyId,
   type HeroId,
   type MapId,
@@ -19,6 +21,7 @@ import {
   type SimReplay,
   type Tag,
   type WaveSetId,
+  type WeeklyMutatorId,
 } from '../sim';
 import type { ReplayBundle } from './storage';
 
@@ -53,6 +56,9 @@ const WAVE_SET_INDEX_MAP: Readonly<Record<string, number>> = Object.fromEntries(
 const TAG_INDEX_MAP: Readonly<Record<string, number>> = Object.fromEntries(
   ALL_TAGS.map((t, i) => [t, i]),
 );
+const WEEKLY_MUTATOR_INDEX_MAP: Readonly<Record<string, number>> = Object.fromEntries(
+  ALL_WEEKLY_MUTATOR_IDS.map((id, i) => [id, i]),
+);
 const VALID_TAG_SET = new Set<string>(ALL_TAGS);
 
 const HEX_8_PATTERN = /^[0-9a-f]{8}$/;
@@ -82,7 +88,8 @@ const OPT_STARTER_RUNES = 1 << 12;
 const OPT_FEATURED_HEROES = 1 << 13;
 const OPT_FEATURED_RUNES = 1 << 14;
 const OPT_BONUS_TAGS = 1 << 15;
-const OPT_ALL_VALID_MASK = 0xffff;
+const OPT_WEEKLY_MUTATORS = 1 << 16;
+const OPT_ALL_VALID_MASK = 0x1ffff;
 
 export function isReplayShareCode(raw: string): boolean {
   const trimmed = raw.trim();
@@ -233,7 +240,8 @@ function hasDefinedOptions(opt: RunelineSimOptions | undefined): opt is Runeline
     opt.starterRunes !== undefined ||
     opt.featuredHeroes !== undefined ||
     opt.featuredRunes !== undefined ||
-    opt.bonusTagCounts !== undefined
+    opt.bonusTagCounts !== undefined ||
+    (opt.weeklyMutators !== undefined && opt.weeklyMutators.length > 0)
   );
 }
 
@@ -379,6 +387,24 @@ function decodeCompactOptions(
     const cleanBt = decodeBonusTagCounts(o.bt);
     if (!cleanBt) return { ok: false, error: '分享码羁绊加层含非法值' };
     out.bonusTagCounts = cleanBt;
+  }
+  if (o.wm !== undefined) {
+    if (!Array.isArray(o.wm) || o.wm.length === 0 || o.wm.length > ALL_WEEKLY_MUTATOR_IDS.length) {
+      return { ok: false, error: '分享码每周规则列表无效' };
+    }
+    const seen = new Set<WeeklyMutatorId>();
+    const list: WeeklyMutatorId[] = [];
+    for (let i = 0; i < o.wm.length; i++) {
+      const idx = o.wm[i];
+      if (!isBoundedInt(idx, 0, ALL_WEEKLY_MUTATOR_IDS.length - 1)) {
+        return { ok: false, error: '分享码含非法每周规则编号' };
+      }
+      const id = ALL_WEEKLY_MUTATOR_IDS[idx]!;
+      if (seen.has(id)) return { ok: false, error: '分享码含重复每周规则' };
+      seen.add(id);
+      list.push(id);
+    }
+    out.weeklyMutators = list;
   }
 
   return {
@@ -598,6 +624,26 @@ function sanitizeJsonOptions(
     if (!cleanBt) return { ok: false, error: '回放配置含非法羁绊加层' };
     out.bonusTagCounts = cleanBt;
   }
+  if (o.weeklyMutators !== undefined) {
+    if (
+      !Array.isArray(o.weeklyMutators) ||
+      o.weeklyMutators.length === 0 ||
+      o.weeklyMutators.length > ALL_WEEKLY_MUTATOR_IDS.length
+    ) {
+      return { ok: false, error: '回放配置含非法每周规则列表' };
+    }
+    const seen = new Set<WeeklyMutatorId>();
+    const list: WeeklyMutatorId[] = [];
+    for (let i = 0; i < o.weeklyMutators.length; i++) {
+      const id = o.weeklyMutators[i];
+      if (!isValidWeeklyMutatorId(id) || seen.has(id)) {
+        return { ok: false, error: '回放配置含非法或重复每周规则' };
+      }
+      seen.add(id);
+      list.push(id);
+    }
+    out.weeklyMutators = list;
+  }
   return {
     ok: true,
     ...(Object.keys(out).length > 0 ? { options: out as RunelineSimOptions } : {}),
@@ -691,9 +737,15 @@ function isStrictlyIncreasingIndices(indices: readonly number[]): boolean {
 }
 
 function writeBinaryOptions(w: BinaryWriter, opt: RunelineSimOptions): void {
-  // RL2 wire invariant: 16-bit hero bitmask / 4-bit hero opcode arg & 40-bit rune bitmask
-  if (ALL_HERO_IDS.length > 16 || ALL_RUNE_IDS.length > 40) {
-    throw new RangeError('RL2 wire format exceeds supported hero (16) or rune (40) bitmask width');
+  // RL2 wire invariant: 16-bit hero bitmask / 4-bit hero opcode arg, 40-bit rune bitmask & 8-bit weekly mutator mask
+  if (
+    ALL_HERO_IDS.length > 16 ||
+    ALL_RUNE_IDS.length > 40 ||
+    ALL_WEEKLY_MUTATOR_IDS.length > 8
+  ) {
+    throw new RangeError(
+      'RL2 wire format exceeds supported hero (16), rune (40), or weekly mutator (8) bitmask width',
+    );
   }
   let mask = 0;
   let mapIdx = 0;
@@ -710,6 +762,7 @@ function writeBinaryOptions(w: BinaryWriter, opt: RunelineSimOptions): void {
   let fhIndices: number[] | null = null;
   let frIndices: number[] | null = null;
   let bonusTagPairs: [number, number][] | null = null;
+  let weeklyMutatorMask = 0;
 
   if (opt.mapId !== undefined) {
     if (!isValidMapId(opt.mapId)) throw new RangeError(`Invalid mapId: ${String(opt.mapId)}`);
@@ -833,6 +886,23 @@ function writeBinaryOptions(w: BinaryWriter, opt: RunelineSimOptions): void {
     }
     mask |= OPT_BONUS_TAGS;
   }
+  if (opt.weeklyMutators !== undefined && opt.weeklyMutators.length > 0) {
+    if (opt.weeklyMutators.length > ALL_WEEKLY_MUTATOR_IDS.length) {
+      throw new RangeError('weeklyMutators exceeds maximum mutator count');
+    }
+    for (let i = 0; i < opt.weeklyMutators.length; i++) {
+      const id = opt.weeklyMutators[i]!;
+      if (!hasOwn(WEEKLY_MUTATOR_INDEX_MAP, id)) {
+        throw new RangeError(`Unknown weeklyMutatorId: ${String(id)}`);
+      }
+      const bit = 1 << WEEKLY_MUTATOR_INDEX_MAP[id]!;
+      if ((weeklyMutatorMask & bit) !== 0) {
+        throw new RangeError(`Duplicate weeklyMutatorId: ${String(id)}`);
+      }
+      weeklyMutatorMask |= bit;
+    }
+    mask |= OPT_WEEKLY_MUTATORS;
+  }
 
   w.writeVarint(mask);
   if (mask & OPT_MAP) w.writeByte(mapIdx);
@@ -882,6 +952,9 @@ function writeBinaryOptions(w: BinaryWriter, opt: RunelineSimOptions): void {
       w.writeByte(bonusTagPairs[i]![0]);
       w.writeByte(bonusTagPairs[i]![1]);
     }
+  }
+  if (mask & OPT_WEEKLY_MUTATORS) {
+    w.writeByte(weeklyMutatorMask);
   }
 }
 
@@ -1069,6 +1142,18 @@ function readBinaryOptions(
       clean[ALL_TAGS[tagIdx]!] = count;
     }
     out.bonusTagCounts = clean;
+  }
+  if (mask & OPT_WEEKLY_MUTATORS) {
+    const wmBits = r.readByte();
+    const maxMask = (1 << ALL_WEEKLY_MUTATOR_IDS.length) - 1;
+    if (wmBits === null || wmBits === 0 || (wmBits & ~maxMask) !== 0) {
+      return { ok: false, error: '分享码每周规则位图损坏或含未知规则' };
+    }
+    const list: WeeklyMutatorId[] = [];
+    for (let i = 0; i < ALL_WEEKLY_MUTATOR_IDS.length; i++) {
+      if ((wmBits & (1 << i)) !== 0) list.push(ALL_WEEKLY_MUTATOR_IDS[i]!);
+    }
+    out.weeklyMutators = list;
   }
 
   return { ok: true, options: out as RunelineSimOptions };

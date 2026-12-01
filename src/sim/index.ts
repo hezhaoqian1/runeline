@@ -8,4 +8,5 @@ export * from './data/enemies';
 export * from './data/waves';
 export * from './data/difficulty';
 export * from './data/endless';
+export * from './data/weekly';
 export * from './engine';

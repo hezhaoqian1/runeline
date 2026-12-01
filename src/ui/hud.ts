@@ -13,16 +13,19 @@ import {
   RUNE_DEFS,
   RUNE_SLOTS,
   SYNERGY_DEFS,
+  WEEKLY_MUTATOR_DEFS,
   getDifficultyDef,
   getEndlessCycleRange,
   getHeroTerrainFit,
   getMapDef,
   getTerrainBonus,
   getWaveDef,
+  getWeeklyChallengeConfig,
   isValidDifficultyId,
   isValidEndlessAffixId,
   isValidEndlessPactId,
   isValidMapId,
+  isValidWeeklyMutatorId,
   type DifficultyId,
   type EndlessPactId,
   type HeroId,
@@ -42,12 +45,15 @@ import {
   computePerfectUltShardBonus,
   estimateRunInkShards,
   formatTimeUntilNextDailyReset,
+  formatTimeUntilNextWeeklyReset,
   getAscensionShardMult,
   getCheapestLockedHeroCost,
   getCheapestLockedRuneCost,
   getDailyChallengeConfig,
   getDailyChallengeStats,
   getNextAscensionGoal,
+  getWeeklyChallengeKey,
+  getWeeklyChallengeStats,
   isDifficultyUnlocked,
   type RecordRunOutcome,
   type ReplayPlayerState,
@@ -116,6 +122,10 @@ export interface HudCallbacks {
   readonly onDismissGuide: () => void;
   readonly onToggleDaily: () => void;
   readonly onStartDaily: () => void;
+  readonly onToggleWeekly: () => void;
+  readonly onStartWeekly: () => void;
+  readonly onWatchWeeklyBest: (weekKey: string) => void;
+  readonly onCopyWeeklyBestCode: (weekKey: string) => void;
   readonly onOpenMeta: (tab?: MetaTab, codexSubTab?: CodexSubTab) => void;
   readonly onCloseMeta: () => void;
   readonly onSwitchMetaTab: (tab: MetaTab) => void;
@@ -179,6 +189,7 @@ export interface HudViewOptions {
   readonly firstRunGuidedDraft: boolean;
   readonly runMode: RunMode;
   readonly activeRunDailyDate: string;
+  readonly activeRunWeeklyKey: string;
   readonly activeHeroPoolCount: number;
   readonly activeRunePoolCount: number;
   readonly activeFeaturedRunes: readonly RuneId[];
@@ -231,10 +242,12 @@ export class HudController {
   private readonly settingsBtn: HTMLButtonElement;
   private readonly guideBtn: HTMLButtonElement;
   private readonly dailyBtn: HTMLButtonElement;
+  private readonly weeklyBtn: HTMLButtonElement;
   private readonly metaBtn: HTMLButtonElement;
   private readonly restartBtn: HTMLButtonElement;
   private readonly prepStripEl: HTMLElement;
   private readonly endlessStripEl: HTMLElement;
+  private readonly weeklyStripEl: HTMLElement;
   private readonly fpsPillEl: HTMLElement;
   private readonly lowFpsBannerEl: HTMLElement;
   private readonly lowFpsTextEl: HTMLElement;
@@ -363,12 +376,14 @@ export class HudController {
           <button class="hud-btn" type="button" data-action="open-settings" title="音量、画质与快捷键设置">设置</button>
           <button class="hud-btn" type="button" data-action="guide" title="开启或关闭新手指引">指引</button>
           <button class="hud-btn" type="button" data-action="daily" title="每日固定种子挑战（全图鉴公平池）">每日</button>
+          <button class="hud-btn" type="button" data-action="weekly" title="每周特殊规则挑战（固定周种子 + 双规则 + 回放复核最佳）">周赛</button>
           <button class="hud-btn" type="button" data-action="open-meta" title="最高波次、通关阵容、图鉴解锁与回放校验">战绩</button>
           <button class="hud-btn" type="button" data-action="restart">重开</button>
         </div>
       </div>
 
       <div class="endless-affix-strip hud-panel hidden" data-role="endless-affix-strip"></div>
+      <div class="weekly-rules-strip hud-panel hidden" data-role="weekly-rules-strip"></div>
       <div class="prep-strip" data-role="prep-strip"></div>
       <div class="fps-pill hidden" data-role="fps-pill">60 FPS</div>
       <div class="low-fps-suggest hud-panel hidden" data-role="low-fps-suggest">
@@ -600,10 +615,12 @@ export class HudController {
     this.settingsBtn = root.querySelector('[data-action="open-settings"]') as HTMLButtonElement;
     this.guideBtn = root.querySelector('[data-action="guide"]') as HTMLButtonElement;
     this.dailyBtn = root.querySelector('[data-action="daily"]') as HTMLButtonElement;
+    this.weeklyBtn = root.querySelector('[data-action="weekly"]') as HTMLButtonElement;
     this.metaBtn = root.querySelector('[data-action="open-meta"]') as HTMLButtonElement;
     this.restartBtn = root.querySelector('[data-action="restart"]') as HTMLButtonElement;
     this.prepStripEl = root.querySelector('[data-role="prep-strip"]') as HTMLElement;
     this.endlessStripEl = root.querySelector('[data-role="endless-affix-strip"]') as HTMLElement;
+    this.weeklyStripEl = root.querySelector('[data-role="weekly-rules-strip"]') as HTMLElement;
     this.fpsPillEl = root.querySelector('[data-role="fps-pill"]') as HTMLElement;
     this.lowFpsBannerEl = root.querySelector('[data-role="low-fps-suggest"]') as HTMLElement;
     this.lowFpsTextEl = root.querySelector('[data-role="low-fps-text"]') as HTMLElement;
@@ -806,6 +823,7 @@ export class HudController {
     );
     this.guideBtn.addEventListener('click', callbacks.onToggleGuide, { signal });
     this.dailyBtn.addEventListener('click', callbacks.onToggleDaily, { signal });
+    this.weeklyBtn.addEventListener('click', callbacks.onToggleWeekly, { signal });
     this.metaBtn.addEventListener('click', () => callbacks.onOpenMeta(), { signal });
     (root.querySelector('[data-action="close-meta"]') as HTMLButtonElement).addEventListener(
       'click',
@@ -1050,8 +1068,16 @@ export class HudController {
           this.callbacks.onStartDaily();
           return;
         }
+        if (target.closest<HTMLButtonElement>('[data-action="draft-start-weekly"]')) {
+          this.callbacks.onStartWeekly();
+          return;
+        }
         if (target.closest<HTMLButtonElement>('[data-action="draft-back-standard"]')) {
           this.callbacks.onToggleDaily();
+          return;
+        }
+        if (target.closest<HTMLButtonElement>('[data-action="draft-back-standard-weekly"]')) {
+          this.callbacks.onToggleWeekly();
           return;
         }
         if (target.closest<HTMLButtonElement>('[data-action="draft-expand-setup"]')) {
@@ -1117,6 +1143,21 @@ export class HudController {
         const startDailyBtn = target.closest<HTMLButtonElement>('[data-action="start-daily"]');
         if (startDailyBtn) {
           this.callbacks.onStartDaily();
+          return;
+        }
+        const startWeeklyBtn = target.closest<HTMLButtonElement>('[data-action="start-weekly"]');
+        if (startWeeklyBtn) {
+          this.callbacks.onStartWeekly();
+          return;
+        }
+        const watchWeeklyBtn = target.closest<HTMLButtonElement>('[data-watch-weekly]');
+        if (watchWeeklyBtn && watchWeeklyBtn.dataset.watchWeekly) {
+          this.callbacks.onWatchWeeklyBest(watchWeeklyBtn.dataset.watchWeekly);
+          return;
+        }
+        const copyWeeklyBtn = target.closest<HTMLButtonElement>('[data-copy-weekly-code]');
+        if (copyWeeklyBtn && copyWeeklyBtn.dataset.copyWeeklyCode) {
+          this.callbacks.onCopyWeeklyBestCode(copyWeeklyBtn.dataset.copyWeeklyCode);
           return;
         }
         const toggleUnlockBtn = target.closest<HTMLButtonElement>('[data-action="toggle-unlock-all"]');
@@ -1355,7 +1396,8 @@ export class HudController {
     const slotKeysSig = SLOT_KEY_ACTIONS.map((a) => options.keybindings[a]).join(',');
     const isReplay = options.replayState !== null;
     const endlessAffixKey = `${snapshot.endlessAffixes.join(',')}>${snapshot.nextEndlessAffixes.join(',')}`;
-    const topKey = `${isReplay ? 1 : 0}|${snapshot.phase}|${snapshot.mapId}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${endlessAffixKey}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.welcomeOpen ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${startKeyLabel}|${speedKeyLabel}|${slotKeysSig}|${options.selectedSlot}|${options.selectedBench}|${prepHoverKey}|${prepMismatchCount}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
+    const weeklyMutKey = snapshot.weeklyMutators.join(',');
+    const topKey = `${isReplay ? 1 : 0}|${snapshot.phase}|${snapshot.mapId}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${endlessAffixKey}|${weeklyMutKey}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.welcomeOpen ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${options.activeRunWeeklyKey}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${startKeyLabel}|${speedKeyLabel}|${slotKeysSig}|${options.selectedSlot}|${options.selectedBench}|${prepHoverKey}|${prepMismatchCount}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
     if (topKey === this.lastTopKey) return;
     this.lastTopKey = topKey;
 
@@ -1406,10 +1448,14 @@ export class HudController {
         : '';
     this.tierPillEl.title = `当前山道：${mapName} · 飞升 ${diffDef.tier}/3 · ${diffDef.shortDesc}${affixTooltip}`;
     const showDailySeed = options.runMode === 'daily' && !isReplay;
-    this.seedEl.textContent = showDailySeed
-      ? `每日 ${options.activeRunDailyDate.slice(5)} · #${snapshot.seed}`
-      : `种子 ${snapshot.seed}`;
+    const showWeeklySeed = options.runMode === 'weekly' && !isReplay;
+    this.seedEl.textContent = showWeeklySeed
+      ? `周赛 ${options.activeRunWeeklyKey.slice(5)} · #${snapshot.seed}`
+      : showDailySeed
+        ? `每日 ${options.activeRunDailyDate.slice(5)} · #${snapshot.seed}`
+        : `种子 ${snapshot.seed}`;
     this.seedEl.classList.toggle('daily-seed', showDailySeed);
+    this.seedEl.classList.toggle('weekly-seed', showWeeklySeed);
     this.speedBtn.textContent = `${options.speedMultiplier}×`;
     this.speedBtn.title = `切换倍速 [${speedKeyLabel}]`;
     this.settingsBtn.textContent = options.muted ? '设置·静' : '设置';
@@ -1419,6 +1465,8 @@ export class HudController {
     this.guideBtn.textContent = options.guideEnabled ? '指引开' : '指引关';
     this.dailyBtn.textContent = options.runMode === 'daily' ? '每日中' : '每日';
     this.dailyBtn.classList.toggle('daily-active', options.runMode === 'daily');
+    this.weeklyBtn.textContent = options.runMode === 'weekly' ? '周赛中' : '周赛';
+    this.weeklyBtn.classList.toggle('weekly-active', options.runMode === 'weekly');
     this.metaBtn.classList.toggle('has-unlock', canAffordMetaUnlock);
     this.metaBtn.title = canAffordMetaUnlock
       ? `当前 ${metaData.inkShards} 墨晶，可前往「图鉴与成就」直接解锁新英雄或新符文`
@@ -1431,9 +1479,26 @@ export class HudController {
     const validActiveEndless = snapshot.endlessAffixes.filter((id) => isValidEndlessAffixId(id));
     const showEndlessStrip =
       snapshot.endlessMode && validActiveEndless.length > 0 && !skyGuideActive;
+    const validWeeklyMutators = snapshot.weeklyMutators.filter((id) => isValidWeeklyMutatorId(id));
+    const showWeeklyStrip = !showEndlessStrip && validWeeklyMutators.length > 0 && !skyGuideActive;
     this.endlessStripEl.classList.toggle('hidden', !showEndlessStrip);
     this.endlessStripEl.classList.toggle('boss-compact', showEndlessStrip && hasActiveBoss);
-    this.prepStripEl.classList.toggle('below-endless', showEndlessStrip);
+    this.weeklyStripEl.classList.toggle('hidden', !showWeeklyStrip);
+    this.weeklyStripEl.classList.toggle('boss-compact', showWeeklyStrip && hasActiveBoss);
+    this.prepStripEl.classList.toggle('below-endless', showEndlessStrip || showWeeklyStrip);
+    if (showWeeklyStrip) {
+      const weekLabel = !isReplay && options.runMode === 'weekly'
+        ? `周赛 ${options.activeRunWeeklyKey.slice(5)}`
+        : '周赛规则';
+      const mutHtml = validWeeklyMutators
+        .map((id) => {
+          const m = WEEKLY_MUTATOR_DEFS[id];
+          const text = hasActiveBoss ? m.name : `${m.name} · ${m.shortTag}`;
+          return `<span class="weekly-rule-chip color-${m.color}" title="${escapeHtml(`${m.name}：${m.desc}\n对策：${m.counterHint}`)}">${escapeHtml(text)}</span>`;
+        })
+        .join('');
+      this.weeklyStripEl.innerHTML = `<span class="weekly-strip-seal">${escapeHtml(weekLabel)}</span>${mutHtml}`;
+    }
     if (showEndlessStrip) {
       const cycleRange = getEndlessCycleRange(snapshot.wave);
       const isDual = validActiveEndless.length >= 2;
@@ -1478,6 +1543,7 @@ export class HudController {
     this.speedBtn.disabled = isReplay;
     this.guideBtn.disabled = isReplay;
     this.dailyBtn.disabled = isReplay;
+    this.weeklyBtn.disabled = isReplay;
     this.metaBtn.disabled = isReplay;
     this.restartBtn.disabled = isReplay;
     this.startWaveBtn.classList.toggle(
@@ -1982,7 +2048,7 @@ export class HudController {
           ? `${preview.grade}:${preview.ultConflict ? 1 : 0}:${isComboPerfect ? 1 : 0}:${preview.hitCount}`
           : 'none';
 
-      const slotKey = `${snapshot.mapId}|${slotKeyLabel}|${snapshot.phase}|${snapshot.difficulty}|${hero.id}|${hero.star}|${isSelected ? 1 : 0}|${swapKey}|${pct}|${ocExtra}|${isReady ? 1 : 0}|${resonanceActive ? 1 : 0}|${willInterrupt ? 1 : 0}|${gradeKey}`;
+      const slotKey = `${snapshot.mapId}|${slotKeyLabel}|${snapshot.phase}|${isReplay ? 1 : 0}|${snapshot.difficulty}|${hero.id}|${hero.star}|${isSelected ? 1 : 0}|${swapKey}|${pct}|${ocExtra}|${isReady ? 1 : 0}|${resonanceActive ? 1 : 0}|${willInterrupt ? 1 : 0}|${gradeKey}`;
       if (slotKey === refs.lastRenderKey) continue;
       refs.lastRenderKey = slotKey;
 
@@ -2188,13 +2254,19 @@ export class HudController {
     const activeDailyRec = metaData.dailyRecords[options.activeRunDailyDate] ?? null;
     const resetCountdown = formatTimeUntilNextDailyReset();
     const dailyKey = `${options.activeRunDailyDate}:${todayDate}:${dailyStats.totalDaysPlayed}:${dailyStats.currentStreak}:${dailyStats.todayRecord?.victory ? 1 : 0}:${dailyStats.todayRecord?.waveReached ?? -1}:${activeDailyRec?.victory ? 1 : 0}:${activeDailyRec?.waveReached ?? -1}:${resetCountdown}`;
+    const curWeekKey = options.metaModal.currentWeeklyKey ?? getWeeklyChallengeKey();
+    const curWeeklyCfg = getWeeklyChallengeConfig(curWeekKey);
+    const weeklyStats = getWeeklyChallengeStats(metaData, curWeekKey);
+    const activeWeeklyRec = metaData.weeklyRecords?.[options.activeRunWeeklyKey] ?? null;
+    const weeklyCountdown = formatTimeUntilNextWeeklyReset();
+    const weeklyKeySig = `${options.activeRunWeeklyKey}:${curWeekKey}:${weeklyStats.totalWeeksPlayed}:${weeklyStats.currentRecord?.victory ? 1 : 0}:${weeklyStats.currentRecord?.waveReached ?? -1}:${weeklyStats.currentRecord?.baseHp ?? -1}:${weeklyStats.currentRecord?.perfectUlts ?? -1}:${activeWeeklyRec?.victory ? 1 : 0}:${activeWeeklyRec?.waveReached ?? -1}:${activeWeeklyRec?.baseHp ?? -1}:${activeWeeklyRec?.perfectUlts ?? -1}:${snapshot.weeklyMutators.join(',')}:${weeklyCountdown}`;
     const saveSum = options.pendingActiveSave;
     if (!saveSum || this.discardConfirmSaveAt !== saveSum.savedAt) {
       this.discardConfirmSaveAt = null;
     }
     const confirmingDiscard = saveSum !== null && this.discardConfirmSaveAt === saveSum.savedAt;
     const resumeKey = saveSum
-      ? `${saveSum.mode}:${saveSum.dailyDate ?? ''}:${saveSum.mapId}:${saveSum.difficulty}:${saveSum.wave}:${saveSum.endlessMode ? 1 : 0}:${saveSum.phase}:${saveSum.baseHp}:${saveSum.heroCount}:${saveSum.runeCount}:${saveSum.savedAt}:${confirmingDiscard ? 1 : 0}`
+      ? `${saveSum.mode}:${saveSum.dailyDate ?? ''}:${saveSum.weeklyKey ?? ''}:${saveSum.mapId}:${saveSum.difficulty}:${saveSum.wave}:${saveSum.endlessMode ? 1 : 0}:${saveSum.phase}:${saveSum.baseHp}:${saveSum.heroCount}:${saveSum.runeCount}:${saveSum.savedAt}:${confirmingDiscard ? 1 : 0}`
       : `none:${options.resumeNotice}`;
     const isGuidedDraft =
       options.runMode === 'standard' &&
@@ -2203,7 +2275,7 @@ export class HudController {
       saveSum === null &&
       snapshot.mapId === DEFAULT_MAP_ID &&
       snapshot.difficulty === DEFAULT_DIFFICULTY_ID;
-    const key = `${snapshot.mapId}|${snapshot.difficulty}|${clearedKey}|${metaData.unlockAllOverride ? 1 : 0}|${metaData.bestWave}|${metaData.victories}|${metaData.inkShards}|${cheapestLockedCost ?? 'none'}|${cheapestLockedRuneCost ?? 'none'}|${metaData.pendingSpotlightHeroes.join(',')}|${spotlightRunesInPool.join(',')}|${spotlightDiffs.join(',')}|${options.lockedDifficultyNotice}|${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${dailyKey}|${resumeKey}|${poolCount}|${options.activeRunePoolCount}|${newUnlockKey}|${isGuidedDraft ? 1 : 0}`;
+    const key = `${snapshot.mapId}|${snapshot.difficulty}|${clearedKey}|${metaData.unlockAllOverride ? 1 : 0}|${metaData.bestWave}|${metaData.victories}|${metaData.inkShards}|${cheapestLockedCost ?? 'none'}|${cheapestLockedRuneCost ?? 'none'}|${metaData.pendingSpotlightHeroes.join(',')}|${spotlightRunesInPool.join(',')}|${spotlightDiffs.join(',')}|${options.lockedDifficultyNotice}|${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${dailyKey}|${weeklyKeySig}|${resumeKey}|${poolCount}|${options.activeRunePoolCount}|${newUnlockKey}|${isGuidedDraft ? 1 : 0}`;
     if (key === this.lastDraftKey) return;
     this.lastDraftKey = key;
 
@@ -2215,9 +2287,11 @@ export class HudController {
         : `第 ${saveSum.wave}/${saveSum.totalWaves} 波`;
       const phaseLabel = formatActiveRunPhaseLabel(saveSum);
       const modeBadge =
-        saveSum.mode === 'daily'
-          ? `每日 ${saveSum.dailyDate ?? ''}${saveSum.dailyDate && saveSum.dailyDate !== todayDate ? ' · 已跨日' : ''}`
-          : '标准对局';
+        saveSum.mode === 'weekly'
+          ? `周赛 ${saveSum.weeklyKey ?? ''}${saveSum.weeklyKey && saveSum.weeklyKey !== curWeekKey ? ' · 已跨周' : ''}`
+          : saveSum.mode === 'daily'
+            ? `每日 ${saveSum.dailyDate ?? ''}${saveSum.dailyDate && saveSum.dailyDate !== todayDate ? ' · 已跨日' : ''}`
+            : '标准对局';
       const heroNames =
         saveSum.heroes.length > 0
           ? saveSum.heroes
@@ -2232,7 +2306,7 @@ export class HudController {
           <div class="draft-resume-main">
             <div class="draft-resume-head">
               <span class="resume-seal">断点续打</span>
-              <span class="daily-rule-chip${saveSum.mode === 'daily' ? ' seed' : ''}">${escapeHtml(modeBadge)}</span>
+              <span class="daily-rule-chip${saveSum.mode !== 'standard' ? ' seed' : ''}">${escapeHtml(modeBadge)}</span>
               <span class="daily-rule-chip map">${escapeHtml(saveMapName)} · ${escapeHtml(saveDiffLabel)}</span>
               <span class="daily-rule-chip">${escapeHtml(`${waveLabel} · ${phaseLabel}`)}</span>
             </div>
@@ -2252,9 +2326,47 @@ export class HudController {
     }
 
     const isDaily = options.runMode === 'daily';
+    const isWeekly = options.runMode === 'weekly';
     this.draftScrollEl.classList.toggle('daily-mode', isDaily);
+    this.draftScrollEl.classList.toggle('weekly-mode', isWeekly);
 
-    if (isDaily) {
+    if (isWeekly) {
+      const m = getMapDef(snapshot.mapId);
+      const compactTerrain = m.tagline.split(' · ')[1]?.replace(/\s*\/\s*/g, '/') ?? m.tagline;
+      const mutList = snapshot.weeklyMutators.filter((id) => isValidWeeklyMutatorId(id));
+      const mutCardsHtml = mutList
+        .map((id) => {
+          const def = WEEKLY_MUTATOR_DEFS[id];
+          return `<div class="weekly-mutator-card color-${def.color}" data-weekly-mutator="${escapeHtml(id)}">
+            <div class="weekly-mutator-head"><strong>✦ ${escapeHtml(def.name)}</strong><span>${escapeHtml(def.shortTag)}</span></div>
+            <div class="weekly-mutator-desc">${escapeHtml(def.desc)}</div>
+            <div class="weekly-mutator-tip">对策：${escapeHtml(def.counterHint)}</div>
+          </div>`;
+        })
+        .join('');
+      const bestText = activeWeeklyRec
+        ? activeWeeklyRec.victory
+          ? `本周最佳（✓ 回放复核）：已通关 ✓ · 阵眼 ${activeWeeklyRec.baseHp} · 绝机 ${activeWeeklyRec.perfectUlts}`
+          : `本周最佳（✓ 回放复核）：第 ${activeWeeklyRec.waveReached}/${activeWeeklyRec.totalWaves} 波 · 绝机 ${activeWeeklyRec.perfectUlts}`
+        : '本周尚未出战 · 完赛成绩经 60Hz 确定性回放复核后写入本地最佳，全 16 英雄 / 40 符文公平池';
+      this.draftTitleEl.innerHTML = `每周挑战 <span class="weekly-title-seal">${escapeHtml(options.activeRunWeeklyKey)}</span>`;
+      this.draftMapBarEl.innerHTML = `
+        <div class="draft-weekly-brief" data-role="draft-weekly-brief">
+          <div class="draft-setup-row">
+            <button class="rune-filter-pill" type="button" data-action="draft-back-standard-weekly">← 标准模式</button>
+            <span class="weekly-mode-pill">✦ 每周挑战 · 固定双规则</span>
+            <span class="daily-rule-chip seed">周种子 #${snapshot.seed}</span>
+            <span class="daily-rule-chip map">本周山道：${m.name} · ${compactTerrain}</span>
+            <span class="daily-rule-chip">阵眼 ${snapshot.maxBaseHp} 命 · 初始 ${snapshot.rerolls} 重随</span>
+          </div>
+          <div class="weekly-mutator-grid">${mutCardsHtml}</div>
+          <div class="draft-daily-status-strip">
+            <span>${escapeHtml(bestText)}</span>
+            <span class="daily-reset-meta">${escapeHtml(`距下周一换题 ${weeklyCountdown}`)}</span>
+          </div>
+        </div>
+      `;
+    } else if (isDaily) {
       const m = getMapDef(snapshot.mapId);
       const compactTerrain = m.tagline.split(' · ')[1]?.replace(/\s*\/\s*/g, '/') ?? m.tagline;
       this.draftTitleEl.innerHTML = `每日挑战 <span class="daily-title-seal">${escapeHtml(options.activeRunDailyDate)}</span>`;
@@ -2285,7 +2397,7 @@ export class HudController {
       this.draftMapBarEl.innerHTML = `
         <div class="draft-guided-strip" data-role="draft-guided-strip">
           <span>✦ <b>新手友好开局</b> · 青崖山径（1层·寻常 · 20命 · 无难度词缀）· 跟着「首局推荐」或「启2阶」选满 3 人即刻开战</span>
-          <button class="rune-filter-pill" type="button" data-action="draft-expand-setup">展开山道 / 难度 / 每日</button>
+          <button class="rune-filter-pill" type="button" data-action="draft-expand-setup">展开山道 / 难度 / 挑战</button>
         </div>
       `;
     } else {
@@ -2293,19 +2405,34 @@ export class HudController {
       const todayMapShort = MAP_DEFS[todayDailyCfg.mapId].name.slice(0, 2);
       const todayRec = dailyStats.todayRecord;
       const dailyPillText = todayRec?.victory
-        ? `✦ 每日挑战 · ${todayDate.slice(5)} ${todayMapShort} ✓`
+        ? `✦ 每日 ${todayDate.slice(5)} ${todayMapShort} ✓`
         : todayRec
-          ? `✦ 每日挑战 · ${todayDate.slice(5)} ${todayMapShort} W${todayRec.waveReached}`
-          : `✦ 每日挑战 · ${todayDate.slice(5)} ${todayMapShort}`;
+          ? `✦ 每日 ${todayDate.slice(5)} ${todayMapShort} W${todayRec.waveReached}`
+          : `✦ 每日 ${todayDate.slice(5)} ${todayMapShort}`;
       const dailyPillTitle = `今日每日挑战（${todayDate} · 固定种子 #${todayDailyCfg.seed} · ${MAP_DEFS[todayDailyCfg.mapId].name} · 全 16 英雄 / 40 符文公平池）\n距明日换题 ${resetCountdown}`;
       const dailyLaunchHtml = `<button class="draft-daily-launch-pill${todayRec?.victory ? ' cleared' : ''}" type="button" data-action="draft-start-daily" title="${escapeHtml(dailyPillTitle)}">${escapeHtml(dailyPillText)}</button>`;
+
+      const weekMapShort = MAP_DEFS[curWeeklyCfg.mapId].name.slice(0, 2);
+      const weekRec = weeklyStats.currentRecord;
+      const weekShortKey = curWeekKey.slice(5);
+      const weeklyPillText = weekRec?.victory
+        ? `✦ 周赛 ${weekShortKey} ${weekMapShort} ✓`
+        : weekRec
+          ? `✦ 周赛 ${weekShortKey} ${weekMapShort} W${weekRec.waveReached}`
+          : `✦ 周赛 ${weekShortKey} ${weekMapShort}`;
+      const weeklyMutSummary = curWeeklyCfg.mutators
+        .map((id) => `${WEEKLY_MUTATOR_DEFS[id].name}（${WEEKLY_MUTATOR_DEFS[id].shortTag}）`)
+        .join(' + ');
+      const weeklyPillTitle = `本周每周挑战（${curWeekKey} · 周种子 #${curWeeklyCfg.seed} · ${MAP_DEFS[curWeeklyCfg.mapId].name}）\n特殊规则：${weeklyMutSummary}\n距下周一换题 ${weeklyCountdown}`;
+      const weeklyLaunchHtml = `<button class="draft-weekly-launch-pill${weekRec?.victory ? ' cleared' : ''}" type="button" data-action="draft-start-weekly" title="${escapeHtml(weeklyPillTitle)}">${escapeHtml(weeklyPillText)}</button>`;
+
       const mapPills = ALL_MAP_IDS.map((id) => {
         const m = MAP_DEFS[id];
         const active = snapshot.mapId === id ? ' active' : '';
         const compactTerrain =
           m.tagline
             .split(' · ')[1]
-            ?.replace(/\s*\/\s*/g, '/')
+            ?.replace(/\s*\/\s*/g, '')
             .replace(/高台/g, '高')
             .replace(/隘口/g, '隘')
             .replace(/泉眼/g, '泉') ?? m.tagline;
@@ -2378,7 +2505,7 @@ export class HudController {
           ? `<div class="draft-spotlight-strip" data-role="draft-spotlight-strip">✦ ${spotlightParts.join(' ｜ ')}</div>`
           : '';
       this.draftMapBarEl.innerHTML = `
-        <div class="draft-setup-row"><span class="draft-map-label">择道布阵：</span>${mapPills}${dailyLaunchHtml}</div>
+        <div class="draft-setup-row"><span class="draft-map-label">择道布阵：</span>${mapPills}${dailyLaunchHtml}${weeklyLaunchHtml}</div>
         <div class="draft-setup-row"><span class="draft-map-label">飞升层级：</span>${diffPills}<span class="draft-diff-desc">${escapeHtml(curDiffCompactSummary)}</span></div>
         ${affixStripHtml}
         ${nextTierStripHtml}
@@ -2397,8 +2524,9 @@ export class HudController {
     } else {
       this.draftProgressEl.textContent = `已选 ${draft.picked.length} / ${draft.picksNeeded} 名（还需选 ${remaining} 名 · 点击卡片或按 [1~5] 点将）`;
     }
-    this.draftPoolPillEl.textContent =
-      isDaily
+    this.draftPoolPillEl.textContent = isWeekly
+      ? '周赛公平池：16将 / 40符'
+      : isDaily
         ? '每日公平池：16将 / 40符'
         : `本局英雄池：${poolCount}/16 · 符文 ${options.activeRunePoolCount}/40`;
     const canUnlockHero =
@@ -2665,9 +2793,9 @@ export class HudController {
             .map((id) => DIFFICULTY_DEFS[id].tierLabel)
         : [];
     const unlockKey = outcome
-      ? `${outcome.isNewBestWave ? 1 : 0}:${outcome.isNewBestEndlessWave ? 1 : 0}:${outcome.isNewDailyBest ? 1 : 0}:${outcome.newlyUnlockedDifficulty ?? ''}:${outcome.inkShardsEarned}:${outcome.achievementShardsEarned}:${outcome.newlyUnlockedMilestones.map((m) => m.id).join(',')}:${outcome.newlyUnlockedAchievements.map((a) => a.id).join(',')}`
+      ? `${outcome.isNewBestWave ? 1 : 0}:${outcome.isNewBestEndlessWave ? 1 : 0}:${outcome.isNewDailyBest ? 1 : 0}:${outcome.isNewWeeklyBest ? 1 : 0}:${outcome.weeklyVerified ?? ''}:${outcome.weeklyVerifyError ?? ''}:${outcome.newlyUnlockedDifficulty ?? ''}:${outcome.inkShardsEarned}:${outcome.achievementShardsEarned}:${outcome.newlyUnlockedMilestones.map((m) => m.id).join(',')}:${outcome.newlyUnlockedAchievements.map((a) => a.id).join(',')}`
       : 'none';
-    const key = `${snapshot.phase}:${snapshot.endlessMode ? 1 : 0}:${snapshot.nextEndlessAffixes.join(',')}:${snapshot.mapId}:${snapshot.difficulty}:${snapshot.seed}:${snapshot.wave}:${snapshot.baseHp}:${snapshot.stats.ultCasts}:${snapshot.stats.enemiesKilled}:${options.runMode}:${options.activeRunDailyDate}:${endMeta.inkShards}:${queuedHeroNames.join(',')}:${queuedRuneNames.join(',')}:${queuedDiffLabels.join(',')}:${unlockKey}:${nextAscensionGoal?.nextTier ?? ''}:${nextAscensionGoal?.progressText ?? ''}:${options.endReplayStatus}`;
+    const key = `${snapshot.phase}:${snapshot.endlessMode ? 1 : 0}:${snapshot.nextEndlessAffixes.join(',')}:${snapshot.mapId}:${snapshot.difficulty}:${snapshot.seed}:${snapshot.wave}:${snapshot.baseHp}:${snapshot.stats.ultCasts}:${snapshot.stats.enemiesKilled}:${options.runMode}:${options.activeRunDailyDate}:${options.activeRunWeeklyKey}:${endMeta.inkShards}:${queuedHeroNames.join(',')}:${queuedRuneNames.join(',')}:${queuedDiffLabels.join(',')}:${unlockKey}:${nextAscensionGoal?.nextTier ?? ''}:${nextAscensionGoal?.progressText ?? ''}:${options.endReplayStatus}`;
     if (key === this.lastModalKey) return;
     this.lastModalKey = key;
 
@@ -2694,15 +2822,21 @@ export class HudController {
       this.enterEndlessBtn.title = '';
     }
     this.replaySameBtn.textContent =
-      options.runMode === 'daily' ? '再战今日同种子' : '同种子重战';
+      options.runMode === 'weekly'
+        ? '再战本周同种子'
+        : options.runMode === 'daily'
+          ? '再战今日同种子'
+          : '同种子重战';
     this.replayNewBtn.textContent =
-      options.runMode === 'daily' ? '返回标准模式' : '换种子开局';
+      options.runMode === 'weekly' || options.runMode === 'daily' ? '返回标准模式' : '换种子开局';
 
     const diffLabel = `${getDifficultyDef(snapshot.difficulty).tierLabel} · `;
     const modeLabel =
-      options.runMode === 'daily'
-        ? `每日挑战 ${options.activeRunDailyDate} · ${diffLabel}`
-        : diffLabel;
+      options.runMode === 'weekly'
+        ? `每周挑战 ${options.activeRunWeeklyKey} · `
+        : options.runMode === 'daily'
+          ? `每日挑战 ${options.activeRunDailyDate} · ${diffLabel}`
+          : diffLabel;
     this.modalTitleEl.textContent =
       snapshot.phase === 'victory'
         ? '守关大捷'
@@ -2724,6 +2858,13 @@ export class HudController {
     if (outcome?.isNewBestWave) badges.push(`新纪录：最高抵达第 ${Math.min(snapshot.totalWaves, outcome.record.waveReached)} 波!`);
     if (outcome?.isNewBestEndlessWave) badges.push(`新纪录：无尽余潮最高抵达第 ${outcome.record.waveReached} 波!`);
     if (outcome?.isNewDailyBest) badges.push('刷新今日挑战最佳战绩!');
+    if (outcome?.isNewWeeklyBest) {
+      badges.push('🏆 刷新本周挑战最佳战绩（已通过 60Hz 确定性回放复核并存档）!');
+    } else if (outcome?.weeklyVerified === true) {
+      badges.push('✓ 本周挑战成绩已通过 60Hz 确定性回放复核');
+    } else if (outcome?.weeklyVerified === false) {
+      badges.push(`⚠ 周赛回放复核未通过：${outcome.weeklyVerifyError ?? '数据异常'}`);
+    }
     if (outcome && outcome.newlyUnlockedMilestones.length > 0) {
       const mTitles = outcome.newlyUnlockedMilestones.map((m) => `「${m.title}」`).join(' ');
       const heroNames = outcome.newlyUnlockedHeroes.map((id) => HERO_DEFS[id].name).join('、');
@@ -2814,9 +2955,12 @@ export class HudController {
       : 'none';
     const todayRec = state.metaData.dailyRecords[state.todayDailyDate];
     const dailyRecKey = `${Object.keys(state.metaData.dailyRecords).length}:${todayRec?.victory ? 1 : 0}:${todayRec?.waveReached ?? -1}:${todayRec?.baseHp ?? -1}:${formatTimeUntilNextDailyReset()}`;
+    const curWeekKey = state.currentWeeklyKey ?? getWeeklyChallengeKey();
+    const curWeekRec = state.metaData.weeklyRecords?.[curWeekKey];
+    const weeklyRecKey = `${curWeekKey}:${Object.keys(state.metaData.weeklyRecords ?? {}).length}:${curWeekRec?.victory ? 1 : 0}:${curWeekRec?.waveReached ?? -1}:${curWeekRec?.baseHp ?? -1}:${curWeekRec?.perfectUlts ?? -1}:${formatTimeUntilNextWeeklyReset()}`;
     const tierEndlessKey = ALL_DIFFICULTY_IDS.map((d) => `${d}:${state.metaData.bestEndlessByDifficulty?.[d] ?? 0}`).join(',');
     const codexKey = `${state.metaData.discoveredHeroes.join(',')}|${state.metaData.discoveredRunes.join(',')}|${state.metaData.discoveredEnemies.join(',')}|${state.metaData.discoveredPacts.join(',')}|${state.metaData.unlockedAchievements.join(',')}:${state.metaData.bestVictoryHp}:${state.metaData.totalBossInterrupts}:${state.metaData.bestRunPerfectUlts}:${state.metaData.bestRunPacts}`;
-    const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.bestEndlessWave}:${tierEndlessKey}:${state.metaData.totalPerfectUlts}:${state.metaData.inkShards}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.activeHeroPoolCount}/${state.activeRunePoolCount}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.manualUnlockedHeroes.join(',')}:${state.metaData.pendingSpotlightHeroes.join(',')}:${state.metaData.manualUnlockedRunes.join(',')}:${state.metaData.pendingSpotlightRunes.join(',')}:${state.metaData.clearedDifficulties.join(',')}:${codexKey}:${state.metaData.recentRuns.length}:${state.metaData.recentRuns[0]?.id ?? ''}:${dailyRecKey}:${state.unlockFeedback ?? ''}:${state.replayActionNotice ?? ''}`;
+    const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.bestEndlessWave}:${tierEndlessKey}:${state.metaData.totalPerfectUlts}:${state.metaData.inkShards}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.activeHeroPoolCount}/${state.activeRunePoolCount}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.manualUnlockedHeroes.join(',')}:${state.metaData.pendingSpotlightHeroes.join(',')}:${state.metaData.manualUnlockedRunes.join(',')}:${state.metaData.pendingSpotlightRunes.join(',')}:${state.metaData.clearedDifficulties.join(',')}:${codexKey}:${state.metaData.recentRuns.length}:${state.metaData.recentRuns[0]?.id ?? ''}:${dailyRecKey}:${weeklyRecKey}:${state.unlockFeedback ?? ''}:${state.replayActionNotice ?? ''}`;
     const key = `${state.activeTab}|${state.codexSubTab}|${state.runeFilter}|${state.achievementFilter ?? 'all'}|${state.runMode}|${state.todayDailyDate}|${dKey}|${vKey}|${rKey}`;
     if (key === this.lastMetaKey) return;
     this.lastMetaKey = key;

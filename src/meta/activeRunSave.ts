@@ -1,6 +1,9 @@
 import {
+  DEFAULT_DIFFICULTY_ID,
   HERO_DEFS,
   RunelineSim,
+  WEEK_KEY_PATTERN,
+  getWeeklyChallengeConfig,
   isValidDifficultyId,
   isValidMapId,
   type DifficultyId,
@@ -13,6 +16,7 @@ import {
 import type { StorageLike } from '../ui/onboarding';
 import {
   getDailyChallengeSeed,
+  validateWeeklyReplayConfig,
   type EndlessContinuationBase,
   type RunCompHero,
   type RunMode,
@@ -29,6 +33,7 @@ export interface ActiveRunStorageLike extends StorageLike {
 export interface ActiveRunSaveSummary {
   readonly mode: RunMode;
   readonly dailyDate?: string;
+  readonly weeklyKey?: string;
   readonly mapId: MapId;
   readonly difficulty: DifficultyId;
   readonly seed: number;
@@ -48,6 +53,7 @@ export interface ActiveRunSaveRecord {
   readonly version: 1;
   readonly mode: RunMode;
   readonly dailyDate?: string;
+  readonly weeklyKey?: string;
   readonly stateHash: string;
   readonly replay: SimReplay;
   readonly endlessContinuationBase?: EndlessContinuationBase;
@@ -57,6 +63,7 @@ export interface ActiveRunSaveRecord {
 export interface SaveActiveRunInput {
   readonly mode: RunMode;
   readonly dailyDate?: string;
+  readonly weeklyKey?: string;
   readonly snapshot: SimSnapshot;
   readonly stateHash: string;
   readonly replay: SimReplay;
@@ -102,8 +109,9 @@ function isValidSummary(v: unknown): v is ActiveRunSaveSummary {
   if (!v || typeof v !== 'object') return false;
   const s = v as Partial<ActiveRunSaveSummary>;
   if (
-    (s.mode !== 'standard' && s.mode !== 'daily') ||
+    (s.mode !== 'standard' && s.mode !== 'daily' && s.mode !== 'weekly') ||
     (s.dailyDate !== undefined && (typeof s.dailyDate !== 'string' || !DATE_KEY_PATTERN.test(s.dailyDate))) ||
+    (s.weeklyKey !== undefined && (typeof s.weeklyKey !== 'string' || !WEEK_KEY_PATTERN.test(s.weeklyKey))) ||
     !isValidMapId(s.mapId) ||
     !isValidDifficultyId(s.difficulty) ||
     typeof s.seed !== 'number' ||
@@ -220,6 +228,27 @@ export class ActiveRunSaveStore {
     if (mode === 'daily' && !validDailyDate) {
       return null;
     }
+    let validWeeklyKey: string | undefined;
+    if (mode === 'weekly') {
+      if (!input.weeklyKey || !WEEK_KEY_PATTERN.test(input.weeklyKey)) {
+        return null;
+      }
+      if (!validateWeeklyReplayConfig(input.weeklyKey, replay).ok) {
+        return null;
+      }
+      const wCfg = getWeeklyChallengeConfig(input.weeklyKey);
+      if (
+        snapshot.seed !== replay.seed ||
+        snapshot.mapId !== wCfg.mapId ||
+        snapshot.difficulty !== DEFAULT_DIFFICULTY_ID ||
+        snapshot.weeklyMutators.length !== 2 ||
+        snapshot.weeklyMutators[0] !== wCfg.mutators[0] ||
+        snapshot.weeklyMutators[1] !== wCfg.mutators[1]
+      ) {
+        return null;
+      }
+      validWeeklyKey = input.weeklyKey;
+    }
 
     const heroes: RunCompHero[] = snapshot.heroes.map((h) => ({ id: h.id, star: h.star }));
     const savedAt = input.nowMs ?? Date.now();
@@ -227,6 +256,7 @@ export class ActiveRunSaveStore {
       version: 1,
       mode,
       ...(validDailyDate ? { dailyDate: validDailyDate } : {}),
+      ...(validWeeklyKey ? { weeklyKey: validWeeklyKey } : {}),
       stateHash,
       replay,
       ...(input.endlessContinuationBase
@@ -235,6 +265,7 @@ export class ActiveRunSaveStore {
       summary: {
         mode,
         ...(validDailyDate ? { dailyDate: validDailyDate } : {}),
+        ...(validWeeklyKey ? { weeklyKey: validWeeklyKey } : {}),
         mapId: snapshot.mapId,
         difficulty: snapshot.difficulty,
         seed: snapshot.seed,
@@ -265,7 +296,7 @@ export class ActiveRunSaveStore {
       if (!raw) return null;
       const parsed = JSON.parse(raw) as Partial<ActiveRunSaveRecord>;
       if (!parsed || typeof parsed !== 'object' || parsed.version !== 1) return null;
-      if (parsed.mode !== 'standard' && parsed.mode !== 'daily') return null;
+      if (parsed.mode !== 'standard' && parsed.mode !== 'daily' && parsed.mode !== 'weekly') return null;
       if (typeof parsed.stateHash !== 'string' || parsed.stateHash.length === 0) return null;
       if (!parsed.replay || typeof parsed.replay !== 'object') return null;
       if (!isValidSummary(parsed.summary)) return null;
@@ -288,11 +319,32 @@ export class ActiveRunSaveStore {
       } else if (parsed.dailyDate !== undefined) {
         return null;
       }
+      if (parsed.mode === 'weekly') {
+        if (
+          typeof parsed.weeklyKey !== 'string' ||
+          !WEEK_KEY_PATTERN.test(parsed.weeklyKey) ||
+          parsed.summary.weeklyKey !== parsed.weeklyKey ||
+          !validateWeeklyReplayConfig(parsed.weeklyKey, parsed.replay).ok
+        ) {
+          return null;
+        }
+        const wCfg = getWeeklyChallengeConfig(parsed.weeklyKey);
+        if (
+          parsed.summary.seed !== wCfg.seed ||
+          parsed.summary.mapId !== wCfg.mapId ||
+          parsed.summary.difficulty !== DEFAULT_DIFFICULTY_ID
+        ) {
+          return null;
+        }
+      } else if (parsed.weeklyKey !== undefined) {
+        return null;
+      }
 
       return {
         version: 1,
         mode: parsed.mode,
         ...(parsed.dailyDate ? { dailyDate: parsed.dailyDate } : {}),
+        ...(parsed.weeklyKey ? { weeklyKey: parsed.weeklyKey } : {}),
         stateHash: parsed.stateHash,
         replay: parsed.replay,
         ...(parsed.endlessContinuationBase
@@ -329,6 +381,14 @@ export class ActiveRunSaveStore {
         record.replay.seed !== getDailyChallengeSeed(record.dailyDate)
       ) {
         return { ok: false, error: '每日挑战存档日期与种子不匹配' };
+      }
+    } else if (record.mode === 'weekly') {
+      if (!record.weeklyKey) {
+        return { ok: false, error: '每周挑战存档缺少周期编号' };
+      }
+      const cfgCheck = validateWeeklyReplayConfig(record.weeklyKey, record.replay);
+      if (!cfgCheck.ok) {
+        return { ok: false, error: `每周挑战存档校验失败：${cfgCheck.error}` };
       }
     }
     const res = RunelineSim.restoreFromReplay(record.replay, record.stateHash);

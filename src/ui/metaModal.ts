@@ -4,6 +4,8 @@ import {
   HERO_DEFS,
   MAP_DEFS,
   RUNE_DEFS,
+  WEEKLY_MUTATOR_DEFS,
+  getWeeklyChallengeConfig,
   isValidDifficultyId,
   isValidMapId,
   type ReplayVerifyResult,
@@ -15,6 +17,7 @@ import {
   ACHIEVEMENT_CATEGORY_LABELS,
   META_MILESTONES,
   formatTimeUntilNextDailyReset,
+  formatTimeUntilNextWeeklyReset,
   getAchievementCodexEntries,
   getCodexProgressSummary,
   getDailyChallengeConfig,
@@ -25,6 +28,8 @@ import {
   getNextAscensionGoal,
   getPactCodexEntries,
   getRuneCodexEntries,
+  getWeeklyChallengeKey,
+  getWeeklyChallengeStats,
   hasClearedDifficultyTier,
   isDifficultyUnlocked,
   type AchievementCategory,
@@ -99,6 +104,7 @@ export interface MetaModalViewState {
   readonly runMode: RunMode;
   readonly todayDailyDate: string;
   readonly dailySeed: number;
+  readonly currentWeeklyKey?: string;
   readonly metaData: MetaProgressData;
   readonly unlockedHeroCount: number;
   readonly unlockedRuneCount: number;
@@ -165,17 +171,52 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
             .join('')}</div>`
         : '';
 
+    const weekKey = state.currentWeeklyKey ?? getWeeklyChallengeKey();
+    const weeklyCfg = getWeeklyChallengeConfig(weekKey);
+    const weeklyMap = MAP_DEFS[weeklyCfg.mapId];
+    const weeklyCompactTerrain =
+      weeklyMap.tagline.split(' · ')[1]?.replace(/\s*\/\s*/g, '/') ?? weeklyMap.tagline;
+    const weeklyStats = getWeeklyChallengeStats(metaData, weekKey);
+    const weeklyBest = weeklyStats.currentRecord;
+    const weeklyCountdown = formatTimeUntilNextWeeklyReset();
+    const weeklyMutatorChipsHtml = weeklyCfg.mutators
+      .map((mid) => {
+        const m = WEEKLY_MUTATOR_DEFS[mid];
+        return `<span class="weekly-rule-chip color-${m.color}" title="${escapeHtml(`${m.name}：${m.desc}\n对策：${m.counterHint}`)}">✦ ${escapeHtml(m.name)}（${escapeHtml(m.shortTag)}）</span>`;
+      })
+      .join('');
+    const weeklySummary = weeklyBest
+      ? `本周最佳（✓ 60Hz 回放复核通过）：${weeklyBest.victory ? '已通关 ✓' : `第 ${weeklyBest.waveReached}/${weeklyBest.totalWaves} 波`} · 阵眼 ${weeklyBest.baseHp} · 绝机 ${weeklyBest.perfectUlts}`
+      : '本周尚未出战 · 固定周种子 + 双特殊规则（成绩提交前经 60Hz 确定性回放自动复核）';
+    const weeklyMetaStats =
+      weeklyStats.totalWeeksPlayed > 0
+        ? `累计参与 ${weeklyStats.totalWeeksPlayed} 周 · 通关 ${weeklyStats.totalWeeksCleared} 周 · 全 16 英雄 / 40 符文公平池`
+        : '每周一 00:00 轮换固定种子、山道地图与 2 条特殊规则';
+    const weeklyActionsHtml = weeklyBest
+      ? `<div class="meta-weekly-actions">
+          <button class="hud-btn primary" type="button" data-action="start-weekly">${runMode === 'weekly' ? '重战本周挑战' : '开启本周挑战'}</button>
+          <div class="meta-weekly-best-btns">
+            <button class="hud-btn mini-btn" type="button" data-watch-weekly="${escapeHtml(weekKey)}">▶ 观看本周最佳</button>
+            <button class="hud-btn mini-btn" type="button" data-copy-weekly-code="${escapeHtml(weekKey)}">📋 分享本周成绩</button>
+          </div>
+        </div>`
+      : `<div class="meta-weekly-actions">
+          <button class="hud-btn primary" type="button" data-action="start-weekly">${runMode === 'weekly' ? '重战本周挑战' : '开启本周挑战'}</button>
+        </div>`;
+
     const runsHtml =
       metaData.recentRuns.length === 0
         ? '<div class="meta-empty">暂无完结战绩，完成一局后自动记录阵容与可验证回放。</div>'
         : metaData.recentRuns
             .map((run) => {
               const modeTag =
-                run.mode === 'daily'
-                  ? `<span class="meta-tag daily">每日 ${escapeHtml(run.dailyDate ?? '')}</span>`
-                  : run.endless
-                    ? '<span class="meta-tag endless">无尽</span>'
-                    : '<span class="meta-tag">标准</span>';
+                run.mode === 'weekly'
+                  ? `<span class="meta-tag weekly">周赛 ${escapeHtml(run.weeklyKey ?? '')}</span>`
+                  : run.mode === 'daily'
+                    ? `<span class="meta-tag daily">每日 ${escapeHtml(run.dailyDate ?? '')}</span>`
+                    : run.endless
+                      ? '<span class="meta-tag endless">无尽</span>'
+                      : '<span class="meta-tag">标准</span>';
               const diffTag =
                 run.difficulty && run.difficulty !== 'normal'
                   ? `<span class="meta-tag diff-${run.difficulty}">${DIFFICULTY_DEFS[run.difficulty].tierLabel}</span>`
@@ -270,6 +311,21 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
       </div>
       ${ascensionLadderHtml}
       ${medalsHtml}
+
+      <div class="meta-weekly-card" data-role="meta-weekly-card">
+        <div class="meta-daily-main">
+          <div class="meta-daily-head">
+            <span class="meta-weekly-title">每周特殊规则挑战 · ${escapeHtml(weekKey)}</span>
+            <span class="daily-rule-chip seed">周种子 #${weeklyCfg.seed}</span>
+            <span class="daily-rule-chip map">${weeklyMap.name} · ${weeklyCompactTerrain}</span>
+            <span class="daily-reset-pill">距下周一换题 ${escapeHtml(weeklyCountdown)}</span>
+          </div>
+          <div class="meta-weekly-rules-row">${weeklyMutatorChipsHtml}</div>
+          <div class="meta-daily-sub">${escapeHtml(weeklySummary)}</div>
+          <div class="meta-daily-meta">${escapeHtml(weeklyMetaStats)}</div>
+        </div>
+        ${weeklyActionsHtml}
+      </div>
 
       <div class="meta-daily-card" data-role="meta-daily-card">
         <div class="meta-daily-main">

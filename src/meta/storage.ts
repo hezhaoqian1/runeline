@@ -12,9 +12,12 @@ import {
   HERO_DEFS,
   RUNE_DEFS,
   RunelineSim,
+  WEEK_KEY_PATTERN,
+  getWeeklyChallengeConfig,
   isValidDifficultyId,
   isValidEndlessPactId,
   isValidMapId,
+  isValidWeeklyMutatorId,
   type DifficultyId,
   type EndlessPactId,
   type EnemyId,
@@ -27,6 +30,7 @@ import {
   type SimReplay,
   type SimSnapshot,
   type Tag,
+  type WeeklyMutatorId,
 } from '../sim';
 import type { StorageLike } from '../ui/onboarding';
 import {
@@ -43,7 +47,7 @@ export * from './codex';
 export * from './replayCode';
 export * from './replayPlayer';
 
-export type RunMode = 'standard' | 'daily';
+export type RunMode = 'standard' | 'daily' | 'weekly';
 
 export type MilestoneId =
   | 'reach_wave_5'
@@ -76,6 +80,8 @@ export interface RunRecord {
   readonly timestamp: number;
   readonly mode: RunMode;
   readonly dailyDate?: string;
+  readonly weeklyKey?: string;
+  readonly weeklyMutators?: readonly WeeklyMutatorId[];
   readonly endless?: boolean;
   readonly mapId?: MapId;
   readonly difficulty?: DifficultyId;
@@ -105,6 +111,35 @@ export interface DailyBestRecord {
   readonly perfectUlts: number;
   readonly stateHash: string;
   readonly updatedAt: number;
+}
+
+export interface WeeklyBestRecord {
+  readonly weekKey: string;
+  readonly seed: number;
+  readonly mapId: MapId;
+  readonly mutators: readonly [WeeklyMutatorId, WeeklyMutatorId];
+  readonly victory: boolean;
+  readonly waveReached: number;
+  readonly totalWaves: number;
+  readonly baseHp: number;
+  readonly perfectUlts: number;
+  readonly stateHash: string;
+  readonly replay: SimReplay;
+  readonly verified: true;
+  readonly updatedAt: number;
+}
+
+export interface WeeklyChallengeStats {
+  readonly totalWeeksPlayed: number;
+  readonly totalWeeksCleared: number;
+  readonly currentRecord: WeeklyBestRecord | null;
+  readonly recentRecords: readonly WeeklyBestRecord[];
+}
+
+export interface WeeklyVerifyResult {
+  readonly ok: boolean;
+  readonly error?: string;
+  readonly verified?: ReplayVerifyResult;
 }
 
 export interface DailyChallengeConfig {
@@ -154,6 +189,7 @@ export interface MetaProgressData {
   readonly unlockedAchievements: readonly AchievementId[];
   readonly recentRuns: readonly RunRecord[];
   readonly dailyRecords: Readonly<Record<string, DailyBestRecord>>;
+  readonly weeklyRecords: Readonly<Record<string, WeeklyBestRecord>>;
 }
 
 export interface LiveDiscoveryOptions {
@@ -189,6 +225,7 @@ export interface EndlessContinuationBase {
 export interface RecordRunInput {
   readonly mode: RunMode;
   readonly dailyDate?: string;
+  readonly weeklyKey?: string;
   readonly snapshot: SimSnapshot;
   readonly events?: readonly SimEvent[];
   readonly stateHash: string;
@@ -209,6 +246,9 @@ export interface RecordRunOutcome {
   readonly isNewBestWave: boolean;
   readonly isNewBestEndlessWave: boolean;
   readonly isNewDailyBest: boolean;
+  readonly isNewWeeklyBest: boolean;
+  readonly weeklyVerified?: boolean;
+  readonly weeklyVerifyError?: string;
 }
 
 export interface UnlockHeroResult {
@@ -793,6 +833,172 @@ export function formatTimeUntilNextDailyReset(now = new Date()): string {
   return `${String(hours).padStart(2, '0')}时${String(minutes).padStart(2, '0')}分`;
 }
 
+const MAX_WEEKLY_RECORDS = 12;
+const WEEKLY_STATE_HASH_PATTERN = /^[0-9a-f]{8}$/i;
+
+/**
+ * Computes local ISO-8601 week key (`YYYY-Www`), rolling over every Monday at 00:00 local time.
+ */
+export function getWeeklyChallengeKey(now = new Date()): string {
+  const utcDate = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+  const dayNum = utcDate.getUTCDay() || 7; // Monday = 1 .. Sunday = 7
+  utcDate.setUTCDate(utcDate.getUTCDate() + 4 - dayNum);
+  const isoYear = utcDate.getUTCFullYear();
+  const yearStart = new Date(Date.UTC(isoYear, 0, 1));
+  const weekNo = Math.ceil(((utcDate.getTime() - yearStart.getTime()) / 86_400_000 + 1) / 7);
+  return `${isoYear}-W${String(weekNo).padStart(2, '0')}`;
+}
+
+export function formatTimeUntilNextWeeklyReset(now = new Date()): string {
+  const dayNum = now.getDay() || 7; // Monday = 1 .. Sunday = 7
+  const daysToNextMonday = 8 - dayNum;
+  const nextMonday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + daysToNextMonday,
+    0,
+    0,
+    0,
+    0,
+  );
+  const remMinutes = Math.max(1, Math.ceil((nextMonday.getTime() - now.getTime()) / 60_000));
+  const days = Math.floor(remMinutes / 1440);
+  const hours = Math.floor((remMinutes % 1440) / 60);
+  const minutes = remMinutes % 60;
+  if (days > 0) {
+    return `${days}天${String(hours).padStart(2, '0')}时`;
+  }
+  return `${String(hours).padStart(2, '0')}时${String(minutes).padStart(2, '0')}分`;
+}
+
+function isCanonicalFullList<T>(list: unknown, canonical: readonly T[]): boolean {
+  if (!Array.isArray(list) || list.length !== canonical.length) return false;
+  for (let i = 0; i < canonical.length; i++) {
+    if (list[i] !== canonical[i]) return false;
+  }
+  return true;
+}
+
+/**
+ * O(1) structural & ruleset guard shared by weekly submission verification,
+ * persisted weekly best validation, and mid-run active save validation.
+ */
+export function validateWeeklyReplayConfig(
+  weekKey: string,
+  replay: unknown,
+): { readonly ok: true } | { readonly ok: false; readonly error: string } {
+  if (!WEEK_KEY_PATTERN.test(weekKey)) {
+    return { ok: false, error: '无效的周赛周期编号' };
+  }
+  if (!isValidReplayObject(replay)) {
+    return { ok: false, error: '周赛回放数据结构无效' };
+  }
+  if (
+    replay.options !== undefined &&
+    (!replay.options || typeof replay.options !== 'object' || Array.isArray(replay.options))
+  ) {
+    return { ok: false, error: '周赛回放配置字段无效' };
+  }
+  const cfg = getWeeklyChallengeConfig(weekKey);
+  if (replay.seed !== cfg.seed) {
+    return { ok: false, error: `周赛种子不匹配（应为 #${cfg.seed}）` };
+  }
+  const opt = replay.options;
+  const mapId = opt?.mapId ?? DEFAULT_MAP_ID;
+  if (mapId !== cfg.mapId) {
+    return { ok: false, error: '周赛山道地图与本周官方题面不符' };
+  }
+  const diffId = opt?.difficulty ?? DEFAULT_DIFFICULTY_ID;
+  if (diffId !== DEFAULT_DIFFICULTY_ID) {
+    return { ok: false, error: '周赛仅允许使用标准飞升层级' };
+  }
+  if (
+    opt?.waveSet !== 'm1_full' ||
+    opt?.enableDraft !== true ||
+    opt?.enableRewards !== true ||
+    (opt?.startWave !== undefined && opt.startWave !== 1) ||
+    opt?.starterHeroes !== undefined ||
+    opt?.starterRunes !== undefined ||
+    opt?.bonusTagCounts !== undefined
+  ) {
+    return { ok: false, error: '回放含非标准调试配置，不计入周赛最佳' };
+  }
+  if (
+    !Array.isArray(opt.weeklyMutators) ||
+    opt.weeklyMutators.length !== 2 ||
+    opt.weeklyMutators[0] !== cfg.mutators[0] ||
+    opt.weeklyMutators[1] !== cfg.mutators[1]
+  ) {
+    return { ok: false, error: '周赛特殊规则与本周官方题面不符' };
+  }
+  if (opt.featuredHeroes !== undefined || opt.featuredRunes !== undefined) {
+    return { ok: false, error: '周赛不允许携带置顶卡池加权' };
+  }
+  if (
+    opt.unlockedHeroes !== undefined &&
+    !isCanonicalFullList(opt.unlockedHeroes, ALL_HERO_IDS)
+  ) {
+    return { ok: false, error: '周赛须使用全 16 英雄标准顺序公平池' };
+  }
+  if (
+    opt.unlockedRunes !== undefined &&
+    !isCanonicalFullList(opt.unlockedRunes, ALL_RUNE_IDS)
+  ) {
+    return { ok: false, error: '周赛须使用全 40 符文标准顺序公平池' };
+  }
+  return { ok: true };
+}
+
+export function getWeeklyChallengeStats(
+  data: MetaProgressData,
+  currentWeekKey: string,
+): WeeklyChallengeStats {
+  const records = data.weeklyRecords ?? {};
+  const entries = Object.values(records)
+    .filter((rec) => WEEK_KEY_PATTERN.test(rec.weekKey))
+    .sort((a, b) => b.weekKey.localeCompare(a.weekKey));
+  const currentRecord = hasOwn(records, currentWeekKey)
+    ? (records[currentWeekKey] ?? null)
+    : null;
+  return {
+    totalWeeksPlayed: entries.length,
+    totalWeeksCleared: entries.filter((r) => r.victory).length,
+    currentRecord,
+    recentRecords: entries.slice(0, 6),
+  };
+}
+
+/**
+ * Re-executes the submitted replay at 60Hz and confirms it matches the official weekly
+ * seed, map, fair full hero/rune pool, exact 2 rotating special rules, standard ruleset,
+ * and expected stateHash before accepting any local Weekly Challenge best record.
+ */
+export function verifyWeeklyRunSubmission(
+  weekKey: string,
+  replay: SimReplay,
+  stateHash: string,
+): WeeklyVerifyResult {
+  const cfgCheck = validateWeeklyReplayConfig(weekKey, replay);
+  if (!cfgCheck.ok) {
+    return { ok: false, error: cfgCheck.error };
+  }
+  if (typeof stateHash !== 'string' || stateHash.trim().length === 0) {
+    return { ok: false, error: '缺少回放校验哈希' };
+  }
+
+  const ver = RunelineSim.verifyReplay(replay, stateHash.trim());
+  if (!ver.ok || !ver.hashMatched) {
+    return { ok: false, error: ver.error ?? '60Hz 回放复核未通过' };
+  }
+  if (!ver.isStandardRules) {
+    return { ok: false, error: '回放含非标准调试配置，不计入周赛最佳' };
+  }
+  if (ver.endlessMode) {
+    return { ok: false, error: '无尽续战记录不覆盖周赛 30 波正赛最佳' };
+  }
+  return { ok: true, verified: ver };
+}
+
 export function serializeReplayBundle(replay: SimReplay, stateHash: string): string {
   const bundle: ReplayBundle = {
     version: 1,
@@ -940,9 +1146,14 @@ function isValidRunRecord(r: unknown): r is RunRecord {
     typeof rec.id === 'string' &&
     typeof rec.timestamp === 'number' &&
     Number.isFinite(rec.timestamp) &&
-    (rec.mode === 'standard' || rec.mode === 'daily') &&
+    (rec.mode === 'standard' || rec.mode === 'daily' || rec.mode === 'weekly') &&
     (rec.dailyDate === undefined ||
       (typeof rec.dailyDate === 'string' && DATE_KEY_PATTERN.test(rec.dailyDate))) &&
+    (rec.weeklyKey === undefined ||
+      (typeof rec.weeklyKey === 'string' && WEEK_KEY_PATTERN.test(rec.weeklyKey))) &&
+    (rec.weeklyMutators === undefined ||
+      (Array.isArray(rec.weeklyMutators) &&
+        rec.weeklyMutators.every((m: unknown) => isValidWeeklyMutatorId(m)))) &&
     (rec.endless === undefined || typeof rec.endless === 'boolean') &&
     (rec.mapId === undefined || isValidMapId(rec.mapId)) &&
     (rec.difficulty === undefined || isValidDifficultyId(rec.difficulty)) &&
@@ -1029,6 +1240,71 @@ function pruneDailyRecords(
   return { ...out };
 }
 
+function isValidWeeklyRecord(key: string, v: unknown): v is WeeklyBestRecord {
+  if (!WEEK_KEY_PATTERN.test(key) || !v || typeof v !== 'object') return false;
+  const w = v as Partial<WeeklyBestRecord>;
+  const cfg = getWeeklyChallengeConfig(key);
+  return (
+    w.weekKey === key &&
+    typeof w.seed === 'number' &&
+    Number.isFinite(w.seed) &&
+    w.seed === cfg.seed &&
+    w.mapId === cfg.mapId &&
+    Array.isArray(w.mutators) &&
+    w.mutators.length === 2 &&
+    w.mutators[0] === cfg.mutators[0] &&
+    w.mutators[1] === cfg.mutators[1] &&
+    typeof w.victory === 'boolean' &&
+    typeof w.totalWaves === 'number' &&
+    Number.isInteger(w.totalWaves) &&
+    w.totalWaves > 0 &&
+    typeof w.waveReached === 'number' &&
+    Number.isInteger(w.waveReached) &&
+    w.waveReached >= 1 &&
+    w.waveReached <= w.totalWaves &&
+    typeof w.baseHp === 'number' &&
+    Number.isInteger(w.baseHp) &&
+    w.baseHp >= 0 &&
+    (w.victory || w.baseHp === 0) &&
+    typeof w.perfectUlts === 'number' &&
+    Number.isInteger(w.perfectUlts) &&
+    w.perfectUlts >= 0 &&
+    typeof w.stateHash === 'string' &&
+    WEEKLY_STATE_HASH_PATTERN.test(w.stateHash) &&
+    w.verified === true &&
+    typeof w.updatedAt === 'number' &&
+    Number.isFinite(w.updatedAt) &&
+    validateWeeklyReplayConfig(key, w.replay).ok
+  );
+}
+
+function pruneWeeklyRecords(
+  records: Readonly<Record<string, WeeklyBestRecord>>,
+  maxCount = MAX_WEEKLY_RECORDS,
+): Record<string, WeeklyBestRecord> {
+  const keys = Object.keys(records)
+    .filter((k) => WEEK_KEY_PATTERN.test(k))
+    .sort()
+    .slice(-maxCount);
+  const out: Record<string, WeeklyBestRecord> = Object.create(null);
+  for (const k of keys) {
+    const rec = records[k];
+    if (rec) out[k] = rec;
+  }
+  return { ...out };
+}
+
+function isBetterWeeklyScore(
+  next: WeeklyBestRecord,
+  prev: WeeklyBestRecord | undefined,
+): boolean {
+  if (!prev) return true;
+  if (next.victory !== prev.victory) return next.victory;
+  if (next.waveReached !== prev.waveReached) return next.waveReached > prev.waveReached;
+  if (next.baseHp !== prev.baseHp) return next.baseHp > prev.baseHp;
+  return next.perfectUlts > prev.perfectUlts;
+}
+
 function defaultMetaData(): MetaProgressData {
   return {
     version: 1,
@@ -1062,6 +1338,7 @@ function defaultMetaData(): MetaProgressData {
     unlockedAchievements: [],
     recentRuns: [],
     dailyRecords: {},
+    weeklyRecords: {},
   };
 }
 
@@ -1539,6 +1816,8 @@ export class MetaProgressStore {
       timestamp,
       mode: input.mode,
       ...(input.dailyDate ? { dailyDate: input.dailyDate } : {}),
+      ...(input.weeklyKey ? { weeklyKey: input.weeklyKey } : {}),
+      ...(snap.weeklyMutators.length > 0 ? { weeklyMutators: [...snap.weeklyMutators] } : {}),
       ...(isEndlessRun ? { endless: true } : {}),
       ...(snap.mapId !== DEFAULT_MAP_ID ? { mapId: snap.mapId } : {}),
       ...(snap.difficulty !== DEFAULT_DIFFICULTY_ID ? { difficulty: snap.difficulty } : {}),
@@ -1668,6 +1947,44 @@ export class MetaProgressStore {
       }
     }
 
+    const nextWeeklyRecords: Record<string, WeeklyBestRecord> = { ...this.data.weeklyRecords };
+    let isNewWeeklyBest = false;
+    let weeklyVerified: boolean | undefined;
+    let weeklyVerifyError: string | undefined;
+    if (!isEndlessRun && input.mode === 'weekly') {
+      const weekKey = input.weeklyKey ?? '';
+      const check = verifyWeeklyRunSubmission(weekKey, input.replay, input.stateHash);
+      if (check.ok && check.verified) {
+        weeklyVerified = true;
+        const cfg = getWeeklyChallengeConfig(weekKey);
+        const ver = check.verified;
+        const verifiedWave = ver.victory ? ver.totalWaves : Math.min(ver.totalWaves, ver.wave);
+        const verifiedBaseHp = ver.victory ? ver.baseHp : 0;
+        const candidate: WeeklyBestRecord = {
+          weekKey,
+          seed: cfg.seed,
+          mapId: cfg.mapId,
+          mutators: cfg.mutators,
+          victory: ver.victory,
+          waveReached: verifiedWave,
+          totalWaves: ver.totalWaves,
+          baseHp: verifiedBaseHp,
+          perfectUlts: ver.perfectUlts ?? 0,
+          stateHash: ver.stateHash,
+          replay: input.replay,
+          verified: true,
+          updatedAt: timestamp,
+        };
+        if (isBetterWeeklyScore(candidate, nextWeeklyRecords[weekKey])) {
+          nextWeeklyRecords[weekKey] = candidate;
+          isNewWeeklyBest = true;
+        }
+      } else {
+        weeklyVerified = false;
+        weeklyVerifyError = check.error ?? '回放复核未通过';
+      }
+    }
+
     const wasInkUnlocked = isDifficultyUnlocked(this.data, 'ink_tribulation');
     const wasAbyssUnlocked = isDifficultyUnlocked(this.data, 'abyss_seal');
 
@@ -1780,6 +2097,7 @@ export class MetaProgressStore {
       unlockedAchievements: this.data.unlockedAchievements,
       recentRuns: [record, ...baseRuns].slice(0, MAX_RECENT_RUNS),
       dailyRecords: pruneDailyRecords(nextDailyRecords),
+      weeklyRecords: pruneWeeklyRecords(nextWeeklyRecords),
     };
 
     const newlyUnlockedAchievements = evaluateAchievements(candidateData, {
@@ -1814,6 +2132,9 @@ export class MetaProgressStore {
       isNewBestWave: nextBestWave > prevBestWave,
       isNewBestEndlessWave: nextBestEndlessWave > prevBestEndlessWave,
       isNewDailyBest,
+      isNewWeeklyBest,
+      ...(weeklyVerified !== undefined ? { weeklyVerified } : {}),
+      ...(weeklyVerifyError ? { weeklyVerifyError } : {}),
     };
   }
 
@@ -1913,6 +2234,29 @@ export class MetaProgressStore {
               baseHp: v.baseHp,
               perfectUlts: v.perfectUlts,
               stateHash: v.stateHash,
+              updatedAt: v.updatedAt,
+            };
+          }
+        }
+      }
+
+      const weeklyRecords: Record<string, WeeklyBestRecord> = Object.create(null);
+      if (parsed.weeklyRecords && typeof parsed.weeklyRecords === 'object') {
+        for (const [k, v] of Object.entries(parsed.weeklyRecords)) {
+          if (isValidWeeklyRecord(k, v)) {
+            weeklyRecords[k] = {
+              weekKey: v.weekKey,
+              seed: v.seed,
+              mapId: v.mapId,
+              mutators: [v.mutators[0], v.mutators[1]],
+              victory: v.victory,
+              waveReached: v.waveReached,
+              totalWaves: v.totalWaves,
+              baseHp: v.baseHp,
+              perfectUlts: v.perfectUlts,
+              stateHash: v.stateHash,
+              replay: v.replay,
+              verified: true,
               updatedAt: v.updatedAt,
             };
           }
@@ -2083,6 +2427,7 @@ export class MetaProgressStore {
         unlockedAchievements: validUnlockedAchievements,
         recentRuns,
         dailyRecords: pruneDailyRecords(dailyRecords),
+        weeklyRecords: pruneWeeklyRecords(weeklyRecords),
       };
 
       // Silently backfill already-satisfied achievements when migrating pre-M10 saves (no shard mutation on load)
@@ -2122,10 +2467,27 @@ export class MetaProgressStore {
         // Keep trimming until it fits
       }
     }
-    // Ultra-tight quota fallback: drop transient spotlight queues so permanent unlocks, shards, and victories are never lost
+    // Ultra-tight quota fallback: trim older weekly replays first, then drop transient queues
+    let weeklyLimit = Object.keys(this.data.weeklyRecords).length;
+    while (weeklyLimit > 1) {
+      weeklyLimit = Math.max(1, Math.floor(weeklyLimit / 2));
+      const trimmedWeekly: MetaProgressData = {
+        ...this.data,
+        recentRuns: [],
+        weeklyRecords: pruneWeeklyRecords(this.data.weeklyRecords, weeklyLimit),
+      };
+      try {
+        this.storage.setItem(META_STORAGE_KEY, JSON.stringify(trimmedWeekly));
+        this.data = trimmedWeekly;
+        return;
+      } catch {
+        // Keep trimming older weekly records
+      }
+    }
     const minimal: MetaProgressData = {
       ...this.data,
       recentRuns: [],
+      weeklyRecords: pruneWeeklyRecords(this.data.weeklyRecords, 1),
       pendingSpotlightRunes: [],
       pendingSpotlightHeroes: [],
       pendingSpotlightDifficulties: [],
@@ -2134,7 +2496,14 @@ export class MetaProgressStore {
       this.storage.setItem(META_STORAGE_KEY, JSON.stringify(minimal));
       this.data = minimal;
     } catch {
-      // Storage completely unwritable
+      // Final fallback without embedded weekly replays
+      const bare: MetaProgressData = { ...minimal, weeklyRecords: {} };
+      try {
+        this.storage.setItem(META_STORAGE_KEY, JSON.stringify(bare));
+        this.data = bare;
+      } catch {
+        // Storage completely unwritable
+      }
     }
   }
 }

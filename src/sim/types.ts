@@ -472,6 +472,14 @@ export type EndlessPactId =
   | 'pact_gate_fortify'
   | 'pact_spirit_reforge';
 
+export type WeeklyMutatorId =
+  | 'mut_turbo_energy'
+  | 'mut_glass_cannon'
+  | 'mut_choke_mastery'
+  | 'mut_overclock_boss'
+  | 'mut_rich_reroll'
+  | 'mut_horde_surge';
+
 export interface EndlessPactDef {
   readonly id: EndlessPactId;
   readonly name: string;
@@ -494,6 +502,7 @@ export interface RunelineSimOptions {
   readonly mapId?: MapId;
   readonly difficulty?: DifficultyId;
   readonly startWave?: number;
+  readonly weeklyMutators?: readonly WeeklyMutatorId[];
 }
 
 export interface ReplayVerifyResult {
@@ -503,6 +512,7 @@ export interface ReplayVerifyResult {
   readonly wave: number;
   readonly totalWaves: number;
   readonly baseHp: number;
+  readonly perfectUlts?: number;
   readonly victory: boolean;
   readonly endlessMode?: boolean;
   readonly hashMatched: boolean;
@@ -767,6 +777,7 @@ export interface SimSnapshot {
   readonly endlessAffixes: readonly EndlessAffixId[];
   readonly nextEndlessAffixes: readonly EndlessAffixId[];
   readonly endlessPacts: readonly EndlessPactId[];
+  readonly weeklyMutators: readonly WeeklyMutatorId[];
   readonly waveTime: number;
   readonly pendingSpawns: number;
   readonly baseHp: number;

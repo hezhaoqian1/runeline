@@ -1,0 +1,144 @@
+import { ALL_MAP_IDS } from '../map';
+import { SeededRng } from '../rng';
+import type { MapId, RuneColor, WeeklyMutatorId } from '../types';
+
+export interface WeeklyMutatorDef {
+  readonly id: WeeklyMutatorId;
+  readonly name: string;
+  readonly shortTag: string;
+  readonly color: RuneColor;
+  readonly desc: string;
+  readonly counterHint: string;
+}
+
+export interface WeeklyChallengeConfig {
+  readonly weekKey: string;
+  readonly seed: number;
+  readonly mapId: MapId;
+  readonly mutators: readonly [WeeklyMutatorId, WeeklyMutatorId];
+}
+
+export const WEEK_KEY_PATTERN = /^\d{4}-W(0[1-9]|[1-4]\d|5[0-3])$/;
+
+export const ALL_WEEKLY_MUTATOR_IDS: readonly WeeklyMutatorId[] = [
+  'mut_turbo_energy',
+  'mut_glass_cannon',
+  'mut_choke_mastery',
+  'mut_overclock_boss',
+  'mut_rich_reroll',
+  'mut_horde_surge',
+];
+
+export const WEEKLY_MUTATOR_DEFS: Readonly<Record<WeeklyMutatorId, WeeklyMutatorDef>> = {
+  mut_turbo_energy: {
+    id: 'mut_turbo_energy',
+    name: '灵泉奔涌',
+    shortTag: '回能+35% · 敌速+15%',
+    color: 'cyan',
+    desc: '全队回能效率 +35%，敌军移速 +15%',
+    counterHint: '高频大招对拼快攻，建议配霜控或击退拖慢冲锋',
+  },
+  mut_glass_cannon: {
+    id: 'mut_glass_cannon',
+    name: '背水破釜',
+    shortTag: '全伤+30% · 阵眼10命',
+    color: 'vermilion',
+    desc: '全队所有攻击与技能伤害 +30%，但阵眼初始生命减半为 10 命',
+    counterHint: '高爆发低容错，优先补盾羁绊与高台防空防止漏怪',
+  },
+  mut_choke_mastery: {
+    id: 'mut_choke_mastery',
+    name: '双倍地形',
+    shortTag: '地形翻倍 · 敌血+18%',
+    color: 'gold',
+    desc: '高台(+50%射程)/隘口(+50%范围伤)/泉眼(+60%回能)地形加成翻倍，敌军血量 +18%',
+    counterHint: '严格按绝配地形换位，双倍地形收益远高于常规对局',
+  },
+  mut_overclock_boss: {
+    id: 'mut_overclock_boss',
+    name: '首领狂潮',
+    shortTag: '首领加速 · 断技返50%能',
+    color: 'vermilion',
+    desc: '首领护盾 +20% 且秘技冷却 -20%；破招打断返还 50% 能量并令首领 3s 易伤 +35%',
+    counterHint: '首领波保留大招专抓红警破招，借返能与 35% 易伤反手集火',
+  },
+  mut_rich_reroll: {
+    id: 'mut_rich_reroll',
+    name: '天工重铸',
+    shortTag: '重随+4 · 敌甲+12',
+    color: 'gold',
+    desc: '开局 +4 次三选一重随且每清 5 波再赠 +1 次，敌军全员护甲 +12',
+    counterHint: '善用充裕重随快速凑出高阶羁绊，优先锋破甲或焰/霜无视护甲手段',
+  },
+  mut_horde_surge: {
+    id: 'mut_horde_surge',
+    name: '墨潮倍增',
+    shortTag: '敌群+30% · 击杀+2能',
+    color: 'cyan',
+    desc: '常规敌群数量 +30% 且单体血量 -18%，击杀非召唤敌额外回 2 能量',
+    counterHint: '隘口范围伤害与焰/影连环收割的大舞台，注意勿让残血杂兵漏网',
+  },
+};
+
+const VALID_WEEKLY_MUTATOR_SET = new Set<string>(ALL_WEEKLY_MUTATOR_IDS);
+
+export function isValidWeeklyMutatorId(value: unknown): value is WeeklyMutatorId {
+  return typeof value === 'string' && VALID_WEEKLY_MUTATOR_SET.has(value);
+}
+
+export function normalizeWeeklyMutators(
+  ids: readonly WeeklyMutatorId[] | undefined,
+): WeeklyMutatorId[] {
+  if (!ids || ids.length === 0) return [];
+  const set = new Set<WeeklyMutatorId>();
+  for (let i = 0; i < ids.length; i++) {
+    const id = ids[i];
+    if (isValidWeeklyMutatorId(id)) set.add(id);
+  }
+  return ALL_WEEKLY_MUTATOR_IDS.filter((id) => set.has(id));
+}
+
+function hashWeeklyString(str: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0) || 1;
+}
+
+export function getWeeklyChallengeSeed(weekKey: string): number {
+  return hashWeeklyString(`runeline-weekly-${weekKey}`);
+}
+
+export function getWeeklyChallengeMapId(weekKey: string): MapId {
+  const match = /^(\d{4})-W(\d{2})$/.exec(weekKey);
+  if (match) {
+    const year = Number(match[1]);
+    const week = Number(match[2]);
+    // Sequential rotation guarantees consecutive weeks never repeat the same map
+    const idx = ((year * 53 + week) % ALL_MAP_IDS.length + ALL_MAP_IDS.length) % ALL_MAP_IDS.length;
+    return ALL_MAP_IDS[idx]!;
+  }
+  const idx = getWeeklyChallengeSeed(weekKey) % ALL_MAP_IDS.length;
+  return ALL_MAP_IDS[idx]!;
+}
+
+export function getWeeklyChallengeMutators(
+  weekKey: string,
+): readonly [WeeklyMutatorId, WeeklyMutatorId] {
+  const seed = hashWeeklyString(`runeline-weekly-mut-${weekKey}`);
+  const rng = new SeededRng(seed);
+  const picked = rng.shuffle(ALL_WEEKLY_MUTATOR_IDS).slice(0, 2);
+  const canonical = normalizeWeeklyMutators(picked);
+  return [canonical[0]!, canonical[1]!];
+}
+
+export function getWeeklyChallengeConfig(weekKey: string): WeeklyChallengeConfig {
+  return {
+    weekKey,
+    seed: getWeeklyChallengeSeed(weekKey),
+    mapId: getWeeklyChallengeMapId(weekKey),
+    mutators: getWeeklyChallengeMutators(weekKey),
+  };
+}

@@ -12,8 +12,11 @@ import {
   RUNE_DEFS,
   RUNE_SLOTS,
   RunelineSim,
+  WEEK_KEY_PATTERN,
   WORLD_HEIGHT,
   WORLD_WIDTH,
+  getWeeklyChallengeConfig,
+  getWeeklyChallengeSeed,
   type DifficultyId,
   type HeroId,
   type MapId,
@@ -50,6 +53,7 @@ import {
   getDailyChallengeConfig,
   getDailyChallengeDateKey,
   getDailyChallengeSeed,
+  getWeeklyChallengeKey,
   isDifficultyUnlocked,
   parseAndVerifyReplayJson,
   type EndlessContinuationBase,
@@ -120,6 +124,8 @@ class RunelineApp {
   private selectedDifficulty: DifficultyId = DEFAULT_DIFFICULTY_ID;
   private activeRunDailyDate = getDailyChallengeDateKey();
   private todayDailyDate = getDailyChallengeDateKey();
+  private activeRunWeeklyKey = getWeeklyChallengeKey();
+  private currentWeeklyKey = getWeeklyChallengeKey();
   private activeHeroPoolCount = 16;
   private activeRunePoolCount = 40;
   private activeFeaturedRunes: readonly RuneId[] = [];
@@ -320,6 +326,10 @@ class RunelineApp {
       },
       onToggleDaily: () => this.toggleDailyMode(),
       onStartDaily: () => this.startDailyChallenge(),
+      onToggleWeekly: () => this.toggleWeeklyMode(),
+      onStartWeekly: () => this.startWeeklyChallenge(),
+      onWatchWeeklyBest: (weekKey) => this.watchWeeklyBest(weekKey),
+      onCopyWeeklyBestCode: (weekKey) => this.copyWeeklyBestShareCode(weekKey),
       onOpenMeta: (tab, codexSubTab) => {
         if (this.replayPlayer !== null) return;
         this.blurActiveElement();
@@ -329,6 +339,7 @@ class RunelineApp {
         this.capturingKeyAction = null;
         this.metaModalOpen = true;
         this.todayDailyDate = getDailyChallengeDateKey();
+        this.currentWeeklyKey = getWeeklyChallengeKey();
         this.renderHudNow();
       },
       onCloseMeta: () => this.closeMetaModal(),
@@ -628,6 +639,19 @@ class RunelineApp {
         ...(dailyCfg.mapId !== DEFAULT_MAP_ID ? { mapId: dailyCfg.mapId } : {}),
       });
     }
+    if (mode === 'weekly') {
+      const weeklyCfg = getWeeklyChallengeConfig(this.activeRunWeeklyKey);
+      this.activeHeroPoolCount = 16;
+      this.activeRunePoolCount = 40;
+      this.activeFeaturedRunes = [];
+      return new RunelineSim(seed, {
+        enableDraft: true,
+        enableRewards: true,
+        waveSet: 'm1_full',
+        ...(weeklyCfg.mapId !== DEFAULT_MAP_ID ? { mapId: weeklyCfg.mapId } : {}),
+        weeklyMutators: weeklyCfg.mutators,
+      });
+    }
     const unlockedHeroes = this.meta.getUnlockedHeroes();
     const unlockedRunes = this.meta.getUnlockedRunes();
     const featuredHeroes = this.meta.getPendingSpotlightHeroes();
@@ -681,6 +705,7 @@ class RunelineApp {
     const saved = this.activeRunSave.save({
       mode: this.runMode,
       ...(this.runMode === 'daily' ? { dailyDate: this.activeRunDailyDate } : {}),
+      ...(this.runMode === 'weekly' ? { weeklyKey: this.activeRunWeeklyKey } : {}),
       snapshot: curSnap,
       stateHash: this.sim.getStateHash(),
       replay,
@@ -713,6 +738,8 @@ class RunelineApp {
     this.runMode = record.mode;
     this.todayDailyDate = getDailyChallengeDateKey();
     this.activeRunDailyDate = record.dailyDate ?? this.todayDailyDate;
+    this.currentWeeklyKey = getWeeklyChallengeKey();
+    this.activeRunWeeklyKey = record.weeklyKey ?? this.currentWeeklyKey;
     if (record.mode === 'standard') {
       this.selectedMapId = snap.mapId;
       if (isDifficultyUnlocked(this.meta.getData(), snap.difficulty)) {
@@ -720,12 +747,10 @@ class RunelineApp {
       }
     }
     const opt = record.replay.options;
-    this.activeHeroPoolCount =
-      record.mode === 'daily' ? 16 : (opt?.unlockedHeroes?.length ?? 16);
-    this.activeRunePoolCount =
-      record.mode === 'daily' ? 40 : (opt?.unlockedRunes?.length ?? 40);
-    this.activeFeaturedRunes =
-      record.mode === 'daily' ? [] : (opt?.featuredRunes ? [...opt.featuredRunes] : []);
+    const isFairChallenge = record.mode === 'daily' || record.mode === 'weekly';
+    this.activeHeroPoolCount = isFairChallenge ? 16 : (opt?.unlockedHeroes?.length ?? 16);
+    this.activeRunePoolCount = isFairChallenge ? 40 : (opt?.unlockedRunes?.length ?? 40);
+    this.activeFeaturedRunes = isFairChallenge ? [] : (opt?.featuredRunes ? [...opt.featuredRunes] : []);
     this.endlessContinuationBase = record.endlessContinuationBase
       ? { ...record.endlessContinuationBase }
       : null;
@@ -797,6 +822,7 @@ class RunelineApp {
       const outcome = this.meta.recordCompletedRun({
         mode: this.runMode,
         ...(this.runMode === 'daily' ? { dailyDate: this.activeRunDailyDate } : {}),
+        ...(this.runMode === 'weekly' ? { weeklyKey: this.activeRunWeeklyKey } : {}),
         ...(this.endlessContinuationBase ? { continuationBase: this.endlessContinuationBase } : {}),
         snapshot: { ...snap, phase: 'defeat', baseHp: 0 },
         stateHash: this.sim.getStateHash(),
@@ -838,6 +864,74 @@ class RunelineApp {
     this.startFreshRun(getDailyChallengeSeed(this.activeRunDailyDate), 'daily');
   }
 
+  private toggleWeeklyMode(): void {
+    if (this.replayPlayer !== null) return;
+    this.audio.unlock();
+    this.metaModalOpen = false;
+    this.welcomeOpen = false;
+    this.recordProgressBeforeAbandon();
+    this.currentWeeklyKey = getWeeklyChallengeKey();
+    if (this.runMode === 'weekly') {
+      this.runMode = 'standard';
+      this.startFreshRun(DEFAULT_SEED, 'standard');
+    } else {
+      this.startWeeklyChallenge();
+    }
+  }
+
+  private startWeeklyChallenge(): void {
+    if (this.replayPlayer !== null) return;
+    this.audio.unlock();
+    this.metaModalOpen = false;
+    this.welcomeOpen = false;
+    this.recordProgressBeforeAbandon();
+    this.currentWeeklyKey = getWeeklyChallengeKey();
+    this.activeRunWeeklyKey = this.currentWeeklyKey;
+    this.runMode = 'weekly';
+    this.startFreshRun(getWeeklyChallengeSeed(this.activeRunWeeklyKey), 'weekly');
+  }
+
+  private watchWeeklyBest(weekKey: string): void {
+    if (this.replayPlayer !== null) return;
+    if (!WEEK_KEY_PATTERN.test(weekKey)) return;
+    const weeklyRecords = this.meta.getData().weeklyRecords;
+    if (!weeklyRecords || !Object.prototype.hasOwnProperty.call(weeklyRecords, weekKey)) return;
+    const rec = weeklyRecords[weekKey];
+    if (!rec) return;
+    const label = this.formatReplayLabel(rec.replay, '周赛最佳', undefined, rec.weekKey);
+    this.startReplayPlayback(rec.replay, rec.stateHash, label);
+  }
+
+  private copyWeeklyBestShareCode(weekKey: string): void {
+    if (this.replayPlayer !== null) return;
+    if (!WEEK_KEY_PATTERN.test(weekKey)) return;
+    const weeklyRecords = this.meta.getData().weeklyRecords;
+    if (!weeklyRecords || !Object.prototype.hasOwnProperty.call(weeklyRecords, weekKey)) return;
+    const rec = weeklyRecords[weekKey];
+    if (!rec) return;
+    const encoded = this.tryEncodeShareCode(rec.replay, rec.stateHash);
+    if (!encoded.ok) {
+      this.audio.playInvalid();
+      this.replayActionNotice = `✗ 无法生成周赛分享码：${encoded.error}`;
+      this.renderHudNow();
+      return;
+    }
+    const code = encoded.code;
+    this.copyTextToClipboard(
+      code,
+      () => {
+        this.audio.playSwap();
+        this.replayActionNotice = `✓ 已复制周赛 ${rec.weekKey} 最佳成绩分享码（${code.length} 字 · RL2 · 已过回放复核）`;
+        this.renderHudNow();
+      },
+      () => {
+        this.audio.playInvalid();
+        this.replayActionNotice = '剪贴板受限，可观看周赛回放或在「回放与分享」导出 .runeline 文件';
+        this.renderHudNow();
+      },
+    );
+  }
+
   private copyTextToClipboard(text: string, onOk: () => void, onFail: () => void): void {
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       navigator.clipboard
@@ -859,12 +953,19 @@ class RunelineApp {
     replay: SimReplay,
     prefix = '',
     dailyDate?: string,
+    weeklyKey?: string,
   ): string {
     const mapId = replay.options?.mapId ?? DEFAULT_MAP_ID;
     const diffId = replay.options?.difficulty ?? DEFAULT_DIFFICULTY_ID;
     const mapName = MAP_DEFS[mapId]?.name ?? mapId;
     const diffLabel = DIFFICULTY_DEFS[diffId]?.tierLabel ?? diffId;
-    const head = dailyDate ? `每日 ${dailyDate.slice(5)}` : prefix;
+    const head = weeklyKey
+      ? `周赛 ${weeklyKey.slice(5)}`
+      : dailyDate
+        ? `每日 ${dailyDate.slice(5)}`
+        : replay.options?.weeklyMutators && replay.options.weeklyMutators.length > 0
+          ? `${prefix || '分享'}·周赛`
+          : prefix;
     return [head, mapName, diffLabel, `#${replay.seed}`].filter(Boolean).join(' · ');
   }
 
@@ -1089,6 +1190,7 @@ class RunelineApp {
       rep,
       '本局回放',
       this.runMode === 'daily' ? this.activeRunDailyDate : undefined,
+      this.runMode === 'weekly' ? this.activeRunWeeklyKey : undefined,
     );
     this.startReplayPlayback(rep, hash, label);
   }
@@ -1100,6 +1202,7 @@ class RunelineApp {
       run.replay,
       run.victory ? '通关战绩' : '历史战绩',
       run.mode === 'daily' ? run.dailyDate : undefined,
+      run.mode === 'weekly' ? run.weeklyKey : undefined,
     );
     this.startReplayPlayback(run.replay, run.stateHash, label);
   }
@@ -1276,6 +1379,7 @@ class RunelineApp {
     this.lastRunOutcome = this.meta.recordCompletedRun({
       mode: this.runMode,
       ...(this.runMode === 'daily' ? { dailyDate: this.activeRunDailyDate } : {}),
+      ...(this.runMode === 'weekly' ? { weeklyKey: this.activeRunWeeklyKey } : {}),
       ...(this.endlessContinuationBase ? { continuationBase: this.endlessContinuationBase } : {}),
       snapshot: snap,
       ...(events && events.length > 0 ? { events } : {}),
@@ -1881,6 +1985,10 @@ class RunelineApp {
     if (this.replayPlayer !== null) return;
     this.audio.unlock();
     this.recordProgressBeforeAbandon();
+    if (this.runMode === 'weekly' && !newSeed) {
+      this.startFreshRun(getWeeklyChallengeSeed(this.activeRunWeeklyKey), 'weekly');
+      return;
+    }
     if (this.runMode === 'daily' && !newSeed) {
       // Preserve active daily run's seed when replaying same seed
       this.startFreshRun(getDailyChallengeSeed(this.activeRunDailyDate), 'daily');
@@ -2012,6 +2120,7 @@ class RunelineApp {
       firstRunGuidedDraft: this.firstRunGuidedDraft,
       runMode: this.runMode,
       activeRunDailyDate: this.activeRunDailyDate,
+      activeRunWeeklyKey: this.activeRunWeeklyKey,
       activeHeroPoolCount: this.activeHeroPoolCount,
       activeRunePoolCount: this.activeRunePoolCount,
       activeFeaturedRunes: this.activeFeaturedRunes,
@@ -2034,6 +2143,7 @@ class RunelineApp {
         runMode: this.runMode,
         todayDailyDate: this.todayDailyDate,
         dailySeed: getDailyChallengeSeed(this.todayDailyDate),
+        currentWeeklyKey: this.currentWeeklyKey,
         metaData: this.meta.getData(),
         unlockedHeroCount: this.meta.getUnlockedHeroes().length,
         unlockedRuneCount: this.meta.getUnlockedRunes().length,

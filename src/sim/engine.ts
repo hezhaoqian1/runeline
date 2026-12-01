@@ -24,6 +24,11 @@ import { ALL_RUNE_IDS, computeRuneBonuses, createEmptyRuneBonuses, RUNE_DEFS } f
 import { computeSynergyBonuses, SYNERGY_DEFS } from './data/synergies';
 import { generateEndlessWave, getWaveSet } from './data/waves';
 import {
+  ALL_WEEKLY_MUTATOR_IDS,
+  isValidWeeklyMutatorId,
+  normalizeWeeklyMutators,
+} from './data/weekly';
+import {
   DEFAULT_MAP_ID,
   getMapDef,
   getTerrainBonus,
@@ -64,10 +69,12 @@ import {
   type SynergyDeltaPreview,
   type SynergyStatus,
   type Tag,
+  type TerrainBonus,
   type TerrainType,
   type UltPreview,
   type UltTimingGrade,
   type WaveDef,
+  type WeeklyMutatorId,
   type ZoneKind,
 } from './types';
 
@@ -408,6 +415,8 @@ export class RunelineSim {
   private readonly options: RunelineSimOptions;
   private readonly mapDef: MapDef;
   private readonly difficultyDef: DifficultyDef;
+  private readonly weeklyMutators: readonly WeeklyMutatorId[];
+  private readonly weeklyMutatorSet: ReadonlySet<WeeklyMutatorId>;
   private readonly heroPool: readonly HeroId[];
   private readonly runePool: readonly RuneId[];
   private readonly offeredFeaturedRunes = new Set<RuneId>();
@@ -535,8 +544,17 @@ export class RunelineSim {
 
     this.mapDef = getMapDef(options.mapId);
     this.difficultyDef = getDifficultyDef(options.difficulty);
-    this.baseHp = this.difficultyDef.baseHp;
-    this.maxBaseHp = this.difficultyDef.baseHp;
+    const normalizedWeeklyMutators = normalizeWeeklyMutators(options.weeklyMutators);
+    this.weeklyMutators = normalizedWeeklyMutators;
+    this.weeklyMutatorSet = new Set<WeeklyMutatorId>(normalizedWeeklyMutators);
+    const initialBaseHp = this.hasWeeklyMutator('mut_glass_cannon')
+      ? Math.max(1, Math.floor(this.difficultyDef.baseHp / 2))
+      : this.difficultyDef.baseHp;
+    this.baseHp = initialBaseHp;
+    this.maxBaseHp = initialBaseHp;
+    if (this.hasWeeklyMutator('mut_rich_reroll')) {
+      this.rerolls += 4;
+    }
     this.slots = this.mapDef.slots.map(() => null);
     this.heroPool = effectiveHeroPool;
     this.runePool = effectiveRunePool;
@@ -562,6 +580,8 @@ export class RunelineSim {
       mapId: isValidMapId(options.mapId) ? options.mapId : undefined,
       difficulty: isValidDifficultyId(options.difficulty) ? options.difficulty : undefined,
       startWave: options.startWave,
+      weeklyMutators:
+        normalizedWeeklyMutators.length > 0 ? [...normalizedWeeklyMutators] : undefined,
     };
     this.waves = getWaveSet(options.waveSet);
     this.totalWaves = this.waves.length;
@@ -654,8 +674,33 @@ export class RunelineSim {
     return true;
   }
 
+  private hasWeeklyMutator(id: WeeklyMutatorId): boolean {
+    return this.weeklyMutatorSet.size > 0 && this.weeklyMutatorSet.has(id);
+  }
+
+  private getEffectiveTerrainBonus(terrain: TerrainType): TerrainBonus {
+    const base = getTerrainBonus(terrain);
+    if (!this.hasWeeklyMutator('mut_choke_mastery')) {
+      return base;
+    }
+    return {
+      ...base,
+      rangeMult: 1 + (base.rangeMult - 1) * 2,
+      aoeDamageMult: 1 + (base.aoeDamageMult - 1) * 2,
+      energyRateMult: 1 + (base.energyRateMult - 1) * 2,
+    };
+  }
+
   private computeEffectiveRange(heroId: HeroId, terrain: TerrainType): number {
-    return computeProjectedHeroRange(heroId, terrain, this.cachedRuneBonuses);
+    if (!this.hasWeeklyMutator('mut_choke_mastery') || terrain !== 'highland') {
+      return computeProjectedHeroRange(heroId, terrain, this.cachedRuneBonuses);
+    }
+    const base = getTerrainBonus('highland');
+    const extraHighlandRange = base.rangeMult - 1;
+    return computeProjectedHeroRange(heroId, terrain, {
+      ...this.cachedRuneBonuses,
+      highlandExtraRange: this.cachedRuneBonuses.highlandExtraRange + extraHighlandRange,
+    });
   }
 
   private getMaxOvercharge(hero: HeroInternal): number {
@@ -815,6 +860,7 @@ export class RunelineSim {
       endlessAffixes: [...this.activeEndlessAffixes],
       nextEndlessAffixes: [...this.cachedNextEndlessAffixes],
       endlessPacts: [...this.endlessPactHistory],
+      weeklyMutators: [...this.weeklyMutators],
       waveTime: this.waveTime,
       pendingSpawns: Math.max(0, this.spawnQueue.length - this.spawnCursor),
       baseHp: this.baseHp,
@@ -871,7 +917,8 @@ export class RunelineSim {
       this.options.waveSet !== undefined ||
       this.options.mapId !== undefined ||
       this.options.difficulty !== undefined ||
-      this.options.startWave !== undefined;
+      this.options.startWave !== undefined ||
+      (this.options.weeklyMutators !== undefined && this.options.weeklyMutators.length > 0);
     return {
       seed: this.seed,
       totalTicks: this.tick,
@@ -901,6 +948,9 @@ export class RunelineSim {
               ...(this.options.mapId !== undefined ? { mapId: this.options.mapId } : {}),
               ...(this.options.difficulty !== undefined ? { difficulty: this.options.difficulty } : {}),
               ...(this.options.startWave !== undefined ? { startWave: this.options.startWave } : {}),
+              ...(this.options.weeklyMutators && this.options.weeklyMutators.length > 0
+                ? { weeklyMutators: [...this.options.weeklyMutators] }
+                : {}),
             },
           }
         : {}),
@@ -943,6 +993,17 @@ export class RunelineSim {
         (opt.difficulty !== undefined && !isValidDifficultyId(opt.difficulty))
       ) {
         return '回放配置中含非法英雄、符文、山道或难度标识';
+      }
+      if (opt.weeklyMutators !== undefined) {
+        if (
+          !Array.isArray(opt.weeklyMutators) ||
+          opt.weeklyMutators.length === 0 ||
+          opt.weeklyMutators.length > ALL_WEEKLY_MUTATOR_IDS.length ||
+          !opt.weeklyMutators.every((id) => isValidWeeklyMutatorId(id)) ||
+          new Set(opt.weeklyMutators).size !== opt.weeklyMutators.length
+        ) {
+          return '回放配置中含非法或重复的每周规则标识';
+        }
       }
       if (opt.featuredHeroes !== undefined) {
         if (
@@ -1070,6 +1131,7 @@ export class RunelineSim {
         wave: snap.wave,
         totalWaves: snap.totalWaves,
         baseHp: snap.baseHp,
+        perfectUlts: snap.stats.perfectUlts,
         victory: snap.phase === 'victory',
         endlessMode: snap.endlessMode,
         hashMatched,
@@ -1152,6 +1214,13 @@ export class RunelineSim {
     }
     if (this.difficultyDef.id !== DEFAULT_DIFFICULTY_ID) {
       h = mixFnvStr(h, this.difficultyDef.id);
+    }
+    if (this.weeklyMutators.length > 0) {
+      h = mixFnvInt(h, 0x574b4d55);
+      h = mixFnvInt(h, this.weeklyMutators.length);
+      for (let i = 0; i < this.weeklyMutators.length; i++) {
+        h = mixFnvStr(h, this.weeklyMutators[i]!);
+      }
     }
     if (this.waveVeiledFirstSeen.size > 0) {
       h = mixFnvInt(h, 0x5646534e);
@@ -2189,6 +2258,7 @@ export class RunelineSim {
 
     this.syncEndlessAffixCache();
     const surgeActive = this.hasEndlessAffix('spirit_surge');
+    const weeklyHordeActive = this.hasWeeklyMutator('mut_horde_surge');
     const queue: SpawnEntry[] = [];
     let order = 0;
     let regularHpScale = 0;
@@ -2200,11 +2270,14 @@ export class RunelineSim {
         regularHpScale = Math.max(regularHpScale, group.hpScale);
       }
       const remainingCap = Math.max(0, 260 - totalQueued);
-      const boostedCount = group.count > 0 ? Math.max(1, Math.round(group.count * 1.25)) : 0;
+      const countMult = (surgeActive ? 1.25 : 1) * (weeklyHordeActive ? 1.3 : 1);
+      const boostedCount = group.count > 0 ? Math.max(1, Math.round(group.count * countMult)) : 0;
       const groupCount =
-        surgeActive && !isBossGroup ? Math.min(remainingCap, boostedCount) : group.count;
+        (surgeActive || weeklyHordeActive) && !isBossGroup
+          ? Math.min(remainingCap, boostedCount)
+          : group.count;
       const groupInterval =
-        surgeActive && !isBossGroup && groupCount > group.count && groupCount > 0
+        (surgeActive || weeklyHordeActive) && !isBossGroup && groupCount > group.count && groupCount > 0
           ? (group.interval * group.count) / groupCount
           : group.interval;
       for (let i = 0; i < groupCount; i++) {
@@ -2779,7 +2852,7 @@ export class RunelineSim {
     postCastEnergyBase?: number,
   ): boolean {
     const def = HERO_DEFS[hero.id];
-    const bonus = getTerrainBonus(hero.terrain);
+    const bonus = this.getEffectiveTerrainBonus(hero.terrain);
     const rBonus = this.cachedRuneBonuses;
     const starMult = STAR_MULTIPLIERS[hero.star].ult;
     const starBurnMult = STAR_MULTIPLIERS[hero.star].burn;
@@ -2935,7 +3008,7 @@ export class RunelineSim {
       // Manual ults reveal stealthed enemies and interrupt red-telegraphed boss skills!
       this.revealStealthOnHit(enemy, ULT_REVEAL_SEC);
       if (enemy.bossTelegraphTimer > 0) {
-        this.interruptBossTelegraph(enemy, hero.id);
+        this.interruptBossTelegraph(enemy, hero.id, hero.instanceId);
       }
 
       switch (hero.id) {
@@ -3322,11 +3395,26 @@ export class RunelineSim {
     }
   }
 
-  private interruptBossTelegraph(enemy: EnemyInternal, heroId: HeroId): void {
+  private interruptBossTelegraph(
+    enemy: EnemyInternal,
+    heroId: HeroId,
+    heroInstanceId?: number,
+  ): void {
     const def = ENEMY_DEFS[enemy.type];
+    const baseCd = def.bossSkillInterval ?? 7.0;
     enemy.bossTelegraphTimer = 0;
-    enemy.bossSkillTimer = def.bossSkillInterval ?? 7.0;
+    enemy.bossSkillTimer = this.hasWeeklyMutator('mut_overclock_boss') ? baseCd * 0.8 : baseCd;
     this.applyFreeze(enemy, BOSS_INTERRUPT_STUN_SEC, true, true);
+    if (this.hasWeeklyMutator('mut_overclock_boss')) {
+      this.applyAuraVuln(enemy, 0.35, 3.0, true);
+      const interrupter =
+        heroInstanceId !== undefined
+          ? this.findHeroByInstance(heroInstanceId, heroId)
+          : this.slots.find((h) => h?.id === heroId) ?? null;
+      if (interrupter) {
+        this.addHeroEnergy(interrupter, interrupter.maxEnergy * 0.5, false);
+      }
+    }
     this.events.push({
       type: 'boss_interrupted',
       tick: this.tick,
@@ -3462,6 +3550,12 @@ export class RunelineSim {
     if (this.hasEndlessAffix('swift_ink')) {
       rawHp *= 0.9;
     }
+    if (this.hasWeeklyMutator('mut_choke_mastery')) {
+      rawHp *= 1.18;
+    }
+    if (!def.isBoss && this.hasWeeklyMutator('mut_horde_surge')) {
+      rawHp *= 0.82;
+    }
     const maxHp = Math.max(1, Math.round(rawHp));
     let shieldRatio = def.shieldRatio ?? 0;
     if (
@@ -3478,11 +3572,14 @@ export class RunelineSim {
     if (!isSummon && this.hasEndlessAffix('shield_tide')) {
       shieldRatio = Math.min(0.65, shieldRatio + 0.3);
     }
+    if (def.isBoss && this.hasWeeklyMutator('mut_overclock_boss')) {
+      shieldRatio = Math.min(0.85, shieldRatio + 0.2);
+    }
     const maxShield = shieldRatio > 0 ? Math.round(maxHp * shieldRatio) : 0;
     const baseArmor =
-      this.difficultyDef.enemyArmorBonus > 0
+      (this.difficultyDef.enemyArmorBonus > 0
         ? def.armor + this.difficultyDef.enemyArmorBonus
-        : def.armor;
+        : def.armor) + (this.hasWeeklyMutator('mut_rich_reroll') ? 12 : 0);
     let ccResist = def.ccResist ?? 0;
     if (this.difficultyDef.ccResistFloor > 0) {
       ccResist =
@@ -3513,7 +3610,8 @@ export class RunelineSim {
       veiledStealthTimer = Math.max(veiledStealthTimer, 3.5);
     }
     const swiftMult = this.hasEndlessAffix('swift_ink') ? 1.22 : 1;
-    const totalSpeedMult = speedScale * swiftMult * this.endlessEnemySpeedMult;
+    const weeklySpeedMult = this.hasWeeklyMutator('mut_turbo_energy') ? 1.15 : 1;
+    const totalSpeedMult = speedScale * swiftMult * weeklySpeedMult * this.endlessEnemySpeedMult;
     const enemy: EnemyInternal = {
       id: this.nextEnemyId++,
       type: enemyId,
@@ -3547,7 +3645,9 @@ export class RunelineSim {
       summonTimer: def.summonInterval ? def.summonInterval * 0.65 : 0,
       summonedCount: 0,
       healTimer: def.healInterval ? def.healInterval * 0.65 : 0,
-      bossSkillTimer: def.bossSkillInterval ? def.bossSkillInterval * 0.65 : 0,
+      bossSkillTimer: def.bossSkillInterval
+        ? def.bossSkillInterval * 0.65 * (this.hasWeeklyMutator('mut_overclock_boss') ? 0.8 : 1)
+        : 0,
       bossTelegraphTimer: 0,
       bossSkillPhase: 0,
       basicSlowRatio: 0,
@@ -3752,7 +3852,7 @@ export class RunelineSim {
           }
           this.revealStealthOnHit(enemy, ULT_REVEAL_SEC);
           if (enemy.bossTelegraphTimer > 0) {
-            this.interruptBossTelegraph(enemy, zone.heroId);
+            this.interruptBossTelegraph(enemy, zone.heroId, zone.heroInstanceId);
           }
           this.applyDamage(enemy, rawDamage, zone.heroId, zone.heroInstanceId, 'ult', false);
           if (enemy.hp > 0) {
@@ -4158,7 +4258,9 @@ export class RunelineSim {
             enemy.bossTelegraphTimer -= DT;
             if (enemy.bossTelegraphTimer <= EPS) {
               enemy.bossTelegraphTimer = 0;
-              enemy.bossSkillTimer = def.bossSkillInterval;
+              enemy.bossSkillTimer = this.hasWeeklyMutator('mut_overclock_boss')
+                ? def.bossSkillInterval * 0.8
+                : def.bossSkillInterval;
               this.executeBossSkill(enemy);
             }
           } else {
@@ -4505,18 +4607,20 @@ export class RunelineSim {
       if (proj.heroId === 'yexing' && hitCount >= 2) {
         const caster = this.findHeroByInstance(proj.heroInstanceId, proj.heroId);
         if (caster) {
-          const casterBonus = getTerrainBonus(caster.terrain);
+          const casterBonus = this.getEffectiveTerrainBonus(caster.terrain);
           const terrainEnergy =
             caster.terrain === 'spring'
               ? casterBonus.energyRateMult + this.cachedRuneBonuses.springExtraEnergy
               : casterBonus.energyRateMult;
+          const weeklyEnergyMult = this.hasWeeklyMutator('mut_turbo_energy') ? 1.35 : 1;
           this.addHeroEnergy(
             caster,
             1.5 *
               terrainEnergy *
               this.cachedBonuses.energyRateMult *
               this.cachedRuneBonuses.energyGainMult *
-              (1 + this.endlessEnergyRateBonus),
+              (1 + this.endlessEnergyRateBonus) *
+              weeklyEnergyMult,
             true,
           );
         }
@@ -4768,15 +4872,19 @@ export class RunelineSim {
   private updateHeroes(): void {
     const rBonus = this.cachedRuneBonuses;
     const teamAtkSpeedMult = this.cachedBonuses.attackSpeedMult * rBonus.attackSpeedMult;
+    const weeklyEnergyMult = this.hasWeeklyMutator('mut_turbo_energy') ? 1.35 : 1;
     const teamEnergyRateMult =
-      this.cachedBonuses.energyRateMult * rBonus.energyGainMult * (1 + this.endlessEnergyRateBonus);
+      this.cachedBonuses.energyRateMult *
+      rBonus.energyGainMult *
+      (1 + this.endlessEnergyRateBonus) *
+      weeklyEnergyMult;
 
     for (let i = 0; i < this.slots.length; i++) {
       const hero = this.slots[i];
       if (!hero) continue;
 
       const def = HERO_DEFS[hero.id];
-      const bonus = getTerrainBonus(hero.terrain);
+      const bonus = this.getEffectiveTerrainBonus(hero.terrain);
       const starMult = STAR_MULTIPLIERS[hero.star];
       const terrainEnergyMult =
         hero.terrain === 'spring'
@@ -4896,6 +5004,10 @@ export class RunelineSim {
         baseHp: this.baseHp,
       });
       return;
+    }
+
+    if (this.hasWeeklyMutator('mut_rich_reroll') && this.wave % 5 === 0) {
+      this.rerolls += 1;
     }
 
     this.wave += 1;
@@ -5073,6 +5185,9 @@ export class RunelineSim {
       }
       if (this.endlessGlobalDamageMult > 1) {
         dmg *= this.endlessGlobalDamageMult;
+      }
+      if (this.hasWeeklyMutator('mut_glass_cannon')) {
+        dmg *= 1.3;
       }
 
       // 聚星升华符 2★/3★ bonus damage
@@ -5330,8 +5445,11 @@ export class RunelineSim {
       }
     }
 
-    // 影(4) + 汲墨蓄灵符: kill grants energy to killer (regular enemies only; capped per short window)
-    const totalKillEnergy = this.cachedBonuses.killEnergyGrant + this.cachedRuneBonuses.killEnergyBonus;
+    // 影(4) + 汲墨蓄灵符 + 每周「墨潮倍增」: kill grants energy to killer (regular enemies only; capped per short window)
+    const totalKillEnergy =
+      this.cachedBonuses.killEnergyGrant +
+      this.cachedRuneBonuses.killEnergyBonus +
+      (this.hasWeeklyMutator('mut_horde_surge') ? 2 : 0);
     if (totalKillEnergy > 0 && !enemy.isSummon) {
       const killer = this.findHeroByInstance(killerInstanceId, killerHeroId);
       if (killer) {

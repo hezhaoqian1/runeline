@@ -3820,3 +3820,244 @@ body {
   border-color: var(--rune-gold);
   transform: translate(-50%, -50%) scale(1.12);
 }
+
+/* M11-3: Weekly Fixed-Seed Special-Rules Challenge */
+.hud-btn.weekly-active {
+  background: linear-gradient(135deg, #5d3f88, #442b6b);
+  border-color: #39215c;
+  color: #fdf9ff;
+}
+
+.seed-badge.weekly-seed {
+  color: #4f2f7c;
+  font-weight: 700;
+}
+
+.weekly-rules-strip {
+  position: absolute;
+  top: 58px;
+  left: 14px;
+  max-width: calc(100% - 244px);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 5px;
+  background: rgba(250, 245, 255, 0.95);
+  border: 1.5px solid #6b4c9a;
+  box-shadow: 0 2px 8px rgba(74, 46, 114, 0.16);
+  white-space: nowrap;
+  overflow: hidden;
+  z-index: 8;
+  contain: layout style;
+}
+
+.weekly-rules-strip.hidden {
+  display: none;
+}
+
+.weekly-rules-strip.boss-compact {
+  left: auto;
+  right: 230px;
+  max-width: calc(100% - 822px);
+  gap: 4px;
+  padding: 3px 7px;
+}
+
+.weekly-strip-seal {
+  font-size: 0.78em;
+  font-weight: 800;
+  color: #4f2f7c;
+  letter-spacing: 0.3px;
+  flex-shrink: 0;
+}
+
+.weekly-rule-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 4px;
+  font-size: 0.79em;
+  font-weight: 700;
+  cursor: help;
+  white-space: nowrap;
+}
+
+.weekly-rule-chip.color-cyan {
+  background: rgba(31, 138, 140, 0.14);
+  border: 1px solid rgba(31, 138, 140, 0.52);
+  color: #135c5e;
+}
+
+.weekly-rule-chip.color-gold {
+  background: rgba(196, 138, 28, 0.16);
+  border: 1px solid rgba(181, 129, 34, 0.55);
+  color: #7c4c00;
+}
+
+.weekly-rule-chip.color-vermilion {
+  background: rgba(197, 66, 44, 0.13);
+  border: 1px solid rgba(197, 66, 44, 0.52);
+  color: #8b2615;
+}
+
+.draft-weekly-launch-pill {
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 0.8em;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1.5px solid #6b4c9a;
+  background: linear-gradient(135deg, #f7f1ff, #ece1fa);
+  color: #492a75;
+  white-space: nowrap;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.draft-weekly-launch-pill:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 2px 8px rgba(85, 53, 134, 0.24);
+}
+
+.draft-weekly-launch-pill.cleared {
+  border-color: var(--rune-cyan);
+  background: rgba(31, 138, 140, 0.14);
+  color: #135c5e;
+}
+
+.draft-scroll.weekly-mode {
+  border-color: #6b4c9a;
+}
+
+.weekly-title-seal {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 0.62em;
+  font-weight: 700;
+  vertical-align: middle;
+  background: #553586;
+  color: #fdf9ff;
+}
+
+.weekly-mode-pill {
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.8em;
+  font-weight: 800;
+  background: rgba(85, 53, 134, 0.14);
+  border: 1px solid #6b4c9a;
+  color: #492a75;
+}
+
+.draft-weekly-brief {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: rgba(248, 243, 255, 0.9);
+  border: 1.5px solid rgba(107, 76, 154, 0.55);
+}
+
+.weekly-mutator-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.weekly-mutator-card {
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: #fdfbf6;
+  border: 1px solid #b3a4c9;
+  border-left: 3px solid #6b4c9a;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.weekly-mutator-card.color-cyan {
+  border-left-color: var(--rune-cyan);
+}
+
+.weekly-mutator-card.color-gold {
+  border-left-color: var(--rune-gold);
+}
+
+.weekly-mutator-card.color-vermilion {
+  border-left-color: var(--rune-vermilion);
+}
+
+.weekly-mutator-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.83em;
+  color: var(--ink);
+}
+
+.weekly-mutator-head span {
+  font-size: 0.88em;
+  font-weight: 700;
+  color: #5a407f;
+}
+
+.weekly-mutator-desc {
+  font-size: 0.78em;
+  color: var(--ink);
+  line-height: 1.32;
+}
+
+.weekly-mutator-tip {
+  font-size: 0.74em;
+  color: var(--ink-muted);
+  line-height: 1.3;
+}
+
+.meta-weekly-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 7px;
+  background: linear-gradient(135deg, rgba(247, 241, 255, 0.92), rgba(251, 246, 236, 0.94));
+  border: 1.5px solid #6b4c9a;
+}
+
+.meta-weekly-title {
+  font-weight: 800;
+  color: #492a75;
+  font-size: 0.95em;
+}
+
+.meta-weekly-rules-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0;
+}
+
+.meta-weekly-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.meta-weekly-best-btns {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.meta-tag.weekly {
+  background: rgba(85, 53, 134, 0.14);
+  border-color: #6b4c9a;
+  color: #492a75;
+  font-weight: 700;
+}
