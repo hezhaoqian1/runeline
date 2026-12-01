@@ -564,7 +564,8 @@ export function buildPrepWaveIntel(snapshot: SimSnapshot): PrepWaveIntel | null 
   } else if (hasStealth && !hasShadowHero && snapshot.heroes.length > 0) {
     readinessHint = '💡 本波含隐身怪且暂无影系，留意用溅射/范围大招破隐';
   } else if (boss !== null) {
-    readinessHint = `💡 蓄能盯紧「${boss.skillName}」1.2s 红警读条，按大招键立刻破招强晕`;
+    const telegraphSec = Number((1.2 * diffDef.bossTelegraphMult).toFixed(2));
+    readinessHint = `💡 蓄能盯紧「${boss.skillName}」${telegraphSec}s 红警读条，按大招键立刻破招强晕`;
   }
 
   const countBoostedLabel =

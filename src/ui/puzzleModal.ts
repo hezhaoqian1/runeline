@@ -1,0 +1,103 @@
+import {
+  ALL_PUZZLE_IDS,
+  DIFFICULTY_DEFS,
+  HERO_DEFS,
+  MAP_DEFS,
+  PUZZLE_TRIAL_DEFS,
+  RUNE_DEFS,
+  type PuzzleTrialId,
+} from '../sim';
+import { escapeHtml } from './metaModal';
+
+export interface PuzzleModalViewState {
+  readonly open: boolean;
+  readonly activePuzzleId: PuzzleTrialId | null;
+  readonly completedPuzzles: readonly PuzzleTrialId[];
+  readonly inkShards: number;
+}
+
+export function renderPuzzleModalBody(state: PuzzleModalViewState): string {
+  const completedSet = new Set<PuzzleTrialId>(state.completedPuzzles);
+  const completedCount = ALL_PUZZLE_IDS.filter((id) => completedSet.has(id)).length;
+  const totalCount = ALL_PUZZLE_IDS.length;
+
+  let earnedShards = 0;
+  let remainingShards = 0;
+  for (let i = 0; i < ALL_PUZZLE_IDS.length; i++) {
+    const def = PUZZLE_TRIAL_DEFS[ALL_PUZZLE_IDS[i]!];
+    if (completedSet.has(def.id)) {
+      earnedShards += def.rewardShards;
+    } else {
+      remainingShards += def.rewardShards;
+    }
+  }
+
+  const rewardSummaryText =
+    remainingShards > 0
+      ? `剩余首通可领 +${remainingShards} 墨晶（已领 ${earnedShards}）`
+      : `🏆 全 ${totalCount} 关破阵圆满（累计已领 +${earnedShards} 墨晶）`;
+
+  const cardsHtml = ALL_PUZZLE_IDS.map((id) => {
+    const def = PUZZLE_TRIAL_DEFS[id];
+    const done = completedSet.has(id);
+    const active = state.activePuzzleId === id;
+    const mapName = MAP_DEFS[def.mapId].name;
+    const diffLabel = DIFFICULTY_DEFS[def.difficulty].tierLabel;
+    const heroChips = def.placements
+      .map((p) => {
+        const hero = HERO_DEFS[p.heroId];
+        const starText = (p.star ?? 1) > 1 ? `${p.star}★` : '';
+        return `<span class="puzzle-mini-chip color-${hero.color}">${escapeHtml(hero.name)}${starText}</span>`;
+      })
+      .join('');
+    const runeChips = def.starterRunes
+      .map((rid) => `<span class="puzzle-mini-chip rune">${escapeHtml(RUNE_DEFS[rid].name)}</span>`)
+      .join('');
+
+    const statusBadge = done
+      ? '<span class="puzzle-seal-badge cleared">✓ 已破阵</span>'
+      : `<span class="puzzle-seal-badge reward">首通 +${def.rewardShards} 墨晶</span>`;
+    const btnLabel = active ? '↻ 重开本关' : done ? '↻ 重演本关' : '▶ 开始演武';
+    const btnCls = active || !done ? 'hud-btn primary mini-btn' : 'hud-btn mini-btn';
+
+    return `<article class="puzzle-card${done ? ' cleared' : ''}${active ? ' active' : ''}" data-puzzle-card="${def.id}">
+      <div class="puzzle-card-head">
+        <div class="puzzle-card-title-wrap">
+          <span class="puzzle-index-seal">#${def.index}</span>
+          <strong class="puzzle-card-title">${escapeHtml(def.title)}</strong>
+          <span class="puzzle-tag-chip">${escapeHtml(def.tagLabel)}</span>
+        </div>
+        ${statusBadge}
+      </div>
+      <div class="puzzle-card-sub">${escapeHtml(def.subtitle)}</div>
+      <div class="puzzle-card-meta">
+        <span class="puzzle-meta-chip">${escapeHtml(mapName)}</span>
+        <span class="puzzle-meta-chip tier-${def.difficulty}">${escapeHtml(diffLabel)}</span>
+        <span class="puzzle-meta-chip">${def.waves.length} 波 · ${def.baseHp} 命</span>
+      </div>
+      <div class="puzzle-card-roster">${heroChips}${runeChips}</div>
+      <div class="puzzle-card-objective"><b>目标：</b>${escapeHtml(def.objectiveText)}</div>
+      <div class="puzzle-card-foot">
+        <span class="puzzle-card-hint" title="${escapeHtml(def.tacticalHint)}">💡 ${escapeHtml(def.tacticalHint)}</span>
+        <button class="${btnCls}" type="button" data-puzzle-start="${def.id}">${btnLabel}</button>
+      </div>
+    </article>`;
+  }).join('');
+
+  return `
+    <div class="puzzle-summary-bar">
+      <div class="puzzle-summary-left">
+        <span class="puzzle-progress-pill${completedCount === totalCount ? ' complete' : ''}">已破阵 ${completedCount} / ${totalCount}</span>
+        <span class="puzzle-reward-note">${escapeHtml(rewardSummaryText)}</span>
+      </div>
+      <div class="puzzle-summary-right">
+        <span class="puzzle-shards-balance">当前墨晶 ${state.inkShards}</span>
+        ${state.activePuzzleId ? '<button class="hud-btn mini-btn" type="button" data-action="puzzle-exit-standard">← 返回标准模式</button>' : ''}
+      </div>
+    </div>
+    <div class="puzzle-isolation-note">
+      ⚔ 每关均为 60Hz 确定性精调残局：固定阵容、地形与波次，检验换位防空、连招绝机、红警破招与碎盾消爆。每关首通即盖印并获赠一次性局外墨晶（不污染正式榜/图鉴/断点续打），支持导出紧凑 RL2 分享码晒解。
+    </div>
+    <div class="puzzle-grid">${cardsHtml}</div>
+  `;
+}

@@ -1,6 +1,7 @@
 import {
   ALL_DIFFICULTY_IDS,
   ALL_MAP_IDS,
+  ALL_PUZZLE_IDS,
   ASCENSION_AFFIX_DEFS,
   DEFAULT_DIFFICULTY_ID,
   DEFAULT_MAP_ID,
@@ -26,11 +27,13 @@ import {
   isValidEndlessAffixId,
   isValidEndlessPactId,
   isValidMapId,
+  isValidPuzzleId,
   isValidWeeklyMutatorId,
   type DifficultyId,
   type EndlessPactId,
   type HeroId,
   type MapId,
+  type PuzzleTrialId,
   type RuneId,
   type SimSnapshot,
   type UltPreview,
@@ -56,6 +59,7 @@ import {
   getWeeklyChallengeKey,
   getWeeklyChallengeStats,
   isDifficultyUnlocked,
+  type PuzzleClearOutcome,
   type RecordRunOutcome,
   type ReplayPlayerState,
   type RunMode,
@@ -90,6 +94,10 @@ import {
   renderCustomModalBody,
   type CustomModalViewState,
 } from './customModal';
+import {
+  renderPuzzleModalBody,
+  type PuzzleModalViewState,
+} from './puzzleModal';
 import {
   encodeCustomChallengeCode,
   type CustomChallengeConfig,
@@ -159,6 +167,11 @@ export interface HudCallbacks {
   readonly onCustomApplyCode: (rawCode: string) => void;
   readonly onStartCustomChallenge: () => void;
   readonly onExitCustomMode: () => void;
+  readonly onOpenPuzzleModal: () => void;
+  readonly onClosePuzzleModal: () => void;
+  readonly onStartPuzzleTrial: (puzzleId: PuzzleTrialId) => void;
+  readonly onStartNextPuzzle: () => void;
+  readonly onExitPuzzleMode: () => void;
   readonly onOpenMeta: (tab?: MetaTab, codexSubTab?: CodexSubTab) => void;
   readonly onCloseMeta: () => void;
   readonly onSwitchMetaTab: (tab: MetaTab) => void;
@@ -233,6 +246,9 @@ export interface HudViewOptions {
   readonly isCustomMode: boolean;
   readonly activeCustomConfig: CustomChallengeConfig;
   readonly customModal: CustomModalViewState;
+  readonly activePuzzleId: PuzzleTrialId | null;
+  readonly lastPuzzleOutcome: PuzzleClearOutcome | null;
+  readonly puzzleModal: PuzzleModalViewState;
   readonly activeHeroPoolCount: number;
   readonly activeRunePoolCount: number;
   readonly activeFeaturedRunes: readonly RuneId[];
@@ -287,12 +303,14 @@ export class HudController {
   private readonly guideBtn: HTMLButtonElement;
   private readonly dailyBtn: HTMLButtonElement;
   private readonly weeklyBtn: HTMLButtonElement;
+  private readonly puzzleBtn: HTMLButtonElement;
   private readonly metaBtn: HTMLButtonElement;
   private readonly restartBtn: HTMLButtonElement;
   private readonly prepStripEl: HTMLElement;
   private readonly prepWaveIntelEl: HTMLElement;
   private readonly endlessStripEl: HTMLElement;
   private readonly weeklyStripEl: HTMLElement;
+  private readonly puzzleStripEl: HTMLElement;
   private readonly fpsPillEl: HTMLElement;
   private readonly lowFpsBannerEl: HTMLElement;
   private readonly lowFpsTextEl: HTMLElement;
@@ -354,6 +372,8 @@ export class HudController {
   private readonly modalHeroesEl: HTMLElement;
   private readonly modalReplayStatusEl: HTMLElement;
   private readonly enterEndlessBtn: HTMLButtonElement;
+  private readonly nextPuzzleBtn: HTMLButtonElement;
+  private readonly puzzleGalleryBtn: HTMLButtonElement;
   private readonly replaySameBtn: HTMLButtonElement;
   private readonly replayNewBtn: HTMLButtonElement;
 
@@ -366,6 +386,9 @@ export class HudController {
   private readonly customBackdropEl: HTMLElement;
   private readonly customBodyEl: HTMLElement;
   private readonly draftCustomBtn: HTMLButtonElement;
+  private readonly puzzleBackdropEl: HTMLElement;
+  private readonly puzzleBodyEl: HTMLElement;
+  private readonly draftPuzzlesBtn: HTMLButtonElement;
   private readonly replayBarEl: HTMLElement;
   private readonly replayLabelEl: HTMLElement;
   private readonly replayActionEl: HTMLElement;
@@ -409,6 +432,7 @@ export class HudController {
   private lastSettingsStructKey = '';
   private lastCustomKey = '';
   private lastCustomStructKey = '';
+  private lastPuzzleKey = '';
   private isSettingsCapturing = false;
 
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
@@ -433,6 +457,7 @@ export class HudController {
           <button class="hud-btn" type="button" data-action="guide" title="开启或关闭新手指引">指引</button>
           <button class="hud-btn" type="button" data-action="daily" title="每日固定种子挑战（全图鉴公平池）">每日</button>
           <button class="hud-btn" type="button" data-action="weekly" title="每周特殊规则挑战（固定周种子 + 双规则 + 回放复核最佳）">周赛</button>
+          <button class="hud-btn" type="button" data-action="open-puzzles" title="残局演武：8 关原创战术解谜，每关首通获赠局外墨晶">演武</button>
           <button class="hud-btn" type="button" data-action="open-meta" title="最高波次、通关阵容、图鉴解锁与回放校验">战绩</button>
           <button class="hud-btn" type="button" data-action="restart">重开</button>
         </div>
@@ -440,6 +465,7 @@ export class HudController {
 
       <div class="endless-affix-strip hud-panel hidden" data-role="endless-affix-strip"></div>
       <div class="weekly-rules-strip hud-panel hidden" data-role="weekly-rules-strip"></div>
+      <div class="puzzle-objective-strip hud-panel hidden" data-role="puzzle-objective-strip"></div>
       <div class="prep-strip" data-role="prep-strip"></div>
       <div class="prep-wave-intel hud-panel hidden" data-role="prep-wave-intel"></div>
       <div class="fps-pill hidden" data-role="fps-pill">60 FPS</div>
@@ -577,6 +603,7 @@ export class HudController {
               <div class="draft-pool-row">
                 <button class="draft-shards-pill" type="button" data-role="draft-shards-pill" data-action="draft-open-shards"></button>
                 <span class="draft-pool-pill" data-role="draft-pool-pill"></span>
+                <button class="hud-btn mini-btn" type="button" data-role="draft-puzzles-btn" data-action="draft-open-puzzles" title="残局演武：8 关原创战术解谜，每关首通赠墨晶">⚔ 演武</button>
                 <button class="hud-btn mini-btn" type="button" data-role="draft-custom-btn" data-action="draft-open-custom" title="自由组合种子、山道、飞升与 0~3 条特殊规则，生成题面码发给好友挑战">⚙ 奇局</button>
                 <button class="hud-btn mini-btn" type="button" data-action="draft-open-unlocks">英雄图鉴</button>
                 <button class="hud-btn mini-btn" type="button" data-action="draft-open-settings" title="音量、画质与快捷键设置">设置</button>
@@ -624,6 +651,8 @@ export class HudController {
           </div>
           <div class="modal-actions">
             <button class="hud-btn endless-btn hidden" type="button" data-action="enter-endless">续战无尽（第 31+ 波）</button>
+            <button class="hud-btn primary hidden" type="button" data-action="puzzle-next">▶ 下一关残局</button>
+            <button class="hud-btn hidden" type="button" data-action="puzzle-gallery">⚔ 全部残局</button>
             <button class="hud-btn primary" type="button" data-action="replay-same">同种子重战</button>
             <button class="hud-btn" type="button" data-action="replay-new">换种子开局</button>
             <button class="hud-btn" type="button" data-action="end-open-unlocks">查看图鉴</button>
@@ -681,6 +710,21 @@ export class HudController {
           <div class="custom-body" data-role="custom-body"></div>
         </div>
       </div>
+
+      <div class="modal-backdrop hidden" data-role="puzzle-modal">
+        <div class="choice-scroll puzzle-scroll" data-role="puzzle-scroll">
+          <div class="choice-header">
+            <div>
+              <h2>残局演武 · 八关战术破阵录</h2>
+              <div class="choice-sub">1–2 波精调实战残局 · 检验地形换位、冰火连招、红警破招与碎盾消爆 · 首通即赠墨晶</div>
+            </div>
+            <div class="choice-actions-inline">
+              <button class="hud-btn primary" type="button" data-action="close-puzzle">关闭 [Esc]</button>
+            </div>
+          </div>
+          <div class="puzzle-body" data-role="puzzle-body"></div>
+        </div>
+      </div>
     `;
 
     this.tierPillEl = root.querySelector('[data-role="tier-pill"]') as HTMLElement;
@@ -695,12 +739,14 @@ export class HudController {
     this.guideBtn = root.querySelector('[data-action="guide"]') as HTMLButtonElement;
     this.dailyBtn = root.querySelector('[data-action="daily"]') as HTMLButtonElement;
     this.weeklyBtn = root.querySelector('[data-action="weekly"]') as HTMLButtonElement;
+    this.puzzleBtn = root.querySelector('[data-action="open-puzzles"]') as HTMLButtonElement;
     this.metaBtn = root.querySelector('[data-action="open-meta"]') as HTMLButtonElement;
     this.restartBtn = root.querySelector('[data-action="restart"]') as HTMLButtonElement;
     this.prepStripEl = root.querySelector('[data-role="prep-strip"]') as HTMLElement;
     this.prepWaveIntelEl = root.querySelector('[data-role="prep-wave-intel"]') as HTMLElement;
     this.endlessStripEl = root.querySelector('[data-role="endless-affix-strip"]') as HTMLElement;
     this.weeklyStripEl = root.querySelector('[data-role="weekly-rules-strip"]') as HTMLElement;
+    this.puzzleStripEl = root.querySelector('[data-role="puzzle-objective-strip"]') as HTMLElement;
     this.fpsPillEl = root.querySelector('[data-role="fps-pill"]') as HTMLElement;
     this.lowFpsBannerEl = root.querySelector('[data-role="low-fps-suggest"]') as HTMLElement;
     this.lowFpsTextEl = root.querySelector('[data-role="low-fps-text"]') as HTMLElement;
@@ -763,6 +809,8 @@ export class HudController {
     this.modalHeroesEl = root.querySelector('[data-role="modal-heroes"]') as HTMLElement;
     this.modalReplayStatusEl = root.querySelector('[data-role="modal-replay-status"]') as HTMLElement;
     this.enterEndlessBtn = root.querySelector('[data-action="enter-endless"]') as HTMLButtonElement;
+    this.nextPuzzleBtn = root.querySelector('[data-action="puzzle-next"]') as HTMLButtonElement;
+    this.puzzleGalleryBtn = root.querySelector('[data-action="puzzle-gallery"]') as HTMLButtonElement;
     this.replaySameBtn = root.querySelector('[data-action="replay-same"]') as HTMLButtonElement;
     this.replayNewBtn = root.querySelector('[data-action="replay-new"]') as HTMLButtonElement;
 
@@ -775,6 +823,9 @@ export class HudController {
     this.customBackdropEl = root.querySelector('[data-role="custom-modal"]') as HTMLElement;
     this.customBodyEl = root.querySelector('[data-role="custom-body"]') as HTMLElement;
     this.draftCustomBtn = root.querySelector('[data-role="draft-custom-btn"]') as HTMLButtonElement;
+    this.puzzleBackdropEl = root.querySelector('[data-role="puzzle-modal"]') as HTMLElement;
+    this.puzzleBodyEl = root.querySelector('[data-role="puzzle-body"]') as HTMLElement;
+    this.draftPuzzlesBtn = root.querySelector('[data-role="draft-puzzles-btn"]') as HTMLButtonElement;
     this.replayBarEl = root.querySelector('[data-role="replay-theater-bar"]') as HTMLElement;
     this.replayLabelEl = root.querySelector('[data-role="replay-label"]') as HTMLElement;
     this.replayActionEl = root.querySelector('[data-role="replay-action"]') as HTMLElement;
@@ -995,6 +1046,53 @@ export class HudController {
     this.guideBtn.addEventListener('click', callbacks.onToggleGuide, { signal });
     this.dailyBtn.addEventListener('click', callbacks.onToggleDaily, { signal });
     this.weeklyBtn.addEventListener('click', callbacks.onToggleWeekly, { signal });
+    this.puzzleBtn.addEventListener('click', callbacks.onOpenPuzzleModal, { signal });
+    this.draftPuzzlesBtn.addEventListener('click', callbacks.onOpenPuzzleModal, { signal });
+    this.nextPuzzleBtn.addEventListener('click', callbacks.onStartNextPuzzle, { signal });
+    this.puzzleGalleryBtn.addEventListener('click', callbacks.onOpenPuzzleModal, { signal });
+    (root.querySelector('[data-action="close-puzzle"]') as HTMLButtonElement).addEventListener(
+      'click',
+      callbacks.onClosePuzzleModal,
+      { signal },
+    );
+    this.puzzleBackdropEl.addEventListener(
+      'click',
+      (e) => {
+        if (e.target === this.puzzleBackdropEl) {
+          callbacks.onClosePuzzleModal();
+        }
+      },
+      { signal },
+    );
+    this.puzzleBodyEl.addEventListener(
+      'click',
+      (e) => {
+        const target = e.target as HTMLElement;
+        const startBtn = target.closest<HTMLButtonElement>('[data-puzzle-start]');
+        if (startBtn && isValidPuzzleId(startBtn.dataset.puzzleStart)) {
+          callbacks.onStartPuzzleTrial(startBtn.dataset.puzzleStart);
+          return;
+        }
+        if (target.closest<HTMLButtonElement>('[data-action="puzzle-exit-standard"]')) {
+          callbacks.onExitPuzzleMode();
+        }
+      },
+      { signal },
+    );
+    this.puzzleStripEl.addEventListener(
+      'click',
+      (e) => {
+        const target = e.target as HTMLElement;
+        if (target.closest<HTMLButtonElement>('[data-action="puzzle-strip-open"]')) {
+          callbacks.onOpenPuzzleModal();
+          return;
+        }
+        if (target.closest<HTMLButtonElement>('[data-action="puzzle-strip-exit"]')) {
+          callbacks.onExitPuzzleMode();
+        }
+      },
+      { signal },
+    );
     this.metaBtn.addEventListener('click', () => callbacks.onOpenMeta(), { signal });
     (root.querySelector('[data-action="close-meta"]') as HTMLButtonElement).addEventListener(
       'click',
@@ -1568,6 +1666,7 @@ export class HudController {
     this.renderMetaModal(options.metaModal);
     this.renderSettingsModal(options.settingsModal);
     this.renderCustomModal(options.customModal);
+    this.renderPuzzleModal(options.puzzleModal);
   }
 
   private renderTopBar(
@@ -1658,7 +1757,11 @@ export class HudController {
     const customTopKey = options.isCustomMode
       ? encodeCustomChallengeCode(options.activeCustomConfig)
       : '';
-    const topKey = `${isReplay ? 1 : 0}|${snapshot.phase}|${snapshot.mapId}|${snapshot.puzzleId ?? ''}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${endlessAffixKey}|${weeklyMutKey}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.welcomeOpen ? 1 : 0}|${options.runMode}|${customTopKey}|${options.activeRunDailyDate}|${options.activeRunWeeklyKey}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${startKeyLabel}|${speedKeyLabel}|${slotKeysSig}|${options.selectedSlot}|${options.selectedBench}|${prepHoverKey}|${prepMismatchCount}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
+    const puzzleCompletedCount = metaData.completedPuzzles.length;
+    const isPuzzleActive = snapshot.puzzleId !== undefined;
+    const puzzleIsCompleted =
+      snapshot.puzzleId !== undefined && metaData.completedPuzzles.includes(snapshot.puzzleId);
+    const topKey = `${isReplay ? 1 : 0}|${snapshot.phase}|${snapshot.mapId}|${snapshot.puzzleId ?? ''}:${puzzleIsCompleted ? 1 : 0}:${puzzleCompletedCount}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${endlessAffixKey}|${weeklyMutKey}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.welcomeOpen ? 1 : 0}|${options.runMode}|${customTopKey}|${options.activeRunDailyDate}|${options.activeRunWeeklyKey}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${startKeyLabel}|${speedKeyLabel}|${slotKeysSig}|${options.selectedSlot}|${options.selectedBench}|${prepHoverKey}|${prepMismatchCount}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
     if (topKey === this.lastTopKey) return;
     this.lastTopKey = topKey;
 
@@ -1698,10 +1801,13 @@ export class HudController {
             ? '破敌赏符'
             : '山道静谧';
 
-    this.tierPillEl.textContent = options.isCustomMode && !isReplay
-      ? `奇局 · ${mapName} · ${diffDef.tierLabel}`
-      : `${mapName} · ${diffDef.tierLabel}`;
-    this.tierPillEl.className = `stat-pill tier-pill tier-${diffDef.id}${options.isCustomMode && !isReplay ? ' custom-pill' : ''}`;
+    const puzzleDef = snapshot.puzzleId ? getPuzzleDef(snapshot.puzzleId) : undefined;
+    this.tierPillEl.textContent = puzzleDef
+      ? `演武 #${puzzleDef.index} · ${mapName} · ${diffDef.tierLabel}`
+      : options.isCustomMode && !isReplay
+        ? `奇局 · ${mapName} · ${diffDef.tierLabel}`
+        : `${mapName} · ${diffDef.tierLabel}`;
+    this.tierPillEl.className = `stat-pill tier-pill tier-${diffDef.id}${puzzleDef ? ' puzzle-pill' : options.isCustomMode && !isReplay ? ' custom-pill' : ''}`;
     const affixTooltip =
       diffDef.affixes.length > 0
         ? `\n词缀：\n${diffDef.affixes
@@ -1712,18 +1818,21 @@ export class HudController {
             .join('\n')}`
         : '';
     this.tierPillEl.title = `当前山道：${mapName} · 飞升 ${diffDef.tier}/3 · ${diffDef.shortDesc}${affixTooltip}`;
-    const showCustomSeed = options.isCustomMode && !isReplay;
-    const showDailySeed = !showCustomSeed && options.runMode === 'daily' && !isReplay;
-    const showWeeklySeed = !showCustomSeed && options.runMode === 'weekly' && !isReplay;
-    this.seedEl.textContent = showCustomSeed
-      ? `奇局 ${encodeCustomChallengeCode(options.activeCustomConfig)}`
-      : showWeeklySeed
-        ? `周赛 ${options.activeRunWeeklyKey.slice(5)} · #${snapshot.seed}`
-        : showDailySeed
-          ? `每日 ${options.activeRunDailyDate.slice(5)} · #${snapshot.seed}`
-          : `种子 ${snapshot.seed}`;
+    const showPuzzleSeed = puzzleDef !== undefined;
+    const showCustomSeed = !showPuzzleSeed && options.isCustomMode && !isReplay;
+    const showDailySeed = !showPuzzleSeed && !showCustomSeed && options.runMode === 'daily' && !isReplay;
+    const showWeeklySeed = !showPuzzleSeed && !showCustomSeed && options.runMode === 'weekly' && !isReplay;
+    this.seedEl.textContent = showPuzzleSeed
+      ? `残局 #${puzzleDef.index}「${puzzleDef.title}」`
+      : showCustomSeed
+        ? `奇局 ${encodeCustomChallengeCode(options.activeCustomConfig)}`
+        : showWeeklySeed
+          ? `周赛 ${options.activeRunWeeklyKey.slice(5)} · #${snapshot.seed}`
+          : showDailySeed
+            ? `每日 ${options.activeRunDailyDate.slice(5)} · #${snapshot.seed}`
+            : `种子 ${snapshot.seed}`;
     this.seedEl.classList.toggle('daily-seed', showDailySeed);
-    this.seedEl.classList.toggle('weekly-seed', showWeeklySeed || showCustomSeed);
+    this.seedEl.classList.toggle('weekly-seed', showWeeklySeed || showCustomSeed || showPuzzleSeed);
     this.speedBtn.textContent = `${options.speedMultiplier}×`;
     this.speedBtn.title = `切换倍速 [${speedKeyLabel}]`;
     this.settingsBtn.textContent = options.muted ? '设置·静' : '设置';
@@ -1731,29 +1840,51 @@ export class HudController {
       ? '音量（当前静音）、画质与快捷键设置'
       : '音量、画质与快捷键设置';
     this.guideBtn.textContent = options.guideEnabled ? '指引开' : '指引关';
-    this.dailyBtn.textContent = options.runMode === 'daily' ? '每日中' : '每日';
-    this.dailyBtn.classList.toggle('daily-active', options.runMode === 'daily');
-    this.weeklyBtn.textContent = options.runMode === 'weekly' ? '周赛中' : '周赛';
-    this.weeklyBtn.classList.toggle('weekly-active', options.runMode === 'weekly');
+    this.dailyBtn.textContent = options.runMode === 'daily' && !isPuzzleActive ? '每日中' : '每日';
+    this.dailyBtn.classList.toggle('daily-active', options.runMode === 'daily' && !isPuzzleActive);
+    this.weeklyBtn.textContent = options.runMode === 'weekly' && !isPuzzleActive ? '周赛中' : '周赛';
+    this.weeklyBtn.classList.toggle('weekly-active', options.runMode === 'weekly' && !isPuzzleActive);
+    this.puzzleBtn.textContent = isPuzzleActive && !isReplay ? '演武中' : '演武';
+    this.puzzleBtn.classList.toggle('puzzle-active', isPuzzleActive && !isReplay);
+    this.puzzleBtn.title = `残局演武（已破阵 ${puzzleCompletedCount}/${ALL_PUZZLE_IDS.length}）· 8 关原创战术解谜，每关首通赠墨晶`;
     this.metaBtn.classList.toggle('has-unlock', canAffordMetaUnlock);
     this.metaBtn.title = canAffordMetaUnlock
       ? `当前 ${metaData.inkShards} 墨晶，可前往「图鉴与成就」直接解锁新英雄或新符文`
       : '最高波次、通关阵容、图鉴成就与回放校验';
-    this.restartBtn.classList.toggle('has-unlock', hasPendingPoolRestart);
-    this.restartBtn.title = hasPendingPoolRestart
-      ? '已解锁新英雄或新符文 · 点击重开即可在开局点将与首波三选一看到'
-      : '同种子重开本局';
+    this.restartBtn.classList.toggle('has-unlock', !isPuzzleActive && hasPendingPoolRestart);
+    this.restartBtn.title = isPuzzleActive
+      ? '重开当前残局演武'
+      : hasPendingPoolRestart
+        ? '已解锁新英雄或新符文 · 点击重开即可在开局点将与首波三选一看到'
+        : '同种子重开本局';
 
     const validActiveEndless = snapshot.endlessAffixes.filter((id) => isValidEndlessAffixId(id));
     const showEndlessStrip =
       snapshot.endlessMode && validActiveEndless.length > 0 && !skyGuideActive;
     const validWeeklyMutators = snapshot.weeklyMutators.filter((id) => isValidWeeklyMutatorId(id));
     const showWeeklyStrip = !showEndlessStrip && validWeeklyMutators.length > 0 && !skyGuideActive;
+    const showPuzzleStrip = !showEndlessStrip && !showWeeklyStrip && puzzleDef !== undefined && !skyGuideActive;
     this.endlessStripEl.classList.toggle('hidden', !showEndlessStrip);
     this.endlessStripEl.classList.toggle('boss-compact', showEndlessStrip && hasActiveBoss);
     this.weeklyStripEl.classList.toggle('hidden', !showWeeklyStrip);
     this.weeklyStripEl.classList.toggle('boss-compact', showWeeklyStrip && hasActiveBoss);
-    this.prepStripEl.classList.toggle('below-endless', showEndlessStrip || showWeeklyStrip);
+    this.puzzleStripEl.classList.toggle('hidden', !showPuzzleStrip);
+    this.puzzleStripEl.classList.toggle('boss-compact', showPuzzleStrip && hasActiveBoss);
+    this.prepStripEl.classList.toggle(
+      'below-endless',
+      showEndlessStrip || showWeeklyStrip || showPuzzleStrip,
+    );
+    if (showPuzzleStrip && puzzleDef) {
+      const rewardChip = puzzleIsCompleted
+        ? '<span class="puzzle-strip-badge cleared">✓ 已破阵</span>'
+        : `<span class="puzzle-strip-badge reward">首通 +${puzzleDef.rewardShards} 墨晶</span>`;
+      const actionBtns = isReplay
+        ? ''
+        : '<button class="hud-btn mini-btn" type="button" data-action="puzzle-strip-open">选关</button><button class="hud-btn mini-btn" type="button" data-action="puzzle-strip-exit">标准</button>';
+      this.puzzleStripEl.innerHTML = hasActiveBoss
+        ? `<span class="puzzle-strip-seal">⚔ 残局#${puzzleDef.index}</span><span class="puzzle-strip-tag">${escapeHtml(puzzleDef.tagLabel)}</span>${actionBtns}`
+        : `<span class="puzzle-strip-seal">⚔ 残局 #${puzzleDef.index}「${escapeHtml(puzzleDef.title)}」</span><span class="puzzle-strip-tag">${escapeHtml(puzzleDef.tagLabel)}</span>${rewardChip}<span class="puzzle-strip-goal" title="${escapeHtml(`${puzzleDef.objectiveText}\n提示：${puzzleDef.tacticalHint}`)}">${escapeHtml(puzzleDef.objectiveText)}</span><span class="puzzle-strip-hint" title="${escapeHtml(puzzleDef.tacticalHint)}">💡 ${escapeHtml(puzzleDef.tacticalHint)}</span>${actionBtns}`;
+    }
     if (showWeeklyStrip) {
       const weekLabel = !isReplay && options.isCustomMode
         ? '奇局规则'
@@ -1814,6 +1945,7 @@ export class HudController {
     this.guideBtn.disabled = isReplay;
     this.dailyBtn.disabled = isReplay;
     this.weeklyBtn.disabled = isReplay;
+    this.puzzleBtn.disabled = isReplay;
     this.metaBtn.disabled = isReplay;
     this.restartBtn.disabled = isReplay;
     this.startWaveBtn.classList.toggle(
@@ -1834,11 +1966,15 @@ export class HudController {
         ? `开始无尽第 ${snapshot.wave} 波 [${startKeyLabel}]`
         : `开始第 ${snapshot.wave} 波 [${startKeyLabel}]`;
       const ascTag = ascShardMult > 1 ? ` · ${diffDef.name}×${ascShardMult}` : '';
-      const shardHint = options.isCustomMode
-        ? '沙盒奇局不计墨晶与正式榜（完赛可导出回放与战绩图）'
-        : snapshot.endlessMode
-          ? `无尽额外墨晶 +${estShards}${ascTag}`
-          : `本局预计墨晶 +${estShards}（${perfShardCapped ? `过波+15 / 绝机满+${MAX_CAMPAIGN_PERFECT_ULT_SHARDS}` : `过波+15 / 绝机+5，上限${MAX_CAMPAIGN_PERFECT_ULT_SHARDS}`}${ascTag}）`;
+      const shardHint = puzzleDef
+        ? puzzleIsCompleted
+          ? `残局 #${puzzleDef.index} 已破阵 · 可调整阵位重演或直接按 [${startKeyLabel}] 开战`
+          : `残局 #${puzzleDef.index} 首通获赠 +${puzzleDef.rewardShards} 墨晶 · 调整阵位后按 [${startKeyLabel}] 开战`
+        : options.isCustomMode
+          ? '沙盒奇局不计墨晶与正式榜（完赛可导出回放与战绩图）'
+          : snapshot.endlessMode
+            ? `无尽额外墨晶 +${estShards}${ascTag}`
+            : `本局预计墨晶 +${estShards}（${perfShardCapped ? `过波+15 / 绝机满+${MAX_CAMPAIGN_PERFECT_ULT_SHARDS}` : `过波+15 / 绝机+5，上限${MAX_CAMPAIGN_PERFECT_ULT_SHARDS}`}${ascTag}）`;
       const misPct = Math.round((1 - diffDef.mismatchedTerrainDamageMult) * 100);
       const hoverSwapHint = formatPrepSwapHint(
         snapshot,
@@ -2717,10 +2853,14 @@ export class HudController {
     const customSig = options.isCustomMode
       ? `${options.activeCustomConfig.seed}:${options.activeCustomConfig.mapId}:${options.activeCustomConfig.difficulty}:${options.activeCustomConfig.mutators.join(',')}`
       : 'std';
-    const key = `${snapshot.mapId}|${snapshot.difficulty}|${clearedKey}|${metaData.unlockAllOverride ? 1 : 0}|${metaData.bestWave}|${metaData.victories}|${metaData.inkShards}|${cheapestLockedCost ?? 'none'}|${cheapestLockedRuneCost ?? 'none'}|${metaData.pendingSpotlightHeroes.join(',')}|${spotlightRunesInPool.join(',')}|${spotlightDiffs.join(',')}|${options.lockedDifficultyNotice}|${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${customSig}|${dailyKey}|${weeklyKeySig}|${resumeKey}|${poolCount}|${options.activeRunePoolCount}|${newUnlockKey}|${isGuidedDraft ? 1 : 0}`;
+    const puzzleCount = metaData.completedPuzzles.length;
+    const key = `${snapshot.mapId}|${snapshot.difficulty}|${clearedKey}|${metaData.unlockAllOverride ? 1 : 0}|${metaData.bestWave}|${metaData.victories}|${metaData.inkShards}|${puzzleCount}|${cheapestLockedCost ?? 'none'}|${cheapestLockedRuneCost ?? 'none'}|${metaData.pendingSpotlightHeroes.join(',')}|${spotlightRunesInPool.join(',')}|${spotlightDiffs.join(',')}|${options.lockedDifficultyNotice}|${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${customSig}|${dailyKey}|${weeklyKeySig}|${resumeKey}|${poolCount}|${options.activeRunePoolCount}|${newUnlockKey}|${isGuidedDraft ? 1 : 0}`;
     if (key === this.lastDraftKey) return;
     this.lastDraftKey = key;
     this.draftCustomBtn.classList.toggle('hidden', isGuidedDraft);
+    this.draftPuzzlesBtn.classList.toggle('hidden', isGuidedDraft);
+    this.draftPuzzlesBtn.textContent =
+      puzzleCount > 0 ? `⚔ 演武 ${puzzleCount}/${ALL_PUZZLE_IDS.length}` : '⚔ 演武';
 
     if (saveSum) {
       const saveMapName = MAP_DEFS[saveSum.mapId].name;
@@ -3260,25 +3400,30 @@ export class HudController {
     }
 
     const outcome = options.lastRunOutcome;
+    const puzzleOutcome = options.lastPuzzleOutcome;
+    const puzzleDef = snapshot.puzzleId ? getPuzzleDef(snapshot.puzzleId) : undefined;
+    const isPuzzle = puzzleDef !== undefined;
     const endMeta = options.metaModal.metaData;
     const nextAscensionGoal =
-      !options.isCustomMode && options.runMode === 'standard' ? getNextAscensionGoal(endMeta) : null;
+      !isPuzzle && !options.isCustomMode && options.runMode === 'standard'
+        ? getNextAscensionGoal(endMeta)
+        : null;
     const queuedHeroNames =
-      !options.isCustomMode && options.runMode === 'standard'
+      !isPuzzle && !options.isCustomMode && options.runMode === 'standard'
         ? endMeta.pendingSpotlightHeroes
             .filter((id) => Object.prototype.hasOwnProperty.call(HERO_DEFS, id))
             .slice(0, 5)
             .map((id) => HERO_DEFS[id].name)
         : [];
     const queuedRuneNames =
-      !options.isCustomMode && options.runMode === 'standard'
+      !isPuzzle && !options.isCustomMode && options.runMode === 'standard'
         ? endMeta.pendingSpotlightRunes
             .filter((id) => Object.prototype.hasOwnProperty.call(RUNE_DEFS, id))
             .slice(0, 3)
             .map((id) => RUNE_DEFS[id].name)
         : [];
     const queuedDiffLabels =
-      !options.isCustomMode && options.runMode === 'standard' && !endMeta.unlockAllOverride
+      !isPuzzle && !options.isCustomMode && options.runMode === 'standard' && !endMeta.unlockAllOverride
         ? endMeta.pendingSpotlightDifficulties
             .filter((id) => id !== 'normal' && isDifficultyUnlocked(endMeta, id))
             .map((id) => DIFFICULTY_DEFS[id].tierLabel)
@@ -3286,17 +3431,33 @@ export class HudController {
     const unlockKey = outcome
       ? `${outcome.isNewBestWave ? 1 : 0}:${outcome.isNewBestEndlessWave ? 1 : 0}:${outcome.isNewDailyBest ? 1 : 0}:${outcome.isNewWeeklyBest ? 1 : 0}:${outcome.weeklyVerified ?? ''}:${outcome.weeklyVerifyError ?? ''}:${outcome.newlyUnlockedDifficulty ?? ''}:${outcome.inkShardsEarned}:${outcome.achievementShardsEarned}:${outcome.newlyUnlockedMilestones.map((m) => m.id).join(',')}:${outcome.newlyUnlockedAchievements.map((a) => a.id).join(',')}`
       : 'none';
-    const key = `${snapshot.phase}:${snapshot.endlessMode ? 1 : 0}:${snapshot.nextEndlessAffixes.join(',')}:${snapshot.mapId}:${snapshot.difficulty}:${snapshot.seed}:${snapshot.wave}:${snapshot.baseHp}:${snapshot.stats.ultCasts}:${snapshot.stats.enemiesKilled}:${options.runMode}:${options.isCustomMode ? 1 : 0}:${options.activeRunDailyDate}:${options.activeRunWeeklyKey}:${endMeta.inkShards}:${queuedHeroNames.join(',')}:${queuedRuneNames.join(',')}:${queuedDiffLabels.join(',')}:${unlockKey}:${nextAscensionGoal?.nextTier ?? ''}:${nextAscensionGoal?.progressText ?? ''}:${options.endReplayStatus}`;
+    const puzzleOutcomeKey = puzzleOutcome
+      ? `${puzzleOutcome.ok ? 1 : 0}:${puzzleOutcome.firstClear ? 1 : 0}:${puzzleOutcome.shardsEarned}:${puzzleOutcome.completedCount}`
+      : 'none';
+    const key = `${snapshot.phase}:${snapshot.puzzleId ?? ''}:${puzzleOutcomeKey}:${endMeta.completedPuzzles.length}:${snapshot.endlessMode ? 1 : 0}:${snapshot.nextEndlessAffixes.join(',')}:${snapshot.mapId}:${snapshot.difficulty}:${snapshot.seed}:${snapshot.wave}:${snapshot.baseHp}:${snapshot.stats.ultCasts}:${snapshot.stats.enemiesKilled}:${options.runMode}:${options.isCustomMode ? 1 : 0}:${options.activeRunDailyDate}:${options.activeRunWeeklyKey}:${endMeta.inkShards}:${queuedHeroNames.join(',')}:${queuedRuneNames.join(',')}:${queuedDiffLabels.join(',')}:${unlockKey}:${nextAscensionGoal?.nextTier ?? ''}:${nextAscensionGoal?.progressText ?? ''}:${options.endReplayStatus}`;
     if (key === this.lastModalKey) return;
     this.lastModalKey = key;
 
     const canEnterEndless =
+      !isPuzzle &&
       snapshot.phase === 'victory' &&
       !snapshot.endlessMode &&
       !options.isCustomMode &&
       options.runMode === 'standard' &&
       snapshot.totalWaves === 30;
     this.enterEndlessBtn.classList.toggle('hidden', !canEnterEndless);
+    const curPuzzleIdx = puzzleDef ? ALL_PUZZLE_IDS.indexOf(puzzleDef.id) : -1;
+    const nextPuzzleId =
+      curPuzzleIdx >= 0 && curPuzzleIdx + 1 < ALL_PUZZLE_IDS.length
+        ? ALL_PUZZLE_IDS[curPuzzleIdx + 1]!
+        : null;
+    const nextPuzzleDef = nextPuzzleId ? getPuzzleDef(nextPuzzleId) : undefined;
+    const showNextPuzzle = isPuzzle && snapshot.phase === 'victory' && nextPuzzleDef !== undefined;
+    this.nextPuzzleBtn.classList.toggle('hidden', !showNextPuzzle);
+    if (showNextPuzzle && nextPuzzleDef) {
+      this.nextPuzzleBtn.textContent = `▶ 下一关 · #${nextPuzzleDef.index} ${nextPuzzleDef.title}`;
+    }
+    this.puzzleGalleryBtn.classList.toggle('hidden', !isPuzzle);
     const validNextForVictory = snapshot.nextEndlessAffixes.filter((id) => isValidEndlessAffixId(id));
     if (canEnterEndless && validNextForVictory.length > 0) {
       const nextNames = validNextForVictory
@@ -3313,15 +3474,18 @@ export class HudController {
       this.enterEndlessBtn.textContent = '续战无尽（第 31+ 波）';
       this.enterEndlessBtn.title = '';
     }
-    this.replaySameBtn.textContent = options.isCustomMode
-      ? '再战本奇局'
-      : options.runMode === 'weekly'
-        ? '再战本周同种子'
-        : options.runMode === 'daily'
-          ? '再战今日同种子'
-          : '同种子重战';
+    this.replaySameBtn.classList.toggle('primary', !showNextPuzzle);
+    this.replaySameBtn.textContent = isPuzzle
+      ? '↻ 重试本关'
+      : options.isCustomMode
+        ? '再战本奇局'
+        : options.runMode === 'weekly'
+          ? '再战本周同种子'
+          : options.runMode === 'daily'
+            ? '再战今日同种子'
+            : '同种子重战';
     this.replayNewBtn.textContent =
-      options.isCustomMode || options.runMode === 'weekly' || options.runMode === 'daily'
+      isPuzzle || options.isCustomMode || options.runMode === 'weekly' || options.runMode === 'daily'
         ? '返回标准模式'
         : '换种子开局';
 
@@ -3333,21 +3497,39 @@ export class HudController {
         : options.runMode === 'daily'
           ? `每日挑战 ${options.activeRunDailyDate} · ${diffLabel}`
           : diffLabel;
-    this.modalTitleEl.textContent =
-      snapshot.phase === 'victory'
+    this.modalTitleEl.textContent = isPuzzle
+      ? snapshot.phase === 'victory'
+        ? '残局破阵 · 大捷'
+        : '演武未成 · 再试一次'
+      : snapshot.phase === 'victory'
         ? '守关大捷'
         : snapshot.endlessMode
           ? `无尽止步 · 第 ${snapshot.wave} 波`
           : '封山失守';
-    this.modalSubEl.textContent =
-      snapshot.phase === 'victory'
+    this.modalSubEl.textContent = isPuzzle
+      ? `残局演武 #${puzzleDef.index}「${puzzleDef.title}」· ${puzzleDef.tagLabel}（${MAP_DEFS[puzzleDef.mapId].name} · ${DIFFICULTY_DEFS[puzzleDef.difficulty].tierLabel}）`
+      : snapshot.phase === 'victory'
         ? `${modeLabel}成功抵御全部 ${snapshot.totalWaves} 波墨潮（种子 ${snapshot.seed}）`
         : snapshot.endlessMode
           ? `${diffLabel}已破 ${snapshot.totalWaves} 波正战 · 无尽余潮坚持至第 ${snapshot.wave} 波（种子 ${snapshot.seed}）`
           : `${modeLabel}止步第 ${snapshot.wave} 波（种子 ${snapshot.seed}）— 抓准破阵绝机与三地形摆位可逆转战局`;
 
     const badges: string[] = [];
-    if (options.isCustomMode) {
+    if (isPuzzle) {
+      if (snapshot.phase === 'victory') {
+        if (puzzleOutcome?.ok && puzzleOutcome.firstClear) {
+          badges.push(
+            `🏆 首通破阵盖印（${puzzleOutcome.completedCount}/${puzzleOutcome.totalPuzzles}）！获赠一次性局外墨晶 +${puzzleOutcome.shardsEarned}（当前余额 ${endMeta.inkShards}）`,
+          );
+        } else {
+          badges.push(
+            `✓ 破阵成功（已获本关印章 · 累计 ${endMeta.completedPuzzles.length}/${ALL_PUZZLE_IDS.length}）· 可复制紧凑 RL2 分享码晒解`,
+          );
+        }
+      } else {
+        badges.push(`💡 破阵提示：${puzzleDef.tacticalHint}`);
+      }
+    } else if (options.isCustomMode) {
       badges.push('⚙ 自定义奇局（沙盒演武）：不计入正式战绩、图鉴点亮与成就；可导出回放与战绩图分享');
     }
     if (outcome?.newlyUnlockedDifficulty) {
@@ -3571,5 +3753,17 @@ export class HudController {
       );
       if (nextCodeInput) nextCodeInput.value = prevCodeInput;
     }
+  }
+
+  private renderPuzzleModal(state: PuzzleModalViewState): void {
+    this.puzzleBackdropEl.classList.toggle('hidden', !state.open);
+    if (!state.open) {
+      this.lastPuzzleKey = '';
+      return;
+    }
+    const key = `${state.activePuzzleId ?? ''}|${state.completedPuzzles.join(',')}|${state.inkShards}`;
+    if (key === this.lastPuzzleKey) return;
+    this.lastPuzzleKey = key;
+    this.puzzleBodyEl.innerHTML = renderPuzzleModalBody(state);
   }
 }

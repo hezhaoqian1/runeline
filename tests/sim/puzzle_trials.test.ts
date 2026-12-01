@@ -10,7 +10,6 @@ import {
   getPuzzleDef,
   isValidPuzzleId,
   type PuzzleTrialId,
-  type SimCommand,
   type SimReplay,
 } from '../../src/sim';
 import {
@@ -538,9 +537,5 @@ describe('M13-3a: Curated Tactical Puzzle Trials (残局演武)', () => {
     );
     const badParsed = validateAndParseSaveBackup(badJson);
     expect(badParsed.ok).toBe(false);
-
-    // Standard command sequence replay still works identically
-    const cmd: SimCommand = { type: 'start_wave' };
-    expect(cmd.type).toBe('start_wave');
   });
 });

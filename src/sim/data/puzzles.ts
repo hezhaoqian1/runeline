@@ -7,7 +7,7 @@ import type { PuzzleTrialDef, PuzzleTrialId } from '../types';
  * 3. 1.2s Boss red-telegraph interrupt (镇崖石王 · 墨劫飞升)
  * 4. Universal AoE stealth reveal with zero 影 heroes (隐雾魅)
  * 5. Map 4 Taiji Ink Spiral 4-choke double-lane swap (裂墨魁 + 招魂符师)
- * 6. Ascension 2 3s resonance-shock exemption via combo chain (深渊墨印 · 望星雪岭)
+ * 6. Ascension 3 (3层·绝境) 3s resonance-shock exemption via combo chain (望星雪岭)
  * 7. 2.0x 破阵绝机 shield shatter vs healer escort (玄盾龟魅 + 青莲医魅)
  * 8. 2-wave finale: freeze-to-cancel 爆炭魅 death-haste + flying Boss 裂风墨鹏 interrupt
  *
@@ -82,7 +82,7 @@ export const PUZZLE_TRIAL_DEFS: Readonly<Record<PuzzleTrialId, PuzzleTrialDef>> 
     id: 'pz_03_boss_interrupt',
     index: 3,
     title: '红警破招',
-    subtitle: '墨劫飞升下盯紧 1.2 秒红警读条，精准打断石王震山',
+    subtitle: '2层·墨劫下盯紧 0.96 秒红警读条，精准打断石王震山',
     tagLabel: '红警破招',
     seed: 130303,
     mapId: 'qingya_trail',
@@ -106,8 +106,8 @@ export const PUZZLE_TRIAL_DEFS: Readonly<Record<PuzzleTrialId, PuzzleTrialDef>> 
         ],
       },
     ],
-    objectiveText: '在墨劫难度下击破镇崖石王并守住阵眼',
-    tacticalHint: '留至少 1 个满能大招！石王出现红警「石甲震山」1.2 秒读条时立即按大招破招强晕，阻止护盾与震门。',
+    objectiveText: '在 2层·墨劫难度下击破镇崖石王并守住阵眼',
+    tacticalHint: '留至少 1 个满能大招！石王出现红警「石甲震山」0.96 秒读条时立即按大招破招强晕，阻止护盾与震门。',
     rewardShards: 25,
   },
 
@@ -139,7 +139,7 @@ export const PUZZLE_TRIAL_DEFS: Readonly<Record<PuzzleTrialId, PuzzleTrialDef>> 
       },
     ],
     objectiveText: '无影系英雄，用范围大招与溅射显形并歼灭全部隐雾魅',
-    tacticalHint: '把赤烛换到 #2/#6 隘口覆盖双峡溅射，隐雾魅逼近时用冰嶂/赤烛大招群体破隐 3.5 秒，让金戈与寒锋集火收割。',
+    tacticalHint: '把赤烛换到 #2/#6 隘口覆盖双峡溅射，隐雾魅逼近时用冰嶂/赤烛大招群体破隐 3 秒，让金戈与寒锋集火收割。',
     rewardShards: 30,
   },
 
@@ -178,8 +178,8 @@ export const PUZZLE_TRIAL_DEFS: Readonly<Record<PuzzleTrialId, PuzzleTrialDef>> 
   pz_06_resonance_exempt: {
     id: 'pz_06_resonance_exempt',
     index: 6,
-    title: '深渊连韵',
-    subtitle: '深渊墨印 3 秒共鸣惩罚下，以先手挂状态触发连招豁免',
+    title: '绝境连韵',
+    subtitle: '3层·绝境 3 秒共鸣惩罚下，以先手挂状态触发连招豁免',
     tagLabel: '共鸣豁免',
     seed: 130606,
     mapId: 'star_summit',
@@ -203,7 +203,7 @@ export const PUZZLE_TRIAL_DEFS: Readonly<Record<PuzzleTrialId, PuzzleTrialDef>> 
         ],
       },
     ],
-    objectiveText: '在深渊墨印下规避共鸣冲突，歼灭巡山精英与飞蛾群',
+    objectiveText: '在 3层·绝境下规避共鸣冲突，歼灭巡山精英与飞蛾群',
     tacticalHint: '3 秒内直接连放两个非连招大招会触发共鸣减伤！先凛砚/夜星挂控或易伤，再接赤烛触发「连招豁免」，其余大招错峰 3 秒以上。',
     rewardShards: 35,
   },
