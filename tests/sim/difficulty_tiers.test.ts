@@ -656,7 +656,8 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
       }
       return -1;
     };
-    expect(checkTriRefundOnEarly('normal')).toBeGreaterThanOrEqual(28);
+    // M13-2: premature 过早散阵 casts forfeit 三曜回潮符 refund across ALL difficulties (incl. Normal)
+    expect(checkTriRefundOnEarly('normal')).toBe(0);
     expect(checkTriRefundOnEarly('ink_tribulation')).toBe(0);
     expect(checkTriRefundOnEarly('abyss_seal')).toBe(0);
 

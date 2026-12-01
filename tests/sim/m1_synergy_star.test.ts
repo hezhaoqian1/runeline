@@ -161,17 +161,21 @@ describe('M1-1: 16 heroes, 6 synergies (2/4/6), and 3-to-1 star-up', () => {
     }
     expect(sawBlockedLeak).toBe(true);
 
-    // 2) 星(4) grants +4 energy to all OTHER deployed heroes when anyone casts an ult (capped 10/2s)
+    // 2) 星(4) grants +4 energy to all OTHER deployed heroes on non-early ult (capped 10/2s)
     const starTeam: HeroId[] = ['chizhu', 'shuangxing', 'xingren', 'xuanpan']; // 4× 星
     const starSim = new RunelineSim(5002, { starterHeroes: starTeam });
     expect(starSim.getSnapshot().synergies.find((s) => s.tag === '星')?.activeTier).toBe(4);
     starSim.issueCommand({ type: 'start_wave' });
 
     let verifiedGrant = false;
-    for (let i = 0; i < TICK_RATE * 30; i++) {
+    for (let i = 0; i < TICK_RATE * 45; i++) {
       starSim.step(1);
       const snap = starSim.getSnapshot();
-      const caster = snap.heroes.find((h) => h.energy >= h.maxEnergy);
+      const caster = snap.heroes.find((h) => {
+        if (h.id === 'chizhu' || h.energy < h.maxEnergy) return false;
+        const p = starSim.previewUlt(h.slotIndex);
+        return p !== null && p.grade !== 'early';
+      });
       const receiver = snap.heroes.find((h) => h.instanceId !== caster?.instanceId && h.energy < 80);
       if (caster && receiver && snap.enemies.length > 0) {
         const beforeEnergy = receiver.energy;

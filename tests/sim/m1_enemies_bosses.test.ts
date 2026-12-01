@@ -459,7 +459,7 @@ describe('M1-6b-1: 10 enemy archetypes, 6 interruptible bosses, and 30-wave camp
     for (let i = 0; i < TICK_RATE * 15 && !checkedNormalCluster; i++) {
       normalRefundSim.step(1);
       const p = normalRefundSim.previewUlt(0);
-      if (p && p.hitCount >= 3 && p.hitCount <= 5) {
+      if (p && p.grade !== 'early' && p.hitCount >= 3 && p.hitCount <= 5) {
         expect(p.refundEnergy).toBeGreaterThanOrEqual(28);
         checkedNormalCluster = true;
       }

@@ -475,7 +475,7 @@ describe('Round-3 Read-Only 4-Axis Audit — P0 Sim Regression Suite (M5-9d-1)',
     const rawDiff =
       (with6!.amount / (1 + with6!.vuln)) * ((100 + with6!.armor) / 100) -
       (without6!.amount / (1 + without6!.vuln)) * ((100 + without6!.armor) / 100);
-    // Wave 20 Boss has 10.35k HP (effectiveHpScale ~41.4); 1.0% current HP adds ~103+ raw bonus, NOT flat base cap 24!
-    expect(rawDiff).toBeGreaterThan(80);
+    // Wave 20 Boss has 10.35k HP (effectiveHpScale ~41.4); 0.6% current HP adds ~62-69 raw bonus, NOT flat base cap 16!
+    expect(rawDiff).toBeGreaterThan(55);
   });
 });

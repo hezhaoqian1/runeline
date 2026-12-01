@@ -96,7 +96,7 @@ export const DIFFICULTY_DEFS: Readonly<Record<DifficultyId, DifficultyDef>> = {
     vanguardShieldCap: 0,
     ccResistFloor: 0,
     ccResistExtraForResistant: 0,
-    repeatFreezeWindowSec: 0,
+    repeatFreezeWindowSec: 4.0,
     veiledStealthSec: 0,
     bossSkillVeilSec: 0,
     deathwardShieldRatio: 0,

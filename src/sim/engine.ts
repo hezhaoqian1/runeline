@@ -87,6 +87,7 @@ const MAX_BENCH_SIZE = 6;
 const NEAR_GATE_DANGER_RATIO = LEAK_DANGER_RATIO;
 const KNOCKBACK_DECAY_WINDOW_SEC = 5.0;
 const KNOCKBACK_DECAY_FACTORS = [1.0, 0.5, 0.25, 0.0] as const;
+const MAX_KNOCKBACK_RETREAT_PX = 240;
 const MAX_KNOCKBACK_MULT = 1.65;
 const MAX_CONTROL_DURATION_MULT = 1.75;
 
@@ -140,12 +141,13 @@ const DRAFT_POOL_SIZE = 5;
 const DRAFT_PICKS_NEEDED = 3;
 const MAX_FEATURED_RUNES = 3;
 const ULT_PERFECT_DAMAGE_MULT = 1.5;
+const ULT_GOOD_DAMAGE_MULT = 1.0;
 const ULT_PERFECT_CONTROL_MULT = 1.25;
 const ULT_PERFECT_REFUND = 22;
 const ULT_EARLY_DAMAGE_MULT = 0.45;
 const ULT_EARLY_CONTROL_MULT = 0.65;
 const BRITTLE_FREEZE_COOLDOWN_SEC = 3.0;
-const FROST_CURRENT_HP_BONUS_CAP = 24;
+const FROST_CURRENT_HP_BONUS_CAP = 16;
 const MAX_ACTIVE_ENEMIES = 400;
 const MAX_VERIFY_REPLAY_TICKS = TICK_RATE * 7200; // 2 hours @ 60Hz DoS guard for untrusted replay JSON
 const MAX_VERIFY_REPLAY_COMMANDS = 20_000;
@@ -230,6 +232,7 @@ interface EnemyInternal {
   y: number;
   angle: number;
   progress: number;
+  maxProgress: number;
   dangerRatio: number;
   hp: number;
   maxHp: number;
@@ -1382,6 +1385,10 @@ export class RunelineSim {
       h = mixFnvInt(h, e.id);
       h = mixFnvStr(h, e.type);
       h = mixFnvFloat(h, e.progress);
+      if (e.maxProgress > e.progress + EPS) {
+        h = mixFnvInt(h, 0x4d505247);
+        h = mixFnvFloat(h, e.maxProgress);
+      }
       h = mixFnvFloat(h, e.hp);
       h = mixFnvFloat(h, e.maxHp);
       h = mixFnvFloat(h, e.shield);
@@ -2386,19 +2393,18 @@ export class RunelineSim {
     maxEnergy: number,
     grade: UltTimingGrade,
   ): number {
-    // In Ascension tiers (墨劫 / 绝境), premature 过早散阵 casts forfeit ALL self-refunds including 三曜回潮符;
-    // on normal, hero/星(6) multi-hit refunds still require non-early timing so mindless spam cannot out-cycle smart timing.
-    if (grade === 'early' && this.difficultyDef.earlyUltDamageMult < 1) return 0;
+    // Premature 过早散阵 casts forfeit ALL self-refunds (including 三曜回潮符) across all difficulties
+    // so mindless early spam cannot out-cycle deliberate 破阵绝机 timing.
+    if (grade === 'early') return 0;
     let selfRefund = gradeRefund;
-    if (grade !== 'early') {
-      if (heroId === 'xingren' && hitCount >= 4) {
-        selfRefund += 25;
-      } else if (heroId === 'chiwei' && hitCount >= 3) {
-        selfRefund += 20;
-      }
-      if (this.cachedBonuses.ultMultiHitRefundRatio > 0 && hitCount >= 4) {
-        selfRefund += maxEnergy * this.cachedBonuses.ultMultiHitRefundRatio;
-      }
+    if (heroId === 'xingren' && hitCount >= 4) {
+      selfRefund += 25;
+    } else if (heroId === 'chiwei' && hitCount >= 3) {
+      selfRefund += 20;
+    }
+    if (this.cachedBonuses.ultMultiHitRefundRatio > 0 && hitCount >= 4) {
+      const starRefundMult = grade === 'perfect' ? 1.0 : 0.5;
+      selfRefund += maxEnergy * this.cachedBonuses.ultMultiHitRefundRatio * starRefundMult;
     }
     if (this.cachedRuneBonuses.ultTriHitRefundRatio > 0 && hitCount >= 3) {
       selfRefund = Math.max(selfRefund, maxEnergy * this.cachedRuneBonuses.ultTriHitRefundRatio);
@@ -2548,12 +2554,6 @@ export class RunelineSim {
     hero.ultCasts += 1;
     this.stats.ultCasts += 1;
     this.ultGateShieldGainedThisCast = 0;
-
-    // On normal difficulty preserve immediate cast-time 星(4) ally energy grant (including delayed fire ult),
-    // while keeping ALL gate-shield gains gated on non-early/non-conflict timing across every difficulty.
-    if (this.difficultyDef.earlyUltDamageMult >= 1 && this.cachedBonuses.ultAllyEnergyGrant > 0) {
-      this.grantAlliesEnergy(hero.instanceId, this.cachedBonuses.ultAllyEnergyGrant);
-    }
 
     const resonanceActive = this.ultResonanceTimer > 0;
     const resonanceComboUsed = this.ultResonanceComboUsed;
@@ -2881,12 +2881,35 @@ export class RunelineSim {
       hasBossTelegraph,
       usedResonanceCombo,
       grade,
-      damageMult: 1.0,
+      damageMult: ULT_GOOD_DAMAGE_MULT,
       controlMult: 1.0,
       refundEnergy: 0,
       label: '常规施放',
       ultConflict: false,
     };
+  }
+
+  private computeStarUltDamageMult(evalRes: {
+    readonly grade: UltTimingGrade;
+    readonly ultConflict: boolean;
+  }): number {
+    if (this.cachedBonuses.ultDamageMult <= 1) return 1.0;
+    if (evalRes.grade === 'perfect' && !evalRes.ultConflict) {
+      return this.cachedBonuses.ultDamageMult;
+    }
+    if (evalRes.grade === 'early' || evalRes.ultConflict) {
+      return 1.0;
+    }
+    return 1.12;
+  }
+
+  private computeBaseShieldShatterMult(evalRes: {
+    readonly grade: UltTimingGrade;
+    readonly ultConflict: boolean;
+  }): number {
+    if (evalRes.grade === 'perfect' && !evalRes.ultConflict) return 2.0;
+    if (evalRes.grade === 'early' || evalRes.ultConflict) return 1.0;
+    return 1.5;
   }
 
   private executeHeroUlt(
@@ -2908,7 +2931,6 @@ export class RunelineSim {
       terrainAoeMult *
       highlandMult *
       starMult *
-      this.cachedBonuses.ultDamageMult *
       rBonus.ultDamageMult *
       overchargeMult;
     const isFrostHero = def.tags.includes('霜');
@@ -2992,7 +3014,8 @@ export class RunelineSim {
       this.normalComboPayoffCooldown = 2.2;
     }
 
-    const ultScale = baseUltScale * evalRes.damageMult;
+    const starUltMult = this.computeStarUltDamageMult(evalRes);
+    const ultScale = baseUltScale * starUltMult * evalRes.damageMult;
     const kbMult = baseKbMult * evalRes.controlMult;
     const ctrlMult = baseCtrlMult * evalRes.controlMult;
     // Block early/conflicted ults from planting ultSetupTimer across ALL difficulties (stops spam_ult fake combo chains),
@@ -3022,14 +3045,7 @@ export class RunelineSim {
     const prevShieldShatterMult = this.activeUltShieldShatterMult;
     const prevUltCanSetup = this.activeUltCanSetup;
     this.activeUltCanSetup = canSetup;
-    const baseShatterMult =
-      this.difficultyDef.vanguardShieldRatio > 0
-        ? evalRes.grade === 'perfect' && !evalRes.ultConflict
-          ? 2.0
-          : evalRes.grade === 'early' || evalRes.ultConflict
-            ? 1.0
-            : 1.5
-        : 1.5;
+    const baseShatterMult = this.computeBaseShieldShatterMult(evalRes);
     this.activeUltShieldShatterMult =
       canSetup && this.endlessUltShatterMin > baseShatterMult
         ? this.endlessUltShatterMin
@@ -3286,10 +3302,9 @@ export class RunelineSim {
       }
     }
 
-    // Unified utility discipline: gate shield & hero ally-energy grants on non-early/non-conflict timing (cap +2 shield/cast);
-    // on normal tier, 星(4) ally energy was granted on cast above, so only Ascension grants it post-eval.
+    // Unified utility discipline across all difficulties: gate shield & 星(4) ally-energy grants on non-early/non-conflict timing (cap +2 shield/cast)
     if (canSetup) {
-      this.grantUltTeamUtility(hero.instanceId, true, this.difficultyDef.earlyUltDamageMult < 1);
+      this.grantUltTeamUtility(hero.instanceId, true, true);
       if (hero.id === 'luodun' || hero.id === 'bingzhang') {
         this.addUltGateShield(1);
       } else if (hero.id === 'xuanpan') {
@@ -3480,7 +3495,13 @@ export class RunelineSim {
     enemy.knockbackStacks = Math.min(KNOCKBACK_DECAY_FACTORS.length - 1, enemy.knockbackStacks + 1);
     enemy.knockbackResistTimer = KNOCKBACK_DECAY_WINDOW_SEC;
 
-    enemy.progress = Math.max(0, enemy.progress - distance * factor);
+    // Bound cumulative retreat behind the enemy's high-water mark so repeated 5s-cycle knockbacks
+    // cannot shove armored tanks back into the spawn corner out of mid-lane range (anti-stall).
+    const retreatFloor = Math.min(
+      enemy.progress,
+      Math.max(0, enemy.maxProgress - MAX_KNOCKBACK_RETREAT_PX),
+    );
+    enemy.progress = Math.max(retreatFloor, enemy.progress - distance * factor);
     sampleMapPathInto(this.mapDef.id, enemy.progress, enemy);
     enemy.dangerRatio = this.mapDef.totalLength > 0 ? enemy.progress / this.mapDef.totalLength : 0;
   }
@@ -3669,6 +3690,7 @@ export class RunelineSim {
       y: start.y,
       angle: start.angle,
       progress,
+      maxProgress: progress,
       dangerRatio: totalLen > 0 ? progress / totalLen : 0,
       hp: maxHp,
       maxHp,
@@ -3857,14 +3879,15 @@ export class RunelineSim {
       this.ultResonanceComboUsed = true;
     }
 
-    // Unified utility discipline: grant 盾(4)/星(4) shield utility for chizhu only on non-early/non-conflict detonations
+    // Unified utility discipline across all difficulties: grant 盾(4)/星(4) utility for chizhu only on non-early/non-conflict detonations
     this.ultGateShieldGainedThisCast = 0;
     const canSetup = evalRes.grade !== 'early' && !evalRes.ultConflict;
     if (canSetup) {
-      this.grantUltTeamUtility(zone.heroInstanceId, true, this.difficultyDef.earlyUltDamageMult < 1);
+      this.grantUltTeamUtility(zone.heroInstanceId, true, true);
     }
 
-    const rawDamage = CHIZHU_ULT_DAMAGE * zone.aoeDamageMult * evalRes.damageMult;
+    const starUltMult = this.computeStarUltDamageMult(evalRes);
+    const rawDamage = CHIZHU_ULT_DAMAGE * zone.aoeDamageMult * starUltMult * evalRes.damageMult;
     let hitCount = 0;
 
     const consumesSetupCombo = evalRes.effectiveComboCount >= 2 && !evalRes.ultConflict;
@@ -3872,14 +3895,7 @@ export class RunelineSim {
     const prevShieldShatterMult = this.activeUltShieldShatterMult;
     const prevUltCanSetup = this.activeUltCanSetup;
     this.activeUltCanSetup = canSetup;
-    const baseShatterMult =
-      this.difficultyDef.vanguardShieldRatio > 0
-        ? evalRes.grade === 'perfect' && !evalRes.ultConflict
-          ? 2.0
-          : evalRes.grade === 'early' || evalRes.ultConflict
-            ? 1.0
-            : 1.5
-        : 1.5;
+    const baseShatterMult = this.computeBaseShieldShatterMult(evalRes);
     this.activeUltShieldShatterMult =
       canSetup && this.endlessUltShatterMin > baseShatterMult
         ? this.endlessUltShatterMin
@@ -4124,6 +4140,9 @@ export class RunelineSim {
         const eliteRageBonus = enemy.isElite && enemy.hp < enemy.maxHp * 0.5 ? 0.25 : 0;
         const effectiveSpeed = enemy.speed * (1 + hasteBonus + eliteRageBonus) * (1 - enemy.slowRatio);
         enemy.progress += effectiveSpeed * DT;
+        if (enemy.progress > enemy.maxProgress) {
+          enemy.maxProgress = enemy.progress;
+        }
         const totalLen = this.mapDef.totalLength;
         if (enemy.progress >= totalLen) {
           const exit = sampleMapPath(this.mapDef.id, totalLen);
