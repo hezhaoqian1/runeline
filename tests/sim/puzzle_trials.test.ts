@@ -264,7 +264,7 @@ const PUZZLE_SOLUTIONS: Readonly<Record<PuzzleTrialId, PuzzleSolutionPolicy>> = 
   },
 };
 
-function solvePuzzle(puzzleId: PuzzleTrialId) {
+function solvePuzzle(puzzleId: PuzzleTrialId, prepWaitTicks = 0) {
   const def = getPuzzleDef(puzzleId)!;
   const policy = PUZZLE_SOLUTIONS[puzzleId];
   const sim = new RunelineSim(def.seed, { puzzleId });
@@ -274,6 +274,10 @@ function solvePuzzle(puzzleId: PuzzleTrialId) {
       const ok = sim.issueCommand({ type: 'swap_slot', fromSlot, toSlot });
       expect(ok, `${puzzleId} swap ${fromSlot}->${toSlot}`).toBe(true);
     }
+  }
+
+  if (prepWaitTicks > 0) {
+    sim.step(prepWaitTicks);
   }
 
   let bossInterrupts = 0;
@@ -447,17 +451,23 @@ describe('M13-3a: Curated Tactical Puzzle Trials (残局演武)', () => {
     const before = meta.getData();
     const startShards = before.inkShards;
 
+    const solvedSlow = solvePuzzle('pz_01_highland_antiair', 60);
     const solved = solvePuzzle('pz_01_highland_antiair');
     const def = getPuzzleDef('pz_01_highland_antiair')!;
+    expect(solvedSlow.snapshot.phase).toBe('victory');
+    expect(solved.snapshot.phase).toBe('victory');
+    expect(solved.replay.totalTicks).toBeLessThan(solvedSlow.replay.totalTicks);
 
-    // First clear awards one-time ink shards & stamps seal
-    const first = meta.recordPuzzleClear(def.id, solved.replay, solved.stateHash);
+    // First clear (slower) awards one-time ink shards & stamps seal
+    const first = meta.recordPuzzleClear(def.id, solvedSlow.replay, solvedSlow.stateHash);
     expect(first.ok).toBe(true);
     expect(first.firstClear).toBe(true);
+    expect(first.isNewBest).toBe(true);
     expect(first.shardsEarned).toBe(def.rewardShards);
     expect(first.completedCount).toBe(1);
     expect(meta.isPuzzleCompleted(def.id)).toBe(true);
     expect(meta.getData().inkShards).toBe(startShards + def.rewardShards);
+    expect(meta.getData().puzzleRecords[def.id]?.stateHash).toBe(solvedSlow.stateHash);
 
     // Zero pollution of standard progression/codex/achievements
     const after = meta.getData();
@@ -469,10 +479,21 @@ describe('M13-3a: Curated Tactical Puzzle Trials (残局演武)', () => {
     expect(after.discoveredEnemies).toHaveLength(0);
     expect(after.unlockedAchievements).toHaveLength(0);
 
-    // Repeat clear awards 0 shards
+    // Repeat clear with strictly better score (shorter totalTicks) awards 0 shards, flags isNewBest, and replaces record
+    const improved = meta.recordPuzzleClear(def.id, solved.replay, solved.stateHash);
+    expect(improved.ok).toBe(true);
+    expect(improved.firstClear).toBe(false);
+    expect(improved.isNewBest).toBe(true);
+    expect(improved.shardsEarned).toBe(0);
+    expect(meta.getData().inkShards).toBe(startShards + def.rewardShards);
+    expect(meta.getData().puzzleRecords[def.id]?.stateHash).toBe(solved.stateHash);
+    expect(meta.getData().puzzleRecords[def.id]?.totalTicks).toBe(solved.replay.totalTicks);
+
+    // Identical repeat clear awards 0 shards and isNewBest = false
     const repeat = meta.recordPuzzleClear(def.id, solved.replay, solved.stateHash);
     expect(repeat.ok).toBe(true);
     expect(repeat.firstClear).toBe(false);
+    expect(repeat.isNewBest).toBe(false);
     expect(repeat.shardsEarned).toBe(0);
     expect(meta.getData().inkShards).toBe(startShards + def.rewardShards);
 
@@ -545,6 +566,16 @@ describe('M13-3a: Curated Tactical Puzzle Trials (残局演武)', () => {
       1_760_000_000_002,
     );
     expect(validateAndParseSaveBackup(mismatchJson).ok).toBe(false);
+
+    // Inconsistent backup omitting completedPuzzles entirely while including non-empty puzzleRecords is also rejected
+    const missingCompletedMeta = { ...meta.getData() } as Record<string, unknown>;
+    delete missingCompletedMeta.completedPuzzles;
+    const missingCompletedJson = exportSaveBackupJson(
+      missingCompletedMeta as unknown as ReturnType<MetaProgressStore['getData']>,
+      settings.get(),
+      1_760_000_000_004,
+    );
+    expect(validateAndParseSaveBackup(missingCompletedJson).ok).toBe(false);
 
     // Corrupted completedPuzzles in backup is rejected
     const badMeta = { ...meta.getData(), completedPuzzles: ['pz_99_fake'] };

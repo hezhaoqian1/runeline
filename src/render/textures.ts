@@ -1468,7 +1468,7 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
     ctx.stroke();
   });
 
-  // Pre-colored hero energy ring track & directional/star pips (zero Earcut / WebGL+Canvas2D identical)
+  // Pre-colored hero energy ring track, star-tier auras & directional/star pips (zero Earcut / WebGL+Canvas2D identical)
   createCanvasTexture(scene, 'hero_ring_track', 80, 80, (ctx, w, h) => {
     ctx.strokeStyle = 'rgba(59, 53, 46, 0.22)';
     ctx.lineWidth = 3.4;
@@ -1476,6 +1476,245 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
     ctx.arc(w / 2, h / 2, 35, 0, Math.PI * 2);
     ctx.stroke();
   });
+
+  createCanvasTexture(scene, 'hero_star2_aura', 96, 96, (ctx, w, h) => {
+    const cx = w / 2;
+    const cy = h / 2;
+    const grad = ctx.createRadialGradient(cx, cy, 24, cx, cy, 45);
+    grad.addColorStop(0, 'rgba(240, 199, 98, 0.0)');
+    grad.addColorStop(0.62, 'rgba(240, 199, 98, 0.26)');
+    grad.addColorStop(0.88, 'rgba(200, 138, 28, 0.42)');
+    grad.addColorStop(1, 'rgba(200, 138, 28, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 45, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(240, 199, 98, 0.78)';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 39, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 4 cardinal gold crests so 2-star heroes read immediately on the board
+    ctx.fillStyle = '#f6d475';
+    for (let k = 0; k < 4; k++) {
+      const a = (k * Math.PI) / 2;
+      const px = cx + Math.cos(a) * 41;
+      const py = cy + Math.sin(a) * 41;
+      ctx.beginPath();
+      ctx.arc(px, py, 3.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+
+  createCanvasTexture(scene, 'hero_star3_aura', 104, 104, (ctx, w, h) => {
+    const cx = w / 2;
+    const cy = h / 2;
+    const grad = ctx.createRadialGradient(cx, cy, 22, cx, cy, 49);
+    grad.addColorStop(0, 'rgba(92, 209, 202, 0.08)');
+    grad.addColorStop(0.55, 'rgba(240, 199, 98, 0.34)');
+    grad.addColorStop(0.85, 'rgba(246, 212, 117, 0.54)');
+    grad.addColorStop(1, 'rgba(240, 199, 98, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 49, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Outer radiant gold ring + inner jade-gold bagua octagon
+    ctx.strokeStyle = 'rgba(246, 212, 117, 0.92)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 43, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(92, 209, 202, 0.76)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    for (let k = 0; k < 8; k++) {
+      const a = (k * Math.PI) / 4;
+      const px = cx + Math.cos(a) * 39;
+      const py = cy + Math.sin(a) * 39;
+      if (k === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.stroke();
+
+    ctx.fillStyle = '#fff3c4';
+    for (let k = 0; k < 8; k++) {
+      const a = (k * Math.PI) / 4;
+      const tipX = cx + Math.cos(a) * 46;
+      const tipY = cy + Math.sin(a) * 46;
+      ctx.beginPath();
+      ctx.arc(tipX, tipY, k % 2 === 0 ? 3.2 : 2.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+
+  // Layered enemy status rims (pooled 2-triangle sprites for freeze, burn & ward shield)
+  createCanvasTexture(scene, 'vfx_shield_rim', 96, 96, (ctx, w, h) => {
+    const cx = w / 2;
+    const cy = h / 2;
+    const grad = ctx.createRadialGradient(cx, cy, 26, cx, cy, 44);
+    grad.addColorStop(0, 'rgba(111, 230, 223, 0.04)');
+    grad.addColorStop(0.76, 'rgba(111, 230, 223, 0.24)');
+    grad.addColorStop(1, 'rgba(111, 230, 223, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 44, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(111, 230, 223, 0.88)';
+    ctx.lineWidth = 3.6;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 40, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Subtle upper-left jade ward gleam arc
+    ctx.strokeStyle = 'rgba(235, 255, 254, 0.9)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 36, -Math.PI * 0.82, -Math.PI * 0.24);
+    ctx.stroke();
+  });
+
+  createCanvasTexture(scene, 'vfx_freeze_rim', 96, 96, (ctx, w, h) => {
+    const cx = w / 2;
+    const cy = h / 2;
+    ctx.strokeStyle = '#7be8e3';
+    ctx.lineWidth = 3.8;
+    ctx.lineJoin = 'miter';
+    ctx.beginPath();
+    for (let k = 0; k < 6; k++) {
+      const a = -Math.PI / 2 + (k * Math.PI) / 3;
+      const px = cx + Math.cos(a) * 40;
+      const py = cy + Math.sin(a) * 40;
+      if (k === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.stroke();
+
+    // 6 crisp frost-crystal corner spikes
+    ctx.strokeStyle = '#e8ffff';
+    ctx.lineWidth = 2.2;
+    for (let k = 0; k < 6; k++) {
+      const a = -Math.PI / 2 + (k * Math.PI) / 3;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * 35, cy + Math.sin(a) * 35);
+      ctx.lineTo(cx + Math.cos(a) * 45, cy + Math.sin(a) * 45);
+      ctx.stroke();
+    }
+  });
+
+  createCanvasTexture(scene, 'vfx_burn_rim', 96, 96, (ctx, w, h) => {
+    const cx = w / 2;
+    const cy = h / 2;
+    ctx.strokeStyle = 'rgba(232, 92, 46, 0.9)';
+    ctx.lineWidth = 3.6;
+    ctx.setLineDash([10, 7]);
+    ctx.beginPath();
+    ctx.arc(cx, cy, 40, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 4 subtle ember sparks around circumference
+    ctx.fillStyle = '#ffd066';
+    for (let k = 0; k < 4; k++) {
+      const a = Math.PI / 4 + (k * Math.PI) / 2;
+      const bx = cx + Math.cos(a) * 41;
+      const by = cy + Math.sin(a) * 41;
+      ctx.beginPath();
+      ctx.arc(bx, by, 3.0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+
+  // Prebaked ink-wash impact chop seals (baked ONCE at scene init -> zero runtime Canvas2D text uploads!)
+  const sealSpecs: readonly {
+    key: string;
+    label: string;
+    bg: string;
+    border: string;
+    innerBorder: string;
+    textColor: string;
+    dashed?: boolean;
+    cracked?: boolean;
+  }[] = [
+    {
+      key: 'vfx_seal_perfect',
+      label: '绝机',
+      bg: 'rgba(184, 41, 30, 0.93)',
+      border: '#f3cb6a',
+      innerBorder: 'rgba(255, 241, 200, 0.72)',
+      textColor: '#fff6dc',
+    },
+    {
+      key: 'vfx_seal_interrupt',
+      label: '破招',
+      bg: 'rgba(168, 22, 22, 0.96)',
+      border: '#fff0c8',
+      innerBorder: '#f0c762',
+      textColor: '#fff9ea',
+    },
+    {
+      key: 'vfx_seal_conflict',
+      label: '冲突',
+      bg: 'rgba(72, 65, 58, 0.9)',
+      border: '#c2b6a3',
+      innerBorder: 'rgba(218, 208, 192, 0.55)',
+      textColor: '#ece4d5',
+      dashed: true,
+      cracked: true,
+    },
+  ];
+
+  for (const spec of sealSpecs) {
+    createCanvasTexture(scene, spec.key, 76, 48, (ctx, w, h) => {
+      // Soft shadow beneath carved chop seal
+      ctx.fillStyle = 'rgba(26, 20, 16, 0.28)';
+      traceRoundedRect(ctx, 5, 6, w - 8, h - 8, 7);
+      ctx.fill();
+
+      // Main carved seal body
+      ctx.fillStyle = spec.bg;
+      traceRoundedRect(ctx, 3, 3, w - 8, h - 8, 7);
+      ctx.fill();
+
+      // Outer border
+      ctx.strokeStyle = spec.border;
+      ctx.lineWidth = 2.6;
+      if (spec.dashed) ctx.setLineDash([7, 4]);
+      traceRoundedRect(ctx, 3, 3, w - 8, h - 8, 7);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Inner fine seal-frame hairline
+      ctx.strokeStyle = spec.innerBorder;
+      ctx.lineWidth = 1.1;
+      traceRoundedRect(ctx, 7, 7, w - 16, h - 16, 4);
+      ctx.stroke();
+
+      // Diagonal fracture hairline on conflict seal
+      if (spec.cracked) {
+        ctx.strokeStyle = 'rgba(246, 238, 224, 0.42)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(w - 14, 7);
+        ctx.lineTo(w * 0.52, h * 0.5);
+        ctx.lineTo(14, h - 9);
+        ctx.stroke();
+      }
+
+      // Bold carved seal characters
+      ctx.fillStyle = spec.textColor;
+      ctx.font = 'bold 21px "Noto Serif SC", "Songti SC", "Microsoft YaHei", serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(spec.label, (w - 2) / 2, (h - 2) / 2 + 1);
+    });
+  }
 
   const dotColors: readonly [string, string, number][] = [
     ['ui_dot_cyan', 'rgba(31, 138, 140, 0.9)', 3.6],

@@ -27,8 +27,26 @@ import {
   slotTextureKey,
   uiDotTextureKey,
 } from './textures';
+import {
+  computeEnemyRimBudget,
+  computeSealStampPosition,
+  computeSealStampTransform,
+  sealStampTextureKey,
+  selectUltSealStamp,
+  type SealStampKind,
+} from './combatFeel';
 
 export { LEAK_DANGER_RATIO };
+
+interface SealStampVfx {
+  kind: SealStampKind;
+  x: number;
+  y: number;
+  age: number;
+  duration: number;
+  rotation: number;
+  tick: number;
+}
 
 interface BurstVfx {
   x: number;
@@ -80,6 +98,7 @@ const GOLD_PERFECT = 0xf0c762;
 const MAX_BURSTS = 40;
 const MAX_ATTACK_FLASHES = 24;
 const MAX_FLOATING_LABELS = 24;
+const MAX_SEAL_STAMPS = 3;
 
 export class BattleScene extends Phaser.Scene {
   private readonly callbacks: BattleSceneCallbacks;
@@ -109,19 +128,29 @@ export class BattleScene extends Phaser.Scene {
   private projectileMap = new Map<number, PooledSpriteEntry>();
   private projectileFreePool: Phaser.GameObjects.Image[] = [];
 
+  private heroStarAuraPool: Phaser.GameObjects.Image[] = [];
   private heroRingTrackPool: Phaser.GameObjects.Image[] = [];
   private heroDotPool: Phaser.GameObjects.Image[] = [];
+  private shieldRimPool: Phaser.GameObjects.Image[] = [];
+  private freezeRimPool: Phaser.GameObjects.Image[] = [];
+  private burnRimPool: Phaser.GameObjects.Image[] = [];
   private dangerRingPool: Phaser.GameObjects.Image[] = [];
   private armorBreakRingPool: Phaser.GameObjects.Image[] = [];
   private vulnTriPool: Phaser.GameObjects.Image[] = [];
   private burstSpritePool: Phaser.GameObjects.Image[] = [];
+  private stampPool: Phaser.GameObjects.Image[] = [];
 
+  private prevHeroStarAuraCount = 0;
   private prevHeroRingCount = 0;
   private prevHeroDotCount = 0;
+  private prevShieldRimCount = 0;
+  private prevFreezeRimCount = 0;
+  private prevBurnRimCount = 0;
   private prevDangerCount = 0;
   private prevArmorBreakCount = 0;
   private prevVulnCount = 0;
   private prevBurstCount = 0;
+  private prevStampCount = 0;
 
   private barBgBuf: number[] = [];
   private barNormBuf: number[] = [];
@@ -139,6 +168,7 @@ export class BattleScene extends Phaser.Scene {
   private reticleGraphics!: Phaser.GameObjects.Graphics;
 
   private bursts: BurstVfx[] = [];
+  private sealStamps: SealStampVfx[] = [];
   private attackFlashes: AttackFlashVfx[] = [];
   private floatingLabels: FloatingLabel[] = [];
   private floatingMetricsCache = new Map<number, Phaser.Types.GameObjects.Text.TextMetrics>();
@@ -290,10 +320,15 @@ export class BattleScene extends Phaser.Scene {
     this.lastBannerText = '⚡符';
 
     // Pre-allocate high-density status & burst pools at fixed depths so first AoE ult triggers 0 DisplayList allocations/sorts
+    this.prewarmImagePool(this.heroStarAuraPool, 8, 'hero_star2_aura', 16);
+    this.prewarmImagePool(this.shieldRimPool, 48, 'vfx_shield_rim', 33);
     this.prewarmImagePool(this.burstSpritePool, MAX_BURSTS, 'vfx_ring', 37);
+    this.prewarmImagePool(this.freezeRimPool, 48, 'vfx_freeze_rim', 38);
+    this.prewarmImagePool(this.burnRimPool, 48, 'vfx_burn_rim', 39);
     this.prewarmImagePool(this.dangerRingPool, 48, 'vfx_danger_ring', 40);
     this.prewarmImagePool(this.armorBreakRingPool, 96, 'vfx_armor_break_ring', 41);
     this.prewarmImagePool(this.vulnTriPool, 96, 'vfx_vuln_tri', 44);
+    this.prewarmImagePool(this.stampPool, MAX_SEAL_STAMPS, 'vfx_seal_perfect', 52);
 
     this.input.on(
       'pointerdown',
@@ -309,6 +344,7 @@ export class BattleScene extends Phaser.Scene {
       this.pendingSnapshot = null;
       this.pendingPreviews = [];
       this.bursts = [];
+      this.sealStamps = [];
       this.attackFlashes = [];
       this.floatingLabels = [];
       this.floatingMetricsCache.clear();
@@ -329,18 +365,28 @@ export class BattleScene extends Phaser.Scene {
       this.enemyFreePools = { 30: [], 31: [], 32: [] };
       this.projectileMap.clear();
       this.projectileFreePool = [];
+      this.heroStarAuraPool = [];
       this.heroRingTrackPool = [];
       this.heroDotPool = [];
+      this.shieldRimPool = [];
+      this.freezeRimPool = [];
+      this.burnRimPool = [];
       this.dangerRingPool = [];
       this.armorBreakRingPool = [];
       this.vulnTriPool = [];
       this.burstSpritePool = [];
+      this.stampPool = [];
+      this.prevHeroStarAuraCount = 0;
       this.prevHeroRingCount = 0;
       this.prevHeroDotCount = 0;
+      this.prevShieldRimCount = 0;
+      this.prevFreezeRimCount = 0;
+      this.prevBurnRimCount = 0;
       this.prevDangerCount = 0;
       this.prevArmorBreakCount = 0;
       this.prevVulnCount = 0;
       this.prevBurstCount = 0;
+      this.prevStampCount = 0;
       this.barBgBuf = [];
       this.barNormBuf = [];
       this.barBossBuf = [];
@@ -362,6 +408,7 @@ export class BattleScene extends Phaser.Scene {
 
   resetEffects(): void {
     this.bursts = [];
+    this.sealStamps = [];
     this.attackFlashes = [];
     this.heroAttackKick.clear();
     this.lastBasicDmgLabelTime = -1;
@@ -378,10 +425,20 @@ export class BattleScene extends Phaser.Scene {
     }
     this.hideUnused(this.burstSpritePool, 0, this.prevBurstCount);
     this.prevBurstCount = 0;
+    this.hideUnused(this.stampPool, 0, this.prevStampCount);
+    this.prevStampCount = 0;
+    this.hideUnused(this.heroStarAuraPool, 0, this.prevHeroStarAuraCount);
+    this.prevHeroStarAuraCount = 0;
     this.hideUnused(this.heroRingTrackPool, 0, this.prevHeroRingCount);
     this.prevHeroRingCount = 0;
     this.hideUnused(this.heroDotPool, 0, this.prevHeroDotCount);
     this.prevHeroDotCount = 0;
+    this.hideUnused(this.shieldRimPool, 0, this.prevShieldRimCount);
+    this.prevShieldRimCount = 0;
+    this.hideUnused(this.freezeRimPool, 0, this.prevFreezeRimCount);
+    this.prevFreezeRimCount = 0;
+    this.hideUnused(this.burnRimPool, 0, this.prevBurnRimCount);
+    this.prevBurnRimCount = 0;
     if (this.enemyBarGraphics && this.enemyBarGraphics.scene) {
       this.enemyBarGraphics.clear();
     }
@@ -519,6 +576,46 @@ export class BattleScene extends Phaser.Scene {
     }
   }
 
+  private pushSealStamp(kind: SealStampKind, x: number, y: number, tick: number): void {
+    if (kind !== 'interrupt') {
+      // If a Boss-interrupt seal was already emitted on this exact tick, keep 破招 as the sole focal chop
+      for (let i = 0; i < this.sealStamps.length; i++) {
+        const s = this.sealStamps[i]!;
+        if (s.tick === tick && s.kind === 'interrupt') {
+          return;
+        }
+      }
+    } else {
+      // Let Boss-interrupt chop supersede any non-interrupt seal emitted on the exact same tick
+      for (let i = this.sealStamps.length - 1; i >= 0; i--) {
+        const s = this.sealStamps[i]!;
+        if (s.tick === tick && s.kind !== 'interrupt') {
+          this.sealStamps.splice(i, 1);
+        }
+      }
+    }
+    const pos = computeSealStampPosition(kind, x, y);
+    const rotation = (((tick * 17) % 15) - 7) * 0.011;
+    const duration = kind === 'interrupt' ? 0.64 : 0.56;
+    if (this.sealStamps.length >= MAX_SEAL_STAMPS) {
+      const evictIdx = this.sealStamps.findIndex((s) => s.kind !== 'interrupt');
+      if (evictIdx >= 0) {
+        this.sealStamps.splice(evictIdx, 1);
+      } else {
+        this.sealStamps.shift();
+      }
+    }
+    this.sealStamps.push({
+      kind,
+      x: pos.x,
+      y: pos.y,
+      age: 0,
+      duration,
+      rotation,
+      tick,
+    });
+  }
+
   private pushBurst(burst: BurstVfx): void {
     if (this.quality === 'low' && !burst.isPriority && !burst.isDanger) return;
     const cap = this.quality === 'low' ? 10 : this.quality === 'medium' ? 20 : MAX_BURSTS;
@@ -608,29 +705,54 @@ export class BattleScene extends Phaser.Scene {
         case 'ult_impact': {
           const isPerfect = ev.timingGrade === 'perfect';
           const isEarly = ev.timingGrade === 'early';
+          const isConflict = Boolean(ev.ultConflict);
           this.pushBurst({
             x: ev.x,
             y: ev.y,
             maxRadius: ev.radius,
-            color: isPerfect ? GOLD_PERFECT : RUNE_PALETTE[ev.color].hex,
+            color: isConflict ? 0x766c5f : isPerfect ? GOLD_PERFECT : RUNE_PALETTE[ev.color].hex,
             age: 0,
-            duration: isPerfect ? 0.58 : 0.46,
+            duration: isPerfect && !isConflict ? 0.58 : 0.46,
             isDanger: false,
             isPriority: true,
             filled: true,
           });
+          if (isPerfect && !isConflict) {
+            // Crisp secondary ivory-gold shockring for unmistakable 破阵绝机 impact punch
+            this.pushBurst({
+              x: ev.x,
+              y: ev.y,
+              maxRadius: ev.radius * 1.18,
+              color: 0xfff0c2,
+              age: 0,
+              duration: 0.4,
+              isDanger: false,
+              isPriority: true,
+              filled: false,
+            });
+          }
+          const sealKind = selectUltSealStamp(ev.timingGrade, ev.hitCount, isConflict);
+          if (sealKind) {
+            this.pushSealStamp(sealKind, ev.x, ev.y, ev.tick);
+          }
           if (ev.hitCount > 0) {
             const refundText = ev.energyRefund >= 1 ? ` +${Math.round(ev.energyRefund)}能` : '';
-            const callout = ev.ultConflict
+            const callout = isConflict
               ? `灵脉冲突 ×${ev.hitCount}`
               : isPerfect
                 ? `破阵绝机 ×${ev.hitCount}${refundText}`
                 : isEarly
                   ? `过早散阵 ×${ev.hitCount}`
                   : `命中 ${ev.hitCount}`;
-            const textColor = isPerfect ? '#b8760b' : isEarly ? '#6e6559' : RUNE_PALETTE[ev.color].css;
-            this.spawnFloatingText(ev.x, ev.y - 30, callout, textColor, isPerfect ? 17 : 14, true);
-            if (isPerfect && !ev.ultConflict) {
+            const textColor = isConflict
+              ? '#6a6156'
+              : isPerfect
+                ? '#b8760b'
+                : isEarly
+                  ? '#6e6559'
+                  : RUNE_PALETTE[ev.color].css;
+            this.spawnFloatingText(ev.x, ev.y - 30, callout, textColor, isPerfect && !isConflict ? 17 : 14, true);
+            if (isPerfect && !isConflict) {
               this.triggerShake(90, 0.0026);
             }
           }
@@ -831,6 +953,7 @@ export class BattleScene extends Phaser.Scene {
         case 'boss_interrupted': {
           this.showBanner(`⚡ 破招打断 · ${ev.skillName}!`);
           this.spawnFloatingText(ev.x, ev.y - 62, '⚡ 破招打断!', '#b81d18', 20, true);
+          this.pushSealStamp('interrupt', ev.x, ev.y, ev.tick);
           this.triggerShake(125, 0.004);
           this.pushBurst({
             x: ev.x,
@@ -853,6 +976,17 @@ export class BattleScene extends Phaser.Scene {
             isDanger: false,
             isPriority: true,
             filled: true,
+          });
+          this.pushBurst({
+            x: ev.x,
+            y: ev.y,
+            maxRadius: 112,
+            color: 0xfff3cc,
+            age: 0,
+            duration: 0.36,
+            isDanger: false,
+            isPriority: true,
+            filled: false,
           });
           break;
         }
@@ -1266,6 +1400,7 @@ export class BattleScene extends Phaser.Scene {
       }
     }
 
+    let starAuraIdx = 0;
     let ringIdx = 0;
     let dotIdx = 0;
     for (let i = 0; i < snapshot.heroes.length; i++) {
@@ -1273,6 +1408,23 @@ export class BattleScene extends Phaser.Scene {
       const def = HERO_DEFS[hero.id];
       const pal = RUNE_PALETTE[def.color];
       const energyRatio = Math.min(1, hero.energy / hero.maxEnergy);
+
+      // Pooled 2★ / 3★ prestige plinth halo strictly below hero_ring_track (depth 16 < 17)
+      if (hero.star >= 2) {
+        const auraKey = hero.star === 3 ? 'hero_star3_aura' : 'hero_star2_aura';
+        const aura = this.acquirePooledImage(this.heroStarAuraPool, starAuraIdx++, auraKey, 16);
+        if (aura.texture.key !== auraKey) aura.setTexture(auraKey);
+        aura.x = hero.x;
+        aura.y = hero.y;
+        const targetRot = hero.star === 3 ? this.pulseTime * 0.45 : 0;
+        if (aura.rotation !== targetRot) aura.setRotation(targetRot);
+        const auraAlpha =
+          hero.star === 3
+            ? 0.86 + 0.14 * Math.sin(this.pulseTime * 3.8)
+            : 0.8 + 0.12 * Math.sin(this.pulseTime * 2.8);
+        aura.setAlpha(auraAlpha);
+        if (!aura.visible) aura.setVisible(true);
+      }
 
       // Pooled pre-colored hero ring track strictly below rangeGraphics (depth 17 < 18)
       const track = this.acquirePooledImage(this.heroRingTrackPool, ringIdx++, 'hero_ring_track', 17);
@@ -1341,8 +1493,10 @@ export class BattleScene extends Phaser.Scene {
       }
     }
 
+    this.hideUnused(this.heroStarAuraPool, starAuraIdx, this.prevHeroStarAuraCount);
     this.hideUnused(this.heroRingTrackPool, ringIdx, this.prevHeroRingCount);
     this.hideUnused(this.heroDotPool, dotIdx, this.prevHeroDotCount);
+    this.prevHeroStarAuraCount = starAuraIdx;
     this.prevHeroRingCount = ringIdx;
     this.prevHeroDotCount = dotIdx;
 
@@ -1447,6 +1601,30 @@ export class BattleScene extends Phaser.Scene {
     this.bursts.length = writeBurst;
     this.hideUnused(this.burstSpritePool, writeBurst, this.prevBurstCount);
     this.prevBurstCount = writeBurst;
+
+    // Prebaked ink-wash impact chop seals (绝机 / 破招 / 冲突, pooled at depth 52, 2 tris/seal)
+    let writeStamp = 0;
+    for (let i = 0; i < this.sealStamps.length; i++) {
+      const s = this.sealStamps[i]!;
+      s.age += dtSec;
+      if (s.age >= s.duration) continue;
+      this.sealStamps[writeStamp] = s;
+
+      const tr = computeSealStampTransform(s.age, s.duration);
+      const texKey = sealStampTextureKey(s.kind);
+      const spr = this.acquirePooledImage(this.stampPool, writeStamp, texKey, 52);
+      if (spr.texture.key !== texKey) spr.setTexture(texKey);
+      spr.x = s.x;
+      spr.y = s.y + tr.offsetY;
+      spr.setScale(tr.scale);
+      spr.setRotation(s.rotation);
+      spr.setAlpha(tr.alpha);
+      if (!spr.visible) spr.setVisible(true);
+      writeStamp += 1;
+    }
+    this.sealStamps.length = writeStamp;
+    this.hideUnused(this.stampPool, writeStamp, this.prevStampCount);
+    this.prevStampCount = writeStamp;
   }
 
   private drawGateAndEnemyOverlays(snapshot: SimSnapshot): void {
@@ -1461,11 +1639,16 @@ export class BattleScene extends Phaser.Scene {
     this.barShieldBuf.length = 0;
     this.setupMarkBuf.length = 0;
 
+    let shieldRimIdx = 0;
+    let freezeRimIdx = 0;
+    let burnRimIdx = 0;
     let dangerIdx = 0;
     let armorBreakIdx = 0;
     let vulnIdx = 0;
     let setupMarkCount = 0;
     const dangerPulseAlpha = 0.65 + 0.35 * Math.sin(this.pulseTime * 14);
+    const freezePulseAlpha = 0.78 + 0.2 * Math.sin(this.pulseTime * 6);
+    const burnRot = this.pulseTime * 1.1;
     const setupPulse = 0.62 + 0.32 * Math.sin(this.pulseTime * 10);
     const isLow = this.quality === 'low';
     const isMed = this.quality === 'medium';
@@ -1474,6 +1657,7 @@ export class BattleScene extends Phaser.Scene {
     const denseLow = isLow && enemyCount > 80;
     const ultraLow = isLow && enemyCount > 150;
     const maxStatusSprites = isLow ? 16 : isMed ? 48 : highDensity ? 96 : 400;
+    const maxEffectRims = computeEnemyRimBudget(this.quality, enemyCount);
     const maxSetupMarks = isLow ? 6 : isMed ? 14 : 24;
 
     for (let i = 0; i < enemyCount; i++) {
@@ -1486,6 +1670,37 @@ export class BattleScene extends Phaser.Scene {
       const barH = e.isBoss ? 7 : 5;
       const barX = e.x - barW / 2;
       const barY = drawY - visualRadius - 10;
+
+      // Layered pooled status rims (ward shield / crystalline freeze / ember burn) — Boss & Elite always readable
+      if (e.shield > 0 && (isMajor || shieldRimIdx < maxEffectRims)) {
+        const rim = this.acquirePooledImage(this.shieldRimPool, shieldRimIdx++, 'vfx_shield_rim', 33);
+        rim.x = e.x;
+        rim.y = drawY;
+        const rimScale = (visualRadius + 4) / 40;
+        if (rim.scaleX !== rimScale) rim.setScale(rimScale);
+        if (!rim.visible) rim.setVisible(true);
+      }
+
+      if (e.freezeTimer > 0 && (isMajor || freezeRimIdx < maxEffectRims)) {
+        const rim = this.acquirePooledImage(this.freezeRimPool, freezeRimIdx++, 'vfx_freeze_rim', 38);
+        rim.x = e.x;
+        rim.y = drawY;
+        const rimScale = (visualRadius + 3) / 40;
+        if (rim.scaleX !== rimScale) rim.setScale(rimScale);
+        rim.setAlpha(freezePulseAlpha);
+        if (!rim.visible) rim.setVisible(true);
+      }
+
+      if (e.burnTimer > 0 && (isMajor || burnRimIdx < maxEffectRims)) {
+        const rim = this.acquirePooledImage(this.burnRimPool, burnRimIdx++, 'vfx_burn_rim', 39);
+        rim.x = e.x;
+        rim.y = drawY;
+        // Expand burn ember ring slightly when stacked with freeze so both Freeze + Burn read together
+        const rimScale = (visualRadius + (e.freezeTimer > 0 ? 7 : 3)) / 40;
+        if (rim.scaleX !== rimScale) rim.setScale(rimScale);
+        rim.setRotation(burnRot);
+        if (!rim.visible) rim.setVisible(true);
+      }
 
       // Red outline STRICTLY reserved for imminent leak danger or boss skill telegraph (pooled sprite, 2 tris)
       if (
@@ -1587,10 +1802,16 @@ export class BattleScene extends Phaser.Scene {
       }
     }
 
+    this.hideUnused(this.shieldRimPool, shieldRimIdx, this.prevShieldRimCount);
+    this.hideUnused(this.freezeRimPool, freezeRimIdx, this.prevFreezeRimCount);
+    this.hideUnused(this.burnRimPool, burnRimIdx, this.prevBurnRimCount);
     this.hideUnused(this.dangerRingPool, dangerIdx, this.prevDangerCount);
     this.hideUnused(this.armorBreakRingPool, armorBreakIdx, this.prevArmorBreakCount);
     this.hideUnused(this.vulnTriPool, vulnIdx, this.prevVulnCount);
 
+    this.prevShieldRimCount = shieldRimIdx;
+    this.prevFreezeRimCount = freezeRimIdx;
+    this.prevBurnRimCount = burnRimIdx;
     this.prevDangerCount = dangerIdx;
     this.prevArmorBreakCount = armorBreakIdx;
     this.prevVulnCount = vulnIdx;

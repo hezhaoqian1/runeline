@@ -1947,7 +1947,11 @@ class RunelineApp {
       this.syncReplayVisuals(initEvents, 0);
     } catch (err) {
       this.audio.playInvalid();
-      this.replayActionNotice = `✗ 无法启动回放：${err instanceof Error ? err.message : '数据格式异常'}`;
+      const msg = `✗ 无法启动回放：${err instanceof Error ? err.message : '数据格式异常'}`;
+      this.replayActionNotice = msg;
+      if (this.puzzleModalOpen) {
+        this.puzzleModalStatus = msg;
+      }
       this.renderHudNow();
     }
   }

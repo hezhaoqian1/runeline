@@ -256,15 +256,15 @@ function validateStrictMeta(raw: unknown): { ok: true; data: MetaProgressData } 
     if (!isPlainObject(raw.puzzleRecords)) {
       return { ok: false, error: '残局演武最佳回放格式无效' };
     }
-    const completedList = Array.isArray(raw.completedPuzzles)
-      ? new Set<string>(raw.completedPuzzles as string[])
-      : null;
+    const completedList = new Set<string>(
+      Array.isArray(raw.completedPuzzles) ? (raw.completedPuzzles as string[]) : [],
+    );
     for (const key of Object.getOwnPropertyNames(raw.puzzleRecords)) {
       const rec = raw.puzzleRecords[key];
       if (!isValidPuzzleRecord(key, rec) || !isValidReplayCommands(rec)) {
         return { ok: false, error: `残局演武最佳记录「${key}」配置或回放指令校验未通过` };
       }
-      if (completedList !== null && !completedList.has(key)) {
+      if (!completedList.has(key)) {
         return { ok: false, error: `残局演武记录「${key}」与破阵印章列表不一致` };
       }
     }
