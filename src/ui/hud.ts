@@ -2269,11 +2269,15 @@ export class HudController {
       const heroSig = snapshot.heroes
         .map((h) => `${h.id}:${h.slotIndex}:${h.star}:${Math.round(h.totalDamage)}:${h.kills}:${h.ultCasts}`)
         .join(',');
+      const benchSig = snapshot.bench
+        .filter((b) => (b.totalDamage ?? 0) > 0 || (b.kills ?? 0) > 0 || (b.ultCasts ?? 0) > 0)
+        .map((b) => `${b.id}:b:${b.star}:${Math.round(b.totalDamage ?? 0)}:${b.kills ?? 0}:${b.ultCasts ?? 0}`)
+        .join(',');
       const synSig = snapshot.synergies
         .filter((s) => s.activeTier > 0)
         .map((s) => `${s.tag}:${s.activeTier}`)
         .join(',');
-      const aKey = `${snapshot.wave}|${snapshot.stats.perfectUlts}/${snapshot.stats.ultCasts}|${snapshot.stats.enemiesLeaked}|${heroSig}|${synSig}`;
+      const aKey = `${snapshot.wave}|${snapshot.stats.perfectUlts}/${snapshot.stats.ultCasts}|${snapshot.stats.enemiesLeaked}|${heroSig}|${benchSig}|${synSig}`;
       if (aKey !== this.lastReplayAnalyticsKey) {
         this.lastReplayAnalyticsKey = aKey;
         this.replayAnalyticsEl.classList.remove('hidden');

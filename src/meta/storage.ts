@@ -338,7 +338,7 @@ export function getNextAscensionGoal(data: MetaProgressData): NextAscensionGoal 
 }
 
 export const META_STORAGE_KEY = 'runeline.meta.v1';
-const MAX_RECENT_RUNS = 12;
+export const MAX_RECENT_RUNS = 12;
 const MAX_DAILY_RECORDS = 30;
 
 function hasOwn(obj: object, key: unknown): boolean {
@@ -730,14 +730,22 @@ export function getRuneCodexEntries(data: MetaProgressData): RuneCodexEntry[] {
   });
 }
 
+const EMPTY_MILESTONES: readonly MilestoneDef[] = Object.freeze([]);
+
 export function evaluateLiveMilestones(
   data: MetaProgressData,
   snapshot: SimSnapshot,
-): MilestoneDef[] {
+  alreadyCountedPerfectUlts = 0,
+): readonly MilestoneDef[] {
+  if (data.unlockedMilestones.length >= META_MILESTONES.length) {
+    return EMPTY_MILESTONES;
+  }
   const existing = new Set<MilestoneId>(data.unlockedMilestones);
   const victory = snapshot.phase === 'victory';
   const waveReached = victory ? snapshot.totalWaves : snapshot.wave;
-  const livePerfectUlts = data.totalPerfectUlts + snapshot.stats.perfectUlts;
+  const alreadyCounted = safeNonNegInt(alreadyCountedPerfectUlts);
+  const deltaPerfectUlts = Math.max(0, snapshot.stats.perfectUlts - alreadyCounted);
+  const livePerfectUlts = data.totalPerfectUlts + deltaPerfectUlts;
   const checks: Readonly<Record<MilestoneId, boolean>> = {
     reach_wave_5: waveReached >= 5,
     clear_boss_5: victory || waveReached >= 6,
@@ -995,6 +1003,12 @@ export function verifyWeeklyRunSubmission(
   }
   if (ver.endlessMode) {
     return { ok: false, error: '无尽续战记录不覆盖周赛 30 波正赛最佳' };
+  }
+  if (ver.phase === 'draft' || replay.totalTicks <= 0) {
+    return { ok: false, error: '尚未进入战斗（0 帧/点将阶段），不计入周赛最佳' };
+  }
+  if (ver.phase !== 'victory' && ver.phase !== 'defeat' && ver.wave <= 1) {
+    return { ok: false, error: '仅支持完赛或至少通过第 1 波的周赛回放参与成绩认证' };
   }
   return { ok: true, verified: ver };
 }

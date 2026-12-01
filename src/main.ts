@@ -975,7 +975,11 @@ class RunelineApp {
     this.liveUnlockToast = '';
     this.liveUnlockToastTimer = 0;
     this.announcedLiveMilestones = new Set(
-      evaluateLiveMilestones(this.meta.getData(), snap).map((m) => m.id),
+      evaluateLiveMilestones(
+        this.meta.getData(),
+        snap,
+        this.endlessContinuationBase?.perfectUlts ?? 0,
+      ).map((m) => m.id),
     );
     this.selectedSlot = null;
     this.selectedBench = null;
@@ -1450,6 +1454,10 @@ class RunelineApp {
     this.verifiedRunStatuses = {};
     this.metaUnlockNotice = '';
     this.lockedDiffNotice = '';
+    this.activeRunSave.clear();
+    this.pendingActiveSave = null;
+    this.announcedLiveMilestones.clear();
+    this.sessionNewUnlockIds.clear();
     if (!isDifficultyUnlocked(this.meta.getData(), this.selectedDifficulty)) {
       this.selectedDifficulty = DEFAULT_DIFFICULTY_ID;
     }
@@ -1997,9 +2005,11 @@ class RunelineApp {
       this.liveUnlockToastTimer = 0;
       return;
     }
-    const reached = evaluateLiveMilestones(this.meta.getData(), snap).filter(
-      (m) => !this.announcedLiveMilestones.has(m.id),
-    );
+    const reached = evaluateLiveMilestones(
+      this.meta.getData(),
+      snap,
+      this.endlessContinuationBase?.perfectUlts ?? 0,
+    ).filter((m) => !this.announcedLiveMilestones.has(m.id));
     if (reached.length === 0) return;
     for (const m of reached) this.announcedLiveMilestones.add(m.id);
     const titles = reached.map((m) => `「${m.title}」`).join(' ');

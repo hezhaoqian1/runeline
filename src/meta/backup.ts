@@ -5,6 +5,7 @@ import {
   ALL_HERO_IDS,
   ALL_MAP_IDS,
   ALL_RUNE_IDS,
+  RunelineSim,
   isValidDifficultyId,
   isValidEndlessPactId,
   isValidMapId,
@@ -13,6 +14,7 @@ import {
   type EnemyId,
   type HeroId,
   type RuneId,
+  type SimReplay,
 } from '../sim';
 import type { StorageLike } from '../ui/onboarding';
 import { ALL_ACHIEVEMENT_IDS, isValidAchievementId, type AchievementId } from './codex';
@@ -27,6 +29,7 @@ import {
 } from './settings';
 import {
   DATE_KEY_PATTERN,
+  MAX_RECENT_RUNS,
   META_MILESTONES,
   META_STORAGE_KEY,
   MetaProgressStore,
@@ -239,7 +242,7 @@ function validateStrictMeta(raw: unknown): { ok: true; data: MetaProgressData } 
     return { ok: false, error: '成就解锁记录损坏' };
   }
 
-  if (!Array.isArray(raw.recentRuns) || raw.recentRuns.length > 24) {
+  if (!Array.isArray(raw.recentRuns) || raw.recentRuns.length > MAX_RECENT_RUNS) {
     return { ok: false, error: '最近战绩列表格式无效' };
   }
   for (let i = 0; i < raw.recentRuns.length; i++) {
@@ -272,23 +275,7 @@ function validateStrictMeta(raw: unknown): { ok: true; data: MetaProgressData } 
 
 function isValidReplayCommands(holder: unknown): boolean {
   if (!isPlainObject(holder) || !isPlainObject(holder.replay)) return false;
-  const replay = holder.replay;
-  if (!isNonNegInt(replay.totalTicks) || !Array.isArray(replay.commands) || replay.commands.length > 20_000) {
-    return false;
-  }
-  for (let i = 0; i < replay.commands.length; i++) {
-    const entry = replay.commands[i];
-    if (
-      !isPlainObject(entry) ||
-      !isNonNegInt(entry.tick) ||
-      entry.tick > replay.totalTicks ||
-      !isPlainObject(entry.command) ||
-      typeof entry.command.type !== 'string'
-    ) {
-      return false;
-    }
-  }
-  return true;
+  return RunelineSim.validateReplayPayload(holder.replay as unknown as SimReplay) === null;
 }
 
 function validateStrictSettings(raw: unknown): { ok: true; data: GameSettings } | { ok: false; error: string } {
@@ -445,33 +432,31 @@ export function importSaveBackupAtomic(
     return validated;
   }
 
-  const prevMeta = metaStore.getData();
-  const metaStorage = metaStore.getStorage();
-  let prevRawMeta: string | null = null;
+  const prevSettings = settingsStore.get();
+  const settingsStorage = settingsStore.getStorage();
+  let prevRawSettings: string | null = null;
   try {
-    prevRawMeta = metaStorage ? metaStorage.getItem(META_STORAGE_KEY) : null;
+    prevRawSettings = settingsStorage ? settingsStorage.getItem(SETTINGS_STORAGE_KEY) : null;
   } catch {
-    prevRawMeta = null;
+    prevRawSettings = null;
+  }
+
+  // Write the small settings payload FIRST so a quota failure on either key never leaves
+  // the much larger MetaProgressData partially overwritten.
+  const settingsOk = settingsStore.replaceDataStrict(validated.backup.settings);
+  if (!settingsOk) {
+    return { ok: false, error: '写入设置存档失败（本地存储空间不足），原存档已完整保留' };
   }
 
   const metaOk = metaStore.replaceDataStrict(validated.backup.meta);
   if (!metaOk) {
-    return { ok: false, error: '写入成长存档失败（本地存储空间不足），原存档已完整保留' };
-  }
-
-  const settingsOk = settingsStore.replaceDataStrict(validated.backup.settings);
-  if (!settingsOk) {
-    // settingsStore.replaceDataStrict failed atomically without mutating memory or storage;
-    // roll back metaStore & META_STORAGE_KEY to exact prior state.
-    metaStore.replaceDataStrict(prevMeta);
-    if (metaStorage && prevRawMeta !== null && prevRawMeta !== JSON.stringify(prevMeta)) {
-      try {
-        metaStorage.setItem(META_STORAGE_KEY, prevRawMeta);
-      } catch {
-        // ignore rollback error
-      }
-    }
-    return { ok: false, error: '写入设置存档失败（本地存储空间不足），已自动回滚保留原存档' };
+    const rolledBack = settingsStore.rollbackStrict(prevSettings, prevRawSettings);
+    return {
+      ok: false,
+      error: rolledBack
+        ? '写入成长存档失败（本地存储空间不足），已自动回滚保留原存档'
+        : '写入成长存档失败且设置回滚受限（本地存储已满），原成长存档完整保留，请释放空间后重试',
+    };
   }
 
   return { ok: true, backup: validated.backup };

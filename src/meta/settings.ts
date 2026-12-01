@@ -271,6 +271,30 @@ export class SettingsStore {
     return true;
   }
 
+  /**
+   * Restores prior settings and storage key during transactional rollback.
+   * Uses removeItem when the key did not previously exist so rollback succeeds even at quota limit.
+   */
+  rollbackStrict(prevData: GameSettings, prevRaw: string | null): boolean {
+    if (this.storage) {
+      try {
+        if (prevRaw === null) {
+          if (typeof this.storage.removeItem === 'function') {
+            this.storage.removeItem(SETTINGS_STORAGE_KEY);
+          } else {
+            this.storage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(prevData));
+          }
+        } else {
+          this.storage.setItem(SETTINGS_STORAGE_KEY, prevRaw);
+        }
+      } catch {
+        return false;
+      }
+    }
+    this.data = prevData;
+    return true;
+  }
+
   getStorage(): StorageLike | null {
     return this.storage;
   }

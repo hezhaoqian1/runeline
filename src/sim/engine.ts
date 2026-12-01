@@ -951,7 +951,7 @@ export class RunelineSim {
     };
   }
 
-  private static validateReplayPayload(replay: SimReplay): string | null {
+  static validateReplayPayload(replay: SimReplay): string | null {
     if (
       !replay ||
       typeof replay !== 'object' ||
@@ -1053,10 +1053,49 @@ export class RunelineSim {
         entry.tick < 0 ||
         entry.tick > replay.totalTicks ||
         !entry.command ||
-        typeof entry.command !== 'object' ||
-        typeof entry.command.type !== 'string'
+        typeof entry.command !== 'object'
       ) {
         return `第 ${i + 1} 条回放命令格式无效`;
+      }
+      const cmd = entry.command as Record<string, unknown>;
+      let cmdValid = false;
+      switch (cmd.type) {
+        case 'start_wave':
+        case 'reroll_reward':
+        case 'skip_reward':
+        case 'enter_endless':
+          cmdValid = true;
+          break;
+        case 'pick_draft_hero':
+        case 'recruit_hero':
+          cmdValid = typeof cmd.heroId === 'string' && hasOwnKey(HERO_DEFS, cmd.heroId);
+          break;
+        case 'swap_slot':
+          cmdValid =
+            Number.isInteger(cmd.fromSlot) &&
+            (cmd.fromSlot as number) >= 0 &&
+            Number.isInteger(cmd.toSlot) &&
+            (cmd.toSlot as number) >= 0;
+          break;
+        case 'deploy_bench':
+          cmdValid =
+            Number.isInteger(cmd.benchIndex) &&
+            (cmd.benchIndex as number) >= 0 &&
+            Number.isInteger(cmd.slotIndex) &&
+            (cmd.slotIndex as number) >= 0;
+          break;
+        case 'move_to_bench':
+        case 'cast_ult':
+          cmdValid = Number.isInteger(cmd.slotIndex) && (cmd.slotIndex as number) >= 0;
+          break;
+        case 'pick_reward':
+          cmdValid = Number.isInteger(cmd.choiceIndex) && (cmd.choiceIndex as number) >= 0;
+          break;
+        default:
+          cmdValid = false;
+      }
+      if (!cmdValid) {
+        return `第 ${i + 1} 条回放命令类型或参数无效`;
       }
     }
     return null;

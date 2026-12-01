@@ -21,6 +21,7 @@ export interface HeroDamageRow {
   readonly star: HeroStar;
   readonly slotIndex: number;
   readonly terrainLabel: string;
+  readonly benched?: boolean;
   readonly color: RuneColor;
   readonly tags: readonly [Tag, Tag];
   readonly damage: number;
@@ -45,8 +46,51 @@ export interface RunBattleAnalytics {
 
 export function computeRunAnalytics(snapshot: SimSnapshot): RunBattleAnalytics {
   const slots = getMapDef(snapshot.mapId).slots;
-  const sorted = [...snapshot.heroes].sort(
-    (a, b) => b.totalDamage - a.totalDamage || b.kills - a.kills || a.slotIndex - b.slotIndex,
+  const participants: Array<{
+    readonly id: HeroId;
+    readonly star: HeroStar;
+    readonly slotIndex: number;
+    readonly terrainLabel: string;
+    readonly benched: boolean;
+    readonly totalDamage: number;
+    readonly kills: number;
+    readonly ultCasts: number;
+  }> = snapshot.heroes.map((h) => ({
+    id: h.id,
+    star: h.star,
+    slotIndex: h.slotIndex,
+    terrainLabel: slots[h.slotIndex]?.label ?? `#${h.slotIndex + 1}`,
+    benched: false,
+    totalDamage: h.totalDamage,
+    kills: h.kills,
+    ultCasts: h.ultCasts,
+  }));
+
+  for (let i = 0; i < snapshot.bench.length; i++) {
+    const b = snapshot.bench[i]!;
+    const dmg = b.totalDamage ?? 0;
+    const kills = b.kills ?? 0;
+    const ults = b.ultCasts ?? 0;
+    if (dmg > 0 || kills > 0 || ults > 0) {
+      participants.push({
+        id: b.id,
+        star: b.star,
+        slotIndex: -1,
+        terrainLabel: '备战',
+        benched: true,
+        totalDamage: dmg,
+        kills,
+        ultCasts: ults,
+      });
+    }
+  }
+
+  const sorted = participants.sort(
+    (a, b) =>
+      b.totalDamage - a.totalDamage ||
+      b.kills - a.kills ||
+      (a.benched ? 1 : 0) - (b.benched ? 1 : 0) ||
+      a.slotIndex - b.slotIndex,
   );
   const totalHeroDamage = sorted.reduce((sum, h) => sum + Math.max(0, h.totalDamage), 0);
   const rows: HeroDamageRow[] = sorted.map((h, idx) => {
@@ -59,7 +103,8 @@ export function computeRunAnalytics(snapshot: SimSnapshot): RunBattleAnalytics {
       name: def.name,
       star: h.star,
       slotIndex: h.slotIndex,
-      terrainLabel: slots[h.slotIndex]?.label ?? `#${h.slotIndex + 1}`,
+      terrainLabel: h.terrainLabel,
+      ...(h.benched ? { benched: true } : {}),
       color: def.color,
       tags: def.tags,
       damage: dmg,
@@ -82,7 +127,7 @@ export function computeRunAnalytics(snapshot: SimSnapshot): RunBattleAnalytics {
   return {
     totalHeroDamage: Math.round(totalHeroDamage),
     rows,
-    mvp: rows.find((r) => r.isMvp) ?? rows[0] ?? null,
+    mvp: rows.find((r) => r.isMvp) ?? null,
     perfectUltPct,
     activeSynergies,
     enemiesKilled: snapshot.stats.enemiesKilled,
