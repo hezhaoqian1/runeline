@@ -350,7 +350,7 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     passiveName: '冰火脆爆',
     passiveDesc: '普攻同时施加灼烧与减速，对兼具双状态的目标伤害 +40%',
     ultName: '冰火封途',
-    ultDesc: '在最密敌群引爆冰火灵葫，造成110点范围伤、冻结1.0秒并附强灼烧与3秒冰印',
+    ultDesc: '在最密敌群引爆冰火灵葫，造成110点范围伤、冻结1.0秒并附强灼烧与3秒冰印（30%减速）',
     ultRadius: 135,
   },
   chiwei: {

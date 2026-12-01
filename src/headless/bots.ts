@@ -591,10 +591,11 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
       }
       // Fire control/vuln/armor-break setup ults first so burst allies immediately hit frozen/debuffed packs
       if (isSetup && hasReadyBurstAlly) priority += 30;
-      // When holding 蓄势待发符, let burst ults build overcharge briefly while the lane is safe
+      // When holding 蓄势待发符, let burst ults build overcharge briefly on safe non-Boss packs
       if (
         hasOverchargeAmp &&
         !isSetup &&
+        !hasActiveBoss &&
         !waveEmergency &&
         !preview.willInterruptBoss &&
         !isResonanceFollowUp &&
@@ -616,12 +617,11 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
       } else if (isSetup && hasReadyBurstAlly && (preview.hitCount >= 3 || hasActiveBoss)) {
         priority = 95 + preview.hitCount * 5;
       } else if (
-        !hasOverchargeAmp &&
         snap.ultResonanceTimer === 0 &&
         hasActiveBoss &&
         !hasReadySetup &&
         preview.maxDangerRatio >= 0.42 &&
-        h.energy >= h.maxEnergy + 8
+        h.energy >= h.maxEnergy + (hasOverchargeAmp ? 18 : 8)
       ) {
         priority = 84 + preview.hitCount * 4 + preview.maxDangerRatio * 10;
       } else if (
