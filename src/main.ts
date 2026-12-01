@@ -45,6 +45,7 @@ import {
   shouldSaveActiveRun,
   type ActiveRunSaveRecord,
 } from './meta/activeRunSave';
+import { canRecordAbandonedRun, isOnboardingIsolated } from './meta/modeIsolation';
 import { PwaController } from './meta/pwa';
 import {
   KEY_ACTION_LABELS,
@@ -958,8 +959,10 @@ class RunelineApp {
   };
 
   private clearSavedRunIfProgressed(snap?: SimSnapshot, commandCount?: number): void {
-    if (this.isBench400 || this.isCustomMode || this.activePuzzleId !== null) return;
+    // Pass isReplay: false so watching a replay never blocks saving/clearing the underlying standard run
+    if (isOnboardingIsolated({ ...this.getModeIsolationState(), isReplay: false })) return;
     const curSnap = snap ?? this.sim.getSnapshot();
+    if (curSnap.puzzleId !== undefined) return;
     const cmds = commandCount ?? this.sim.exportReplay().commands.length;
     if (shouldSaveActiveRun(curSnap, cmds)) {
       this.activeRunSave.clear();
@@ -969,8 +972,10 @@ class RunelineApp {
 
   private persistActiveRunNow(snap?: SimSnapshot): void {
     this.activeSaveWaveTimer = 0;
-    if (this.isBench400 || this.isCustomMode || this.activePuzzleId !== null) return;
+    // Early-exit before getSnapshot() so bench400/custom/puzzle tab-hides never clone a 400-enemy snapshot
+    if (isOnboardingIsolated({ ...this.getModeIsolationState(), isReplay: false })) return;
     const curSnap = snap ?? this.sim.getSnapshot();
+    if (curSnap.puzzleId !== undefined) return;
     const replay = this.sim.exportReplay();
     if (!shouldSaveActiveRun(curSnap, replay.commands.length)) {
       return;
@@ -1092,9 +1097,20 @@ class RunelineApp {
     this.renderHudNow();
   }
 
+  private getModeIsolationState() {
+    return {
+      isBench400: this.isBench400,
+      isCustomMode: this.isCustomMode,
+      activePuzzleId: this.activePuzzleId,
+      isReplay: this.replayPlayer !== null,
+    };
+  }
+
   private recordProgressBeforeAbandon(): void {
-    if (this.runRecorded || this.isBench400 || this.isCustomMode || this.activePuzzleId !== null) return;
     const snap = this.sim.getSnapshot();
+    if (!canRecordAbandonedRun({ ...this.getModeIsolationState(), runRecorded: this.runRecorded }, snap)) {
+      return;
+    }
     if (snap.phase === 'victory' || snap.phase === 'defeat') {
       this.maybeRecordFinishedRun(snap);
       return;
@@ -1125,6 +1141,11 @@ class RunelineApp {
 
   private toggleDailyMode(): void {
     if (this.replayPlayer !== null) return;
+    if (this.runMode !== 'daily') {
+      // Delegate directly so sandbox flags are never cleared before startDailyChallenge() calls recordProgressBeforeAbandon()
+      this.startDailyChallenge();
+      return;
+    }
     this.audio.unlock();
     this.metaModalOpen = false;
     this.customModalOpen = false;
@@ -1134,12 +1155,8 @@ class RunelineApp {
     this.isCustomMode = false;
     this.activePuzzleId = null;
     this.todayDailyDate = getDailyChallengeDateKey();
-    if (this.runMode === 'daily') {
-      this.runMode = 'standard';
-      this.startFreshRun(DEFAULT_SEED, 'standard');
-    } else {
-      this.startDailyChallenge();
-    }
+    this.runMode = 'standard';
+    this.startFreshRun(DEFAULT_SEED, 'standard');
   }
 
   private startDailyChallenge(): void {
@@ -1160,6 +1177,11 @@ class RunelineApp {
 
   private toggleWeeklyMode(): void {
     if (this.replayPlayer !== null) return;
+    if (this.runMode !== 'weekly') {
+      // Delegate directly so sandbox flags are never cleared before startWeeklyChallenge() calls recordProgressBeforeAbandon()
+      this.startWeeklyChallenge();
+      return;
+    }
     this.audio.unlock();
     this.metaModalOpen = false;
     this.customModalOpen = false;
@@ -1169,12 +1191,8 @@ class RunelineApp {
     this.isCustomMode = false;
     this.activePuzzleId = null;
     this.currentWeeklyKey = getWeeklyChallengeKey();
-    if (this.runMode === 'weekly') {
-      this.runMode = 'standard';
-      this.startFreshRun(DEFAULT_SEED, 'standard');
-    } else {
-      this.startWeeklyChallenge();
-    }
+    this.runMode = 'standard';
+    this.startFreshRun(DEFAULT_SEED, 'standard');
   }
 
   private startWeeklyChallenge(): void {
@@ -1666,26 +1684,23 @@ class RunelineApp {
     this.pendingActiveSave = null;
     this.announcedLiveMilestones.clear();
     this.sessionNewUnlockIds.clear();
+    this.capturingKeyAction = null;
     if (!isDifficultyUnlocked(this.meta.getData(), this.selectedDifficulty)) {
       this.selectedDifficulty = DEFAULT_DIFFICULTY_ID;
     }
     this.applySettingsToRuntime();
+    this.lowFpsMonitor.onQualityChanged(this.settingsStore.get().quality);
     this.audio.unlock();
     this.audio.playSwap();
     this.settingsStatusMsg = `✓ 校验通过，已恢复存档（${formatSaveBackupSummary(res.backup)}）`;
-    const snap = this.sim.getSnapshot();
-    if (
-      !this.isCustomMode &&
-      this.activePuzzleId === null &&
-      this.runMode === 'standard' &&
-      snap.phase === 'draft' &&
-      snap.draft &&
-      snap.draft.picked.length === 0
-    ) {
-      this.startFreshRun(this.sim.seed, 'standard');
-    } else {
-      this.renderHudNow();
-    }
+    // Always reset into a clean standard run aligned with the restored save so no stale live run,
+    // endlessContinuationBase, locked difficulty, end-screen outcome, or welcome overlay leaks across profiles
+    this.isCustomMode = false;
+    this.activePuzzleId = null;
+    this.runMode = 'standard';
+    this.welcomeOpen = false;
+    this.firstRunGuidedDraft = false;
+    this.startFreshRun(DEFAULT_SEED, 'standard');
   }
 
   private exportCurrentRunCard(): void {
@@ -2076,21 +2091,26 @@ class RunelineApp {
   }
 
   private maybeRecordFinishedRun(snap: SimSnapshot, events?: readonly SimEvent[]): void {
-    if (this.activePuzzleId !== null) {
+    const puzzleId = this.activePuzzleId ?? snap.puzzleId ?? null;
+    if (puzzleId !== null) {
       if (this.runRecorded || (snap.phase !== 'victory' && snap.phase !== 'defeat')) return;
       this.runRecorded = true;
       this.lastPuzzleOutcome =
         snap.phase === 'victory'
           ? this.meta.recordPuzzleClear(
-              this.activePuzzleId,
+              puzzleId,
               this.sim.exportReplay(),
               this.sim.getStateHash(),
             )
           : null;
       return;
     }
-    if (this.runRecorded || this.isBench400 || this.isCustomMode) return;
+    if (this.runRecorded) return;
     if (snap.phase !== 'victory' && snap.phase !== 'defeat') return;
+    if (this.isBench400 || this.isCustomMode) {
+      this.runRecorded = true;
+      return;
+    }
     this.runRecorded = true;
     this.activeRunSave.clear();
     this.pendingActiveSave = null;
@@ -2696,7 +2716,9 @@ class RunelineApp {
     });
     if (ok) {
       this.audio.playSwap();
-      this.onboarding.recordSwap();
+      if (!isOnboardingIsolated(this.getModeIsolationState(), snap)) {
+        this.onboarding.recordSwap();
+      }
     } else {
       this.audio.playInvalid();
     }
@@ -2837,7 +2859,9 @@ class RunelineApp {
     this.maybeRecordFinishedRun(snap, events);
     this.syncLiveDiscoveries(snap, events);
     this.checkLiveMilestoneToast(snap);
-    this.onboarding.syncFromSnapshot(snap, events);
+    if (!isOnboardingIsolated(this.getModeIsolationState(), snap)) {
+      this.onboarding.syncFromSnapshot(snap, events);
+    }
     const ultPreviews = this.computeUltPreviews(snap);
     this.lastUltPreviews = ultPreviews;
     this.hudDirtyCounter = 0;
@@ -2871,7 +2895,9 @@ class RunelineApp {
     this.maybeRecordFinishedRun(snap);
     this.syncLiveDiscoveries(snap, RunelineApp.EMPTY_EVENTS);
     this.checkLiveMilestoneToast(snap);
-    this.onboarding.syncFromSnapshot(snap);
+    if (!isOnboardingIsolated(this.getModeIsolationState(), snap)) {
+      this.onboarding.syncFromSnapshot(snap);
+    }
     const ultPreviews = this.computeUltPreviews(snap);
     this.lastUltPreviews = ultPreviews;
     this.ultPreviewDirtyCounter = 0;
@@ -2904,7 +2930,7 @@ class RunelineApp {
         (settings.bgmMuted || settings.bgmVolume === 0),
       guideEnabled: this.onboarding.isEnabled(),
       guideTip:
-        modalBlocking || hidePrepTipForSwap || this.activePuzzleId !== null
+        modalBlocking || hidePrepTipForSwap || isOnboardingIsolated(this.getModeIsolationState(), snap)
           ? null
           : this.onboarding.getActiveTip(snap, ultPreviews, settings.keybindings),
       welcomeOpen: this.welcomeOpen,
@@ -3161,7 +3187,9 @@ class RunelineApp {
     this.lastNonWaveSnap = snap.phase === 'wave' ? null : snap;
     this.lastWaveSnap = snap.phase === 'wave' ? snap : null;
     this.maybeRecordFinishedRun(snap, events);
-    this.onboarding.syncFromSnapshot(snap, events);
+    if (!isOnboardingIsolated(this.getModeIsolationState(), snap)) {
+      this.onboarding.syncFromSnapshot(snap, events);
+    }
 
     let hasStructural = false;
     let hasWaveCleared = false;

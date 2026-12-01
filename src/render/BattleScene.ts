@@ -86,6 +86,7 @@ interface PooledSpriteEntry {
   sprite: Phaser.GameObjects.Image;
   lastSeen: number;
   lastAngle: number;
+  kindKey: string;
 }
 
 export interface BattleSceneCallbacks {
@@ -406,7 +407,32 @@ export class BattleScene extends Phaser.Scene {
     }
   }
 
+  private releaseActiveEntityPools(): void {
+    for (const entry of this.enemyMap.values()) {
+      const spr = entry.sprite;
+      if (!spr.scene) continue;
+      spr.setVisible(false);
+      if (spr.alpha !== 1) spr.setAlpha(1);
+      if (spr.scaleX !== 1 || spr.scaleY !== 1) spr.setScale(1);
+      if (spr.tintTopLeft !== 0xffffff) spr.clearTint();
+      const bucket: 30 | 31 | 32 = spr.depth === 32 ? 32 : spr.depth === 31 ? 31 : 30;
+      this.enemyFreePools[bucket].push(spr);
+    }
+    this.enemyMap.clear();
+    for (const entry of this.projectileMap.values()) {
+      const spr = entry.sprite;
+      if (!spr.scene) continue;
+      spr.setVisible(false);
+      if (spr.alpha !== 1) spr.setAlpha(1);
+      if (spr.scaleX !== 1 || spr.scaleY !== 1) spr.setScale(1);
+      if (spr.tintTopLeft !== 0xffffff) spr.clearTint();
+      this.projectileFreePool.push(spr);
+    }
+    this.projectileMap.clear();
+  }
+
   resetEffects(): void {
+    this.releaseActiveEntityPools();
     this.bursts = [];
     this.sealStamps = [];
     this.attackFlashes = [];
@@ -439,8 +465,29 @@ export class BattleScene extends Phaser.Scene {
     this.prevFreezeRimCount = 0;
     this.hideUnused(this.burnRimPool, 0, this.prevBurnRimCount);
     this.prevBurnRimCount = 0;
+    this.hideUnused(this.dangerRingPool, 0, this.prevDangerCount);
+    this.prevDangerCount = 0;
+    this.hideUnused(this.armorBreakRingPool, 0, this.prevArmorBreakCount);
+    this.prevArmorBreakCount = 0;
+    this.hideUnused(this.vulnTriPool, 0, this.prevVulnCount);
+    this.prevVulnCount = 0;
+    if (this.rangeGraphics && this.rangeGraphics.scene) {
+      this.rangeGraphics.clear();
+    }
+    if (this.zoneGraphics && this.zoneGraphics.scene) {
+      this.zoneGraphics.clear();
+    }
+    if (this.gateGraphics && this.gateGraphics.scene) {
+      this.gateGraphics.clear();
+    }
+    if (this.projectileTrailGraphics && this.projectileTrailGraphics.scene) {
+      this.projectileTrailGraphics.clear();
+    }
     if (this.enemyBarGraphics && this.enemyBarGraphics.scene) {
       this.enemyBarGraphics.clear();
+    }
+    if (this.reticleGraphics && this.reticleGraphics.scene) {
+      this.reticleGraphics.clear();
     }
     if (this.reticleLabel && this.reticleLabel.scene) {
       this.reticleLabel.setVisible(false);
@@ -510,6 +557,7 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private rebuildMapStaticLayer(mapId: MapId): void {
+    this.releaseActiveEntityPools();
     for (let i = 0; i < this.mapStaticObjects.length; i++) {
       this.mapStaticObjects[i]!.destroy();
     }
@@ -1084,9 +1132,17 @@ export class BattleScene extends Phaser.Scene {
         sprite.setVisible(true);
         sprite.x = enemy.x;
         sprite.y = drawY;
-        entry = { sprite, lastSeen: stamp, lastAngle: Number.NaN };
+        entry = { sprite, lastSeen: stamp, lastAngle: Number.NaN, kindKey: enemy.type };
         this.enemyMap.set(enemy.id, entry);
       } else {
+        if (entry.kindKey !== enemy.type) {
+          const texKey = enemyTextureKey(enemy.type);
+          if (entry.sprite.texture.key !== texKey) {
+            entry.sprite.setTexture(texKey);
+          }
+          entry.kindKey = enemy.type;
+          entry.lastAngle = Number.NaN;
+        }
         entry.lastSeen = stamp;
         entry.sprite.x = enemy.x;
         entry.sprite.y = drawY;
@@ -1230,9 +1286,17 @@ export class BattleScene extends Phaser.Scene {
         sprite.setVisible(true);
         sprite.x = proj.x;
         sprite.y = proj.y;
-        entry = { sprite, lastSeen: stamp, lastAngle: Number.NaN };
+        entry = { sprite, lastSeen: stamp, lastAngle: Number.NaN, kindKey: proj.color };
         this.projectileMap.set(proj.id, entry);
       } else {
+        if (entry.kindKey !== proj.color) {
+          const texKey = projectileTextureKey(proj.color);
+          if (entry.sprite.texture.key !== texKey) {
+            entry.sprite.setTexture(texKey);
+          }
+          entry.kindKey = proj.color;
+          entry.lastAngle = Number.NaN;
+        }
         entry.lastSeen = stamp;
         entry.sprite.x = proj.x;
         entry.sprite.y = proj.y;
