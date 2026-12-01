@@ -6,6 +6,7 @@ import {
   RunelineSim,
   TICK_RATE,
   getMapDef,
+  getMapExitGateCenter,
   sampleMapPath,
 } from '../../src/sim';
 import {
@@ -32,9 +33,9 @@ function distPointToSegment(
   return Math.hypot(px - (ax + t * vx), py - (ay + t * vy));
 }
 
-describe('M4-3 / M6-2: Multi-map mountain trail registry (青崖山径 + 幽涧回廊 + 望星雪岭)', () => {
+describe('M4-3 / M6-2 / M10-3: Multi-map mountain trail registry (青崖山径 + 幽涧回廊 + 望星雪岭 + 太极墨涡)', () => {
   it('validates clean slot-to-road and slot-to-slot geometric clearance on every map', () => {
-    expect(ALL_MAP_IDS).toEqual(['qingya_trail', 'youjian_ravine', 'star_summit']);
+    expect(ALL_MAP_IDS).toEqual(['qingya_trail', 'youjian_ravine', 'star_summit', 'ink_spiral']);
 
     for (const id of ALL_MAP_IDS) {
       const def = getMapDef(id);
@@ -49,7 +50,7 @@ describe('M4-3 / M6-2: Multi-map mountain trail registry (青崖山径 + 幽涧�
       expect(end.x).toBeCloseTo(def.waypoints[def.waypoints.length - 1]!.x, 5);
       expect(end.y).toBeCloseTo(def.waypoints[def.waypoints.length - 1]!.y, 5);
 
-      // Every slot stays cleanly off the 54px mountain road (>= 85px on Maps 2 & 3, >= 58px on Map 1) and >= 90px from neighbors
+      // Every slot stays cleanly off the 54px mountain road (>= 85px on Maps 2, 3 & 4, >= 58px on Map 1) and >= 90px from neighbors
       for (let i = 0; i < def.slots.length; i++) {
         const s = def.slots[i]!;
         expect(s.index).toBe(i);
@@ -67,9 +68,9 @@ describe('M4-3 / M6-2: Multi-map mountain trail registry (青崖山径 + 幽涧�
       }
     }
 
-    // Distinct terrain distributions: Map 1 balanced (3/3/2); Map 2 ult-cycle (2/3/3); Map 3 highland sniper (4/2/2)
+    // Distinct terrain distributions: Map 1 balanced (3/3/2); Map 2 ult-cycle (2/3/3); Map 3 highland sniper (4/2/2); Map 4 choke spiral (2/4/2)
     const countTerrain = (
-      mapId: 'qingya_trail' | 'youjian_ravine' | 'star_summit',
+      mapId: 'qingya_trail' | 'youjian_ravine' | 'star_summit' | 'ink_spiral',
       t: 'highland' | 'choke' | 'spring',
     ) => MAP_DEFS[mapId].slots.filter((s) => s.terrain === t).length;
     expect(countTerrain('qingya_trail', 'highland')).toBe(3);
@@ -79,10 +80,13 @@ describe('M4-3 / M6-2: Multi-map mountain trail registry (青崖山径 + 幽涧�
     expect(countTerrain('star_summit', 'highland')).toBe(4);
     expect(countTerrain('star_summit', 'choke')).toBe(2);
     expect(countTerrain('star_summit', 'spring')).toBe(2);
+    expect(countTerrain('ink_spiral', 'highland')).toBe(2);
+    expect(countTerrain('ink_spiral', 'choke')).toBe(4);
+    expect(countTerrain('ink_spiral', 'spring')).toBe(2);
 
-    // M5-3 & M6-2: Verify Map 2 & Map 3 pacing lengths (~2650-2700px matching Map 1), choke coverage, and rear gate defense
+    // M5-3 / M6-2 / M10-3: Verify Maps 2, 3, 4 pacing lengths (~2580-2750px matching Map 1), choke coverage, and gate defense
     const measureRoadCoverage = (
-      mapId: 'youjian_ravine' | 'star_summit',
+      mapId: 'youjian_ravine' | 'star_summit' | 'ink_spiral',
       sx: number,
       sy: number,
       radius: number,
@@ -139,9 +143,51 @@ describe('M4-3 / M6-2: Multi-map mountain trail registry (青崖山径 + 幽涧�
     const ssRear = ss.slots[7]!;
     expect(ssRear.terrain).toBe('highland');
     expect(Math.hypot(ssExit.x - ssRear.x, ssExit.y - ssRear.y)).toBeLessThanOrEqual(200);
+
+    // Map 4 (太极墨涡): top-right clockwise inward spiral into central gate (430, 325), 2/4/2 choke-dominant crossfire
+    const isp = MAP_DEFS.ink_spiral;
+    expect(isp.totalLength).toBeGreaterThanOrEqual(2550);
+    expect(isp.totalLength).toBeLessThanOrEqual(2800);
+    // Entry is top-right (x >= 900, y <= 160), exit is near center (x in [380, 560], y in [280, 370])
+    expect(isp.waypoints[0]!.x).toBeGreaterThanOrEqual(900);
+    expect(isp.waypoints[0]!.y).toBeLessThanOrEqual(160);
+    const ispExit = isp.waypoints[isp.waypoints.length - 1]!;
+    expect(ispExit.x).toBeGreaterThanOrEqual(380);
+    expect(ispExit.x).toBeLessThanOrEqual(560);
+    expect(ispExit.y).toBeGreaterThanOrEqual(280);
+    expect(ispExit.y).toBeLessThanOrEqual(370);
+    // Final-segment projection offsets exit gate seal west (-12px) on ink_spiral and east (+12px) on Maps 1-3, preserving exact y
+    const ispGate = getMapExitGateCenter('ink_spiral');
+    expect(ispGate.x).toBeCloseTo(ispExit.x - 12, 5);
+    expect(ispGate.y).toBeCloseTo(ispExit.y, 5);
+    for (const eastMap of ['qingya_trail', 'youjian_ravine', 'star_summit'] as const) {
+      const ePt = MAP_DEFS[eastMap].waypoints[MAP_DEFS[eastMap].waypoints.length - 1]!;
+      const g = getMapExitGateCenter(eastMap);
+      expect(g.x).toBeCloseTo(ePt.x + 12, 5);
+      expect(g.y).toBeCloseTo(ePt.y, 5);
+    }
+
+    for (const s of isp.slots) {
+      expect(measureRoadCoverage('ink_spiral', s.x, s.y, 220)).toBeGreaterThanOrEqual(580);
+    }
+    const ispChokeCovs = isp.slots
+      .filter((s) => s.terrain === 'choke')
+      .map((s) => measureRoadCoverage('ink_spiral', s.x, s.y, 210));
+    const ispSpringCovs = isp.slots
+      .filter((s) => s.terrain === 'spring')
+      .map((s) => measureRoadCoverage('ink_spiral', s.x, s.y, 210));
+    const avgIspChoke = ispChokeCovs.reduce((a, b) => a + b, 0) / ispChokeCovs.length;
+    const avgIspSpring = ispSpringCovs.reduce((a, b) => a + b, 0) / ispSpringCovs.length;
+    expect(avgIspChoke).toBeGreaterThanOrEqual(700);
+    expect(avgIspChoke).toBeGreaterThan(avgIspSpring);
+    // At least 2 inner slots guard the central gate within <= 150px
+    const centerGuards = isp.slots.filter(
+      (s) => Math.hypot(ispExit.x - s.x, ispExit.y - s.y) <= 150,
+    );
+    expect(centerGuards.length).toBeGreaterThanOrEqual(2);
   });
 
-  it('plays full multi-wave combat on youjian_ravine and star_summit with bit-exact 60Hz replay and preserves Map 1 hash compatibility', () => {
+  it('plays full multi-wave combat on youjian_ravine, star_summit, and ink_spiral with bit-exact 60Hz replay and preserves Map 1 hash compatibility', () => {
     // Default map option omission keeps identical hash to explicit DEFAULT_MAP_ID
     const simDefault = new RunelineSim(7777, { waveSet: 'm1_full', enableDraft: true, enableRewards: true });
     const simExplicit1 = new RunelineSim(7777, {
@@ -152,7 +198,7 @@ describe('M4-3 / M6-2: Multi-map mountain trail registry (青崖山径 + 幽涧�
     });
     expect(simDefault.getStateHash()).toBe(simExplicit1.getStateHash());
 
-    for (const altMap of ['youjian_ravine', 'star_summit'] as const) {
+    for (const altMap of ['youjian_ravine', 'star_summit', 'ink_spiral'] as const) {
       const simAlt = new RunelineSim(7777, {
         waveSet: 'm1_full',
         mapId: altMap,
@@ -162,7 +208,12 @@ describe('M4-3 / M6-2: Multi-map mountain trail registry (青崖山径 + 幽涧�
       expect(simAlt.getSnapshot().mapId).toBe(altMap);
       expect(simAlt.getStateHash()).not.toBe(simDefault.getStateHash());
 
-      const arch = altMap === 'star_summit' ? BUILD_ARCHETYPES.blade_highland : BUILD_ARCHETYPES.star_chain;
+      const arch =
+        altMap === 'star_summit'
+          ? BUILD_ARCHETYPES.blade_highland
+          : altMap === 'ink_spiral'
+            ? BUILD_ARCHETYPES.flame_choke
+            : BUILD_ARCHETYPES.star_chain;
       performDraft(simAlt, arch);
 
       // Play Waves 1..6 (through Boss 1 镇崖石王) on each alternate map

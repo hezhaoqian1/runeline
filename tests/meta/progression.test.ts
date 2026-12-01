@@ -1054,13 +1054,14 @@ describe('M3: Meta persistence, progressive unlocks, daily challenge, and replay
   });
 
   it('M7-1: rotates daily maps deterministically, guarantees identical opening/rewards for same date, and computes daily streaks & dashboard HTML', () => {
-    // 1. Consecutive 3 days deterministically cover all 3 mountain maps without repeating adjacent days
+    // 1. Consecutive 4 days deterministically cover all 4 mountain maps without repeating adjacent days
     const m1 = getDailyChallengeMapId('2026-11-30');
     const m2 = getDailyChallengeMapId('2026-12-01');
     const m3 = getDailyChallengeMapId('2026-12-02');
     const m4 = getDailyChallengeMapId('2026-12-03');
-    expect(new Set([m1, m2, m3]).size).toBe(3);
-    expect(m4).toBe(m1);
+    const m5 = getDailyChallengeMapId('2026-12-04');
+    expect(new Set([m1, m2, m3, m4]).size).toBe(4);
+    expect(m5).toBe(m1);
 
     // 2. Two independent Daily sims on the same date produce bit-exact identical 5-choose-3 candidates, map, Wave 1 combat, and reward offers
     const cfg = getDailyChallengeConfig('2026-12-01');

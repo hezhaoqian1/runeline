@@ -8,6 +8,7 @@ import {
   getDifficultyDef,
   getHeroTerrainFit,
   getMapDef,
+  getMapExitGateCenter,
   type HeroId,
   type MapId,
   type SimEvent,
@@ -715,9 +716,10 @@ export class BattleScene extends Phaser.Scene {
             this.pulseTime - this.lastLeakTextTime >= 0.12;
           if (!canShowLeakFx) break;
           this.lastLeakTextTime = this.pulseTime;
+          const gatePos = getMapExitGateCenter(this.currentMapId);
           this.pushBurst({
-            x: ev.x + 12,
-            y: ev.y,
+            x: gatePos.x,
+            y: gatePos.y,
             maxRadius: blocked ? 44 : 56,
             color: blocked ? 0xc88a1c : DANGER_RED,
             age: 0,
@@ -727,8 +729,8 @@ export class BattleScene extends Phaser.Scene {
             filled: true,
           });
           this.spawnFloatingText(
-            ev.x + 12,
-            ev.y - 28,
+            gatePos.x,
+            gatePos.y - 28,
             blocked ? '盾挡' : `-${ev.damage}`,
             blocked ? '#c88a1c' : '#d92626',
             blocked ? 15 : 18,
@@ -792,8 +794,7 @@ export class BattleScene extends Phaser.Scene {
             filled: true,
           });
           if (ev.gateHpShock || ev.gateShieldShock) {
-            const wps = getMapDef(this.currentMapId).waypoints;
-            const exitPt = wps[wps.length - 1]!;
+            const gatePos = getMapExitGateCenter(this.currentMapId);
             const isHpShock = Boolean(ev.gateHpShock);
             const shockCallout =
               ev.gateShieldShock && ev.gateHpShock
@@ -802,8 +803,8 @@ export class BattleScene extends Phaser.Scene {
                   ? `震伤阵眼 -${ev.gateHpShock}命`
                   : `震盾 -${ev.gateShieldShock}`;
             this.pushBurst({
-              x: exitPt.x + 12,
-              y: exitPt.y,
+              x: gatePos.x,
+              y: gatePos.y,
               maxRadius: isHpShock ? 64 : 50,
               color: isHpShock ? DANGER_RED : GOLD_PERFECT,
               age: 0,
@@ -813,8 +814,8 @@ export class BattleScene extends Phaser.Scene {
               filled: true,
             });
             this.spawnFloatingText(
-              exitPt.x - 16,
-              exitPt.y - 34,
+              gatePos.x - 28,
+              gatePos.y - 34,
               shockCallout,
               isHpShock ? '#d92626' : '#c88a1c',
               isHpShock ? 17 : 15,
@@ -1590,11 +1591,10 @@ export class BattleScene extends Phaser.Scene {
     this.prevVulnCount = vulnIdx;
 
     if (snapshot.anyLeakDanger) {
-      const wp = getMapDef(snapshot.mapId).waypoints;
-      const exit = wp[wp.length - 1]!;
+      const gatePos = getMapExitGateCenter(snapshot.mapId);
       const pulse = 0.5 + 0.5 * Math.sin(this.pulseTime * 12);
       gate.lineStyle(3.4, DANGER_RED, 0.45 + 0.5 * pulse);
-      this.strokeArcPoly(gate, exit.x + 12, exit.y, 32 + pulse * 9, 0, Math.PI * 2, 28, true);
+      this.strokeArcPoly(gate, gatePos.x, gatePos.y, 32 + pulse * 9, 0, Math.PI * 2, 28, true);
     }
   }
 

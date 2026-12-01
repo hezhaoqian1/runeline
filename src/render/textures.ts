@@ -4,6 +4,7 @@ import {
   WORLD_HEIGHT,
   WORLD_WIDTH,
   getMapDef,
+  getMapExitGateCenter,
   sampleMapPath,
   type EnemyId,
   type HeroSilhouette,
@@ -110,9 +111,44 @@ export function ensureStaticMapTexture(scene: Phaser.Scene, mapId: MapId): strin
       ctx.stroke();
     }
 
-    // 3. Elevated stone terraces (rounded rectangles)
-    ctx.fillStyle = mapId === 'star_summit' ? 'rgba(235, 229, 214, 0.92)' : 'rgba(231, 221, 201, 0.9)';
-    ctx.strokeStyle = mapId === 'star_summit' ? 'rgba(128, 146, 152, 0.55)' : 'rgba(155, 143, 122, 0.45)';
+    // 3. Elevated stone terraces (rounded rectangles) & map-specific atmospheric watermark
+    const gateCenter = getMapExitGateCenter(mapId);
+    if (mapId === 'ink_spiral') {
+      // Subtle Taiji ink-vortex concentric rings & 8-direction bagua compass ticks centered on the inner gate
+      ctx.save();
+      const radii = [48, 92, 146, 206];
+      for (let i = 0; i < radii.length; i++) {
+        ctx.strokeStyle =
+          i === 0 ? 'rgba(31, 138, 140, 0.24)' : `rgba(88, 114, 112, ${0.18 - i * 0.03})`;
+        ctx.lineWidth = i === 0 ? 1.5 : 1.1;
+        ctx.beginPath();
+        ctx.arc(gateCenter.x, gateCenter.y, radii[i]!, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(98, 118, 114, 0.22)';
+      ctx.lineWidth = 1.1;
+      for (let k = 0; k < 8; k++) {
+        const a = (k * Math.PI) / 4;
+        ctx.beginPath();
+        ctx.moveTo(gateCenter.x + Math.cos(a) * 42, gateCenter.y + Math.sin(a) * 42);
+        ctx.lineTo(gateCenter.x + Math.cos(a) * 140, gateCenter.y + Math.sin(a) * 140);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    ctx.fillStyle =
+      mapId === 'ink_spiral'
+        ? 'rgba(222, 230, 224, 0.92)'
+        : mapId === 'star_summit'
+          ? 'rgba(235, 229, 214, 0.92)'
+          : 'rgba(231, 221, 201, 0.9)';
+    ctx.strokeStyle =
+      mapId === 'ink_spiral'
+        ? 'rgba(96, 128, 124, 0.56)'
+        : mapId === 'star_summit'
+          ? 'rgba(128, 146, 152, 0.55)'
+          : 'rgba(155, 143, 122, 0.45)';
     ctx.lineWidth = 1.4;
     for (let i = 0; i < mapDef.terraceRects.length; i++) {
       const r = mapDef.terraceRects[i]!;
@@ -215,29 +251,32 @@ export function ensureStaticMapTexture(scene: Phaser.Scene, mapId: MapId): strin
     );
 
     // 8. Exit gate seal & labels
-    const exit = waypoints[waypoints.length - 1]!;
     ctx.fillStyle = '#f6efe0';
     ctx.beginPath();
-    ctx.arc(exit.x + 12, exit.y, 28, 0, Math.PI * 2);
+    ctx.arc(gateCenter.x, gateCenter.y, 28, 0, Math.PI * 2);
     ctx.fill();
     ctx.lineWidth = 2.5;
     ctx.strokeStyle = 'rgba(31, 138, 140, 0.9)';
     ctx.beginPath();
-    ctx.arc(exit.x + 12, exit.y, 28, 0, Math.PI * 2);
+    ctx.arc(gateCenter.x, gateCenter.y, 28, 0, Math.PI * 2);
     ctx.stroke();
     ctx.lineWidth = 1.4;
     ctx.strokeStyle = 'rgba(200, 138, 28, 0.85)';
     ctx.beginPath();
-    ctx.arc(exit.x + 12, exit.y, 20, 0, Math.PI * 2);
+    ctx.arc(gateCenter.x, gateCenter.y, 20, 0, Math.PI * 2);
     ctx.stroke();
 
     ctx.fillStyle = '#1f8a8c';
     ctx.font = 'bold 19px "Noto Serif SC", "Songti SC", serif';
-    ctx.fillText('阵', exit.x + 12, exit.y + 1);
+    ctx.fillText('阵', gateCenter.x, gateCenter.y + 1);
 
     ctx.fillStyle = '#1f6a6c';
     ctx.font = 'bold 12px "Noto Serif SC", "Microsoft YaHei", serif';
-    ctx.fillText('封山阵眼', exit.x + 12, exit.y - 40);
+    ctx.fillText(
+      '封山阵眼',
+      gateCenter.x,
+      mapId === 'ink_spiral' ? gateCenter.y + 42 : gateCenter.y - 40,
+    );
     ctx.restore();
   });
 

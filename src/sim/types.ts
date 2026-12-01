@@ -431,7 +431,7 @@ export interface SimReplay {
 
 export type WaveSetId = 'm0' | 'm1_trial' | 'm1_full' | 'stress_400';
 
-export type MapId = 'qingya_trail' | 'youjian_ravine' | 'star_summit';
+export type MapId = 'qingya_trail' | 'youjian_ravine' | 'star_summit' | 'ink_spiral';
 
 export type DifficultyId = 'normal' | 'ink_tribulation' | 'abyss_seal';
 

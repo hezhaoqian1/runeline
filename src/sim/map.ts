@@ -151,14 +151,44 @@ const STAR_SUMMIT_SLOTS: readonly RuneSlotDef[] = [
   { index: 7, hotkey: 8, x: 880, y: 420, terrain: 'highland', label: '高台' },
 ];
 
+// Map 4 (太极墨涡): Clockwise inward spiral from top-right -> outer rim -> inner central Taiji gate
+// 2 highland / 4 choke / 2 spring (first 4-choke AoE-dominant double-lane crossfire map)
+const INK_SPIRAL_WAYPOINTS: readonly Vec2[] = [
+  { x: 940, y: 130 },
+  { x: 940, y: 490 },
+  { x: 910, y: 520 },
+  { x: 130, y: 520 },
+  { x: 100, y: 490 },
+  { x: 100, y: 160 },
+  { x: 130, y: 130 },
+  { x: 720, y: 130 },
+  { x: 750, y: 160 },
+  { x: 750, y: 295 },
+  { x: 720, y: 325 },
+  { x: 430, y: 325 },
+];
+
+const INK_SPIRAL_SLOTS: readonly RuneSlotDef[] = [
+  { index: 0, hotkey: 1, x: 845, y: 228, terrain: 'spring', label: '泉眼' },
+  { index: 1, hotkey: 2, x: 845, y: 418, terrain: 'choke', label: '隘口' },
+  { index: 2, hotkey: 3, x: 655, y: 423, terrain: 'choke', label: '隘口' },
+  { index: 3, hotkey: 4, x: 525, y: 423, terrain: 'choke', label: '隘口' },
+  { index: 4, hotkey: 5, x: 215, y: 423, terrain: 'highland', label: '高台' },
+  { index: 5, hotkey: 6, x: 215, y: 228, terrain: 'spring', label: '泉眼' },
+  { index: 6, hotkey: 7, x: 470, y: 228, terrain: 'highland', label: '高台' },
+  { index: 7, hotkey: 8, x: 655, y: 228, terrain: 'choke', label: '隘口' },
+];
+
 const QINGYA_BUILT = buildSegments(QINGYA_WAYPOINTS);
 const YOUJIAN_BUILT = buildSegments(YOUJIAN_WAYPOINTS);
 const STAR_SUMMIT_BUILT = buildSegments(STAR_SUMMIT_WAYPOINTS);
+const INK_SPIRAL_BUILT = buildSegments(INK_SPIRAL_WAYPOINTS);
 
 const MAP_SEGMENTS: Readonly<Record<MapId, readonly PathSegment[]>> = {
   qingya_trail: QINGYA_BUILT.segments,
   youjian_ravine: YOUJIAN_BUILT.segments,
   star_summit: STAR_SUMMIT_BUILT.segments,
+  ink_spiral: INK_SPIRAL_BUILT.segments,
 };
 
 export const MAP_DEFS: Readonly<Record<MapId, MapDef>> = {
@@ -206,9 +236,43 @@ export const MAP_DEFS: Readonly<Record<MapId, MapDef>> = {
     ],
     sealPos: { x: 992, y: 205 },
   },
+  ink_spiral: {
+    id: 'ink_spiral',
+    name: '太极墨涡',
+    tagline: '向心墨涡 · 2高台 / 4隘口 / 2泉眼',
+    waypoints: INK_SPIRAL_WAYPOINTS,
+    totalLength: INK_SPIRAL_BUILT.totalLength,
+    slots: INK_SPIRAL_SLOTS,
+    terraceRects: [
+      { x: 792, y: 176, w: 106, h: 294 },
+      { x: 416, y: 182, w: 288, h: 92 },
+      { x: 470, y: 377, w: 236, h: 92 },
+      { x: 158, y: 180, w: 114, h: 290 },
+    ],
+    sealPos: { x: 318, y: 286 },
+  },
 };
 
-export const ALL_MAP_IDS: readonly MapId[] = ['qingya_trail', 'youjian_ravine', 'star_summit'];
+export const ALL_MAP_IDS: readonly MapId[] = [
+  'qingya_trail',
+  'youjian_ravine',
+  'star_summit',
+  'ink_spiral',
+];
+
+export function getMapExitGateCenter(mapId?: MapId): Vec2 {
+  const def = getMapDef(mapId);
+  const wps = def.waypoints;
+  const exit = wps[wps.length - 1]!;
+  const prev = wps.length >= 2 ? wps[wps.length - 2]! : exit;
+  const dx = exit.x - prev.x;
+  const dy = exit.y - prev.y;
+  const len = Math.hypot(dx, dy);
+  if (len <= 1e-6) {
+    return { x: exit.x + 12, y: exit.y };
+  }
+  return { x: exit.x + (dx / len) * 12, y: exit.y + (dy / len) * 12 };
+}
 
 export function isValidMapId(val: unknown): val is MapId {
   return typeof val === 'string' && Object.prototype.hasOwnProperty.call(MAP_DEFS, val);

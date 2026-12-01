@@ -158,6 +158,8 @@ const SLOT_LANE_PRIORITY_BY_MAP: Readonly<Record<MapId, readonly number[]>> = {
   youjian_ravine: [1.12, 1.24, 1.24, 1.22, 1.14, 1.22, 1.16, 1.08],
   // 望星雪岭: central & east ridge killzones (2,3,4,5) anchor crossfire; west/east springs (1,6) sustain ults; watchtowers (0,7) cover flanks
   star_summit: [1.12, 1.2, 1.24, 1.24, 1.26, 1.26, 1.18, 1.1],
+  // 太极墨涡: inner-ring chokes (1,2,3,7) & center gate watchtower highland (6) command dual outer/inner spiral crossfire
+  ink_spiral: [1.16, 1.24, 1.26, 1.2, 1.12, 1.1, 1.24, 1.26],
 };
 
 export function scoreHeroForArchetype(
