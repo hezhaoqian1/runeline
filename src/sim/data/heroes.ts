@@ -397,6 +397,28 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     ultDesc: '在最密敌群织下星盾灵幕，造成105点范围伤、施加2.8秒20%易伤（起手），并获1点阵眼护盾、友军回能3',
     ultRadius: 135,
   },
+  xueya: {
+    id: 'xueya',
+    name: '雪鸦',
+    title: '寒翎游隼',
+    tags: ['霜', '影'],
+    color: 'cyan',
+    silhouette: 'feather',
+    range: 255,
+    damage: 21,
+    attackInterval: 0.9,
+    splashRadius: 0,
+    projectileSpeed: 700,
+    maxEnergy: 100,
+    energyPerAttack: 4.5,
+    passiveEnergyPerSec: 1.15,
+    canDetectStealth: true,
+    passiveName: '寒翎猎空',
+    passiveDesc: '可侦测隐身，对飞行或受控目标伤害 +30%，普攻命中飞行目标附 20% 轻减速（1.5秒）',
+    ultName: '霜羽掠影',
+    ultDesc: '锁敌领跑集群倾泻寒翎，造成155点范围伤（对飞行或潜行/显形目标额外 +30%）并施加2.5秒25%减速',
+    ultRadius: 125,
+  },
 };
 
 export const ALL_HERO_IDS: readonly HeroId[] = Object.keys(HERO_DEFS) as HeroId[];
@@ -454,6 +476,7 @@ const HIGHLAND_IDEAL_HEROES: ReadonlySet<HeroId> = new Set([
   'yingfeng',
   'hanfeng',
   'yanzhui',
+  'xueya',
 ]);
 
 export function getHeroTerrainFit(heroId: HeroId, terrain: TerrainType): HeroTerrainFit {

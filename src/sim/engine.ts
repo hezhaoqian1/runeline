@@ -2823,7 +2823,8 @@ export class RunelineSim {
       heroId === 'hanfeng' ||
       heroId === 'yingfeng' ||
       heroId === 'xuanpan' ||
-      heroId === 'moyu'
+      heroId === 'moyu' ||
+      heroId === 'xueya'
     );
   }
 
@@ -3239,7 +3240,8 @@ export class RunelineSim {
         hero.id === 'yanzhui' ||
         hero.id === 'luodun' ||
         hero.id === 'xuanpan' ||
-        hero.id === 'chiwei');
+        hero.id === 'chiwei' ||
+        hero.id === 'xueya');
 
     // Snapshot count so split-on-death spawns (e.g. ink_slime -> ink_runner) aren't hit by the same ult
     const initialEnemyCount = this.enemies.length;
@@ -3388,8 +3390,7 @@ export class RunelineSim {
           if (enemy.hp > 0) {
             this.knockbackEnemy(enemy, 100 * kbMult);
             this.applyFreeze(enemy, 1.0 * ctrlMult, false, canSetup);
-            enemy.ultSlowRatio = Math.max(enemy.ultSlowRatio, 0.35);
-            enemy.ultSlowTimer = Math.max(enemy.ultSlowTimer, 2.0 * ctrlMult * (1 - enemy.ccResist));
+            this.applyUltSlow(enemy, 0.35, 2.0 * ctrlMult * (1 - enemy.ccResist));
             this.syncEnemyDerivedSlow(enemy);
           }
           break;
@@ -3483,6 +3484,21 @@ export class RunelineSim {
           this.applyDamage(enemy, 105 * ultScale, hero.id, hero.instanceId, 'ult', false);
           if (enemy.hp > 0) {
             this.applyAuraVuln(enemy, 0.2, 2.8 * debuffCtrlMult, canSetup);
+          }
+          break;
+        }
+        case 'xueya': {
+          const isAirOrStealth =
+            enemy.isFlying ||
+            enemy.stealthActive ||
+            enemy.veiledStealthTimer > 0 ||
+            enemy.revealedTimer > 0;
+          const mult = isAirOrStealth ? 1.3 : 1.0;
+          this.applyDamage(enemy, 155 * mult * ultScale, hero.id, hero.instanceId, 'ult', false);
+          if (enemy.hp > 0) {
+            const slowDur = 2.5 * debuffCtrlMult * baseCtrlMult * (1 - enemy.ccResist);
+            this.applyUltSlow(enemy, 0.25, slowDur);
+            this.syncEnemyDerivedSlow(enemy);
           }
           break;
         }
@@ -5017,6 +5033,10 @@ export class RunelineSim {
       if (target.hp < target.maxHp * 0.5) {
         rawDamage *= 1.2;
       }
+    } else if (proj.heroId === 'xueya') {
+      if (target.isFlying || target.slowTimer > 0 || target.freezeTimer > 0) {
+        rawDamage *= 1.3;
+      }
     }
 
     const hitResult = this.applyDamageDetailed(
@@ -5124,6 +5144,8 @@ export class RunelineSim {
         this.applyBasicSlow(enemy, 0.25, 1.8 * ctrlMult);
       } else if (id === 'bingzhang' || id === 'shuangzhu') {
         this.applyBasicSlow(enemy, 0.3, 1.8 * ctrlMult);
+      } else if (id === 'xueya' && enemy.isFlying) {
+        this.applyBasicSlow(enemy, 0.2, 1.5 * ctrlMult);
       }
     }
     if (id === 'xuanpan' && enemy.shield <= 0) {
@@ -6089,6 +6111,16 @@ export class RunelineSim {
       enemy.frostSlowTimer = duration;
     } else if (Math.abs(ratio - enemy.frostSlowRatio) <= EPS) {
       enemy.frostSlowTimer = Math.max(enemy.frostSlowTimer, duration);
+    }
+  }
+
+  private applyUltSlow(enemy: EnemyInternal, ratio: number, duration: number): void {
+    if (duration <= EPS || ratio <= EPS) return;
+    if (enemy.ultSlowTimer <= 0 || ratio > enemy.ultSlowRatio + EPS) {
+      enemy.ultSlowRatio = ratio;
+      enemy.ultSlowTimer = duration;
+    } else if (Math.abs(ratio - enemy.ultSlowRatio) <= EPS) {
+      enemy.ultSlowTimer = Math.max(enemy.ultSlowTimer, duration);
     }
   }
 

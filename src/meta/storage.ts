@@ -430,7 +430,7 @@ export const META_MILESTONES: readonly MilestoneDef[] = [
     id: 'reach_wave_15',
     title: '裂风御空',
     conditionDesc: '单局抵达第 15 波',
-    rewardHeroes: ['shuangxing'],
+    rewardHeroes: ['shuangxing', 'xueya'],
     rewardRunes: ['rune_ult_tri_refund', 'rune_deep_frost', 'rune_tri_terrain'],
   },
   {
@@ -466,6 +466,7 @@ export const HERO_UNLOCK_COSTS: Readonly<Partial<Record<HeroId, number>>> = {
   moyu: 90,
   qingsuo: 110,
   shuangxing: 120,
+  xueya: 130,
   yexing: 150,
   chiwei: 180,
 };

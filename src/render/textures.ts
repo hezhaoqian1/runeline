@@ -413,7 +413,7 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
     });
   }
 
-  // Enlarged carved hero statue silhouettes (96x96) for all 16 heroes
+  // Enlarged carved hero statue silhouettes (96x96) for all registered heroes
   const seenHeroKeys = new Set<string>();
   const heroConfigs: { silhouette: HeroSilhouette; color: RuneColor }[] = [];
   for (const def of Object.values(HERO_DEFS)) {
@@ -605,7 +605,7 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
         ctx.fill();
         ctx.stroke();
       } else {
-        // Shared carved-stone torso + distinct oversized weapon silhouette for remaining 12 M1 weapons
+        // Shared carved-stone torso + distinct oversized weapon silhouette for remaining hero weapons
         ctx.beginPath();
         ctx.moveTo(cx - 16, cy + 18);
         ctx.lineTo(cx - 14, cy - 13);
@@ -772,6 +772,21 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
             ctx.beginPath();
             ctx.moveTo(cx + 14, cy - 24);
             ctx.quadraticCurveTo(cx + 24, cy - 16, cx + 34, cy - 8);
+            ctx.stroke();
+            break;
+          case 'feather':
+            ctx.beginPath();
+            ctx.moveTo(cx + 32, cy - 38);
+            ctx.quadraticCurveTo(cx + 14, cy - 28, cx + 10, cy + 4);
+            ctx.quadraticCurveTo(cx + 26, cy - 6, cx + 32, cy - 38);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+            ctx.strokeStyle = pal.soft;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(cx + 12, cy + 4);
+            ctx.quadraticCurveTo(cx + 20, cy - 16, cx + 30, cy - 34);
             ctx.stroke();
             break;
         }

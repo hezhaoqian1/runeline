@@ -76,8 +76,8 @@ function makeBaseSnapshot(seed = 10101): { sim: RunelineSim; snap: SimSnapshot }
 }
 
 describe('M10-1: Full discovery codex & achievements data layer', () => {
-  it('covers all codex items (17 heroes + 40 runes + 16 enemies + 8 pacts = 81) and 17 achievements with complete metadata', () => {
-    expect(ALL_HERO_IDS.length).toBe(17);
+  it('covers all codex items (18 heroes + 40 runes + 16 enemies + 8 pacts = 82) and 17 achievements with complete metadata', () => {
+    expect(ALL_HERO_IDS.length).toBe(18);
     expect(ALL_RUNE_IDS.length).toBe(40);
     expect(ALL_ENEMY_IDS.length).toBe(16);
     expect(REGULAR_ENEMY_IDS.length).toBe(10);
@@ -108,7 +108,7 @@ describe('M10-1: Full discovery codex & achievements data layer', () => {
 
     const store = new MetaProgressStore(new CountingMemoryStorage());
     const summary = getCodexProgressSummary(store.getData());
-    expect(summary.totalItems).toBe(81);
+    expect(summary.totalItems).toBe(82);
     expect(summary.totalDiscovered).toBe(0);
     expect(summary.achievementsTotal).toBe(17);
     expect(summary.achievementsUnlocked).toBe(0);
@@ -542,10 +542,10 @@ describe('M10-1: Full discovery codex & achievements data layer', () => {
       replayVerifyResult: null,
     });
 
-    // Heroes subtab: 81-item overview + explicit discovery hint on unlocked-but-undiscovered heroes
+    // Heroes subtab: 82-item overview + explicit discovery hint on unlocked-but-undiscovered heroes
     const heroesHtml = renderMetaModalBody(buildView('heroes'));
-    expect(heroesHtml).toContain('全收集图鉴点亮：7 / 81');
-    expect(heroesHtml).toContain('还差 74 项待点亮');
+    expect(heroesHtml).toContain('全收集图鉴点亮：7 / 82');
+    expect(heroesHtml).toContain('还差 75 项待点亮');
     expect(heroesHtml).toContain('★ 已点亮');
     expect(heroesHtml).toContain('点亮条件：开局点将或波后招募上阵 1 次');
 

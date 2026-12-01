@@ -79,7 +79,7 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
     name: '玄霜控杀流',
     primaryTags: ['霜'],
     secondaryTags: ['锋', '星', '影'],
-    preferredHeroes: ['linyan', 'shuangxing', 'bingzhang', 'hanfeng', 'shuangzhu', 'jinge', 'moyu'],
+    preferredHeroes: ['linyan', 'shuangxing', 'bingzhang', 'hanfeng', 'xueya', 'shuangzhu', 'jinge', 'moyu'],
     preferredRunes: [
       'rune_emblem_frost',
       'rune_shatter_chill',
@@ -99,7 +99,7 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
     name: '高台利锋狙杀流',
     primaryTags: ['锋', '影'],
     secondaryTags: ['盾', '星'],
-    preferredHeroes: ['jinge', 'xingren', 'yingfeng', 'hanfeng', 'chiwei', 'moyu', 'yanzhui'],
+    preferredHeroes: ['jinge', 'xingren', 'yingfeng', 'hanfeng', 'xueya', 'chiwei', 'moyu', 'yanzhui'],
     preferredRunes: [
       'rune_emblem_blade',
       'rune_emblem_shadow',
