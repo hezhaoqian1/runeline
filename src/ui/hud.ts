@@ -85,6 +85,14 @@ import {
   renderSettingsModalBody,
   type SettingsModalViewState,
 } from './settingsModal';
+import {
+  renderCustomModalBody,
+  type CustomModalViewState,
+} from './customModal';
+import {
+  encodeCustomChallengeCode,
+  type CustomChallengeConfig,
+} from '../meta/customChallenge';
 import { BGM_MOOD_LABELS } from '../audio/bgm';
 import {
   RUNELINE_PNG_REPLAY_KEYWORD,
@@ -138,6 +146,17 @@ export interface HudCallbacks {
   readonly onStartWeekly: () => void;
   readonly onWatchWeeklyBest: (weekKey: string) => void;
   readonly onCopyWeeklyBestCode: (weekKey: string) => void;
+  readonly onOpenCustomModal: () => void;
+  readonly onCloseCustomModal: () => void;
+  readonly onCustomSelectMap: (mapId: MapId) => void;
+  readonly onCustomSelectDiff: (difficulty: DifficultyId) => void;
+  readonly onCustomToggleMutator: (mutatorId: string) => void;
+  readonly onCustomSetSeed: (seed: number) => void;
+  readonly onCustomRandomSeed: () => void;
+  readonly onCustomCopyCode: () => void;
+  readonly onCustomApplyCode: (rawCode: string) => void;
+  readonly onStartCustomChallenge: () => void;
+  readonly onExitCustomMode: () => void;
   readonly onOpenMeta: (tab?: MetaTab, codexSubTab?: CodexSubTab) => void;
   readonly onCloseMeta: () => void;
   readonly onSwitchMetaTab: (tab: MetaTab) => void;
@@ -209,6 +228,9 @@ export interface HudViewOptions {
   readonly runMode: RunMode;
   readonly activeRunDailyDate: string;
   readonly activeRunWeeklyKey: string;
+  readonly isCustomMode: boolean;
+  readonly activeCustomConfig: CustomChallengeConfig;
+  readonly customModal: CustomModalViewState;
   readonly activeHeroPoolCount: number;
   readonly activeRunePoolCount: number;
   readonly activeFeaturedRunes: readonly RuneId[];
@@ -338,6 +360,9 @@ export class HudController {
 
   private readonly settingsBackdropEl: HTMLElement;
   private readonly settingsBodyEl: HTMLElement;
+  private readonly customBackdropEl: HTMLElement;
+  private readonly customBodyEl: HTMLElement;
+  private readonly draftCustomBtn: HTMLButtonElement;
   private readonly replayBarEl: HTMLElement;
   private readonly replayLabelEl: HTMLElement;
   private readonly replayActionEl: HTMLElement;
@@ -377,6 +402,8 @@ export class HudController {
   private lastReplayBarKey = '';
   private lastReplayAnalyticsKey = '';
   private lastSettingsStructKey = '';
+  private lastCustomKey = '';
+  private lastCustomStructKey = '';
   private isSettingsCapturing = false;
 
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
@@ -544,6 +571,7 @@ export class HudController {
               <div class="draft-pool-row">
                 <button class="draft-shards-pill" type="button" data-role="draft-shards-pill" data-action="draft-open-shards"></button>
                 <span class="draft-pool-pill" data-role="draft-pool-pill"></span>
+                <button class="hud-btn mini-btn" type="button" data-role="draft-custom-btn" data-action="draft-open-custom" title="自由组合种子、山道、飞升与 0~3 条特殊规则，生成题面码发给好友挑战">⚙ 奇局</button>
                 <button class="hud-btn mini-btn" type="button" data-action="draft-open-unlocks">英雄图鉴</button>
                 <button class="hud-btn mini-btn" type="button" data-action="draft-open-settings" title="音量、画质与快捷键设置">设置</button>
               </div>
@@ -629,6 +657,22 @@ export class HudController {
             </div>
           </div>
           <div class="settings-body" data-role="settings-body"></div>
+        </div>
+      </div>
+
+      <div class="modal-backdrop hidden" data-role="custom-modal">
+        <div class="choice-scroll custom-scroll" data-role="custom-scroll">
+          <div class="choice-header">
+            <div>
+              <h2>自定义奇局工坊 · 自由出题与沙盒演武</h2>
+              <div class="choice-sub">自由搭配种子、山道、飞升与 0–3 条周赛规则，复制 RLC 题面码即可与好友同题开打</div>
+            </div>
+            <div class="choice-actions-inline">
+              <button class="hud-btn primary" type="button" data-action="custom-start-run">▶ 启动自定奇局</button>
+              <button class="hud-btn" type="button" data-action="close-custom">关闭 [Esc]</button>
+            </div>
+          </div>
+          <div class="custom-body" data-role="custom-body"></div>
         </div>
       </div>
     `;
@@ -721,6 +765,9 @@ export class HudController {
 
     this.settingsBackdropEl = root.querySelector('[data-role="settings-modal"]') as HTMLElement;
     this.settingsBodyEl = root.querySelector('[data-role="settings-body"]') as HTMLElement;
+    this.customBackdropEl = root.querySelector('[data-role="custom-modal"]') as HTMLElement;
+    this.customBodyEl = root.querySelector('[data-role="custom-body"]') as HTMLElement;
+    this.draftCustomBtn = root.querySelector('[data-role="draft-custom-btn"]') as HTMLButtonElement;
     this.replayBarEl = root.querySelector('[data-role="replay-theater-bar"]') as HTMLElement;
     this.replayLabelEl = root.querySelector('[data-role="replay-label"]') as HTMLElement;
     this.replayActionEl = root.querySelector('[data-role="replay-action"]') as HTMLElement;
@@ -794,6 +841,76 @@ export class HudController {
       callbacks.onOpenSettings,
       { signal },
     );
+    (root.querySelector('[data-action="close-custom"]') as HTMLButtonElement).addEventListener(
+      'click',
+      callbacks.onCloseCustomModal,
+      { signal },
+    );
+    (root.querySelector('[data-action="custom-start-run"]') as HTMLButtonElement).addEventListener(
+      'click',
+      callbacks.onStartCustomChallenge,
+      { signal },
+    );
+    this.customBackdropEl.addEventListener(
+      'click',
+      (e) => {
+        if (e.target === this.customBackdropEl) {
+          callbacks.onCloseCustomModal();
+        }
+      },
+      { signal },
+    );
+    this.customBodyEl.addEventListener(
+      'input',
+      (e) => {
+        const target = e.target as HTMLInputElement;
+        if (target.dataset.role === 'custom-seed-input') {
+          const parsed = Number(target.value);
+          if (Number.isFinite(parsed) && parsed >= 1) {
+            callbacks.onCustomSetSeed(parsed);
+          }
+        }
+      },
+      { signal },
+    );
+    this.customBodyEl.addEventListener(
+      'click',
+      (e) => {
+        const target = e.target as HTMLElement;
+        const mapBtn = target.closest<HTMLButtonElement>('[data-custom-map]');
+        if (mapBtn && isValidMapId(mapBtn.dataset.customMap)) {
+          callbacks.onCustomSelectMap(mapBtn.dataset.customMap);
+          return;
+        }
+        const diffBtn = target.closest<HTMLButtonElement>('[data-custom-diff]');
+        if (diffBtn && isValidDifficultyId(diffBtn.dataset.customDiff)) {
+          callbacks.onCustomSelectDiff(diffBtn.dataset.customDiff);
+          return;
+        }
+        const mutBtn = target.closest<HTMLButtonElement>('[data-custom-mutator]');
+        if (mutBtn && !mutBtn.disabled && mutBtn.dataset.customMutator) {
+          callbacks.onCustomToggleMutator(mutBtn.dataset.customMutator);
+          return;
+        }
+        const actionBtn = target.closest<HTMLButtonElement>('[data-action]');
+        if (!actionBtn) return;
+        switch (actionBtn.dataset.action) {
+          case 'custom-random-seed':
+            callbacks.onCustomRandomSeed();
+            break;
+          case 'custom-copy-code':
+            callbacks.onCustomCopyCode();
+            break;
+          case 'custom-apply-code': {
+            const inputEl = this.customBodyEl.querySelector<HTMLInputElement>('[data-role="custom-code-input"]');
+            callbacks.onCustomApplyCode(inputEl?.value ?? '');
+            break;
+          }
+        }
+      },
+      { signal },
+    );
+    this.draftCustomBtn.addEventListener('click', callbacks.onOpenCustomModal, { signal });
     (root.querySelector('[data-action="close-settings"]') as HTMLButtonElement).addEventListener(
       'click',
       callbacks.onCloseSettings,
@@ -1188,6 +1305,18 @@ export class HudController {
           this.callbacks.onToggleWeekly();
           return;
         }
+        if (target.closest<HTMLButtonElement>('[data-action="draft-back-standard-custom"]')) {
+          this.callbacks.onExitCustomMode();
+          return;
+        }
+        if (target.closest<HTMLButtonElement>('[data-action="draft-edit-custom"]')) {
+          this.callbacks.onOpenCustomModal();
+          return;
+        }
+        if (target.closest<HTMLButtonElement>('[data-action="draft-copy-custom-code"]')) {
+          this.callbacks.onCustomCopyCode();
+          return;
+        }
         if (target.closest<HTMLButtonElement>('[data-action="draft-expand-setup"]')) {
           this.callbacks.onExpandDraftSetup();
           return;
@@ -1422,6 +1551,7 @@ export class HudController {
     this.renderEndModal(snapshot, options);
     this.renderMetaModal(options.metaModal);
     this.renderSettingsModal(options.settingsModal);
+    this.renderCustomModal(options.customModal);
   }
 
   private renderTopBar(snapshot: SimSnapshot, options: HudViewOptions): void {
@@ -1463,6 +1593,7 @@ export class HudController {
     }
     const estShards = estimateRunInkShards(snapshot);
     const activePrepSpotlightRunes =
+      !options.isCustomMode &&
       options.runMode === 'standard' &&
       snapshot.phase === 'prep' &&
       snapshot.wave === 1 &&
@@ -1488,6 +1619,7 @@ export class HudController {
     const canAffordMetaUnlock =
       !metaData.unlockAllOverride && minUnlockCost !== null && metaData.inkShards >= minUnlockCost;
     const hasPendingPoolRestart =
+      !options.isCustomMode &&
       options.runMode === 'standard' &&
       snapshot.phase !== 'draft' &&
       (options.activeHeroPoolCount !== options.metaModal.unlockedHeroCount ||
@@ -1505,7 +1637,10 @@ export class HudController {
     const isReplay = options.replayState !== null;
     const endlessAffixKey = `${snapshot.endlessAffixes.join(',')}>${snapshot.nextEndlessAffixes.join(',')}`;
     const weeklyMutKey = snapshot.weeklyMutators.join(',');
-    const topKey = `${isReplay ? 1 : 0}|${snapshot.phase}|${snapshot.mapId}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${endlessAffixKey}|${weeklyMutKey}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.welcomeOpen ? 1 : 0}|${options.runMode}|${options.activeRunDailyDate}|${options.activeRunWeeklyKey}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${startKeyLabel}|${speedKeyLabel}|${slotKeysSig}|${options.selectedSlot}|${options.selectedBench}|${prepHoverKey}|${prepMismatchCount}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
+    const customTopKey = options.isCustomMode
+      ? encodeCustomChallengeCode(options.activeCustomConfig)
+      : '';
+    const topKey = `${isReplay ? 1 : 0}|${snapshot.phase}|${snapshot.mapId}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${endlessAffixKey}|${weeklyMutKey}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.welcomeOpen ? 1 : 0}|${options.runMode}|${customTopKey}|${options.activeRunDailyDate}|${options.activeRunWeeklyKey}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${startKeyLabel}|${speedKeyLabel}|${slotKeysSig}|${options.selectedSlot}|${options.selectedBench}|${prepHoverKey}|${prepMismatchCount}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
     if (topKey === this.lastTopKey) return;
     this.lastTopKey = topKey;
 
@@ -1543,8 +1678,10 @@ export class HudController {
             ? '破敌赏符'
             : '山道静谧';
 
-    this.tierPillEl.textContent = `${mapName} · ${diffDef.tierLabel}`;
-    this.tierPillEl.className = `stat-pill tier-pill tier-${diffDef.id}`;
+    this.tierPillEl.textContent = options.isCustomMode && !isReplay
+      ? `奇局 · ${mapName} · ${diffDef.tierLabel}`
+      : `${mapName} · ${diffDef.tierLabel}`;
+    this.tierPillEl.className = `stat-pill tier-pill tier-${diffDef.id}${options.isCustomMode && !isReplay ? ' custom-pill' : ''}`;
     const affixTooltip =
       diffDef.affixes.length > 0
         ? `\n词缀：\n${diffDef.affixes
@@ -1555,15 +1692,18 @@ export class HudController {
             .join('\n')}`
         : '';
     this.tierPillEl.title = `当前山道：${mapName} · 飞升 ${diffDef.tier}/3 · ${diffDef.shortDesc}${affixTooltip}`;
-    const showDailySeed = options.runMode === 'daily' && !isReplay;
-    const showWeeklySeed = options.runMode === 'weekly' && !isReplay;
-    this.seedEl.textContent = showWeeklySeed
-      ? `周赛 ${options.activeRunWeeklyKey.slice(5)} · #${snapshot.seed}`
-      : showDailySeed
-        ? `每日 ${options.activeRunDailyDate.slice(5)} · #${snapshot.seed}`
-        : `种子 ${snapshot.seed}`;
+    const showCustomSeed = options.isCustomMode && !isReplay;
+    const showDailySeed = !showCustomSeed && options.runMode === 'daily' && !isReplay;
+    const showWeeklySeed = !showCustomSeed && options.runMode === 'weekly' && !isReplay;
+    this.seedEl.textContent = showCustomSeed
+      ? `奇局 ${encodeCustomChallengeCode(options.activeCustomConfig)}`
+      : showWeeklySeed
+        ? `周赛 ${options.activeRunWeeklyKey.slice(5)} · #${snapshot.seed}`
+        : showDailySeed
+          ? `每日 ${options.activeRunDailyDate.slice(5)} · #${snapshot.seed}`
+          : `种子 ${snapshot.seed}`;
     this.seedEl.classList.toggle('daily-seed', showDailySeed);
-    this.seedEl.classList.toggle('weekly-seed', showWeeklySeed);
+    this.seedEl.classList.toggle('weekly-seed', showWeeklySeed || showCustomSeed);
     this.speedBtn.textContent = `${options.speedMultiplier}×`;
     this.speedBtn.title = `切换倍速 [${speedKeyLabel}]`;
     this.settingsBtn.textContent = options.muted ? '设置·静' : '设置';
@@ -1595,9 +1735,11 @@ export class HudController {
     this.weeklyStripEl.classList.toggle('boss-compact', showWeeklyStrip && hasActiveBoss);
     this.prepStripEl.classList.toggle('below-endless', showEndlessStrip || showWeeklyStrip);
     if (showWeeklyStrip) {
-      const weekLabel = !isReplay && options.runMode === 'weekly'
-        ? `周赛 ${options.activeRunWeeklyKey.slice(5)}`
-        : '周赛规则';
+      const weekLabel = !isReplay && options.isCustomMode
+        ? '奇局规则'
+        : !isReplay && options.runMode === 'weekly'
+          ? `周赛 ${options.activeRunWeeklyKey.slice(5)}`
+          : '周赛规则';
       const mutHtml = validWeeklyMutators
         .map((id) => {
           const m = WEEKLY_MUTATOR_DEFS[id];
@@ -1672,9 +1814,11 @@ export class HudController {
         ? `开始无尽第 ${snapshot.wave} 波 [${startKeyLabel}]`
         : `开始第 ${snapshot.wave} 波 [${startKeyLabel}]`;
       const ascTag = ascShardMult > 1 ? ` · ${diffDef.name}×${ascShardMult}` : '';
-      const shardHint = snapshot.endlessMode
-        ? `无尽额外墨晶 +${estShards}${ascTag}`
-        : `本局预计墨晶 +${estShards}（${perfShardCapped ? `过波+15 / 绝机满+${MAX_CAMPAIGN_PERFECT_ULT_SHARDS}` : `过波+15 / 绝机+5，上限${MAX_CAMPAIGN_PERFECT_ULT_SHARDS}`}${ascTag}）`;
+      const shardHint = options.isCustomMode
+        ? '沙盒奇局不计墨晶与正式榜（完赛可导出回放与战绩图）'
+        : snapshot.endlessMode
+          ? `无尽额外墨晶 +${estShards}${ascTag}`
+          : `本局预计墨晶 +${estShards}（${perfShardCapped ? `过波+15 / 绝机满+${MAX_CAMPAIGN_PERFECT_ULT_SHARDS}` : `过波+15 / 绝机+5，上限${MAX_CAMPAIGN_PERFECT_ULT_SHARDS}`}${ascTag}）`;
       const misPct = Math.round((1 - diffDef.mismatchedTerrainDamageMult) * 100);
       const hoverSwapHint = formatPrepSwapHint(
         snapshot,
@@ -2392,11 +2536,11 @@ export class HudController {
     const poolCount = options.activeHeroPoolCount;
     const metaData = options.metaModal.metaData;
     const spotlightInDraft =
-      options.runMode === 'standard'
+      !options.isCustomMode && options.runMode === 'standard'
         ? draft.candidates.filter((id) => metaData.pendingSpotlightHeroes.includes(id))
         : [];
     const spotlightRunesInPool =
-      options.runMode === 'standard'
+      !options.isCustomMode && options.runMode === 'standard'
         ? options.activeFeaturedRunes.filter(
             (id) =>
               Object.prototype.hasOwnProperty.call(RUNE_DEFS, id) &&
@@ -2404,7 +2548,7 @@ export class HudController {
           )
         : [];
     const spotlightDiffs =
-      options.runMode === 'standard' && !metaData.unlockAllOverride
+      !options.isCustomMode && options.runMode === 'standard' && !metaData.unlockAllOverride
         ? metaData.pendingSpotlightDifficulties.filter(
             (id) => id !== 'normal' && isDifficultyUnlocked(metaData, id),
           )
@@ -2437,15 +2581,20 @@ export class HudController {
       ? `${saveSum.mode}:${saveSum.dailyDate ?? ''}:${saveSum.weeklyKey ?? ''}:${saveSum.mapId}:${saveSum.difficulty}:${saveSum.wave}:${saveSum.endlessMode ? 1 : 0}:${saveSum.phase}:${saveSum.baseHp}:${saveSum.heroCount}:${saveSum.runeCount}:${saveSum.savedAt}:${confirmingDiscard ? 1 : 0}`
       : `none:${options.resumeNotice}`;
     const isGuidedDraft =
+      !options.isCustomMode &&
       options.runMode === 'standard' &&
       options.firstRunGuidedDraft &&
       metaData.totalRuns === 0 &&
       saveSum === null &&
       snapshot.mapId === DEFAULT_MAP_ID &&
       snapshot.difficulty === DEFAULT_DIFFICULTY_ID;
-    const key = `${snapshot.mapId}|${snapshot.difficulty}|${clearedKey}|${metaData.unlockAllOverride ? 1 : 0}|${metaData.bestWave}|${metaData.victories}|${metaData.inkShards}|${cheapestLockedCost ?? 'none'}|${cheapestLockedRuneCost ?? 'none'}|${metaData.pendingSpotlightHeroes.join(',')}|${spotlightRunesInPool.join(',')}|${spotlightDiffs.join(',')}|${options.lockedDifficultyNotice}|${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${dailyKey}|${weeklyKeySig}|${resumeKey}|${poolCount}|${options.activeRunePoolCount}|${newUnlockKey}|${isGuidedDraft ? 1 : 0}`;
+    const customSig = options.isCustomMode
+      ? `${options.activeCustomConfig.seed}:${options.activeCustomConfig.mapId}:${options.activeCustomConfig.difficulty}:${options.activeCustomConfig.mutators.join(',')}`
+      : 'std';
+    const key = `${snapshot.mapId}|${snapshot.difficulty}|${clearedKey}|${metaData.unlockAllOverride ? 1 : 0}|${metaData.bestWave}|${metaData.victories}|${metaData.inkShards}|${cheapestLockedCost ?? 'none'}|${cheapestLockedRuneCost ?? 'none'}|${metaData.pendingSpotlightHeroes.join(',')}|${spotlightRunesInPool.join(',')}|${spotlightDiffs.join(',')}|${options.lockedDifficultyNotice}|${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${customSig}|${dailyKey}|${weeklyKeySig}|${resumeKey}|${poolCount}|${options.activeRunePoolCount}|${newUnlockKey}|${isGuidedDraft ? 1 : 0}`;
     if (key === this.lastDraftKey) return;
     this.lastDraftKey = key;
+    this.draftCustomBtn.classList.toggle('hidden', isGuidedDraft);
 
     if (saveSum) {
       const saveMapName = MAP_DEFS[saveSum.mapId].name;
@@ -2493,12 +2642,48 @@ export class HudController {
       this.draftResumeEl.innerHTML = '';
     }
 
-    const isDaily = options.runMode === 'daily';
-    const isWeekly = options.runMode === 'weekly';
+    const isCustom = options.isCustomMode;
+    const isDaily = !isCustom && options.runMode === 'daily';
+    const isWeekly = !isCustom && options.runMode === 'weekly';
     this.draftScrollEl.classList.toggle('daily-mode', isDaily);
-    this.draftScrollEl.classList.toggle('weekly-mode', isWeekly);
+    this.draftScrollEl.classList.toggle('weekly-mode', isWeekly || isCustom);
 
-    if (isWeekly) {
+    if (isCustom) {
+      const m = getMapDef(snapshot.mapId);
+      const diff = getDifficultyDef(snapshot.difficulty);
+      const compactTerrain = m.tagline.split(' · ')[1]?.replace(/\s*\/\s*/g, '/') ?? m.tagline;
+      const customCode = encodeCustomChallengeCode(options.activeCustomConfig);
+      const mutList = snapshot.weeklyMutators.filter((id) => isValidWeeklyMutatorId(id));
+      const mutBadgesHtml =
+        mutList.length > 0
+          ? `<div class="weekly-mutator-grid custom-brief-muts">${mutList
+              .map((id) => {
+                const def = WEEKLY_MUTATOR_DEFS[id];
+                return `<div class="weekly-mutator-card color-${def.color}">
+                  <div class="weekly-mutator-head"><strong>✦ ${escapeHtml(def.name)}</strong><span>${escapeHtml(def.shortTag)}</span></div>
+                  <div class="weekly-mutator-desc">${escapeHtml(def.desc)}</div>
+                </div>`;
+              })
+              .join('')}</div>`
+          : '';
+      this.draftTitleEl.innerHTML = `自定义奇局 <span class="weekly-title-seal">${escapeHtml(customCode)}</span>`;
+      this.draftMapBarEl.innerHTML = `
+        <div class="draft-weekly-brief" data-role="draft-custom-brief">
+          <div class="draft-setup-row">
+            <button class="rune-filter-pill" type="button" data-action="draft-back-standard-custom">← 标准模式</button>
+            <button class="rune-filter-pill active" type="button" data-action="draft-edit-custom">⚙ 修改奇局配置</button>
+            <button class="rune-filter-pill" type="button" data-action="draft-copy-custom-code">📋 复制题面码</button>
+            <span class="daily-rule-chip seed">种子 #${snapshot.seed}</span>
+            <span class="daily-rule-chip map">${escapeHtml(m.name)} · ${escapeHtml(compactTerrain)} · ${escapeHtml(diff.tierLabel)}</span>
+          </div>
+          ${mutBadgesHtml}
+          <div class="draft-daily-status-strip">
+            <span>沙盒演武模式：全 16 英雄 / 40 符文公平池 · 完赛可导出 60Hz 回放与战绩图，不计入正式榜与成就</span>
+            <span class="daily-reset-meta">规则数：${mutList.length} 条</span>
+          </div>
+        </div>
+      `;
+    } else if (isWeekly) {
       const m = getMapDef(snapshot.mapId);
       const compactTerrain = m.tagline.split(' · ')[1]?.replace(/\s*\/\s*/g, '/') ?? m.tagline;
       const mutList = snapshot.weeklyMutators.filter((id) => isValidWeeklyMutatorId(id));
@@ -2789,7 +2974,7 @@ export class HudController {
 
     const runePoolCount = options.activeRunePoolCount;
     const spotlightRunes =
-      options.runMode === 'standard'
+      !options.isCustomMode && options.runMode === 'standard'
         ? options.activeFeaturedRunes.filter((id) =>
             options.metaModal.metaData.pendingSpotlightRunes.includes(id),
           )
@@ -2810,7 +2995,7 @@ export class HudController {
     const rewardKeysStr = rewardKeys.join(' / ');
     const rerollKeyLabel = formatKeyCodeLabel(options.keybindings.rerollReward);
     const endlessAffixRewardKey = `${snapshot.endlessAffixes.join(',')}>${snapshot.nextEndlessAffixes.join(',')}`;
-    const key = `${snapshot.mapId}|${snapshot.difficulty}|${snapshot.wave}|${snapshot.endlessMode ? 1 : 0}|${endlessAffixRewardKey}|${rewardKeysStr}|${rerollKeyLabel}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.rerolls}|${snapshot.bench.length}|${heroStateKey}|${options.runMode}|${runePoolCount}|${estRewardShards}:${perfRewardBonus}|${ownedShards}|${spotlightRunes.join(',')}|${newUnlockKey}|${snapshot.rewardChoices.map((c) => `${c.kind}:${c.heroId ?? c.runeId ?? c.pactId ?? ''}:${c.badge}`).join('|')}`;
+    const key = `${snapshot.mapId}|${snapshot.difficulty}|${snapshot.wave}|${snapshot.endlessMode ? 1 : 0}|${endlessAffixRewardKey}|${rewardKeysStr}|${rerollKeyLabel}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.rerolls}|${snapshot.bench.length}|${heroStateKey}|${options.runMode}|${options.isCustomMode ? 1 : 0}|${runePoolCount}|${estRewardShards}:${perfRewardBonus}|${ownedShards}|${spotlightRunes.join(',')}|${newUnlockKey}|${snapshot.rewardChoices.map((c) => `${c.kind}:${c.heroId ?? c.runeId ?? c.pactId ?? ''}:${c.badge}`).join('|')}`;
     if (key === this.lastRewardKey) return;
     this.lastRewardKey = key;
 
@@ -2824,16 +3009,22 @@ export class HudController {
       : snapshot.endlessMode
         ? `${rewardTier} · 第 ${snapshot.wave - 1} 波已克（无尽余潮）· 2秒速览收益 · 点击或按 [${rewardKeysStr}] 三选一`
         : `${rewardTier} · 第 ${snapshot.wave - 1} 波已克 · 2秒速览收益 · 点击或按 [${rewardKeysStr}] 三选一`;
-    const shardSuffix = snapshot.endlessMode
-      ? ` · 无尽加赏墨晶 +${estRewardShards}`
-      : ` · 预计墨晶 +${estRewardShards}（余额 ${ownedShards}）`;
-    const shardPillText = snapshot.endlessMode
-      ? `◈ 无尽墨晶 +${estRewardShards}`
-      : `◈ 预计墨晶 +${estRewardShards} (余${ownedShards})`;
+    const shardSuffix = options.isCustomMode
+      ? ' · 沙盒奇局（不计墨晶）'
+      : snapshot.endlessMode
+        ? ` · 无尽加赏墨晶 +${estRewardShards}`
+        : ` · 预计墨晶 +${estRewardShards}（余额 ${ownedShards}）`;
+    const shardPillText = options.isCustomMode
+      ? '⚙ 沙盒奇局'
+      : snapshot.endlessMode
+        ? `◈ 无尽墨晶 +${estRewardShards}`
+        : `◈ 预计墨晶 +${estRewardShards} (余${ownedShards})`;
     const contextText = `${formatRewardContextStrip(snapshot)}${shardSuffix}`;
-    const shardDetailTitle = snapshot.endlessMode
-      ? `${contextText}${ascRewardMult > 1 ? ` · 飞升倍率 ×${ascRewardMult}` : ''}`
-      : `${contextText}（绝机墨晶 ${perfRewardBonus}/${MAX_CAMPAIGN_PERFECT_ULT_SHARDS}${ascRewardMult > 1 ? ` · 飞升倍率 ×${ascRewardMult}` : ''}）`;
+    const shardDetailTitle = options.isCustomMode
+      ? `${contextText}（自定义奇局不写入正式榜与墨晶）`
+      : snapshot.endlessMode
+        ? `${contextText}${ascRewardMult > 1 ? ` · 飞升倍率 ×${ascRewardMult}` : ''}`
+        : `${contextText}（绝机墨晶 ${perfRewardBonus}/${MAX_CAMPAIGN_PERFECT_ULT_SHARDS}${ascRewardMult > 1 ? ` · 飞升倍率 ×${ascRewardMult}` : ''}）`;
     const contextPills = formatRewardContextPills(snapshot, shardPillText);
     this.rewardContextEl.innerHTML = contextPills
       .map((p) => `<span class="ctx-pill tone-${p.tone}">${escapeHtml(p.text)}</span>`)
@@ -2939,23 +3130,23 @@ export class HudController {
     const outcome = options.lastRunOutcome;
     const endMeta = options.metaModal.metaData;
     const nextAscensionGoal =
-      options.runMode === 'standard' ? getNextAscensionGoal(endMeta) : null;
+      !options.isCustomMode && options.runMode === 'standard' ? getNextAscensionGoal(endMeta) : null;
     const queuedHeroNames =
-      options.runMode === 'standard'
+      !options.isCustomMode && options.runMode === 'standard'
         ? endMeta.pendingSpotlightHeroes
             .filter((id) => Object.prototype.hasOwnProperty.call(HERO_DEFS, id))
             .slice(0, 5)
             .map((id) => HERO_DEFS[id].name)
         : [];
     const queuedRuneNames =
-      options.runMode === 'standard'
+      !options.isCustomMode && options.runMode === 'standard'
         ? endMeta.pendingSpotlightRunes
             .filter((id) => Object.prototype.hasOwnProperty.call(RUNE_DEFS, id))
             .slice(0, 3)
             .map((id) => RUNE_DEFS[id].name)
         : [];
     const queuedDiffLabels =
-      options.runMode === 'standard' && !endMeta.unlockAllOverride
+      !options.isCustomMode && options.runMode === 'standard' && !endMeta.unlockAllOverride
         ? endMeta.pendingSpotlightDifficulties
             .filter((id) => id !== 'normal' && isDifficultyUnlocked(endMeta, id))
             .map((id) => DIFFICULTY_DEFS[id].tierLabel)
@@ -2963,13 +3154,14 @@ export class HudController {
     const unlockKey = outcome
       ? `${outcome.isNewBestWave ? 1 : 0}:${outcome.isNewBestEndlessWave ? 1 : 0}:${outcome.isNewDailyBest ? 1 : 0}:${outcome.isNewWeeklyBest ? 1 : 0}:${outcome.weeklyVerified ?? ''}:${outcome.weeklyVerifyError ?? ''}:${outcome.newlyUnlockedDifficulty ?? ''}:${outcome.inkShardsEarned}:${outcome.achievementShardsEarned}:${outcome.newlyUnlockedMilestones.map((m) => m.id).join(',')}:${outcome.newlyUnlockedAchievements.map((a) => a.id).join(',')}`
       : 'none';
-    const key = `${snapshot.phase}:${snapshot.endlessMode ? 1 : 0}:${snapshot.nextEndlessAffixes.join(',')}:${snapshot.mapId}:${snapshot.difficulty}:${snapshot.seed}:${snapshot.wave}:${snapshot.baseHp}:${snapshot.stats.ultCasts}:${snapshot.stats.enemiesKilled}:${options.runMode}:${options.activeRunDailyDate}:${options.activeRunWeeklyKey}:${endMeta.inkShards}:${queuedHeroNames.join(',')}:${queuedRuneNames.join(',')}:${queuedDiffLabels.join(',')}:${unlockKey}:${nextAscensionGoal?.nextTier ?? ''}:${nextAscensionGoal?.progressText ?? ''}:${options.endReplayStatus}`;
+    const key = `${snapshot.phase}:${snapshot.endlessMode ? 1 : 0}:${snapshot.nextEndlessAffixes.join(',')}:${snapshot.mapId}:${snapshot.difficulty}:${snapshot.seed}:${snapshot.wave}:${snapshot.baseHp}:${snapshot.stats.ultCasts}:${snapshot.stats.enemiesKilled}:${options.runMode}:${options.isCustomMode ? 1 : 0}:${options.activeRunDailyDate}:${options.activeRunWeeklyKey}:${endMeta.inkShards}:${queuedHeroNames.join(',')}:${queuedRuneNames.join(',')}:${queuedDiffLabels.join(',')}:${unlockKey}:${nextAscensionGoal?.nextTier ?? ''}:${nextAscensionGoal?.progressText ?? ''}:${options.endReplayStatus}`;
     if (key === this.lastModalKey) return;
     this.lastModalKey = key;
 
     const canEnterEndless =
       snapshot.phase === 'victory' &&
       !snapshot.endlessMode &&
+      !options.isCustomMode &&
       options.runMode === 'standard' &&
       snapshot.totalWaves === 30;
     this.enterEndlessBtn.classList.toggle('hidden', !canEnterEndless);
@@ -2989,18 +3181,22 @@ export class HudController {
       this.enterEndlessBtn.textContent = '续战无尽（第 31+ 波）';
       this.enterEndlessBtn.title = '';
     }
-    this.replaySameBtn.textContent =
-      options.runMode === 'weekly'
+    this.replaySameBtn.textContent = options.isCustomMode
+      ? '再战本奇局'
+      : options.runMode === 'weekly'
         ? '再战本周同种子'
         : options.runMode === 'daily'
           ? '再战今日同种子'
           : '同种子重战';
     this.replayNewBtn.textContent =
-      options.runMode === 'weekly' || options.runMode === 'daily' ? '返回标准模式' : '换种子开局';
+      options.isCustomMode || options.runMode === 'weekly' || options.runMode === 'daily'
+        ? '返回标准模式'
+        : '换种子开局';
 
     const diffLabel = `${getDifficultyDef(snapshot.difficulty).tierLabel} · `;
-    const modeLabel =
-      options.runMode === 'weekly'
+    const modeLabel = options.isCustomMode
+      ? `自定义奇局 ${encodeCustomChallengeCode(options.activeCustomConfig)} · ${diffLabel}`
+      : options.runMode === 'weekly'
         ? `每周挑战 ${options.activeRunWeeklyKey} · `
         : options.runMode === 'daily'
           ? `每日挑战 ${options.activeRunDailyDate} · ${diffLabel}`
@@ -3019,6 +3215,9 @@ export class HudController {
           : `${modeLabel}止步第 ${snapshot.wave} 波（种子 ${snapshot.seed}）— 抓准破阵绝机与三地形摆位可逆转战局`;
 
     const badges: string[] = [];
+    if (options.isCustomMode) {
+      badges.push('⚙ 自定义奇局（沙盒演武）：不计入正式战绩、图鉴点亮与成就；可导出回放与战绩图分享');
+    }
     if (outcome?.newlyUnlockedDifficulty) {
       const unlockedDiff = DIFFICULTY_DEFS[outcome.newlyUnlockedDifficulty];
       badges.push(`🔓 已解锁下一层飞升：「${unlockedDiff.tierLabel}」（${unlockedDiff.shortDesc}）`);
@@ -3200,5 +3399,45 @@ export class HudController {
 
     this.lastSettingsStructKey = structKey;
     this.settingsBodyEl.innerHTML = renderSettingsModalBody(state);
+  }
+
+  private renderCustomModal(state: CustomModalViewState): void {
+    this.customBackdropEl.classList.toggle('hidden', !state.open);
+    if (!state.open) {
+      this.lastCustomKey = '';
+      this.lastCustomStructKey = '';
+      return;
+    }
+    const cfg = state.draftConfig;
+    const structKey = `${cfg.mapId}|${cfg.difficulty}|${cfg.mutators.join(',')}`;
+    const fullKey = `${structKey}|${cfg.seed}|${state.statusMessage}`;
+    if (fullKey === this.lastCustomKey) return;
+    this.lastCustomKey = fullKey;
+
+    if (structKey === this.lastCustomStructKey) {
+      const seedEl = this.customBodyEl.querySelector<HTMLInputElement>('[data-role="custom-seed-input"]');
+      const badgeEl = this.customBodyEl.querySelector<HTMLElement>('[data-role="custom-code-badge"]');
+      const statusEl = this.customBodyEl.querySelector<HTMLElement>('[data-role="custom-status"]');
+      if (seedEl && badgeEl && statusEl) {
+        if (document.activeElement !== seedEl) {
+          seedEl.value = String(cfg.seed);
+        }
+        badgeEl.textContent = encodeCustomChallengeCode(cfg);
+        statusEl.textContent = state.statusMessage;
+        statusEl.classList.toggle('hidden', state.statusMessage.length === 0);
+        return;
+      }
+    }
+
+    const prevCodeInput =
+      this.customBodyEl.querySelector<HTMLInputElement>('[data-role="custom-code-input"]')?.value ?? '';
+    this.lastCustomStructKey = structKey;
+    this.customBodyEl.innerHTML = renderCustomModalBody(state);
+    if (prevCodeInput) {
+      const nextCodeInput = this.customBodyEl.querySelector<HTMLInputElement>(
+        '[data-role="custom-code-input"]',
+      );
+      if (nextCodeInput) nextCodeInput.value = prevCodeInput;
+    }
   }
 }

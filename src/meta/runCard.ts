@@ -324,11 +324,14 @@ export function extractPngTextChunk(
 // Canvas2D Ink-Scroll Shareable Run Card Renderer
 // ============================================================
 
+export type RunCardMode = RunMode | 'custom';
+
 export interface RunCardRenderInput {
   readonly snapshot: SimSnapshot;
-  readonly mode: RunMode;
+  readonly mode: RunCardMode;
   readonly dailyDate?: string;
   readonly weeklyKey?: string;
+  readonly customCode?: string;
   readonly stateHash: string;
   readonly shareCode: string;
 }
@@ -382,7 +385,7 @@ export async function renderRunCardPng(input: RunCardRenderInput): Promise<RunCa
     throw new Error('Canvas2D 仅可在浏览器环境生成战绩图');
   }
 
-  const { snapshot, mode, dailyDate, weeklyKey, stateHash, shareCode } = input;
+  const { snapshot, mode, dailyDate, weeklyKey, customCode, stateHash, shareCode } = input;
   const analytics = computeRunAnalytics(snapshot);
   const printedFullCode = shareCode.length <= MAX_PRINTABLE_CODE_CHARS;
   const codeLines = printedFullCode
@@ -449,28 +452,34 @@ export async function renderRunCardPng(input: RunCardRenderInput): Promise<RunCa
   const mapName = MAP_DEFS[snapshot.mapId].name;
   const diffLabel = DIFFICULTY_DEFS[snapshot.difficulty].tierLabel;
   const modeTag =
-    mode === 'weekly'
-      ? weeklyKey
-        ? `每周特殊规则挑战 · ${weeklyKey}`
-        : '每周特殊规则挑战'
-      : mode === 'daily'
-        ? dailyDate
-          ? `每日固定种子挑战 · ${dailyDate}`
-          : '每日固定种子挑战'
-        : snapshot.endlessMode
-          ? `无尽余潮 · ${diffLabel}`
-          : `山径守关 · ${diffLabel}`;
+    mode === 'custom'
+      ? customCode
+        ? `自定义奇局 · ${customCode} · ${diffLabel}`
+        : `自定义奇局 · ${diffLabel}`
+      : mode === 'weekly'
+        ? weeklyKey
+          ? `每周特殊规则挑战 · ${weeklyKey}`
+          : '每周特殊规则挑战'
+        : mode === 'daily'
+          ? dailyDate
+            ? `每日固定种子挑战 · ${dailyDate}`
+            : '每日固定种子挑战'
+          : snapshot.endlessMode
+            ? `无尽余潮 · ${diffLabel}`
+            : `山径守关 · ${diffLabel}`;
   const isVictory = snapshot.phase === 'victory';
   const isDefeat = snapshot.phase === 'defeat';
   const sealText = isVictory
     ? '大捷'
     : !isDefeat
       ? '回放'
-      : snapshot.endlessMode
-        ? '无尽'
-        : mode === 'weekly'
-          ? '周赛'
-          : '止步';
+      : mode === 'custom'
+        ? '奇局'
+        : snapshot.endlessMode
+          ? '无尽'
+          : mode === 'weekly'
+            ? '周赛'
+            : '止步';
 
   ctx.fillStyle = '#241e18';
   ctx.font = '700 30px "Noto Serif SC", "Microsoft YaHei", serif';

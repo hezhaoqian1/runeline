@@ -17,6 +17,8 @@ import {
   WORLD_WIDTH,
   getWeeklyChallengeConfig,
   getWeeklyChallengeSeed,
+  isValidWeeklyMutatorId,
+  normalizeWeeklyMutators,
   type DifficultyId,
   type HeroId,
   type MapId,
@@ -26,6 +28,7 @@ import {
   type SimReplay,
   type SimSnapshot,
   type UltPreview,
+  type WeeklyMutatorId,
 } from './sim';
 import { ProceduralAudio } from './audio/sfx';
 import { BGM_MOOD_LABELS, ProceduralBgm, resolveBgmMood, type BgmMood } from './audio/bgm';
@@ -69,6 +72,15 @@ import {
   importSaveBackupAtomic,
 } from './meta/backup';
 import { renderRunCardPng } from './meta/runCard';
+import {
+  MAX_CUSTOM_MUTATORS,
+  decodeCustomChallengeCode,
+  defaultCustomChallengeConfig,
+  encodeCustomChallengeCode,
+  normalizeCustomChallengeConfig,
+  sanitizeCustomSeed,
+  type CustomChallengeConfig,
+} from './meta/customChallenge';
 import { BattleScene } from './render/BattleScene';
 import { HudController } from './ui/hud';
 import type {
@@ -175,6 +187,11 @@ class RunelineApp {
   private settingsModalOpen = false;
   private capturingKeyAction: KeyAction | null = null;
   private settingsStatusMsg = '';
+  private isCustomMode = false;
+  private activeCustomConfig: CustomChallengeConfig = defaultCustomChallengeConfig(DEFAULT_SEED);
+  private customModalOpen = false;
+  private customDraftConfig: CustomChallengeConfig = defaultCustomChallengeConfig(DEFAULT_SEED);
+  private customModalStatus = '';
   private welcomeOpen = false;
   private firstRunGuidedDraft = false;
   private fpsSampleFrames = 0;
@@ -272,6 +289,7 @@ class RunelineApp {
       onOpenSettings: () => {
         this.blurActiveElement();
         this.metaModalOpen = false;
+        this.customModalOpen = false;
         this.settingsModalOpen = true;
         this.capturingKeyAction = null;
         this.settingsStatusMsg = '';
@@ -379,12 +397,80 @@ class RunelineApp {
       onStartWeekly: () => this.startWeeklyChallenge(),
       onWatchWeeklyBest: (weekKey) => this.watchWeeklyBest(weekKey),
       onCopyWeeklyBestCode: (weekKey) => this.copyWeeklyBestShareCode(weekKey),
+      onOpenCustomModal: () => this.openCustomModal(),
+      onCloseCustomModal: () => this.closeCustomModal(),
+      onCustomSelectMap: (mapId) => {
+        this.customDraftConfig = normalizeCustomChallengeConfig({
+          ...this.customDraftConfig,
+          mapId,
+        });
+        this.customModalStatus = '';
+        this.renderHudNow();
+      },
+      onCustomSelectDiff: (difficulty) => {
+        this.customDraftConfig = normalizeCustomChallengeConfig({
+          ...this.customDraftConfig,
+          difficulty,
+        });
+        this.customModalStatus = '';
+        this.renderHudNow();
+      },
+      onCustomToggleMutator: (mutatorId) => {
+        if (!isValidWeeklyMutatorId(mutatorId)) return;
+        const cur = this.customDraftConfig.mutators;
+        const exists = cur.includes(mutatorId);
+        let next: WeeklyMutatorId[];
+        if (exists) {
+          next = cur.filter((id) => id !== mutatorId);
+        } else if (cur.length < MAX_CUSTOM_MUTATORS) {
+          next = normalizeWeeklyMutators([...cur, mutatorId]);
+        } else {
+          this.audio.playInvalid();
+          this.customModalStatus = `最多同时启用 ${MAX_CUSTOM_MUTATORS} 条特殊规则`;
+          this.renderHudNow();
+          return;
+        }
+        this.audio.playSwap();
+        this.customDraftConfig = normalizeCustomChallengeConfig({
+          ...this.customDraftConfig,
+          mutators: next,
+        });
+        this.customModalStatus = '';
+        this.renderHudNow();
+      },
+      onCustomSetSeed: (seed) => {
+        this.customDraftConfig = normalizeCustomChallengeConfig({
+          ...this.customDraftConfig,
+          seed: sanitizeCustomSeed(seed, this.customDraftConfig.seed),
+        });
+        this.customModalStatus = '';
+        this.renderHudNow();
+      },
+      onCustomRandomSeed: () => {
+        this.audio.unlock();
+        this.audio.playSwap();
+        const nextSeed = sanitizeCustomSeed(
+          ((Math.imul(this.customDraftConfig.seed, 1664525) + 1013904223 + (Date.now() & 0xffff)) >>> 0) %
+            999_999_999,
+        );
+        this.customDraftConfig = normalizeCustomChallengeConfig({
+          ...this.customDraftConfig,
+          seed: nextSeed,
+        });
+        this.customModalStatus = `🎲 已生成新随机种子 #${nextSeed}`;
+        this.renderHudNow();
+      },
+      onCustomCopyCode: () => this.copyCustomChallengeCode(),
+      onCustomApplyCode: (rawCode) => this.applyCustomChallengeCode(rawCode),
+      onStartCustomChallenge: () => this.startCustomChallenge(),
+      onExitCustomMode: () => this.exitCustomMode(),
       onOpenMeta: (tab, codexSubTab) => {
         if (this.replayPlayer !== null) return;
         this.blurActiveElement();
         if (tab) this.metaTab = tab;
         if (codexSubTab) this.codexSubTab = codexSubTab;
         this.settingsModalOpen = false;
+        this.customModalOpen = false;
         this.capturingKeyAction = null;
         this.metaModalOpen = true;
         this.todayDailyDate = getDailyChallengeDateKey();
@@ -455,6 +541,7 @@ class RunelineApp {
         const snap = this.sim.getSnapshot();
         // If player hasn't picked a draft hero yet OR disabling override locked the active draft tier, immediately restart Draft
         if (
+          !this.isCustomMode &&
           this.runMode === 'standard' &&
           snap.phase === 'draft' &&
           snap.draft &&
@@ -470,6 +557,7 @@ class RunelineApp {
         if (this.replayPlayer !== null) return;
         this.metaModalOpen = false;
         this.recordProgressBeforeAbandon();
+        this.isCustomMode = false;
         this.runMode = 'standard';
         this.startFreshRun((this.sim.seed + 7919) >>> 0, 'standard');
       },
@@ -636,6 +724,7 @@ class RunelineApp {
     const ducked =
       this.settingsModalOpen ||
       this.metaModalOpen ||
+      this.customModalOpen ||
       this.resumeWavePaused ||
       Boolean(this.replayPlayer?.getState().paused);
     const sig = `${mood}|${paused ? 1 : 0}|${ducked ? 1 : 0}|${activeSnap.anyBossTelegraph ? 1 : 0}`;
@@ -659,6 +748,7 @@ class RunelineApp {
     const modalBlocking =
       this.metaModalOpen ||
       this.settingsModalOpen ||
+      this.customModalOpen ||
       this.welcomeOpen ||
       this.replayPlayer !== null;
     this.hud.updateLowFpsSuggestion(state.suggestLowQuality && !modalBlocking, state.measuredFps);
@@ -726,6 +816,20 @@ class RunelineApp {
         ],
       });
     }
+    if (this.isCustomMode) {
+      const cfg = normalizeCustomChallengeConfig(this.activeCustomConfig);
+      this.activeHeroPoolCount = 16;
+      this.activeRunePoolCount = 40;
+      this.activeFeaturedRunes = [];
+      return new RunelineSim(cfg.seed, {
+        enableDraft: true,
+        enableRewards: true,
+        waveSet: 'm1_full',
+        ...(cfg.mapId !== DEFAULT_MAP_ID ? { mapId: cfg.mapId } : {}),
+        ...(cfg.difficulty !== DEFAULT_DIFFICULTY_ID ? { difficulty: cfg.difficulty } : {}),
+        ...(cfg.mutators.length > 0 ? { weeklyMutators: cfg.mutators } : {}),
+      });
+    }
     if (mode === 'daily') {
       const dailyCfg = getDailyChallengeConfig(this.activeRunDailyDate);
       this.activeHeroPoolCount = 16;
@@ -785,7 +889,7 @@ class RunelineApp {
   };
 
   private clearSavedRunIfProgressed(snap?: SimSnapshot, commandCount?: number): void {
-    if (this.isBench400) return;
+    if (this.isBench400 || this.isCustomMode) return;
     const curSnap = snap ?? this.sim.getSnapshot();
     const cmds = commandCount ?? this.sim.exportReplay().commands.length;
     if (shouldSaveActiveRun(curSnap, cmds)) {
@@ -796,7 +900,7 @@ class RunelineApp {
 
   private persistActiveRunNow(snap?: SimSnapshot): void {
     this.activeSaveWaveTimer = 0;
-    if (this.isBench400) return;
+    if (this.isBench400 || this.isCustomMode) return;
     const curSnap = snap ?? this.sim.getSnapshot();
     const replay = this.sim.exportReplay();
     if (!shouldSaveActiveRun(curSnap, replay.commands.length)) {
@@ -860,6 +964,8 @@ class RunelineApp {
     this.replayVerifyResult = null;
     this.metaModalOpen = false;
     this.settingsModalOpen = false;
+    this.customModalOpen = false;
+    this.isCustomMode = false;
     this.welcomeOpen = false;
     this.capturingKeyAction = null;
     this.pendingActiveSave = null;
@@ -907,7 +1013,7 @@ class RunelineApp {
   }
 
   private recordProgressBeforeAbandon(): void {
-    if (this.runRecorded || this.isBench400) return;
+    if (this.runRecorded || this.isBench400 || this.isCustomMode) return;
     const snap = this.sim.getSnapshot();
     if (snap.phase === 'victory' || snap.phase === 'defeat') {
       this.maybeRecordFinishedRun(snap);
@@ -941,8 +1047,10 @@ class RunelineApp {
     if (this.replayPlayer !== null) return;
     this.audio.unlock();
     this.metaModalOpen = false;
+    this.customModalOpen = false;
     this.welcomeOpen = false;
     this.recordProgressBeforeAbandon();
+    this.isCustomMode = false;
     this.todayDailyDate = getDailyChallengeDateKey();
     if (this.runMode === 'daily') {
       this.runMode = 'standard';
@@ -956,8 +1064,10 @@ class RunelineApp {
     if (this.replayPlayer !== null) return;
     this.audio.unlock();
     this.metaModalOpen = false;
+    this.customModalOpen = false;
     this.welcomeOpen = false;
     this.recordProgressBeforeAbandon();
+    this.isCustomMode = false;
     this.todayDailyDate = getDailyChallengeDateKey();
     this.activeRunDailyDate = this.todayDailyDate;
     this.runMode = 'daily';
@@ -968,8 +1078,10 @@ class RunelineApp {
     if (this.replayPlayer !== null) return;
     this.audio.unlock();
     this.metaModalOpen = false;
+    this.customModalOpen = false;
     this.welcomeOpen = false;
     this.recordProgressBeforeAbandon();
+    this.isCustomMode = false;
     this.currentWeeklyKey = getWeeklyChallengeKey();
     if (this.runMode === 'weekly') {
       this.runMode = 'standard';
@@ -983,12 +1095,108 @@ class RunelineApp {
     if (this.replayPlayer !== null) return;
     this.audio.unlock();
     this.metaModalOpen = false;
+    this.customModalOpen = false;
     this.welcomeOpen = false;
     this.recordProgressBeforeAbandon();
+    this.isCustomMode = false;
     this.currentWeeklyKey = getWeeklyChallengeKey();
     this.activeRunWeeklyKey = this.currentWeeklyKey;
     this.runMode = 'weekly';
     this.startFreshRun(getWeeklyChallengeSeed(this.activeRunWeeklyKey), 'weekly');
+  }
+
+  private openCustomModal(): void {
+    if (this.replayPlayer !== null) return;
+    this.blurActiveElement();
+    this.audio.unlock();
+    this.metaModalOpen = false;
+    this.settingsModalOpen = false;
+    this.welcomeOpen = false;
+    this.capturingKeyAction = null;
+    this.customDraftConfig = this.isCustomMode
+      ? normalizeCustomChallengeConfig(this.activeCustomConfig)
+      : normalizeCustomChallengeConfig({
+          seed: this.sim.seed,
+          mapId: this.selectedMapId,
+          difficulty: this.selectedDifficulty,
+          mutators: this.customDraftConfig.mutators,
+        });
+    this.customModalStatus = '';
+    this.customModalOpen = true;
+    this.renderHudNow();
+  }
+
+  private closeCustomModal(): void {
+    this.blurActiveElement();
+    this.customModalOpen = false;
+    this.customModalStatus = '';
+    this.lastFrameMs = performance.now();
+    this.renderHudNow();
+  }
+
+  private copyCustomChallengeCode(): void {
+    const cfg = this.customModalOpen ? this.customDraftConfig : this.activeCustomConfig;
+    const code = encodeCustomChallengeCode(cfg);
+    this.copyTextToClipboard(
+      code,
+      () => {
+        this.audio.playSwap();
+        if (this.customModalOpen) {
+          this.customModalStatus = `✓ 已复制奇局题面码 ${code}，发给好友在「⚙ 奇局」粘贴即可同题开打`;
+        } else {
+          this.resumeNotice = `✓ 已复制奇局题面码 ${code}`;
+        }
+        this.renderHudNow();
+      },
+      () => {
+        this.audio.playInvalid();
+        if (this.customModalOpen) {
+          this.customModalStatus = `剪贴板受限，请直接抄录上方题面码：${code}`;
+        }
+        this.renderHudNow();
+      },
+    );
+  }
+
+  private applyCustomChallengeCode(rawCode: string): void {
+    const res = decodeCustomChallengeCode(rawCode);
+    if (!res.ok) {
+      this.audio.playInvalid();
+      this.customModalStatus = `✗ 解析失败：${res.error}`;
+      this.renderHudNow();
+      return;
+    }
+    this.audio.playSwap();
+    this.customDraftConfig = res.config;
+    this.customModalStatus = `✓ 已载入奇局 ${encodeCustomChallengeCode(res.config)}（${MAP_DEFS[res.config.mapId].name} · ${DIFFICULTY_DEFS[res.config.difficulty].tierLabel} · ${res.config.mutators.length} 条规则）`;
+    this.renderHudNow();
+  }
+
+  private startCustomChallenge(): void {
+    if (this.replayPlayer !== null) return;
+    this.blurActiveElement();
+    this.audio.unlock();
+    this.recordProgressBeforeAbandon();
+    this.activeCustomConfig = normalizeCustomChallengeConfig(this.customDraftConfig);
+    this.isCustomMode = true;
+    this.runMode = 'standard';
+    this.customModalOpen = false;
+    this.metaModalOpen = false;
+    this.settingsModalOpen = false;
+    this.welcomeOpen = false;
+    this.customModalStatus = '';
+    this.audio.playSwap();
+    this.startFreshRun(this.activeCustomConfig.seed, 'standard');
+  }
+
+  private exitCustomMode(): void {
+    if (this.replayPlayer !== null) return;
+    this.audio.unlock();
+    this.isCustomMode = false;
+    this.runMode = 'standard';
+    this.customModalOpen = false;
+    this.audio.playSwap();
+    this.startFreshRun(DEFAULT_SEED, 'standard');
   }
 
   private watchWeeklyBest(weekKey: string): void {
@@ -1251,6 +1459,7 @@ class RunelineApp {
     this.settingsStatusMsg = `✓ 校验通过，已恢复存档（${formatSaveBackupSummary(res.backup)}）`;
     const snap = this.sim.getSnapshot();
     if (
+      !this.isCustomMode &&
       this.runMode === 'standard' &&
       snap.phase === 'draft' &&
       snap.draft &&
@@ -1278,15 +1487,17 @@ class RunelineApp {
     this.renderHudNow();
     void renderRunCardPng({
       snapshot: snap,
-      mode: this.runMode,
-      ...(this.runMode === 'daily' ? { dailyDate: this.activeRunDailyDate } : {}),
-      ...(this.runMode === 'weekly' ? { weeklyKey: this.activeRunWeeklyKey } : {}),
+      mode: this.isCustomMode ? 'custom' : this.runMode,
+      ...(this.isCustomMode ? { customCode: encodeCustomChallengeCode(this.activeCustomConfig) } : {}),
+      ...(!this.isCustomMode && this.runMode === 'daily' ? { dailyDate: this.activeRunDailyDate } : {}),
+      ...(!this.isCustomMode && this.runMode === 'weekly' ? { weeklyKey: this.activeRunWeeklyKey } : {}),
       stateHash: hash,
       shareCode: encoded.code,
     })
       .then((out) => {
         if (this.destroyed || this.sim !== activeSim) return;
-        const fileName = `runeline-card-${this.runMode}-w${snap.wave}-${hash.slice(0, 6)}.png`;
+        const modeSlug = this.isCustomMode ? 'custom' : this.runMode;
+        const fileName = `runeline-card-${modeSlug}-w${snap.wave}-${hash.slice(0, 6)}.png`;
         this.triggerBlobDownload(out.blob, fileName);
         this.audio.playSwap();
         this.endReplayStatus = `✓ 已导出宣纸战绩图 ${fileName}（内嵌 ${out.shareCode.length} 字可用 RL2 分享码，可直接导入本图观战）`;
@@ -1502,6 +1713,7 @@ class RunelineApp {
       this.replayVerifyResult = null;
       this.metaModalOpen = false;
       this.settingsModalOpen = false;
+      this.customModalOpen = false;
       this.welcomeOpen = false;
       this.capturingKeyAction = null;
       this.selectedSlot = null;
@@ -1626,7 +1838,7 @@ class RunelineApp {
   }
 
   private maybeRecordFinishedRun(snap: SimSnapshot, events?: readonly SimEvent[]): void {
-    if (this.runRecorded || this.isBench400) return;
+    if (this.runRecorded || this.isBench400 || this.isCustomMode) return;
     if (snap.phase !== 'victory' && snap.phase !== 'defeat') return;
     this.runRecorded = true;
     this.activeRunSave.clear();
@@ -1647,7 +1859,7 @@ class RunelineApp {
   private selectMap(mapId: MapId): void {
     if (this.replayPlayer !== null) return;
     this.audio.unlock();
-    if (this.runMode !== 'standard' || this.isBench400) return;
+    if (this.runMode !== 'standard' || this.isCustomMode || this.isBench400) return;
     if (this.selectedMapId === mapId) return;
     const snap = this.sim.getSnapshot();
     if (snap.phase !== 'draft') return;
@@ -1660,7 +1872,7 @@ class RunelineApp {
   private selectDifficulty(difficulty: DifficultyId): void {
     if (this.replayPlayer !== null) return;
     this.audio.unlock();
-    if (this.runMode !== 'standard' || this.isBench400) return;
+    if (this.runMode !== 'standard' || this.isCustomMode || this.isBench400) return;
     const snap = this.sim.getSnapshot();
     if (snap.phase !== 'draft') return;
     if (!isDifficultyUnlocked(this.meta.getData(), difficulty)) {
@@ -1699,6 +1911,7 @@ class RunelineApp {
     // If player unlocked a hero/rune while still on an untouched Draft screen and hit Esc/关闭,
     // immediately refresh Draft so their new unlock spotlights right away without hunting for a restart button.
     if (
+      !this.isCustomMode &&
       this.runMode === 'standard' &&
       snap.phase === 'draft' &&
       snap.draft &&
@@ -1714,7 +1927,7 @@ class RunelineApp {
   private enterEndless(): void {
     if (this.replayPlayer !== null) return;
     this.audio.unlock();
-    if (this.runMode !== 'standard') return;
+    if (this.runMode !== 'standard' || this.isCustomMode) return;
     const snap = this.sim.getSnapshot();
     if (snap.phase !== 'victory' || snap.endlessMode || snap.totalWaves !== 30) return;
 
@@ -1740,7 +1953,13 @@ class RunelineApp {
   }
 
   private syncLiveDiscoveries(snap: SimSnapshot, events: readonly SimEvent[] = []): boolean {
-    if (this.isBench400 || this.runRecorded || snap.phase === 'victory' || snap.phase === 'defeat') {
+    if (
+      this.isBench400 ||
+      this.isCustomMode ||
+      this.runRecorded ||
+      snap.phase === 'victory' ||
+      snap.phase === 'defeat'
+    ) {
       return false;
     }
     const out = this.meta.recordLiveDiscovery(snap, events, {
@@ -1773,7 +1992,7 @@ class RunelineApp {
   }
 
   private checkLiveMilestoneToast(snap: SimSnapshot): void {
-    if (this.isBench400 || snap.phase === 'victory' || snap.phase === 'defeat') {
+    if (this.isBench400 || this.isCustomMode || snap.phase === 'victory' || snap.phase === 'defeat') {
       this.liveUnlockToast = '';
       this.liveUnlockToastTimer = 0;
       return;
@@ -1817,6 +2036,13 @@ class RunelineApp {
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
     if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
 
+    if (this.customModalOpen) {
+      if (event.code === 'Escape' || event.key === 'Escape') {
+        event.preventDefault();
+        this.closeCustomModal();
+      }
+      return;
+    }
     if (this.settingsModalOpen) {
       if (this.capturingKeyAction !== null) {
         event.preventDefault();
@@ -1988,7 +2214,12 @@ class RunelineApp {
     const prevCandidates = prevDraft ? [...prevDraft.candidates] : [];
     if (this.sim.issueCommand({ type: 'pick_draft_hero', heroId })) {
       this.audio.playSwap();
-      if (this.runMode === 'standard' && this.sim.getPhase() === 'prep' && prevCandidates.length > 0) {
+      if (
+        !this.isCustomMode &&
+        this.runMode === 'standard' &&
+        this.sim.getPhase() === 'prep' &&
+        prevCandidates.length > 0
+      ) {
         this.meta.markSpotlightHeroesSeen(prevCandidates);
       }
       this.flushEventsAndRender(0);
@@ -2010,7 +2241,7 @@ class RunelineApp {
     const offeredRunes = this.getOfferedRewardRunes();
     if (this.sim.issueCommand({ type: 'pick_reward', choiceIndex })) {
       this.audio.playSwap();
-      if (this.runMode === 'standard' && offeredRunes.length > 0) {
+      if (!this.isCustomMode && this.runMode === 'standard' && offeredRunes.length > 0) {
         this.meta.markSpotlightRunesSeen(offeredRunes);
       }
       this.flushEventsAndRender(0);
@@ -2025,7 +2256,7 @@ class RunelineApp {
     const offeredRunes = this.getOfferedRewardRunes();
     if (this.sim.issueCommand({ type: 'reroll_reward' })) {
       this.audio.playSwap();
-      if (this.runMode === 'standard' && offeredRunes.length > 0) {
+      if (!this.isCustomMode && this.runMode === 'standard' && offeredRunes.length > 0) {
         this.meta.markSpotlightRunesSeen(offeredRunes);
       }
       this.flushEventsAndRender(0);
@@ -2039,7 +2270,7 @@ class RunelineApp {
     this.audio.unlock();
     const offeredRunes = this.getOfferedRewardRunes();
     if (this.sim.issueCommand({ type: 'skip_reward' })) {
-      if (this.runMode === 'standard' && offeredRunes.length > 0) {
+      if (!this.isCustomMode && this.runMode === 'standard' && offeredRunes.length > 0) {
         this.meta.markSpotlightRunesSeen(offeredRunes);
       }
       this.flushEventsAndRender(0);
@@ -2240,6 +2471,16 @@ class RunelineApp {
     if (this.replayPlayer !== null) return;
     this.audio.unlock();
     this.recordProgressBeforeAbandon();
+    if (this.isCustomMode) {
+      if (!newSeed) {
+        this.startFreshRun(this.activeCustomConfig.seed, 'standard');
+      } else {
+        this.isCustomMode = false;
+        this.runMode = 'standard';
+        this.startFreshRun(DEFAULT_SEED, 'standard');
+      }
+      return;
+    }
     if (this.runMode === 'weekly' && !newSeed) {
       this.startFreshRun(getWeeklyChallengeSeed(this.activeRunWeeklyKey), 'weekly');
       return;
@@ -2355,7 +2596,8 @@ class RunelineApp {
   private hudOptions(snap: SimSnapshot, ultPreviews: readonly (UltPreview | null)[]) {
     const settings = this.settingsStore.get();
     const isReplay = this.replayPlayer !== null;
-    const modalBlocking = this.metaModalOpen || this.settingsModalOpen || this.welcomeOpen || isReplay;
+    const modalBlocking =
+      this.metaModalOpen || this.settingsModalOpen || this.customModalOpen || this.welcomeOpen || isReplay;
     const hidePrepTipForSwap =
       snap.phase === 'prep' &&
       snap.wave === 2 &&
@@ -2379,6 +2621,13 @@ class RunelineApp {
       runMode: this.runMode,
       activeRunDailyDate: this.activeRunDailyDate,
       activeRunWeeklyKey: this.activeRunWeeklyKey,
+      isCustomMode: this.isCustomMode,
+      activeCustomConfig: this.activeCustomConfig,
+      customModal: {
+        open: this.customModalOpen,
+        draftConfig: this.customDraftConfig,
+        statusMessage: this.customModalStatus,
+      },
       activeHeroPoolCount: this.activeHeroPoolCount,
       activeRunePoolCount: this.activeRunePoolCount,
       activeFeaturedRunes: this.activeFeaturedRunes,
@@ -2458,6 +2707,7 @@ class RunelineApp {
           !(typeof document !== 'undefined' && document.hidden) &&
           !this.metaModalOpen &&
           !this.settingsModalOpen &&
+          !this.customModalOpen &&
           !this.welcomeOpen &&
           !this.resumeWavePaused &&
           !this.replayPlayer &&
@@ -2467,7 +2717,7 @@ class RunelineApp {
       }
     }
 
-    if (this.metaModalOpen || this.settingsModalOpen || this.welcomeOpen) {
+    if (this.metaModalOpen || this.settingsModalOpen || this.customModalOpen || this.welcomeOpen) {
       this.rafId = requestAnimationFrame(this.loop);
       return;
     }
