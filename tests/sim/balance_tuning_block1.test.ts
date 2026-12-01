@@ -46,11 +46,11 @@ describe('Block 1 Balance Tuning — Flame/Shield/Frost/Boss Ult/Matrix Verifica
     expect(f2!.bonuses.burnMaxHpDpsRatio).toBe(0);
     expect(f2!.rawHit / f1!.rawHit).toBeCloseTo(1.0, 3);
 
-    // 焰(4) = 1.07x direct on burning, 焰(6) = 1.14x direct on burning
-    expect(f4!.bonuses.vsBurningDamageMult).toBeCloseTo(1.07, 4);
-    expect(f6!.bonuses.vsBurningDamageMult).toBeCloseTo(1.14, 4);
-    expect(f4!.rawHit / f2!.rawHit).toBeCloseTo(1.07, 2);
-    expect(f6!.rawHit / f2!.rawHit).toBeCloseTo(1.14, 2);
+    // 焰(4) = 1.05x direct on burning, 焰(6) = 1.12x direct on burning
+    expect(f4!.bonuses.vsBurningDamageMult).toBeCloseTo(1.05, 4);
+    expect(f6!.bonuses.vsBurningDamageMult).toBeCloseTo(1.12, 4);
+    expect(f4!.rawHit / f2!.rawHit).toBeCloseTo(1.05, 2);
+    expect(f6!.rawHit / f2!.rawHit).toBeCloseTo(1.12, 2);
 
     // Wave 30 Boss burn scaling: 焰(6) burn damage dramatically outscales 焰(2) due to burnMaxHpDpsRatio + burnArmorIgnore
     const measureBossBurn = (bonusFire: number) => {
@@ -89,7 +89,7 @@ describe('Block 1 Balance Tuning — Flame/Shield/Frost/Boss Ult/Matrix Verifica
     expect(replayed.getStateHash()).toBe(burnF6.sim.getStateHash());
   });
 
-  it('activates 盾(6) +22% shieldedTeamDamageMult while gateShield > 0 and deactivates it once gateShield reaches 0', () => {
+  it('activates 盾(6) +15% shieldedTeamDamageMult while gateShield > 0 and deactivates it once gateShield reaches 0', () => {
     const sim = new RunelineSim(8103, {
       waveSet: 'm0',
       startWave: 5,
@@ -100,7 +100,7 @@ describe('Block 1 Balance Tuning — Flame/Shield/Frost/Boss Ult/Matrix Verifica
     sim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 3 });
     sim.issueCommand({ type: 'start_wave' });
     expect(sim.getSnapshot().gateShield).toBe(6);
-    expect(sim.getSnapshot().synergyBonuses.shieldedTeamDamageMult).toBeCloseTo(1.22, 4);
+    expect(sim.getSnapshot().synergyBonuses.shieldedTeamDamageMult).toBeCloseTo(1.15, 4);
 
     let shieldedHit = 0;
     let unshieldedHit = 0;
@@ -125,7 +125,7 @@ describe('Block 1 Balance Tuning — Flame/Shield/Frost/Boss Ult/Matrix Verifica
 
     expect(shieldedHit).toBeGreaterThan(0);
     expect(unshieldedHit).toBeGreaterThan(0);
-    expect(shieldedHit / unshieldedHit).toBeCloseTo(1.22, 3);
+    expect(shieldedHit / unshieldedHit).toBeCloseTo(1.15, 3);
   });
 
   it('grants Boss cluster-ult 破阵绝机 and Ascension Boss combo-exemption while keeping early non-combo Boss ults early', () => {
@@ -134,7 +134,7 @@ describe('Block 1 Balance Tuning — Flame/Shield/Frost/Boss Ult/Matrix Verifica
     // 2) After linyan setup ult starts 3s resonance + sets boss.ultSetupTimer,
     //    cluster ult xingren (hitCount === 1, comboCount === 1) gets Ascension Boss combo-exemption AND 'perfect'!
     // 3) 3rd ult chizhu hits 灵脉冲突 inside the same resonance window
-    // 4) After resonance expires & boss reaches >= 0.68 danger (no setup, no telegraph), cluster ult chizhu earns 'perfect'!
+    // 4) After resonance expires & boss reaches >= 0.78 danger (no setup, no telegraph), cluster ult chizhu earns 'perfect'!
     const bossSim = new RunelineSim(8104, {
       difficulty: 'abyss_seal',
       waveSet: 'm1_full',
@@ -151,7 +151,7 @@ describe('Block 1 Balance Tuning — Flame/Shield/Frost/Boss Ult/Matrix Verifica
     let checkedEarlyLoneBoss = false;
     let checkedBossComboExempt = false;
     let checkedLateLoneBossPerfect = false;
-    for (let t = 0; t < TICK_RATE * 60 && !(checkedEarlyLoneBoss && checkedBossComboExempt && checkedLateLoneBossPerfect); t++) {
+    for (let t = 0; t < TICK_RATE * 90 && !(checkedEarlyLoneBoss && checkedBossComboExempt && checkedLateLoneBossPerfect); t++) {
       bossSim.step(1);
       bossSim.drainEvents();
       const snap = bossSim.getSnapshot();
@@ -210,13 +210,13 @@ describe('Block 1 Balance Tuning — Flame/Shield/Frost/Boss Ult/Matrix Verifica
         continue;
       }
 
-      // 3) After resonance expires & boss.ultSetupTimer is 0, non-combo lone Boss at >= 0.68 danger
+      // 3) After resonance expires & boss.ultSetupTimer is 0, non-combo lone Boss at >= 0.78 danger
       //    still earns damage cluster-ult 'perfect' (chizhu)!
       if (
         checkedBossComboExempt &&
         !checkedLateLoneBossPerfect &&
         snap.enemies.length === 1 &&
-        boss.dangerRatio >= 0.68 &&
+        boss.dangerRatio >= 0.78 &&
         snap.ultResonanceTimer === 0 &&
         (boss.ultSetupTimer ?? 0) === 0 &&
         chizhu &&

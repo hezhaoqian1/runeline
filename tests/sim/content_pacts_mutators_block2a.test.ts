@@ -224,8 +224,21 @@ describe('Block 2A: 3 New Endless Pacts + 2 New Weekly Mutators + Full Codex/UI/
     // Verify min-5 maxBaseHp clamp using mut_glass_cannon (starts at 10 -> 7 -> 5 on 2 stacks)
     const glassPick = reachWave36PactOffer(
       'pact_ember_frenzy',
-      { weeklyMutators: ['mut_glass_cannon'] },
-      94109,
+      {
+        weeklyMutators: ['mut_glass_cannon', 'mut_choke_mastery'],
+        starterRunes: [
+          'rune_scroll_reroll',
+          'rune_blood_pact',
+          'rune_wave_charge',
+          'rune_spring_surge',
+          'rune_perfect_echo',
+          'rune_pierce_stone',
+          'rune_highland_crown',
+          'rune_ult_power',
+          'rune_keen_blade',
+        ],
+      },
+      94101,
     );
     expect(glassPick.sim.getSnapshot().maxBaseHp).toBe(10);
     expect(glassPick.sim.issueCommand({ type: 'pick_reward', choiceIndex: glassPick.choiceIndex })).toBe(true);
@@ -245,9 +258,11 @@ describe('Block 2A: 3 New Endless Pacts + 2 New Weekly Mutators + Full Codex/UI/
   it('enforces pact_frost_shatter (+25% dmg vs controlled/armor-broken, +35% boss interrupt refund, +10 endless armor) with bit-exact replay', () => {
     const picked = reachWave36PactOffer('pact_frost_shatter', {
       weeklyMutators: [],
+      bonusTagCounts: { 锋: 1, 霜: 2, 焰: 4, 盾: 4, 星: 4 }, // keep 锋<4 & 霜<6 so jinge basic hit has zero armor-ignore/flat-bonus confounding
     });
     const control = reachWave36PactOffer('pact_frost_shatter', {
       weeklyMutators: [],
+      bonusTagCounts: { 锋: 1, 霜: 2, 焰: 4, 盾: 4, 星: 4 },
     });
     expect(picked.sim.issueCommand({ type: 'pick_reward', choiceIndex: picked.choiceIndex })).toBe(true);
     expect(control.sim.issueCommand({ type: 'skip_reward' })).toBe(true);
@@ -268,7 +283,8 @@ describe('Block 2A: 3 New Endless Pacts + 2 New Weekly Mutators + Full Codex/UI/
         sim.issueCommand({ type: 'cast_ult', slotIndex: linyan.slotIndex });
         sim.drainEvents();
       }
-      for (let t = 0; t < TICK_RATE * 10 && sim.getSnapshot().phase === 'wave'; t++) {
+      const samples: number[] = [];
+      for (let t = 0; t < TICK_RATE * 10 && sim.getSnapshot().phase === 'wave' && samples.length < 3; t++) {
         const pre = sim.getSnapshot();
         const controlledMap = new Map(
           pre.enemies
@@ -276,26 +292,30 @@ describe('Block 2A: 3 New Endless Pacts + 2 New Weekly Mutators + Full Codex/UI/
               (e) =>
                 e.hp > e.maxHp * 0.5 &&
                 e.dangerRatio < 0.7 &&
-                (e.slowTimer > 0 || e.freezeTimer > 0 || e.armorBreakTimer > 0),
+                e.armorBreakTimer === 0 &&
+                (e.slowTimer > 0 || e.freezeTimer > 0),
             )
-            .map((e) => [e.id, e.effectiveArmor]),
+            .map((e) => [e.id, e]),
         );
         sim.step(1);
         for (const ev of sim.drainEvents()) {
-          if (
-            ev.type === 'damage' &&
-            ev.source === 'basic' &&
-            ev.heroId === 'xingren' &&
-            !ev.isCrit &&
-            controlledMap.has(ev.enemyId)
-          ) {
-            const effArmor = controlledMap.get(ev.enemyId)!;
-            const armorAfterIgnore = effArmor * (1 - pre.runeBonuses.armorPenetration);
-            return (ev.amount * (100 + armorAfterIgnore)) / 100;
+          if (ev.type === 'damage' && ev.source === 'basic' && ev.heroId === 'xingren') {
+            if (ev.isCrit || !controlledMap.has(ev.enemyId)) continue;
+            const target = controlledMap.get(ev.enemyId)!;
+            const totalPen = Math.min(
+              1,
+              pre.synergyBonuses.armorPenetration + pre.runeBonuses.armorPenetration,
+            );
+            const effArmor = target.effectiveArmor * (1 - totalPen);
+            const dynVuln =
+              target.vulnRatio + (target.freezeTimer > 0 ? pre.synergyBonuses.frozenExtraVuln : 0);
+            const burningBonus = target.burnTimer > 0 ? pre.synergyBonuses.vsBurningDamageMult : 1.0;
+            samples.push(((ev.amount / ((1 + dynVuln) * burningBonus)) * (100 + effArmor)) / 100);
           }
         }
       }
-      return 0;
+      // Minimum across 3 non-crit hits cleanly isolates a standard basic attack (never 3rd-arrow or 锋(4) 4th-hit)
+      return samples.length > 0 ? Math.min(...samples) : 0;
     };
     const pickControlledRaw = measureControlledRawHit(picked.sim);
     const ctrlControlledRaw = measureControlledRawHit(control.sim);

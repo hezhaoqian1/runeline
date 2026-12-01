@@ -7,8 +7,8 @@ export const SYNERGY_DEFS: Readonly<Record<Tag, SynergyDef>> = {
     color: 'vermilion',
     tiers: [
       { tier: 2, label: '余火', desc: '灼烧伤害 +35%' },
-      { tier: 4, label: '爆燃', desc: '对灼烧直击 +7%伤，灼烧附 0.18%最大生命/秒（随波次设上限），阵亡引爆（14%生命）并传染' },
-      { tier: 6, label: '焚天', desc: '灼烧 +110% 且无视 50%甲，对灼烧直击 +14%伤，灼烧附 0.40%最大生命/秒' },
+      { tier: 4, label: '爆燃', desc: '对灼烧直击 +5%伤，灼烧附 0.18%最大生命/秒（对连携起手墨盾 1.45×），阵亡引爆（14%生命）并传染' },
+      { tier: 6, label: '焚天', desc: '灼烧 +110% 且无视 50%甲，对灼烧直击 +12%伤，灼烧附 0.40%最大生命/秒（对连携起手墨盾 1.75×）' },
     ],
   },
   霜: {
@@ -27,8 +27,8 @@ export const SYNERGY_DEFS: Readonly<Record<Tag, SynergyDef>> = {
     color: 'gold',
     tiers: [
       { tier: 2, label: '疾刃', desc: '全队攻速 +15%，护甲穿透 +25%' },
-      { tier: 4, label: '连斩', desc: '每第 4 次普攻对主目标造成 190% 无视护甲打击，单攻时顺劈周围最多 4 敌（75%）' },
-      { tier: 6, label: '绝锋', desc: '全队攻速 +45%，穿甲 +50%，暴击 +30%，单攻暴击顺劈周围 4 敌（45%）' },
+      { tier: 4, label: '连斩', desc: '每第 4 次普攻造成 190% 无视甲打击（对连携起手墨盾 1.6×），单攻时顺劈周围最多 3 敌（70%）' },
+      { tier: 6, label: '绝锋', desc: '全队攻速 +45%，穿甲 +50%，暴击 +30%，单攻暴击顺劈周围 3 敌（30%）' },
     ],
   },
   盾: {
@@ -37,8 +37,8 @@ export const SYNERGY_DEFS: Readonly<Record<Tag, SynergyDef>> = {
     color: 'gold',
     tiers: [
       { tier: 2, label: '磐阵', desc: '每波获 3 点阵眼护盾，击退距离 +25%' },
-      { tier: 4, label: '固关', desc: '放大招回 1 盾（上限 6），持盾时全队 +8% 伤害，近阵眼 +25% 伤' },
-      { tier: 6, label: '天垣', desc: '每波获 6 点护盾（上限 10），持盾时全队 +22% 伤害，近阵眼 +50% 伤且漏怪扣血减半' },
+      { tier: 4, label: '固关', desc: '放大招回 1 盾（上限 6），持盾时全队 +5% 伤害，近阵眼 +25% 伤' },
+      { tier: 6, label: '天垣', desc: '每波获 6 点护盾（上限 10），持盾时全队 +15% 伤害，近阵眼 +50% 伤且漏怪扣血减半' },
     ],
   },
   星: {
@@ -48,7 +48,7 @@ export const SYNERGY_DEFS: Readonly<Record<Tag, SynergyDef>> = {
     tiers: [
       { tier: 2, label: '引灵', desc: '全队回能速度 +18%' },
       { tier: 4, label: '共鸣', desc: '任意非散阵大招后，其他友军回复 4 点能量（2秒内上限10）' },
-      { tier: 6, label: '周天', desc: '全队回能 +25%，绝机大招伤害 +30%（常规 +12%），命中≥4敌返还 18% 能量（常规减半）' },
+      { tier: 6, label: '周天', desc: '全队回能 +25%，绝机大招伤害 +35%（常规 +10%），命中≥4敌返还 18% 能量（常规减半）' },
     ],
   },
   影: {
@@ -82,7 +82,7 @@ export function computeSynergyBonuses(synergies: readonly SynergyStatus[]): Syne
     burnDamageMult: fire >= 6 ? 2.1 : fire >= 2 ? 1.35 : 1.0,
     burnDeathExplodeRatio: fire >= 4 ? 0.14 : 0,
     burnArmorIgnore: fire >= 6 ? 0.5 : 0,
-    vsBurningDamageMult: fire >= 6 ? 1.14 : fire >= 4 ? 1.07 : 1.0,
+    vsBurningDamageMult: fire >= 6 ? 1.12 : fire >= 4 ? 1.05 : 1.0,
     burnMaxHpDpsRatio: fire >= 6 ? 0.004 : fire >= 4 ? 0.0018 : 0,
     // 霜
     controlDurationMult: frost >= 2 ? 1.14 : 1.0,
@@ -95,7 +95,7 @@ export function computeSynergyBonuses(synergies: readonly SynergyStatus[]): Syne
     attackSpeedMult: blade >= 6 ? 1.45 : blade >= 2 ? 1.15 : 1.0,
     armorPenetration: blade >= 6 ? 0.5 : blade >= 2 ? 0.25 : 0,
     fourthHitBonusRatio: blade >= 4 ? 0.9 : 0,
-    critCleaveRatio: blade >= 6 ? 0.45 : 0,
+    critCleaveRatio: blade >= 6 ? 0.3 : 0,
     critChance,
     critMult,
     // 盾
@@ -104,12 +104,12 @@ export function computeSynergyBonuses(synergies: readonly SynergyStatus[]): Syne
     ultGateShieldGain: shield >= 4 ? 1 : 0,
     maxGateShield: shield >= 6 ? 10 : shield >= 4 ? 6 : shield >= 2 ? 3 : 0,
     nearGateDamageMult: shield >= 6 ? 1.5 : shield >= 4 ? 1.25 : 1.0,
-    shieldedTeamDamageMult: shield >= 6 ? 1.22 : shield >= 4 ? 1.08 : 1.0,
+    shieldedTeamDamageMult: shield >= 6 ? 1.15 : shield >= 4 ? 1.05 : 1.0,
     halveLeakDamage: shield >= 6,
     // 星
     energyRateMult: star >= 6 ? 1.25 : star >= 2 ? 1.18 : 1.0,
     ultAllyEnergyGrant: star >= 4 ? 4 : 0,
-    ultDamageMult: star >= 6 ? 1.3 : 1.0,
+    ultDamageMult: star >= 6 ? 1.35 : 1.0,
     ultMultiHitRefundRatio: star >= 6 ? 0.18 : 0,
     // 影
     teamStealthDetect: shadow >= 2,

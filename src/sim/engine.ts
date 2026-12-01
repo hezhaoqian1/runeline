@@ -126,10 +126,10 @@ const BURN_EXPLODE_CAP = 75;
 const RUNE_BURN_EXPLODE_CAP = 55;
 const COMBINED_BURN_EXPLODE_CAP = 110;
 const MAX_BURN_EXPLOSIONS_PER_TICK = 16;
-const BLADE_FOURTH_CLEAVE_RADIUS = 100;
-const BLADE_FOURTH_CLEAVE_RATIO = 0.75;
-const BLADE_CRIT_CLEAVE_RADIUS = 92;
-const BLADE_CLEAVE_MAX_TARGETS = 4;
+const BLADE_FOURTH_CLEAVE_RADIUS = 92;
+const BLADE_FOURTH_CLEAVE_RATIO = 0.7;
+const BLADE_CRIT_CLEAVE_RADIUS = 84;
+const BLADE_CLEAVE_MAX_TARGETS = 3;
 const SPLASH_SECONDARY_MULT = 0.6;
 const ALLY_ULT_ENERGY_WINDOW_SEC = 2.0;
 const ALLY_ULT_ENERGY_WINDOW_CAP = 10;
@@ -2926,6 +2926,8 @@ export class RunelineSim {
     const visibleComboCount = comboPayoffReady ? comboCount : 0;
 
     const leadingStyle = this.isLeadingUltHero(heroId);
+    const isControlUlt =
+      heroId === 'linyan' || heroId === 'bingzhang' || heroId === 'shuangxing' || heroId === 'shuangzhu';
     let grade: UltTimingGrade = 'good';
 
     if (hasBossTelegraph) {
@@ -2940,37 +2942,32 @@ export class RunelineSim {
         grade = 'perfect';
       } else if (
         rawComboCount < 1 &&
-        !rawHasBossCombo &&
         ((maxDangerRatio < 0.45 && effectiveHitCount <= 4) ||
           (maxDangerRatio < 0.52 && effectiveHitCount <= 2))
       ) {
         grade = 'early';
       }
+    } else if (isControlUlt) {
+      if (
+        (effectiveHitCount >= 5 && maxDangerRatio >= 0.42) ||
+        (effectiveHitCount >= 3 && maxDangerRatio >= 0.58) ||
+        (effectiveHitCount >= 3 && rawComboCount >= 2 && maxDangerRatio >= 0.28)
+      ) {
+        grade = 'perfect';
+      } else if (rawComboCount < 1 && maxDangerRatio < 0.4 && effectiveHitCount <= 4) {
+        grade = 'early';
+      }
     } else {
-      const isControlUlt =
-        heroId === 'linyan' || heroId === 'bingzhang' || heroId === 'shuangxing' || heroId === 'shuangzhu';
-      if (isControlUlt) {
-        if (
-          (effectiveHitCount >= 5 && maxDangerRatio >= 0.42) ||
-          (effectiveHitCount >= 3 && maxDangerRatio >= 0.58) ||
-          (effectiveHitCount >= 3 && rawComboCount >= 2 && maxDangerRatio >= 0.28)
-        ) {
-          grade = 'perfect';
-        } else if (rawComboCount < 1 && !rawHasBossCombo && maxDangerRatio < 0.4 && effectiveHitCount <= 4) {
-          grade = 'early';
-        }
-      } else {
-        if (
-          (effectiveHitCount >= 3 && rawComboCount >= 2 && maxDangerRatio >= 0.28) ||
-          (effectiveHitCount >= 6 && maxDangerRatio >= 0.48) ||
-          (effectiveHitCount >= 3 && maxDangerRatio >= 0.62) ||
-          (hasBoss && maxDangerRatio >= 0.68) ||
-          (rawHasBossCombo && maxDangerRatio >= 0.28)
-        ) {
-          grade = 'perfect';
-        } else if (rawComboCount < 1 && !rawHasBossCombo && maxDangerRatio < 0.45 && effectiveHitCount <= 4) {
-          grade = 'early';
-        }
+      if (
+        (effectiveHitCount >= 3 && rawComboCount >= 2 && maxDangerRatio >= 0.28) ||
+        (effectiveHitCount >= 6 && maxDangerRatio >= 0.48) ||
+        (effectiveHitCount >= 3 && maxDangerRatio >= 0.62) ||
+        (hasBoss && maxDangerRatio >= 0.78) ||
+        (rawHasBossCombo && maxDangerRatio >= 0.28)
+      ) {
+        grade = 'perfect';
+      } else if (rawComboCount < 1 && maxDangerRatio < 0.45 && effectiveHitCount <= 4) {
+        grade = 'early';
       }
     }
 
@@ -2986,9 +2983,9 @@ export class RunelineSim {
     const earlyDamageMult = hasResonanceSurge ? rawEarlyMult * 0.8 : rawEarlyMult;
 
     // Ascension Resonance Shock (灵脉震荡): blindly overlapping non-combo, non-interrupt ults inside the
-    // shock window triggers 灵脉冲突 (steep damage cut & 0 refund); at most 1 combo follow-up (>=2 or setup Boss) per
-    // resonance window and any boss interrupt are exempt! Never let conflict raise damage above 'early'.
-    const comboExempt = (effectiveComboCount >= 2 || hasBossCombo) && !resonanceComboUsed;
+    // shock window triggers 灵脉冲突 (steep damage cut & 0 refund); at most 1 non-control payoff follow-up
+    // (>=2 or setup Boss) per resonance window and any boss interrupt are exempt (blocks control->control chains)!
+    const comboExempt = !isControlUlt && (effectiveComboCount >= 2 || hasBossCombo) && !resonanceComboUsed;
     const ultConflict =
       resonanceActive &&
       this.difficultyDef.ultConflictDamageMult < 1 &&
@@ -3103,7 +3100,7 @@ export class RunelineSim {
     if (evalRes.grade === 'early' || evalRes.ultConflict) {
       return 1.0;
     }
-    return 1.12;
+    return 1.1;
   }
 
   private computeBaseShieldShatterMult(evalRes: {
@@ -4278,6 +4275,12 @@ export class RunelineSim {
           );
           burnRaw += searingDps * tickDur;
         }
+        const burnShieldMult =
+          enemy.ultSetupTimer > 0 && this.cachedBonuses.burnMaxHpDpsRatio > 0
+            ? this.cachedBonuses.burnArmorIgnore > 0
+              ? 1.75
+              : 1.45
+            : 1.0;
         const result = this.applyDamageCore(
           enemy,
           burnRaw,
@@ -4286,6 +4289,12 @@ export class RunelineSim {
           false,
           this.cachedBonuses.burnArmorIgnore,
           false,
+          0,
+          0,
+          false,
+          false,
+          false,
+          burnShieldMult,
         );
         enemy.burnEventAccum += result.finalDamage;
         enemy.burnEventTicks += 1;
@@ -4891,6 +4900,10 @@ export class RunelineSim {
               source,
               proj.ignoreArmor || (isPrimary && proj.isFourthHit),
               true,
+              0,
+              0,
+              0,
+              isPrimary && proj.isFourthHit,
             );
           }
           if (enemy.hp > 0) {
@@ -4984,6 +4997,7 @@ export class RunelineSim {
       extraPen,
       extraCritChance,
       minCritMult,
+      proj.isFourthHit,
     );
 
     if (target.hp > 0) {
@@ -5365,6 +5379,7 @@ export class RunelineSim {
     extraArmorPen = 0,
     extraCritChance = 0,
     minCritMult = 0,
+    isFourthHit = false,
   ): number {
     return this.applyDamageDetailed(
       enemy,
@@ -5377,6 +5392,7 @@ export class RunelineSim {
       extraArmorPen,
       extraCritChance,
       minCritMult,
+      isFourthHit,
     ).dealt;
   }
 
@@ -5391,6 +5407,7 @@ export class RunelineSim {
     extraArmorPen = 0,
     extraCritChance = 0,
     minCritMult = 0,
+    isFourthHit = false,
   ): { dealt: number; isCrit: boolean } {
     const wasBurning = enemy.burnTimer > 0;
     const deathwardSealed =
@@ -5400,6 +5417,10 @@ export class RunelineSim {
       (source === 'ult' &&
         (STATUS_ULT_HERO_IDS.has(heroId) || (heroId === 'yanzhui' && this.activeUltCanSetup)));
     const isDirectHit = source !== 'burn' && source !== 'synergy';
+    const extraShieldMult =
+      enemy.ultSetupTimer > 0 && isFourthHit && this.cachedBonuses.fourthHitBonusRatio > 0
+        ? 1.6
+        : 1.0;
     const result = this.applyDamageCore(
       enemy,
       rawDamage,
@@ -5413,6 +5434,7 @@ export class RunelineSim {
       isDirectHit,
       source === 'ult',
       source === 'synergy',
+      extraShieldMult,
     );
     if (result.finalDamage <= 0) return { dealt: 0, isCrit: false };
 
@@ -5466,6 +5488,7 @@ export class RunelineSim {
     isDirectHit = false,
     isUltSource = false,
     skipBonusStacks = false,
+    extraShieldMult = 1.0,
   ): { dealt: number; finalDamage: number; killed: boolean; isCrit: boolean } {
     if (enemy.hp <= 0 || enemy.leaked || rawDamage <= 0) {
       return { dealt: 0, finalDamage: 0, killed: false, isCrit: false };
@@ -5616,7 +5639,7 @@ export class RunelineSim {
     let remainingDmg = finalDamage;
     // Enemy barrier shield absorbs damage before HP; manual ults deal 1.5x shatter damage (2.0x on Ascension 破阵绝机, 1.0x on early/conflict!)
     if (enemy.shield > 0 && remainingDmg > 0) {
-      const shieldFactor = isUltSource ? this.activeUltShieldShatterMult : 1.0;
+      const shieldFactor = isUltSource ? this.activeUltShieldShatterMult : extraShieldMult;
       const effectiveShieldDmg = remainingDmg * shieldFactor;
       if (effectiveShieldDmg <= enemy.shield) {
         enemy.shield -= effectiveShieldDmg;
