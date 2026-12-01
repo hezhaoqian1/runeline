@@ -6,6 +6,7 @@ import {
   ALL_PUZZLE_IDS,
   ALL_RUNE_IDS,
   ALL_TAGS,
+  ALL_WEEKLY_MUTATOR_IDS,
   DEFAULT_DIFFICULTY_ID,
   DEFAULT_MAP_ID,
   DIFFICULTY_DEFS,
@@ -13,6 +14,7 @@ import {
   HERO_DEFS,
   RUNE_DEFS,
   RunelineSim,
+  SeededRng,
   WEEK_KEY_PATTERN,
   getPuzzleDef,
   getWeeklyChallengeConfig,
@@ -21,6 +23,7 @@ import {
   isValidMapId,
   isValidPuzzleId,
   isValidWeeklyMutatorId,
+  normalizeWeeklyMutators,
   type DifficultyId,
   type EndlessPactId,
   type EnemyId,
@@ -827,17 +830,36 @@ export function getDailyChallengeSeed(dateKey: string): number {
   return 100_000_000 + positive;
 }
 
-export function getDailyChallengeMapId(dateKey: string): MapId {
+function getDailyChallengeMapIdForPoolSize(dateKey: string, poolSize: number): MapId {
+  const len = Math.max(1, Math.min(ALL_MAP_IDS.length, poolSize));
   if (DATE_KEY_PATTERN.test(dateKey)) {
     const [yStr, mStr, dStr] = dateKey.split('-');
     const dayNumber = Math.floor(
       Date.UTC(Number(yStr), Number(mStr) - 1, Number(dStr)) / 86_400_000,
     );
-    const idx = ((dayNumber % ALL_MAP_IDS.length) + ALL_MAP_IDS.length) % ALL_MAP_IDS.length;
+    const idx = ((dayNumber % len) + len) % len;
     return ALL_MAP_IDS[idx]!;
   }
   const seed = getDailyChallengeSeed(dateKey);
-  return ALL_MAP_IDS[seed % ALL_MAP_IDS.length]!;
+  return ALL_MAP_IDS[seed % len]!;
+}
+
+export function getDailyChallengeMapId(dateKey: string): MapId {
+  return getDailyChallengeMapIdForPoolSize(dateKey, ALL_MAP_IDS.length);
+}
+
+/**
+ * Accepts the current 4-map daily rotation as well as the legacy M7-1..M10-2
+ * 3-map rotation (before Map 4 `ink_spiral` was added), so older players'
+ * historical daily records & save backups never fail validation.
+ */
+function isValidHistoricalDailyMapId(dateKey: string, mapId: unknown): boolean {
+  if (!isValidMapId(mapId)) return false;
+  if (mapId === getDailyChallengeMapId(dateKey)) return true;
+  if (ALL_MAP_IDS.length > 3 && mapId === getDailyChallengeMapIdForPoolSize(dateKey, 3)) {
+    return true;
+  }
+  return false;
 }
 
 export function getDailyChallengeConfig(dateKey: string): DailyChallengeConfig {
@@ -931,12 +953,80 @@ export function formatTimeUntilNextWeeklyReset(now = new Date()): string {
   return `${String(hours).padStart(2, '0')}时${String(minutes).padStart(2, '0')}分`;
 }
 
+const LEGACY_WEEKLY_MUTATOR_POOL_SIZE = 6;
+const LEGACY_CATALOG_HERO_COUNT = 16;
+const LEGACY_CATALOG_RUNE_COUNT = 40;
+
 function isCanonicalFullList<T>(list: unknown, canonical: readonly T[]): boolean {
   if (!Array.isArray(list) || list.length !== canonical.length) return false;
   for (let i = 0; i < canonical.length; i++) {
     if (list[i] !== canonical[i]) return false;
   }
   return true;
+}
+
+function isCanonicalFullOrLegacyPool<T>(
+  list: unknown,
+  canonical: readonly T[],
+  legacyLen: number,
+  allowLegacy: boolean,
+): boolean {
+  if (isCanonicalFullList(list, canonical)) return true;
+  if (allowLegacy && canonical.length > legacyLen) {
+    return isCanonicalFullList(list, canonical.slice(0, legacyLen));
+  }
+  return false;
+}
+
+/**
+ * Reproduces the exact M11-3..M14-3 6-mutator weekly pair for historical persisted
+ * records & backups created before Block 2A expanded ALL_WEEKLY_MUTATOR_IDS (6 -> 8).
+ */
+export function getLegacy6WeeklyMutators(
+  weekKey: string,
+): readonly [WeeklyMutatorId, WeeklyMutatorId] {
+  let h = 0x811c9dc5;
+  const input = `runeline-weekly-mut-${weekKey}`;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  const seed = (h >>> 0) || 1;
+  const rng = new SeededRng(seed);
+  const picked = rng
+    .shuffle(ALL_WEEKLY_MUTATOR_IDS.slice(0, LEGACY_WEEKLY_MUTATOR_POOL_SIZE))
+    .slice(0, 2);
+  const canonical = normalizeWeeklyMutators(picked);
+  return [canonical[0]!, canonical[1]!];
+}
+
+function matchesMutatorPair(
+  pair: unknown,
+  expected: readonly [WeeklyMutatorId, WeeklyMutatorId],
+): pair is readonly [WeeklyMutatorId, WeeklyMutatorId] {
+  return (
+    Array.isArray(pair) &&
+    pair.length === 2 &&
+    pair[0] === expected[0] &&
+    pair[1] === expected[1]
+  );
+}
+
+function isValidWeeklyMutatorPairForWeek(
+  weekKey: string,
+  pair: unknown,
+  allowLegacyRuleset: boolean,
+): pair is readonly [WeeklyMutatorId, WeeklyMutatorId] {
+  const current = getWeeklyChallengeConfig(weekKey).mutators;
+  if (matchesMutatorPair(pair, current)) return true;
+  if (
+    allowLegacyRuleset &&
+    ALL_WEEKLY_MUTATOR_IDS.length > LEGACY_WEEKLY_MUTATOR_POOL_SIZE &&
+    matchesMutatorPair(pair, getLegacy6WeeklyMutators(weekKey))
+  ) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -1012,7 +1102,9 @@ export function validateDailyReplayConfig(
 export function validateWeeklyReplayConfig(
   weekKey: string,
   replay: unknown,
+  opts?: { readonly allowLegacyRuleset?: boolean },
 ): { readonly ok: true } | { readonly ok: false; readonly error: string } {
+  const allowLegacyRuleset = Boolean(opts?.allowLegacyRuleset);
   if (!WEEK_KEY_PATTERN.test(weekKey)) {
     return { ok: false, error: '无效的周赛周期编号' };
   }
@@ -1050,12 +1142,7 @@ export function validateWeeklyReplayConfig(
   ) {
     return { ok: false, error: '回放含非标准调试配置，不计入周赛最佳' };
   }
-  if (
-    !Array.isArray(opt.weeklyMutators) ||
-    opt.weeklyMutators.length !== 2 ||
-    opt.weeklyMutators[0] !== cfg.mutators[0] ||
-    opt.weeklyMutators[1] !== cfg.mutators[1]
-  ) {
+  if (!isValidWeeklyMutatorPairForWeek(weekKey, opt.weeklyMutators, allowLegacyRuleset)) {
     return { ok: false, error: '周赛特殊规则与本周官方题面不符' };
   }
   if (opt.featuredHeroes !== undefined || opt.featuredRunes !== undefined) {
@@ -1063,13 +1150,23 @@ export function validateWeeklyReplayConfig(
   }
   if (
     opt.unlockedHeroes !== undefined &&
-    !isCanonicalFullList(opt.unlockedHeroes, ALL_HERO_IDS)
+    !isCanonicalFullOrLegacyPool(
+      opt.unlockedHeroes,
+      ALL_HERO_IDS,
+      LEGACY_CATALOG_HERO_COUNT,
+      allowLegacyRuleset,
+    )
   ) {
     return { ok: false, error: `周赛须使用全 ${ALL_HERO_IDS.length} 英雄标准顺序公平池` };
   }
   if (
     opt.unlockedRunes !== undefined &&
-    !isCanonicalFullList(opt.unlockedRunes, ALL_RUNE_IDS)
+    !isCanonicalFullOrLegacyPool(
+      opt.unlockedRunes,
+      ALL_RUNE_IDS,
+      LEGACY_CATALOG_RUNE_COUNT,
+      allowLegacyRuleset,
+    )
   ) {
     return { ok: false, error: `周赛须使用全 ${ALL_RUNE_IDS.length} 符文标准顺序公平池` };
   }
@@ -1445,7 +1542,7 @@ export function isValidDailyRecord(key: string, v: unknown): v is DailyBestRecor
     typeof d.seed === 'number' &&
     Number.isFinite(d.seed) &&
     d.seed === getDailyChallengeSeed(key) &&
-    (d.mapId === undefined || d.mapId === getDailyChallengeMapId(key)) &&
+    (d.mapId === undefined || isValidHistoricalDailyMapId(key, d.mapId)) &&
     typeof d.victory === 'boolean' &&
     isNonNegInt(d.totalWaves) &&
     d.totalWaves >= 1 &&
@@ -1478,19 +1575,18 @@ function pruneDailyRecords(
 }
 
 export function isValidWeeklyRecord(key: string, v: unknown): v is WeeklyBestRecord {
-  if (!WEEK_KEY_PATTERN.test(key) || !v || typeof v !== 'object') return false;
+  if (!WEEK_KEY_PATTERN.test(key) || !v || typeof v !== 'object' || Array.isArray(v)) return false;
   const w = v as Partial<WeeklyBestRecord>;
   const cfg = getWeeklyChallengeConfig(key);
+  if (!isValidWeeklyMutatorPairForWeek(key, w.mutators, true)) return false;
+  const repMutators = w.replay?.options?.weeklyMutators;
   return (
     w.weekKey === key &&
     typeof w.seed === 'number' &&
     Number.isFinite(w.seed) &&
     w.seed === cfg.seed &&
     w.mapId === cfg.mapId &&
-    Array.isArray(w.mutators) &&
-    w.mutators.length === 2 &&
-    w.mutators[0] === cfg.mutators[0] &&
-    w.mutators[1] === cfg.mutators[1] &&
+    matchesMutatorPair(repMutators, w.mutators) &&
     typeof w.victory === 'boolean' &&
     typeof w.totalWaves === 'number' &&
     Number.isInteger(w.totalWaves) &&
@@ -1512,7 +1608,7 @@ export function isValidWeeklyRecord(key: string, v: unknown): v is WeeklyBestRec
     w.verified === true &&
     typeof w.updatedAt === 'number' &&
     Number.isFinite(w.updatedAt) &&
-    validateWeeklyReplayConfig(key, w.replay).ok
+    validateWeeklyReplayConfig(key, w.replay, { allowLegacyRuleset: true }).ok
   );
 }
 
@@ -2757,8 +2853,9 @@ export class MetaProgressStore {
 
       const victories = safeNonNegInt(parsed.victories);
       // Migrate pre-M5 legacy saves (no clearedDifficulties key yet) that already had a standard victory
+      const recentVictories = recentRuns.filter((r) => r.victory);
       const onlyDailyVictories =
-        recentRuns.length > 0 && recentRuns.every((r) => !r.victory || r.mode === 'daily');
+        recentVictories.length > 0 && recentVictories.every((r) => r.mode === 'daily');
       if (!hasExplicitClearedList && victories > 0 && !onlyDailyVictories) {
         validClearedDifficulties.push(`${DEFAULT_MAP_ID}:${DEFAULT_DIFFICULTY_ID}`);
       }
