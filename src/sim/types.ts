@@ -577,7 +577,11 @@ export type PuzzleTrialId =
   | 'pz_13_mirror_crossing_link'
   | 'pz_14_tri_balance_bastion'
   | 'pz_15_highland_pierce_siege'
-  | 'pz_16_mirror_twin_boss_finale';
+  | 'pz_16_mirror_twin_boss_finale'
+  | 'pz_17_xuanshu_spring_echo'
+  | 'pz_18_vortex_aftershock'
+  | 'pz_19_bastion_fervor_hold'
+  | 'pz_20_xuanshu_abyss_finale';
 
 export interface PuzzleHeroPlacement {
   readonly slotIndex: number;

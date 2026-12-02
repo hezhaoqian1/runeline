@@ -4,8 +4,8 @@ import { MetaProgressStore } from '../../src/meta/storage';
 import { renderMetaModalBody } from '../../src/ui/metaModal';
 import { renderPuzzleModalBody } from '../../src/ui/puzzleModal';
 
-describe('M13-3b / M14-1 / Block 6 / Block 12: Puzzle Trials Gallery & MetaModal Integration (残局演武)', () => {
-  it('renders all 16 trials with remaining ink-shard summary and start buttons', () => {
+describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15: Puzzle Trials Gallery & MetaModal Integration (残局演武)', () => {
+  it('renders all 20 trials with remaining ink-shard summary and start buttons', () => {
     const html = renderPuzzleModalBody({
       open: true,
       activePuzzleId: null,
@@ -13,8 +13,8 @@ describe('M13-3b / M14-1 / Block 6 / Block 12: Puzzle Trials Gallery & MetaModal
       puzzleRecords: {},
       inkShards: 120,
     });
-    expect(html).toContain('已破阵 0 / 16');
-    expect(html).toContain('剩余首通可领 +580 墨晶');
+    expect(html).toContain('已破阵 0 / 20');
+    expect(html).toContain('剩余首通可领 +765 墨晶');
     expect(html).toContain('当前墨晶 120');
     expect(html).not.toContain('puzzle-exit-standard');
     for (const id of ALL_PUZZLE_IDS) {
@@ -50,8 +50,8 @@ describe('M13-3b / M14-1 / Block 6 / Block 12: Puzzle Trials Gallery & MetaModal
       inkShards: 265,
       statusNotice: '✓ 已复制残局 #1 分享码',
     });
-    expect(html).toContain('已破阵 2 / 16');
-    expect(html).toContain('剩余首通可领 +535 墨晶（已领 45）');
+    expect(html).toContain('已破阵 2 / 20');
+    expect(html).toContain('剩余首通可领 +720 墨晶（已领 45）');
     expect(html).toContain('data-action="puzzle-exit-standard"');
     expect(html).toContain('class="puzzle-card active" data-puzzle-card="pz_03_boss_interrupt"');
     expect(html).toContain('✓ 已破阵');
@@ -62,7 +62,7 @@ describe('M13-3b / M14-1 / Block 6 / Block 12: Puzzle Trials Gallery & MetaModal
     expect(html).toContain('✓ 已复制残局 #1 分享码');
   });
 
-  it('shows completion celebration when all 16 trials are cleared', () => {
+  it('shows completion celebration when all 20 trials are cleared', () => {
     const html = renderPuzzleModalBody({
       open: true,
       activePuzzleId: null,
@@ -70,8 +70,8 @@ describe('M13-3b / M14-1 / Block 6 / Block 12: Puzzle Trials Gallery & MetaModal
       puzzleRecords: {},
       inkShards: 500,
     });
-    expect(html).toContain('已破阵 16 / 16');
-    expect(html).toContain('全 16 关破阵圆满（累计已领 +580 墨晶）');
+    expect(html).toContain('已破阵 20 / 20');
+    expect(html).toContain('全 20 关破阵圆满（累计已领 +765 墨晶）');
     expect(html).not.toContain('首通 +');
   });
 
@@ -99,7 +99,7 @@ describe('M13-3b / M14-1 / Block 6 / Block 12: Puzzle Trials Gallery & MetaModal
       verifiedRunStatuses: {},
       replayVerifyResult: null,
     });
-    expect(recordsHtml).toContain('残局演武 · 战术破阵印章（1 / 16）');
+    expect(recordsHtml).toContain('残局演武 · 战术破阵印章（1 / 20）');
     expect(recordsHtml).toContain('data-action="meta-open-puzzles"');
     expect(recordsHtml).toContain('#1 高台截风 ✓');
 
@@ -124,9 +124,10 @@ describe('M13-3b / M14-1 / Block 6 / Block 12: Puzzle Trials Gallery & MetaModal
       verifiedRunStatuses: {},
       replayVerifyResult: null,
     });
-    expect(fullRecordsHtml).toContain('残局演武 · 战术破阵印章（16 / 16）');
-    expect(fullRecordsHtml).toContain('🏆 全 16 关圆满破阵！');
+    expect(fullRecordsHtml).toContain('残局演武 · 战术破阵印章（20 / 20）');
+    expect(fullRecordsHtml).toContain('🏆 全 20 关圆满破阵！');
     expect(fullRecordsHtml).toContain('#16 双渡双王 ✓');
+    expect(fullRecordsHtml).toContain('#20 镜枢绝震 ✓');
 
     const unlocksHtml = renderMetaModalBody({
       open: true,
