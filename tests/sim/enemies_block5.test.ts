@@ -60,7 +60,7 @@ describe('Block 5: 2 New Mountain-Spirit Enemies (banner_spirit & horn_charger, 
     expect(generateEndlessWave(32).groups.some((g) => g.enemyId === 'banner_spirit')).toBe(true);
   });
 
-  it('executes banner_spirit (墨幡魅) periodic 18% barrier shield + 1.4s haste pulse (never self/banner/boss, paused while frozen) with bit-exact replay', () => {
+  it('executes banner_spirit (墨幡魅) periodic 14% barrier shield + 1.4s haste pulse (never self/banner/boss, paused while frozen) with bit-exact replay', () => {
     const sim = new RunelineSim(150001, {
       waveSet: 'm1_full',
       startWave: 14, // W14 spawns stone_brute, ink_runner, ward_turtle, banner_spirit, gale_moth
@@ -99,8 +99,8 @@ describe('Block 5: 2 New Mountain-Spirit Enemies (banner_spirit & horn_charger, 
 
     expect(sawBannerSelfShield).toBe(false);
     expect(sawBuffedNonShieldAlly).toBe(true);
-    // Shield cap strictly <= 30% maxHp (+ tiny rounding margin)
-    expect(maxAllyShieldRatio).toBeGreaterThanOrEqual(0.17);
+    // Shield cap strictly <= 30% maxHp (+ tiny rounding margin); single/double pulse >= 14%
+    expect(maxAllyShieldRatio).toBeGreaterThanOrEqual(0.13);
     expect(maxAllyShieldRatio).toBeLessThanOrEqual(0.31);
 
     // Verify freezing banner_spirit pauses its bannerTimer (next shield gain after freeze is delayed!)

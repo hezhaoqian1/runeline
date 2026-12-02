@@ -15,7 +15,7 @@ import type { EnemyDef, EnemyId } from '../types';
  * Indices 0..15 remain frozen; new regular spirits append strictly at 16+.
  */
 export const ENEMY_DEFS: Readonly<Record<EnemyId, EnemyDef>> = {
-  // ===== 10 Enemy Archetypes =====
+  // ===== 12 Regular Mountain-Spirit Archetypes =====
   ink_runner: {
     id: 'ink_runner',
     name: '墨行魅',
@@ -226,7 +226,7 @@ export const ENEMY_DEFS: Readonly<Record<EnemyId, EnemyDef>> = {
     radius: 15,
     bannerInterval: 4.4,
     bannerRadius: 145,
-    bannerShieldRatio: 0.18,
+    bannerShieldRatio: 0.14,
     bannerHasteSec: 1.4,
   },
   horn_charger: {

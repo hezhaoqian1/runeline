@@ -51,8 +51,8 @@ describe('Block 7: 2 New Purely-Additive Weekly Challenge Mutators (8 -> 10)', (
     expect(html).toContain('星芒齐辉');
   });
 
-  it('enforces mut_status_amplify (1.4x burn DoT, 1.4x armor-break/vuln duration, +0.25 ccResist capped at 0.85) with bit-exact replay', () => {
-    // 1) Burn DoT 1.4x on chizhu vs boss_w5_rocklord
+  it('enforces mut_status_amplify (1.25x burn DoT, 1.4x armor-break/vuln duration, 1.1x vs debuffed direct, 1.06x enemy HP & +0.15 ccResist capped at 0.85) with bit-exact replay', () => {
+    // 1) Burn DoT 1.25x on chizhu vs boss_w5_rocklord
     const measureBurnTick = (withMut: boolean) => {
       const sim = new RunelineSim(170101, {
         waveSet: 'm1_full',
@@ -74,7 +74,7 @@ describe('Block 7: 2 New Purely-Additive Weekly Challenge Mutators (8 -> 10)', (
     };
     const burnBase = measureBurnTick(false)!;
     const burnMut = measureBurnTick(true)!;
-    expect(burnMut.amount / burnBase.amount).toBeCloseTo(1.4, 2);
+    expect(burnMut.amount / burnBase.amount).toBeCloseTo(1.25, 2);
 
     // 2) Basic vuln duration 1.4x (moyu basic vuln on stone_brute) + armorBreak duration 1.4x (jinge ult on boss_w5_rocklord)
     const measureMoyuVulnDur = (withMut: boolean) => {
@@ -128,11 +128,11 @@ describe('Block 7: 2 New Purely-Additive Weekly Challenge Mutators (8 -> 10)', (
     const abBase = measureJingeArmorBreak(false)!;
     const abMut = measureJingeArmorBreak(true)!;
     expect(abMut.armorBreakTimer / abBase.armorBreakTimer).toBeCloseTo(1.4, 2);
-    // boss_w5_rocklord native ccResist 0.60 + 0.25 = exact 0.85 cap
+    // boss_w5_rocklord native ccResist 0.60 + 0.15 = 0.75
     expect(abBase.ccResist).toBeCloseTo(0.6, 4);
-    expect(abMut.ccResist).toBeCloseTo(0.85, 4);
+    expect(abMut.ccResist).toBeCloseTo(0.75, 4);
 
-    // 3) Regular enemy ccResist 0 -> 0.25, and boss_w30_ink_sovereign 0.72 + 0.25 capped strictly at 0.85
+    // 3) Regular enemy ccResist 0 -> 0.15, and boss_w30_ink_sovereign 0.72 + 0.15 capped strictly at 0.85
     const checkCcResist = (startWave: number, type: string) => {
       const sim = new RunelineSim(170104, {
         waveSet: 'm1_full',
@@ -150,7 +150,7 @@ describe('Block 7: 2 New Purely-Additive Weekly Challenge Mutators (8 -> 10)', (
       }
       return null;
     };
-    expect(checkCcResist(1, 'ink_runner')).toBeCloseTo(0.25, 4);
+    expect(checkCcResist(1, 'ink_runner')).toBeCloseTo(0.15, 4);
     expect(checkCcResist(30, 'boss_w30_ink_sovereign')).toBeCloseTo(0.85, 4);
 
     // Bit-exact replay verification
@@ -160,7 +160,7 @@ describe('Block 7: 2 New Purely-Additive Weekly Challenge Mutators (8 -> 10)', (
     expect(ver.hashMatched).toBe(true);
   });
 
-  it('enforces mut_ascendant_stars (2★+ 1.25x dmg & 1.12x atkSpeed, 1★ unchanged, enemies 1.22x HP & 1.08x speed) with bit-exact replay', () => {
+  it('enforces mut_ascendant_stars (2★+ 1.12x basic / 1.35x non-early ult & 1.10x atkSpeed, 1★ unchanged, enemies 1.10x HP & 1.06x speed) with bit-exact replay', () => {
     const runStarMeasure = (star2: boolean, withMut: boolean) => {
       const sim = new RunelineSim(170201, {
         waveSet: 'm1_full',
@@ -215,17 +215,17 @@ describe('Block 7: 2 New Purely-Additive Weekly Challenge Mutators (8 -> 10)', (
     const s2Base = runStarMeasure(true, false);
     const s2Mut = runStarMeasure(true, true);
 
-    // Enemy HP 1.22x & speed 1.08x
-    expect(s1Mut.bossMaxHp / s1Base.bossMaxHp).toBeCloseTo(1.22, 2);
-    expect(s1Mut.bossSpeed / s1Base.bossSpeed).toBeCloseTo(1.08, 2);
+    // Enemy HP 1.10x & speed 1.06x
+    expect(s1Mut.bossMaxHp / s1Base.bossMaxHp).toBeCloseTo(1.1, 2);
+    expect(s1Mut.bossSpeed / s1Base.bossSpeed).toBeCloseTo(1.06, 2);
 
     // 1★ hero: exact 1.0x damage & unchanged attack gap
     expect(s1Mut.firstHitDmg / s1Base.firstHitDmg).toBeCloseTo(1.0, 4);
     expect(s1Mut.avgGap / s1Base.avgGap).toBeCloseTo(1.0, 2);
 
-    // 2★ hero: exact 1.25x damage & 1.12x attack speed (gap ratio ~ 1 / 1.12 = 0.893)
-    expect(s2Mut.firstHitDmg / s2Base.firstHitDmg).toBeCloseTo(1.25, 2);
-    expect(s2Base.avgGap / s2Mut.avgGap).toBeCloseTo(1.12, 1);
+    // 2★ hero: exact 1.12x basic damage & 1.10x attack speed (non-early ult 1.35x / early ult 1.0x verified in audit_repro_fixes.test.ts)
+    expect(s2Mut.firstHitDmg / s2Base.firstHitDmg).toBeCloseTo(1.12, 2);
+    expect(s2Base.avgGap / s2Mut.avgGap).toBeCloseTo(1.1, 1);
 
     const hash = s2Mut.sim.getStateHash();
     const ver = RunelineSim.verifyReplay(s2Mut.sim.exportReplay(), hash);

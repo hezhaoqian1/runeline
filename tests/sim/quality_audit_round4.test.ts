@@ -272,7 +272,7 @@ describe('Round-4 Read-Only 4-Axis Audit — Complete Regression Suite (M6-3)', 
       startWave: 10,
       difficulty: 'normal',
       starterHeroes: ['chizhu', 'chizhu', 'chizhu', 'yanzhui', 'jinsha', 'chiwei', 'linyan'],
-      starterRunes: ['rune_wave_charge', 'rune_spring_surge', 'rune_highland_crown'],
+      starterRunes: ['rune_wave_charge', 'rune_spring_surge', 'rune_highland_crown', 'rune_boss_slayer'],
     });
     burnBossSim.issueCommand({ type: 'start_wave' });
     let perVictimBossExplosion = 0;

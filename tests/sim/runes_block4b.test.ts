@@ -119,7 +119,7 @@ describe('Block 4B: 4 Build-Around Scaling & Synergy-Payoff Runes (44 -> 48) + a
     expect(bulwarkPill.text).toContain('立刻 +10%伤');
     const burnPill = computeRewardImpact(mkRuneChoice('rune_burn_catalyst'), snapFit);
     expect(burnPill.tone).toBe('good');
-    expect(burnPill.text).toContain('对灼烧直伤+12%');
+    expect(burnPill.text).toContain('对灼烧直伤+9%');
     const tempoPill = computeRewardImpact(mkRuneChoice('rune_combo_tempo'), snapFit);
     expect(tempoPill.tone).toBe('good');
     expect(tempoPill.text).toContain('2 名');
@@ -173,7 +173,7 @@ describe('Block 4B: 4 Build-Around Scaling & Synergy-Payoff Runes (44 -> 48) + a
     expect(ver.hashMatched).toBe(true);
   });
 
-  it('applies rune_burn_catalyst exact 1.12x direct hit vs burning targets (1.0x clean) without amplifying burn DoT', () => {
+  it('applies rune_burn_catalyst exact 1.09x direct hit vs burning targets (1.0x clean) without amplifying burn DoT', () => {
     const measureChizhuVsBoss = (withRune: boolean) => {
       const sim = new RunelineSim(145201, {
         waveSet: 'm1_full',
@@ -212,7 +212,7 @@ describe('Block 4B: 4 Build-Around Scaling & Synergy-Payoff Runes (44 -> 48) + a
     const base = measureChizhuVsBoss(false);
     const withRune = measureChizhuVsBoss(true);
     expect(withRune.cleanBasic! / base.cleanBasic!).toBeCloseTo(1.0, 4);
-    expect(withRune.burningBasic! / base.burningBasic!).toBeCloseTo(1.12, 2);
+    expect(withRune.burningBasic! / base.burningBasic!).toBeCloseTo(1.09, 2);
     expect(withRune.burnTick! / base.burnTick!).toBeCloseTo(1.0, 4);
   });
 
@@ -483,7 +483,7 @@ describe('Block 4B: 4 Build-Around Scaling & Synergy-Payoff Runes (44 -> 48) + a
     expect(disc40.newlyUnlockedAchievements.some((a) => a.id === 'ach_rune_master_all')).toBe(true);
     expect(disc40.achievementShardsEarned).toBe(60);
 
-    // Reload persistence + Codex summary (48 runes / 94 total / 20 achievements)
+    // Reload persistence + Codex summary (48 runes / 94 total / 22 achievements)
     const reloaded = new MetaProgressStore(storage);
     const summary = getCodexProgressSummary(reloaded.getData());
     expect(summary.runes.total).toBe(48);

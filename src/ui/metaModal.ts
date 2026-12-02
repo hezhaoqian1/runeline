@@ -672,6 +672,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
         if (def.isFlying) traits.push('飞行');
         if (def.isStealth) traits.push('潜行');
         if (def.ccResist) traits.push(`控抗 ${Math.round(def.ccResist * 100)}%`);
+        if (def.kbResist) traits.push(`抗退 ${Math.round(def.kbResist * 100)}%`);
         if (def.bossSkillName) traits.push(`绝技·${def.bossSkillName}`);
 
         return `<div class="enemy-codex-card discovered${isBoss ? ' boss' : ''}" data-codex-enemy="${entry.id}" data-discovered="1">

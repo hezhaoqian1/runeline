@@ -101,18 +101,18 @@ export const WEEKLY_MUTATOR_DEFS: Readonly<Record<WeeklyMutatorId, WeeklyMutator
   mut_status_amplify: {
     id: 'mut_status_amplify',
     name: '蚀墨烈痕',
-    shortTag: '灼烧/破防+40% · 敌抗控+25%',
+    shortTag: '灼烧+25%破防+40%直伤+10% · 敌血+6%抗控+15%',
     color: 'vermilion',
-    desc: '所有灼烧持续伤害与破甲/易伤持续时长 +40%，但全敌军控制抗性额外 +25%（上限 85%）',
-    counterHint: '冰封减速收益降低，优先走焰脉灼烧、破甲易伤连携与裂势追击收割',
+    desc: '所有灼烧伤害 +25%、破甲/易伤时长 +40% 且对破防目标直伤 +10%，但敌军血量 +6% 且控制抗性 +15%（上限 85%）',
+    counterHint: '强化破甲易伤直伤追击与灼烧收割，同时敌军更耐打抗控，须靠裂势破防与绝机清线',
   },
   mut_ascendant_stars: {
     id: 'mut_ascendant_stars',
     name: '星芒齐辉',
-    shortTag: '2★+伤+25%攻速+12% · 敌血+22%速+8%',
+    shortTag: '2★+好/绝大招+35%普攻+12%/速+10% · 敌血+10%速+6%',
     color: 'gold',
-    desc: '所有 2★/3★ 英雄伤害额外 +25% 且攻速 +12%，但敌军全员血量 +22% 且移速 +8%',
-    counterHint: '三选一与重随优先追主力升星，高星核心成形后输出远超常规对局',
+    desc: '2★/3★ 英雄非过早无冲撞大招 +35%、普攻/持续伤害 +12% 且攻速 +10%，但敌军血量 +10% 且移速 +6%',
+    counterHint: '三选一优先追主力升星，高星核心须卡准绝机/好时机放招（过早散阵不享星芒增伤）',
   },
 };
 

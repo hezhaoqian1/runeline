@@ -845,7 +845,7 @@ export class HudController {
         <div class="choice-scroll puzzle-scroll" data-role="puzzle-scroll">
           <div class="choice-header">
             <div>
-              <h2>残局演武 · 八关战术破阵录</h2>
+              <h2>${formatPuzzleModalTitle()}</h2>
               <div class="choice-sub">1–2 波精调实战残局 · 检验地形换位、冰火连招、红警破招与碎盾消爆 · 首通即赠墨晶</div>
             </div>
             <div class="choice-actions-inline">
@@ -3861,7 +3861,7 @@ export class HudController {
       ? `${outcome.isNewBestWave ? 1 : 0}:${outcome.isNewBestEndlessWave ? 1 : 0}:${outcome.isNewDailyBest ? 1 : 0}:${outcome.isNewWeeklyBest ? 1 : 0}:${outcome.weeklyVerified ?? ''}:${outcome.weeklyVerifyError ?? ''}:${outcome.newlyUnlockedDifficulty ?? ''}:${outcome.inkShardsEarned}:${outcome.achievementShardsEarned}:${outcome.newlyUnlockedMilestones.map((m) => m.id).join(',')}:${outcome.newlyUnlockedAchievements.map((a) => a.id).join(',')}`
       : 'none';
     const puzzleOutcomeKey = puzzleOutcome
-      ? `${puzzleOutcome.ok ? 1 : 0}:${puzzleOutcome.firstClear ? 1 : 0}:${puzzleOutcome.isNewBest ? 1 : 0}:${puzzleOutcome.shardsEarned}:${puzzleOutcome.completedCount}:${puzzleOutcome.error ?? ''}`
+      ? `${puzzleOutcome.ok ? 1 : 0}:${puzzleOutcome.firstClear ? 1 : 0}:${puzzleOutcome.isNewBest ? 1 : 0}:${puzzleOutcome.shardsEarned}:${puzzleOutcome.achievementShardsEarned ?? 0}:${(puzzleOutcome.newlyUnlockedAchievements ?? []).map((a) => a.id).join(',')}:${puzzleOutcome.completedCount}:${puzzleOutcome.error ?? ''}`
       : 'none';
     const timelineSig = options.runTimeline
       ? `${options.runTimeline.waves.length}:${options.runTimeline.totalHpLost}:${options.runTimeline.totalBossInterrupts}`
@@ -3962,6 +3962,12 @@ export class HudController {
         } else {
           badges.push(
             `✓ 破阵成功（已获本关印章 · 累计 ${endMeta.completedPuzzles.length}/${ALL_PUZZLE_IDS.length}）· 可复制紧凑 RL2 分享码晒解`,
+          );
+        }
+        if (puzzleOutcome?.ok && puzzleOutcome.newlyUnlockedAchievements && puzzleOutcome.newlyUnlockedAchievements.length > 0) {
+          const names = puzzleOutcome.newlyUnlockedAchievements.map((a) => `「${a.title}」`).join('、');
+          badges.push(
+            `🏅 解锁成就：${names}（额外 +${puzzleOutcome.achievementShardsEarned ?? 0} 墨晶 · 当前余额 ${endMeta.inkShards}）`,
           );
         }
       } else {
@@ -4244,6 +4250,10 @@ export function shouldShowWelcomeModal(params: {
     !params.customOpen &&
     !params.puzzleOpen
   );
+}
+
+export function formatPuzzleModalTitle(): string {
+  return `残局演武 · ${ALL_PUZZLE_IDS.length} 关战术破阵录`;
 }
 
 export function resolveWeeklyRuleStripLabel(params: {

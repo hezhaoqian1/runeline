@@ -3,6 +3,7 @@ import {
   ALL_ENEMY_IDS,
   ALL_HERO_IDS,
   ALL_MAP_IDS,
+  ALL_PUZZLE_IDS,
   ALL_RUNE_IDS,
   ENDLESS_PACT_DEFS,
   ENEMY_DEFS,
@@ -74,7 +75,9 @@ export type AchievementId =
   | 'ach_ascension_2'
   | 'ach_ascension_3'
   | 'ach_endless_40'
-  | 'ach_pact_collector';
+  | 'ach_pact_collector'
+  | 'ach_puzzle_master'
+  | 'ach_weekly_clear';
 
 export interface AchievementDef {
   readonly id: AchievementId;
@@ -235,7 +238,7 @@ export const ENEMY_CODEX_META: Readonly<Record<EnemyId, EnemyCodexMeta>> = {
     firstWave: 14,
     firstWaveHint: '第 14 波起出没',
     roleTag: '护阵旗手',
-    mechanicSummary: '每 4.4 秒挥动墨幡，为 145px 内至多 4 名非首领友军附加 18% 墨盾（上限 30%）与 1.4 秒疾驰。',
+    mechanicSummary: '每 4.4 秒挥动墨幡，为 145px 内至多 4 名非首领友军附加 14% 墨盾（上限 30%）与 1.4 秒疾驰。',
     counterTip: '高台狙击优先速斩低甲墨幡魅，或以冰封定身断旗、用破阵绝机/破墨镇盾符集中碎盾。',
   },
   horn_charger: {
@@ -450,6 +453,22 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     shardReward: 50,
     icon: '策',
   },
+  {
+    id: 'ach_puzzle_master',
+    category: 'mastery',
+    title: '残局破阵',
+    desc: `通关全部 ${ALL_PUZZLE_IDS.length} 关「残局演武」战术解谜`,
+    shardReward: 60,
+    icon: '局',
+  },
+  {
+    id: 'ach_weekly_clear',
+    category: 'mastery',
+    title: '周赛封山',
+    desc: '通关任意 1 次「每周挑战」第 30 波',
+    shardReward: 50,
+    icon: '周',
+  },
 ];
 
 export const ALL_ACHIEVEMENT_IDS: readonly AchievementId[] = ACHIEVEMENTS.map((a) => a.id);
@@ -544,6 +563,7 @@ export function evaluateAchievements(
   const summary = getCodexProgressSummary(data);
   const clearedMaps = getClearedMapSet(data);
   const hasDailyVictory = Object.values(data.dailyRecords).some((r) => r.victory);
+  const hasWeeklyVictory = Object.values(data.weeklyRecords).some((r) => r.victory);
 
   const checks: Readonly<Record<AchievementId, boolean>> = {
     ach_first_blood: data.bestWave >= 2 || data.victories >= 1 || (ctx?.liveWaveCleared ?? 0) >= 1,
@@ -568,6 +588,8 @@ export function evaluateAchievements(
     ach_pact_collector:
       Math.max(data.bestRunPacts, ctx?.liveRunPactCount ?? 0) >= 2 ||
       summary.pacts.discovered >= 3,
+    ach_puzzle_master: data.completedPuzzles.length >= ALL_PUZZLE_IDS.length,
+    ach_weekly_clear: hasWeeklyVictory,
   };
 
   return ACHIEVEMENTS.filter((def) => !existing.has(def.id) && checks[def.id]);
@@ -666,6 +688,15 @@ function computeAchievementProgress(
         ratio: Math.max(curPacts / 3, curRun / 2),
       };
     }
+    case 'ach_puzzle_master': {
+      const cur = Math.min(ALL_PUZZLE_IDS.length, data.completedPuzzles.length);
+      return {
+        text: `已破阵 ${cur} / ${ALL_PUZZLE_IDS.length} 关`,
+        ratio: ALL_PUZZLE_IDS.length > 0 ? cur / ALL_PUZZLE_IDS.length : 0,
+      };
+    }
+    case 'ach_weekly_clear':
+      return { text: '在每周挑战中通关第 30 波', ratio: 0 };
   }
 }
 
