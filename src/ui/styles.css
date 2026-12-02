@@ -4223,6 +4223,7 @@ body {
 .replay-timeline-thumb {
   position: absolute;
   top: 50%;
+  z-index: 2;
   width: 13px;
   height: 13px;
   border-radius: 50%;
@@ -4236,6 +4237,190 @@ body {
 .replay-timeline:hover .replay-timeline-thumb {
   border-color: var(--rune-gold);
   transform: translate(-50%, -50%) scale(1.12);
+}
+
+.replay-timeline-markers {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.replay-marker {
+  position: absolute;
+  top: 50%;
+  width: 6px;
+  height: 10px;
+  border-radius: 3px;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 1px rgba(255, 250, 240, 0.9);
+}
+
+.replay-marker.problem {
+  background: #c53425;
+}
+
+.replay-marker.boss {
+  background: #c88a1c;
+}
+
+.replay-jump-problem-btn.hidden {
+  display: none;
+}
+
+.replay-jump-problem-btn.is-problem {
+  background: rgba(197, 66, 44, 0.14);
+  border-color: #b83b28;
+  color: #8f2216;
+  font-weight: 700;
+}
+
+.replay-jump-problem-btn.is-problem:hover {
+  background: rgba(197, 66, 44, 0.24);
+}
+
+.replay-jump-problem-btn.is-boss {
+  background: rgba(200, 138, 28, 0.16);
+  border-color: #b47714;
+  color: #7a4b00;
+  font-weight: 700;
+}
+
+.replay-jump-problem-btn.is-boss:hover {
+  background: rgba(200, 138, 28, 0.26);
+}
+
+/* M15-2: Per-wave battle timeline & jump-to-wave chips */
+.wave-timeline-section {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(139, 120, 92, 0.4);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.wave-timeline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.wave-timeline-summary {
+  font-size: 0.78em;
+  color: var(--ink-muted);
+}
+
+.wave-timeline-summary strong {
+  color: var(--ink);
+}
+
+.wave-jump-cta.problem {
+  background: rgba(197, 66, 44, 0.14);
+  border-color: #b83b28;
+  color: #8f2216;
+  font-weight: 700;
+}
+
+.wave-jump-cta.problem:hover {
+  background: rgba(197, 66, 44, 0.24);
+}
+
+.wave-jump-cta.boss {
+  background: rgba(200, 138, 28, 0.16);
+  border-color: #b47714;
+  color: #7a4b00;
+  font-weight: 700;
+}
+
+.wave-timeline-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 92px;
+  overflow-y: auto;
+  padding: 2px 1px;
+}
+
+.wave-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(141, 128, 106, 0.55);
+  background: rgba(248, 242, 229, 0.92);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 0.73em;
+  font-weight: 700;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: transform 0.1s ease, border-color 0.12s ease, background 0.12s ease;
+}
+
+.wave-chip:hover {
+  transform: translateY(-1px);
+  border-color: var(--rune-cyan);
+  background: #fffdf7;
+}
+
+.wave-chip.is-clean {
+  border-color: rgba(31, 138, 140, 0.45);
+  background: rgba(31, 138, 140, 0.08);
+  color: #164f51;
+}
+
+.wave-chip.is-boss {
+  border-color: rgba(186, 122, 16, 0.72);
+  background: rgba(200, 138, 28, 0.14);
+}
+
+.wave-chip.is-leak {
+  border-color: rgba(197, 66, 44, 0.75);
+  background: rgba(197, 66, 44, 0.13);
+  color: #8f2216;
+}
+
+.wave-chip.is-defeat {
+  border-color: #a91e14;
+  background: rgba(185, 34, 24, 0.22);
+  color: #7c130c;
+  box-shadow: 0 0 0 1px rgba(185, 34, 24, 0.28);
+}
+
+.wave-chip.is-current {
+  box-shadow: 0 0 0 2px var(--rune-cyan);
+  background: #fffdf5;
+}
+
+.wave-chip-boss {
+  font-size: 0.88em;
+  line-height: 1;
+}
+
+.wave-chip-tag {
+  font-size: 0.86em;
+  font-weight: 800;
+  padding: 0 3px;
+  border-radius: 3px;
+}
+
+.wave-chip-tag.leak {
+  background: rgba(197, 66, 44, 0.18);
+  color: #961d12;
+}
+
+.wave-chip-tag.defeat {
+  background: #a91e14;
+  color: #fffaf2;
+}
+
+.wave-chip-tag.break {
+  background: rgba(31, 138, 140, 0.18);
+  color: #125658;
 }
 
 /* M11-3: Weekly Fixed-Seed Special-Rules Challenge */

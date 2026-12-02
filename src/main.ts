@@ -84,6 +84,11 @@ import {
   type RunMode,
 } from './meta/storage';
 import {
+  WaveTimelineCollector,
+  collectTimelineFromReplay,
+  type ReplayTimelineSummary,
+} from './meta/replayTimeline';
+import {
   exportSaveBackupJson,
   formatSaveBackupSummary,
   importSaveBackupAtomic,
@@ -200,6 +205,8 @@ class RunelineApp {
   private replayActionNotice = '';
 
   private replayPlayer: ReplayPlayer | null = null;
+  private liveTimeline!: WaveTimelineCollector;
+  private endModalTimeline: ReplayTimelineSummary | null = null;
   private replayAccumulator = 0;
   private replayTheaterNotice = '';
   private replayTheaterNoticeTimer = 0;
@@ -283,6 +290,8 @@ class RunelineApp {
     this.welcomeOpen = isFreshSave && !this.onboarding.isWelcomeSeen();
     this.firstRunGuidedDraft = isFreshSave && this.onboarding.isEnabled();
     this.sim = this.createRunSim(DEFAULT_SEED);
+    this.liveTimeline = this.createLiveTimeline(this.sim);
+    this.endModalTimeline = null;
 
     this.scene = new BattleScene({
       onSlotClick: (slotIndex) => this.handleCanvasSlotClick(slotIndex),
@@ -690,6 +699,8 @@ class RunelineApp {
       onReplayTogglePause: () => this.toggleReplayPause(),
       onReplayCycleSpeed: () => this.cycleReplaySpeed(),
       onReplayNextWave: () => this.jumpReplayNextWave(),
+      onReplayJumpProblemWave: () => this.jumpReplayProblemOrBossWave(),
+      onReplayJumpToTick: (tick, wave) => this.jumpReplayToWaveTick(tick, wave),
       onReplayRestart: () => this.restartReplay(),
       onReplaySeekRatio: (ratio) => this.seekReplayRatio(ratio),
       onReplayCopyCode: () => this.copyActiveReplayShareCode(),
@@ -700,6 +711,7 @@ class RunelineApp {
       },
       onReplayExportCard: () => this.exportReplayRunCard(),
       onReplayExit: () => this.exitReplayPlayback(),
+      onEndJumpToWave: (tick, wave) => this.watchCurrentReplay(tick, wave),
       onEnterEndless: () => this.enterEndless(),
       onSelectMap: (mapId) => this.selectMap(mapId),
       onSelectDifficulty: (difficulty) => this.selectDifficulty(difficulty),
@@ -1049,6 +1061,8 @@ class RunelineApp {
 
     const snap = restored.sim.getSnapshot();
     this.sim = restored.sim;
+    this.liveTimeline = collectTimelineFromReplay(record.replay).collector;
+    this.endModalTimeline = null;
     this.runMode = record.mode;
     this.todayDailyDate = getDailyChallengeDateKey();
     this.activeRunDailyDate = record.dailyDate ?? this.todayDailyDate;
@@ -1970,7 +1984,7 @@ class RunelineApp {
     );
   }
 
-  private watchCurrentReplay(): void {
+  private watchCurrentReplay(initialSeekTick?: number, initialWaveNumber?: number): void {
     const rep = this.sim.exportReplay();
     const hash = this.sim.getStateHash();
     const label = this.formatReplayLabel(
@@ -1979,7 +1993,20 @@ class RunelineApp {
       this.runMode === 'daily' ? this.activeRunDailyDate : undefined,
       this.runMode === 'weekly' ? this.activeRunWeeklyKey : undefined,
     );
-    this.startReplayPlayback(rep, hash, label);
+    const snap = this.sim.getSnapshot();
+    const precomputed =
+      this.endModalTimeline && this.endModalTimeline.totalTicks === rep.totalTicks
+        ? this.endModalTimeline
+        : this.liveTimeline.build(rep.totalTicks, snap.baseHp, snap.phase);
+    this.startReplayPlayback(
+      rep,
+      hash,
+      label,
+      CURRENT_BALANCE_VERSION,
+      initialSeekTick,
+      initialWaveNumber,
+      precomputed,
+    );
   }
 
   private watchRecordedRun(runId: string): void {
@@ -2033,11 +2060,20 @@ class RunelineApp {
     expectedHash: string | undefined,
     label: string,
     balanceVersion = CURRENT_BALANCE_VERSION,
+    initialSeekTick?: number,
+    initialWaveNumber?: number,
+    precomputedTimeline?: ReplayTimelineSummary | null,
   ): void {
     this.blurActiveElement();
     this.audio.unlock();
     try {
-      const player = new ReplayPlayer(replay, expectedHash, label, balanceVersion);
+      const player = new ReplayPlayer(
+        replay,
+        expectedHash,
+        label,
+        balanceVersion,
+        precomputedTimeline,
+      );
       this.replayPlayer = player;
       this.replayAccumulator = 0;
       this.replayTheaterNotice = '';
@@ -2059,7 +2095,19 @@ class RunelineApp {
       this.scene.resetEffects();
       this.scene.setSelection(null, this.hoveredSlot, null);
       this.audio.playSwap();
-      const initEvents = player.getSim().drainEvents();
+      let initEvents: readonly SimEvent[];
+      if (initialWaveNumber !== undefined && Number.isInteger(initialWaveNumber)) {
+        const jump = player.jumpToWave(initialWaveNumber);
+        initEvents = jump.target
+          ? jump.result.events
+          : initialSeekTick !== undefined
+            ? player.seekToTick(initialSeekTick, `跳至第 ${initialWaveNumber} 波`).events
+            : player.getSim().drainEvents();
+      } else if (initialSeekTick !== undefined && Number.isFinite(initialSeekTick)) {
+        initEvents = player.seekToTick(initialSeekTick).events;
+      } else {
+        initEvents = player.getSim().drainEvents();
+      }
       this.syncReplayVisuals(initEvents, 0);
     } catch (err) {
       this.audio.playInvalid();
@@ -2129,6 +2177,41 @@ class RunelineApp {
     this.blurActiveElement();
     this.audio.unlock();
     const res = this.replayPlayer.jumpToNextWave();
+    this.replayAccumulator = 0;
+    this.lastFrameMs = performance.now();
+    this.scene.resetEffects();
+    this.audio.playSwap();
+    this.syncReplayVisuals(res.events, 0);
+  }
+
+  private jumpReplayProblemOrBossWave(): void {
+    if (!this.replayPlayer) return;
+    this.blurActiveElement();
+    this.audio.unlock();
+    const tl = this.replayPlayer.getTimeline();
+    const jump =
+      tl.problemWaves.length > 0
+        ? this.replayPlayer.jumpToNextProblemWave()
+        : this.replayPlayer.jumpToNextBossWave();
+    if (!jump.target) {
+      this.audio.playInvalid();
+      return;
+    }
+    this.replayAccumulator = 0;
+    this.lastFrameMs = performance.now();
+    this.scene.resetEffects();
+    this.audio.playSwap();
+    this.syncReplayVisuals(jump.result.events, 0);
+  }
+
+  private jumpReplayToWaveTick(targetTick: number, waveNumber: number): void {
+    if (!this.replayPlayer) return;
+    this.blurActiveElement();
+    this.audio.unlock();
+    const jump = this.replayPlayer.jumpToWave(waveNumber);
+    const res = jump.target
+      ? jump.result
+      : this.replayPlayer.seekToTick(targetTick, `跳至第 ${waveNumber} 波`);
     this.replayAccumulator = 0;
     this.lastFrameMs = performance.now();
     this.scene.resetEffects();
@@ -2305,6 +2388,7 @@ class RunelineApp {
     if (this.sim.issueCommand({ type: 'enter_endless' })) {
       this.runRecorded = false;
       this.lastRunOutcome = null;
+      this.endModalTimeline = null;
       this.endReplayStatus = '';
       this.audio.playSwap();
       this.flushEventsAndRender(0);
@@ -2892,8 +2976,27 @@ class RunelineApp {
     this.startFreshRun(nextSeed, 'standard');
   }
 
+  private createLiveTimeline(sim: RunelineSim): WaveTimelineCollector {
+    const snap = sim.getSnapshot();
+    return new WaveTimelineCollector(snap.baseHp, sim.exportReplay().options);
+  }
+
+  private syncLiveTimeline(snap: SimSnapshot, events: readonly SimEvent[]): void {
+    if (events.length > 0) {
+      this.liveTimeline.ingestEvents(events);
+    }
+    if (snap.phase !== 'wave') {
+      this.liveTimeline.syncBaseHp(snap.baseHp);
+    }
+    if ((snap.phase === 'victory' || snap.phase === 'defeat') && this.endModalTimeline === null) {
+      this.endModalTimeline = this.liveTimeline.build(snap.tick, snap.baseHp, snap.phase);
+    }
+  }
+
   private startFreshRun(seed: number, mode: RunMode): void {
     this.sim = this.createRunSim(seed, mode);
+    this.liveTimeline = this.createLiveTimeline(this.sim);
+    this.endModalTimeline = null;
     this.runRecorded = false;
     this.endlessContinuationBase = null;
     this.lastRunOutcome = null;
@@ -2943,6 +3046,7 @@ class RunelineApp {
   private flushEventsAndRender(dtSec: number): void {
     const events = this.sim.drainEvents();
     const snap = this.sim.getSnapshot();
+    this.syncLiveTimeline(snap, events);
     this.lastNonWaveSnap = snap.phase === 'wave' ? null : snap;
     this.lastWaveSnap = snap.phase === 'wave' ? snap : null;
     this.forceWaveRefresh = false;
@@ -3058,6 +3162,11 @@ class RunelineApp {
       replayState: this.replayPlayer ? this.replayPlayer.getState() : null,
       replayTheaterNotice: this.replayTheaterNotice,
       replayAnalyticsOpen: this.replayAnalyticsOpen,
+      runTimeline: this.replayPlayer
+        ? this.replayPlayer.getTimeline()
+        : snap.phase === 'victory' || snap.phase === 'defeat'
+          ? this.endModalTimeline
+          : null,
       metaModal: {
         open: this.metaModalOpen,
         activeTab: this.metaTab,
@@ -3274,6 +3383,7 @@ class RunelineApp {
 
     const events: SimEvent[] = this.sim.drainEvents();
     const snap = this.sim.getSnapshot();
+    this.syncLiveTimeline(snap, events);
     this.lastNonWaveSnap = snap.phase === 'wave' ? null : snap;
     this.lastWaveSnap = snap.phase === 'wave' ? snap : null;
     this.maybeRecordFinishedRun(snap, events);

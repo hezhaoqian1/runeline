@@ -13,6 +13,12 @@ import {
   formatBalanceVersionNotice,
   resolveBalanceVersion,
 } from './balanceVersion';
+import {
+  analyzeReplayTimeline,
+  findNextJumpWave,
+  type ReplayTimelineSummary,
+  type WaveTimelineEntry,
+} from './replayTimeline';
 
 export type ReplaySpeed = 1 | 2 | 4;
 
@@ -97,12 +103,14 @@ export class ReplayPlayer {
   private lastActionLabel = '回放就绪';
   private finalHash: string | null = null;
   private hashMatched: boolean | null = null;
+  private cachedTimeline: ReplayTimelineSummary | null = null;
 
   constructor(
     replay: SimReplay,
     expectedHash?: string,
     label = '',
     balanceVersion = CURRENT_BALANCE_VERSION,
+    precomputedTimeline?: ReplayTimelineSummary | null,
   ) {
     if (!Number.isInteger(replay.totalTicks) || replay.totalTicks < 0) {
       throw new RangeError(`Invalid replay totalTicks: ${replay.totalTicks}`);
@@ -113,6 +121,10 @@ export class ReplayPlayer {
     this.balanceVersion = resolveBalanceVersion(balanceVersion);
     this.balanceVersionNotice = formatBalanceVersionNotice(this.balanceVersion);
     this.balanceVersionMismatch = this.balanceVersionNotice !== null;
+    this.cachedTimeline =
+      precomputedTimeline && precomputedTimeline.totalTicks === replay.totalTicks
+        ? precomputedTimeline
+        : null;
     const ordered = [...replay.commands].sort((a, b) => a.tick - b.tick);
     for (let i = 0; i < ordered.length; i++) {
       const t = ordered[i]!.tick;
@@ -185,6 +197,17 @@ export class ReplayPlayer {
 
   getSnapshot(): SimSnapshot {
     return this.sim.getSnapshot();
+  }
+
+  /**
+   * Lazily computes and caches the full deterministic per-wave battle timeline
+   * (leaks, HP loss, boss interrupts, ult timing breakdown) for this replay.
+   */
+  getTimeline(): ReplayTimelineSummary {
+    if (!this.cachedTimeline) {
+      this.cachedTimeline = analyzeReplayTimeline(this.replay);
+    }
+    return this.cachedTimeline;
   }
 
   getState(): ReplayPlayerState {
@@ -311,7 +334,7 @@ export class ReplayPlayer {
    * Seeks bit-exactly to any tick in [0, totalTicks] by fast-forwarding from current tick
    * (or from tick 0 when seeking backward), returning only landing-tick events.
    */
-  seekToTick(rawTargetTick: number): ReplayAdvanceResult {
+  seekToTick(rawTargetTick: number, customActionLabel?: string): ReplayAdvanceResult {
     const clamped = Math.max(
       0,
       Math.min(this.replay.totalTicks, Math.round(Number.isFinite(rawTargetTick) ? rawTargetTick : 0)),
@@ -329,7 +352,7 @@ export class ReplayPlayer {
       stepsRun += 1;
       commandsExecuted += this.applyCommandsAtCurrentTick(false).executed;
     }
-    const events = stepsRun > 0 || rewound ? this.sim.drainEvents() : [];
+    const events = this.sim.drainEvents();
     let justFinished = false;
     if (this.currentTick >= this.replay.totalTicks) {
       if (!this.finished) {
@@ -338,8 +361,79 @@ export class ReplayPlayer {
       }
     } else {
       const snap = this.sim.getSnapshot();
-      this.lastActionLabel = `定位至第 ${snap.wave} 波`;
+      this.lastActionLabel = customActionLabel ?? `定位至第 ${snap.wave} 波`;
     }
     return { stepsRun, events, commandsExecuted, justFinished };
+  }
+
+  /**
+   * Jumps bit-exactly to the start tick of a specific combat wave number.
+   */
+  jumpToWave(waveNumber: number): {
+    readonly result: ReplayAdvanceResult;
+    readonly target: WaveTimelineEntry | null;
+  } {
+    const target = this.getTimeline().waves.find((w) => w.wave === waveNumber) ?? null;
+    if (!target) {
+      return {
+        result: { stepsRun: 0, events: [], commandsExecuted: 0, justFinished: false },
+        target: null,
+      };
+    }
+    const tag = target.defeatedHere
+      ? '（失守波）'
+      : target.hpLost > 0
+        ? `（掉血 -${target.hpLost} 命）`
+        : target.isBossWave && target.bossName
+          ? `（首领·${target.bossName}）`
+          : '';
+    const result = this.seekToTick(target.startTick, `跳至第 ${target.wave} 波${tag}`);
+    return { result, target };
+  }
+
+  /**
+   * Cycles to the next wave with HP loss / defeat (wrapping to the first problem wave).
+   */
+  jumpToNextProblemWave(): {
+    readonly result: ReplayAdvanceResult;
+    readonly target: WaveTimelineEntry | null;
+  } {
+    const timeline = this.getTimeline();
+    const snap = this.sim.getSnapshot();
+    const target = findNextJumpWave(timeline.problemWaves, this.currentTick, snap.wave, snap.phase);
+    if (!target) {
+      return {
+        result: { stepsRun: 0, events: [], commandsExecuted: 0, justFinished: false },
+        target: null,
+      };
+    }
+    const suffix = target.defeatedHere
+      ? target.hpLost > 0
+        ? `（掉血 -${target.hpLost} 命 · 失守）`
+        : '（失守波）'
+      : `（掉血 -${target.hpLost} 命）`;
+    const result = this.seekToTick(target.startTick, `跳至问题波 W${target.wave}${suffix}`);
+    return { result, target };
+  }
+
+  /**
+   * Cycles to the next Boss wave (used when a run is flawless with 0 HP lost).
+   */
+  jumpToNextBossWave(): {
+    readonly result: ReplayAdvanceResult;
+    readonly target: WaveTimelineEntry | null;
+  } {
+    const timeline = this.getTimeline();
+    const snap = this.sim.getSnapshot();
+    const target = findNextJumpWave(timeline.bossWaves, this.currentTick, snap.wave, snap.phase);
+    if (!target) {
+      return {
+        result: { stepsRun: 0, events: [], commandsExecuted: 0, justFinished: false },
+        target: null,
+      };
+    }
+    const bossLabel = target.bossName ? ` · ${target.bossName}` : '';
+    const result = this.seekToTick(target.startTick, `跳至首领波 W${target.wave}${bossLabel}`);
+    return { result, target };
   }
 }
