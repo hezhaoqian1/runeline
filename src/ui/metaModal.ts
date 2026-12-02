@@ -28,6 +28,7 @@ import {
   getDailyChallengeStats,
   getEnemyCodexEntries,
   getHeroCodexEntries,
+  getMapCodexEntries,
   getNextAscensionGoal,
   getPactCodexEntries,
   getRuneCodexEntries,
@@ -42,7 +43,14 @@ import {
 } from '../meta/storage';
 
 export type MetaTab = 'records' | 'unlocks' | 'replay';
-export type CodexSubTab = 'heroes' | 'runes' | 'enemies' | 'pacts' | 'achievements' | 'milestones';
+export type CodexSubTab =
+  | 'heroes'
+  | 'runes'
+  | 'enemies'
+  | 'pacts'
+  | 'maps'
+  | 'achievements'
+  | 'milestones';
 export type RuneCodexFilter =
   | 'all'
   | 'locked'
@@ -60,6 +68,7 @@ export function isCodexSubTab(val: string | undefined): val is CodexSubTab {
     val === 'runes' ||
     val === 'enemies' ||
     val === 'pacts' ||
+    val === 'maps' ||
     val === 'achievements' ||
     val === 'milestones'
   );
@@ -410,6 +419,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
             <button class="codex-overview-chip${codexSubTab === 'runes' ? ' active' : ''}" type="button" data-codex-subtab="runes">符文 ${summary.runes.discovered}/${summary.runes.total}</button>
             <button class="codex-overview-chip${codexSubTab === 'enemies' ? ' active' : ''}" type="button" data-codex-subtab="enemies">山魅 ${summary.enemies.discovered}/${summary.enemies.total}</button>
             <button class="codex-overview-chip${codexSubTab === 'pacts' ? ' active' : ''}" type="button" data-codex-subtab="pacts">奇策 ${summary.pacts.discovered}/${summary.pacts.total}</button>
+            <button class="codex-overview-chip${codexSubTab === 'maps' ? ' active' : ''}" type="button" data-codex-subtab="maps">山道 ${summary.maps.discovered}/${summary.maps.total}</button>
             <button class="codex-overview-chip ach${codexSubTab === 'achievements' ? ' active' : ''}" type="button" data-codex-subtab="achievements">🏆 成就 ${summary.achievementsUnlocked}/${summary.achievementsTotal}</button>
             <button class="codex-overview-chip${codexSubTab === 'milestones' ? ' active' : ''}" type="button" data-codex-subtab="milestones">里程碑 ${unlockedSet.size}/${META_MILESTONES.length}</button>
           </div>
@@ -723,6 +733,37 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
       sectionHtml = `
         <div class="meta-section-title">无尽奇策图鉴（已点亮 ${pactDisc} / ${pactEntries.length} · 仅在通关第 30 波后的无尽首领战后三选一出现）</div>
         <div class="pact-codex-grid" data-role="pact-codex-grid">${pactEntries.map(renderPactCard).join('')}</div>
+      `;
+    } else if (codexSubTab === 'maps') {
+      const mapEntries = getMapCodexEntries(metaData);
+      const clearedMapCount = mapEntries.filter((e) => e.cleared).length;
+      const renderMapCard = (entry: (typeof mapEntries)[number]): string => {
+        const { def, meta, cleared, clearedTiers, bestEndlessWave } = entry;
+        const ley = def.ascensionLeyline;
+        const tierBadges = ALL_DIFFICULTY_IDS.map((dId) => {
+          const d = DIFFICULTY_DEFS[dId];
+          const done = clearedTiers.includes(dId);
+          return `<span class="enemy-stat-pill">${escapeHtml(d.tierLabel)}${done ? ' ✓' : ''}</span>`;
+        }).join('');
+        const endlessPill =
+          bestEndlessWave > 30
+            ? `<span class="enemy-stat-pill">无尽最高 W${bestEndlessWave}</span>`
+            : '';
+        return `<div class="pact-codex-card color-${ley.color} ${cleared ? 'discovered' : 'undiscovered'}" data-codex-map="${entry.id}" data-cleared="${cleared ? '1' : '0'}">
+          <div class="codex-head">
+            <strong>${escapeHtml(def.name)}</strong>
+            <span class="codex-badge ${cleared ? 'discovered' : 'undisc'}">${cleared ? '★ 已通关' : '待征服'}</span>
+          </div>
+          <div class="pact-codex-headline">${escapeHtml(def.tagline)} · ${escapeHtml(meta.layoutStyle)}</div>
+          <div class="enemy-stat-row">${tierBadges}${endlessPill}</div>
+          <div class="enemy-mech-text">${escapeHtml(meta.terrainFeature)}</div>
+          <div class="codex-sub">飞升地脉·${escapeHtml(ley.name)}：${escapeHtml(ley.shortTag)}</div>
+          <div class="enemy-counter-box"><b>推荐打法：</b>${escapeHtml(meta.recommendedPlaystyle)}</div>
+        </div>`;
+      };
+      sectionHtml = `
+        <div class="meta-section-title">山道地脉图鉴（已通关 ${clearedMapCount} / ${mapEntries.length} 张山道 · 全部通关解锁成就「山河踏遍」）</div>
+        <div class="pact-codex-grid" data-role="map-codex-grid">${mapEntries.map(renderMapCard).join('')}</div>
       `;
     } else if (codexSubTab === 'achievements') {
       const achEntries = getAchievementCodexEntries(metaData);

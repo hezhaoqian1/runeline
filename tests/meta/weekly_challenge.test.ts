@@ -105,8 +105,9 @@ describe('M11-3: Weekly Fixed-Seed Special-Rules Challenge & Replay-Verified Bes
     expect(formatTimeUntilNextWeeklyReset(tue)).toMatch(/^\d+天\d{2}时$/);
     expect(formatTimeUntilNextWeeklyReset(sun)).toMatch(/^\d{2}时\d{2}分$/);
 
-    // Consecutive 4 weeks cover all 4 unique maps
+    // Consecutive 5 weeks cover all 5 unique maps
     const maps = new Set<MapId>([
+      getWeeklyChallengeMapId('2026-W48'),
       getWeeklyChallengeMapId('2026-W49'),
       getWeeklyChallengeMapId('2026-W50'),
       getWeeklyChallengeMapId('2026-W51'),

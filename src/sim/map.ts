@@ -189,16 +189,61 @@ const INK_SPIRAL_SLOTS: readonly RuneSlotDef[] = [
   { index: 7, hotkey: 8, x: 655, y: 228, terrain: 'choke', label: '隘口' },
 ];
 
+// Map 5 (镜湖双渡): Orthogonal Figure-8 ("∞") twin-loop stone bridge crossing at (530, 328)
+// 2 highland / 2 choke / 4 spring (first 4-spring map, with 4 West<->East mirrored cross-bank slot pairs)
+export const MIRROR_CROSSING_BRIDGE_CENTER: Vec2 = { x: 530, y: 328 };
+
+export const MIRROR_CROSSING_PAIRS: readonly (readonly [number, number])[] = [
+  [0, 7], // 北岸外侧：高台(1号位) ↔ 泉眼(8号位)
+  [1, 6], // 北桥双岸：隘口(2号位) ↔ 泉眼(7号位)
+  [2, 5], // 南桥双岸：泉眼(3号位) ↔ 隘口(6号位)
+  [3, 4], // 南岸外侧：泉眼(4号位) ↔ 高台(5号位)
+];
+
+const MIRROR_CROSSING_WAYPOINTS: readonly Vec2[] = [
+  { x: 125, y: 140 },
+  { x: 500, y: 140 },
+  { x: 530, y: 170 },
+  { x: 530, y: 485 },
+  { x: 560, y: 515 },
+  { x: 875, y: 515 },
+  { x: 905, y: 485 },
+  { x: 905, y: 170 },
+  { x: 875, y: 140 },
+  { x: 750, y: 140 },
+  { x: 720, y: 170 },
+  { x: 720, y: 298 },
+  { x: 690, y: 328 },
+  { x: 155, y: 328 },
+  { x: 125, y: 358 },
+  { x: 125, y: 485 },
+  { x: 155, y: 515 },
+  { x: 305, y: 515 },
+];
+
+const MIRROR_CROSSING_SLOTS: readonly RuneSlotDef[] = [
+  { index: 0, hotkey: 1, x: 235, y: 234, terrain: 'highland', label: '高台' },
+  { index: 1, hotkey: 2, x: 432, y: 234, terrain: 'choke', label: '隘口' },
+  { index: 2, hotkey: 3, x: 432, y: 422, terrain: 'spring', label: '泉眼' },
+  { index: 3, hotkey: 4, x: 235, y: 422, terrain: 'spring', label: '泉眼' },
+  { index: 4, hotkey: 5, x: 810, y: 422, terrain: 'highland', label: '高台' },
+  { index: 5, hotkey: 6, x: 628, y: 422, terrain: 'choke', label: '隘口' },
+  { index: 6, hotkey: 7, x: 625, y: 234, terrain: 'spring', label: '泉眼' },
+  { index: 7, hotkey: 8, x: 812, y: 234, terrain: 'spring', label: '泉眼' },
+];
+
 const QINGYA_BUILT = buildSegments(QINGYA_WAYPOINTS);
 const YOUJIAN_BUILT = buildSegments(YOUJIAN_WAYPOINTS);
 const STAR_SUMMIT_BUILT = buildSegments(STAR_SUMMIT_WAYPOINTS);
 const INK_SPIRAL_BUILT = buildSegments(INK_SPIRAL_WAYPOINTS);
+const MIRROR_CROSSING_BUILT = buildSegments(MIRROR_CROSSING_WAYPOINTS);
 
 const MAP_SEGMENTS: Readonly<Record<MapId, readonly PathSegment[]>> = {
   qingya_trail: QINGYA_BUILT.segments,
   youjian_ravine: YOUJIAN_BUILT.segments,
   star_summit: STAR_SUMMIT_BUILT.segments,
   ink_spiral: INK_SPIRAL_BUILT.segments,
+  mirror_crossing: MIRROR_CROSSING_BUILT.segments,
 };
 
 export const MAP_DEFS: Readonly<Record<MapId, MapDef>> = {
@@ -293,6 +338,30 @@ export const MAP_DEFS: Readonly<Record<MapId, MapDef>> = {
     ],
     sealPos: { x: 318, y: 286 },
   },
+  mirror_crossing: {
+    id: 'mirror_crossing',
+    name: '镜湖双渡',
+    tagline: '双环映桥 · 2高台 / 2隘口 / 4泉眼',
+    ascensionLeyline: {
+      id: 'leyline_mirror_tide',
+      name: '镜湖双映脉',
+      color: 'cyan',
+      shortTag: '镜映直伤/大招+18%·暴击+12%·碎盾+30%·绝机对岸+10能 · 敌速+4%',
+      desc: '飞升层激活：固有「镜映连结」（1↔8、2↔7、3↔6、4↔5 同羁绊跨岸共享50%地形，破阵绝机为对岸回6能）与「双渡急澜」（敌军过双渡桥加速28%且初过凝14%墨盾）全面升级——镜映搭档直伤与大招 +18%、暴击 +12%、碎盾 +30%、绝机对岸充能升至 +10；但湖风令敌军全员移速 +4%。',
+      counterHint: '沿 1↔8 / 2↔7 / 3↔6 / 4↔5 成对布设同系双核激活镜映连结，以碎盾与控场碾压双渡急澜',
+    },
+    waypoints: MIRROR_CROSSING_WAYPOINTS,
+    totalLength: MIRROR_CROSSING_BUILT.totalLength,
+    slots: MIRROR_CROSSING_SLOTS,
+    terraceRects: [
+      { x: 178, y: 186, w: 306, h: 94 },
+      { x: 178, y: 374, w: 306, h: 94 },
+      { x: 576, y: 186, w: 98, h: 94 },
+      { x: 762, y: 186, w: 98, h: 94 },
+      { x: 576, y: 374, w: 286, h: 94 },
+    ],
+    sealPos: { x: 1005, y: 120 },
+  },
 };
 
 export const ALL_MAP_IDS: readonly MapId[] = [
@@ -300,7 +369,22 @@ export const ALL_MAP_IDS: readonly MapId[] = [
   'youjian_ravine',
   'star_summit',
   'ink_spiral',
+  'mirror_crossing',
 ];
+
+export function getMapMirrorPairs(mapId?: MapId): readonly (readonly [number, number])[] {
+  return mapId === 'mirror_crossing' ? MIRROR_CROSSING_PAIRS : [];
+}
+
+export function getMapMirrorPartnerSlot(mapId: MapId | undefined, slotIndex: number): number | null {
+  if (mapId !== 'mirror_crossing') return null;
+  for (let i = 0; i < MIRROR_CROSSING_PAIRS.length; i++) {
+    const [a, b] = MIRROR_CROSSING_PAIRS[i]!;
+    if (a === slotIndex) return b;
+    if (b === slotIndex) return a;
+  }
+  return null;
+}
 
 export function getMapExitGateCenter(mapId?: MapId): Vec2 {
   const def = getMapDef(mapId);

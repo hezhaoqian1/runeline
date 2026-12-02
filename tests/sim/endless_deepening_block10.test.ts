@@ -160,7 +160,7 @@ describe('Block 10: Endless Mode Deepening (无尽余潮深化 — 后期机制�
     expect(ENDLESS_MILESTONES.reduce((sum, m) => sum + m.shardReward, 0)).toBe(460);
     expect(isValidEndlessMilestoneId('endless_w50')).toBe(true);
     expect(isValidEndlessMilestoneId('__proto__')).toBe(false);
-    expect(ACHIEVEMENTS.length).toBe(24);
+    expect(ACHIEVEMENTS.length).toBe(25);
 
     // Phase progression & Twin-Boss schedule (W50, W60, W70...)
     expect(isEndlessTwinBossWave(35)).toBe(false);
@@ -985,9 +985,10 @@ describe('Block 10: Endless Mode Deepening (无尽余潮深化 — 后期机制�
       'pact_blood_forge',
     ]);
 
-    // Tampered prototype key in bestEndlessByMap must be rejected cleanly
+    // Tampered key in bestEndlessByMap must be rejected by field validation even with valid checksum
     const tampered = JSON.parse(backupJson);
     tampered.meta.bestEndlessByMap = { invalid_map: 55 };
+    tampered.checksum = computeSaveBackupChecksum(tampered.meta, tampered.settings);
     const badRes = validateAndParseSaveBackup(JSON.stringify(tampered));
     expect(badRes.ok).toBe(false);
 

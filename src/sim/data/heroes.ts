@@ -487,10 +487,16 @@ export function computeProjectedHeroRange(
   runeBonuses?: Pick<RuneBonuses, 'highlandExtraRange' | 'globalRangeMult'>,
   weeklyMutators?: readonly WeeklyMutatorId[],
   extraTerrainBonusRatio = 0,
+  mirrorSharedHighland = false,
 ): number {
   const highlandExtra = runeBonuses?.highlandExtraRange ?? 0;
   const globalMult = runeBonuses?.globalRangeMult ?? 1;
-  const terrainRangeMult = getTerrainBonus(terrain, weeklyMutators, extraTerrainBonusRatio).rangeMult;
+  let terrainRangeMult = getTerrainBonus(terrain, weeklyMutators, extraTerrainBonusRatio).rangeMult;
+  if (mirrorSharedHighland && terrain !== 'highland') {
+    const sharedHighlandDelta =
+      (getTerrainBonus('highland', weeklyMutators, extraTerrainBonusRatio).rangeMult - 1) * 0.5;
+    terrainRangeMult += sharedHighlandDelta;
+  }
   const base =
     terrain === 'highland' && highlandExtra > 0
       ? HERO_DEFS[heroId].range * (terrainRangeMult + highlandExtra)

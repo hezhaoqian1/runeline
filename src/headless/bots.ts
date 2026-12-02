@@ -1,5 +1,6 @@
 import {
   HERO_DEFS,
+  MIRROR_CROSSING_PAIRS,
   RUNE_DEFS,
   getMapDef,
   getHeroTerrainFit,
@@ -204,7 +205,33 @@ const SLOT_LANE_PRIORITY_BY_MAP: Readonly<Record<MapId, readonly number[]>> = {
   star_summit: [1.12, 1.2, 1.24, 1.24, 1.26, 1.26, 1.18, 1.1],
   // 太极墨涡: inner-ring chokes (1,2,3,7) & center gate watchtower highland (6) command dual outer/inner spiral crossfire
   ink_spiral: [1.16, 1.24, 1.26, 1.2, 1.12, 1.1, 1.24, 1.26],
+  // 镜湖双渡: central bridge flanks (1,2,5,6) command double figure-8 crossings; mirrored outer banks (0,3,4,7) complete cross-bank pairs
+  mirror_crossing: [1.16, 1.26, 1.24, 1.16, 1.16, 1.26, 1.24, 1.16],
 };
+
+function areMirrorPairHeroes(a: HeroId, b: HeroId): boolean {
+  if (a === b) return false;
+  const ta = HERO_DEFS[a].tags;
+  const tb = HERO_DEFS[b].tags;
+  return ta[0] === tb[0] || ta[0] === tb[1] || ta[1] === tb[0] || ta[1] === tb[1];
+}
+
+function computeMirrorBoardBonus(
+  slotIds: readonly (HeroId | null)[],
+  isAscensionMirrorLeyline: boolean,
+): number {
+  const pairVal = isAscensionMirrorLeyline ? 42 : 28;
+  let bonus = 0;
+  for (let i = 0; i < MIRROR_CROSSING_PAIRS.length; i++) {
+    const [a, b] = MIRROR_CROSSING_PAIRS[i]!;
+    const hA = slotIds[a];
+    const hB = slotIds[b];
+    if (hA && hB && areMirrorPairHeroes(hA, hB)) {
+      bonus += pairVal;
+    }
+  }
+  return bonus;
+}
 
 export function scoreHeroForArchetype(
   heroId: HeroId,
@@ -274,6 +301,11 @@ export function scoreHeroForArchetype(
       score += 11;
     }
     if (SHIELD_ULT_HEROES.has(heroId)) score += 5;
+  } else if (ley === 'leyline_mirror_tide') {
+    // Reward heroes sharing tags with already-deployed distinct heroes to complete cross-bank Mirror Links
+    const sharesTagWithAlly = snapshot.heroes.some((h) => areMirrorPairHeroes(h.id, heroId));
+    if (sharesTagWithAlly) score += 9;
+    if (getHeroTerrainFit(heroId, 'spring').fit === 'ideal') score += 4;
   }
 
   return score;
@@ -403,6 +435,16 @@ export function scoreRuneForArchetype(
       runeId === 'rune_perfect_echo'
     ) {
       score += 7;
+    }
+  } else if (ley === 'leyline_mirror_tide') {
+    if (
+      runeId === 'rune_spring_surge' ||
+      runeId === 'rune_ink_breaker' ||
+      runeId === 'rune_perfect_echo' ||
+      runeId === 'rune_crit_edge' ||
+      runeId === 'rune_combo_chain'
+    ) {
+      score += 8;
     }
   }
 
@@ -644,6 +686,14 @@ export function arrangeBoardPlacement(
     let swapB = -1;
 
     const mapSlots = getMapDef(snap.mapId).slots;
+    const isMirrorMap = snap.mapId === 'mirror_crossing' && policy === 'optimal';
+    const isMirrorAscension = snap.activeMapLeyline?.id === 'leyline_mirror_tide';
+    const baseSlotIds: (HeroId | null)[] = isMirrorMap
+      ? snap.slots.map((s) => s?.id ?? null)
+      : [];
+    const baseMirrorBonus = isMirrorMap
+      ? computeMirrorBoardBonus(baseSlotIds, isMirrorAscension)
+      : 0;
     for (let i = 0; i < mapSlots.length; i++) {
       const hA = snap.slots[i];
       for (let j = i + 1; j < mapSlots.length; j++) {
@@ -653,9 +703,19 @@ export function arrangeBoardPlacement(
         const cur =
           (hA ? scoreHeroSlotPlacement(hA.id, i, archetype, snap, policy) : 0) +
           (hB ? scoreHeroSlotPlacement(hB.id, j, archetype, snap, policy) : 0);
-        const swapped =
+        let swapped =
           (hA ? scoreHeroSlotPlacement(hA.id, j, archetype, snap, policy) : 0) +
           (hB ? scoreHeroSlotPlacement(hB.id, i, archetype, snap, policy) : 0);
+        if (isMirrorMap) {
+          const prevA = baseSlotIds[i]!;
+          const prevB = baseSlotIds[j]!;
+          baseSlotIds[i] = prevB;
+          baseSlotIds[j] = prevA;
+          const nextMirrorBonus = computeMirrorBoardBonus(baseSlotIds, isMirrorAscension);
+          baseSlotIds[i] = prevA;
+          baseSlotIds[j] = prevB;
+          swapped += nextMirrorBonus - baseMirrorBonus;
+        }
         const gain = swapped - cur;
         if (gain > bestGain) {
           bestGain = gain;

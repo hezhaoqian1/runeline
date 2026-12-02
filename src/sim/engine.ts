@@ -33,6 +33,7 @@ import {
 import {
   DEFAULT_MAP_ID,
   getMapDef,
+  getMapMirrorPartnerSlot,
   getTerrainBonus,
   isValidMapId,
   LEAK_DANGER_RATIO,
@@ -261,6 +262,7 @@ interface EnemyInternal {
   isSummon: boolean;
   spawnedWithShield: boolean;
   deathwardReceived: boolean;
+  bridgeShieldApplied?: boolean;
   ccResist: number;
   kbResist: number;
   hasteTimer: number;
@@ -755,9 +757,47 @@ export class RunelineSim {
     for (let i = 0; i < this.slots.length; i++) {
       const h = this.slots[i];
       if (h) {
-        h.effectiveRange = this.computeEffectiveRange(h.id, h.terrain);
+        h.effectiveRange = this.computeEffectiveRange(h.id, h.terrain, h.slotIndex);
       }
     }
+  }
+
+  private getMirrorLinkedPartner(slotIndex: number): HeroInternal | null {
+    if (this.mapDef.id !== 'mirror_crossing') return null;
+    const partnerSlot = getMapMirrorPartnerSlot(this.mapDef.id, slotIndex);
+    if (partnerSlot === null) return null;
+    const hero = this.slots[slotIndex];
+    const partner = this.slots[partnerSlot];
+    if (!hero || !partner || hero.id === partner.id) return null;
+    const tagsA = HERO_DEFS[hero.id].tags;
+    const tagsB = HERO_DEFS[partner.id].tags;
+    return tagsA[0] === tagsB[0] || tagsA[0] === tagsB[1] || tagsA[1] === tagsB[0] || tagsA[1] === tagsB[1]
+      ? partner
+      : null;
+  }
+
+  private getMirrorLinkedSlotList(): number[] {
+    const linked: number[] = [];
+    for (let i = 0; i < this.slots.length; i++) {
+      if (this.getMirrorLinkedPartner(i) !== null) {
+        linked.push(i);
+      }
+    }
+    return linked;
+  }
+
+  private getEffectiveTerrainBonusForSlot(slotIndex: number, terrain: TerrainType): TerrainBonus {
+    const base = this.getEffectiveTerrainBonus(terrain);
+    if (this.mapDef.id !== 'mirror_crossing') return base;
+    const partner = this.getMirrorLinkedPartner(slotIndex);
+    if (!partner || partner.terrain === terrain) return base;
+    const pBonus = this.getEffectiveTerrainBonus(partner.terrain);
+    return {
+      ...base,
+      rangeMult: base.rangeMult + (pBonus.rangeMult - 1) * 0.5,
+      aoeDamageMult: base.aoeDamageMult + (pBonus.aoeDamageMult - 1) * 0.5,
+      energyRateMult: base.energyRateMult + (pBonus.energyRateMult - 1) * 0.5,
+    };
   }
 
   private hasWeeklyMutator(id: WeeklyMutatorId): boolean {
@@ -789,13 +829,19 @@ export class RunelineSim {
     return getTerrainBonus(terrain, this.weeklyMutators, this.endlessTerrainResonanceStacks * 0.5);
   }
 
-  private computeEffectiveRange(heroId: HeroId, terrain: TerrainType): number {
+  private computeEffectiveRange(heroId: HeroId, terrain: TerrainType, slotIndex?: number): number {
+    const partner =
+      slotIndex !== undefined && this.mapDef.id === 'mirror_crossing'
+        ? this.getMirrorLinkedPartner(slotIndex)
+        : null;
+    const mirrorSharedHighland = Boolean(partner && partner.terrain === 'highland' && terrain !== 'highland');
     return computeProjectedHeroRange(
       heroId,
       terrain,
       this.cachedRuneBonuses,
       this.weeklyMutators,
       this.endlessTerrainResonanceStacks * 0.5,
+      mirrorSharedHighland,
     );
   }
 
@@ -1000,6 +1046,9 @@ export class RunelineSim {
       ...(this.hasAscensionMapLeyline() ? { activeMapLeyline: this.mapDef.ascensionLeyline } : {}),
       ...(this.hasAscensionMapLeyline('leyline_tri_balance')
         ? { triBalanceLeylineActive: this.isTriBalanceLeylineActive() }
+        : {}),
+      ...(this.mapDef.id === 'mirror_crossing'
+        ? { mirrorLinkedSlots: this.getMirrorLinkedSlotList() }
         : {}),
       ...(this.puzzleId !== undefined ? { puzzleId: this.puzzleId } : {}),
       phase: this.phase,
@@ -1621,6 +1670,9 @@ export class RunelineSim {
       if (e.deathwardReceived) {
         h = mixFnvInt(h, 0x44575244);
       }
+      if (e.bridgeShieldApplied) {
+        h = mixFnvInt(h, 0x42524447);
+      }
       h = mixFnvFloat(h, e.hasteTimer);
       h = mixFnvFloat(h, e.summonTimer);
       h = mixFnvInt(h, e.summonedCount);
@@ -1766,7 +1818,7 @@ export class RunelineSim {
       x: slotDef.x,
       y: slotDef.y,
       terrain: slotDef.terrain,
-      effectiveRange: this.computeEffectiveRange(heroId, slotDef.terrain),
+      effectiveRange: this.computeEffectiveRange(heroId, slotDef.terrain, slotIndex),
       energy: existing ? existing.energy : INITIAL_HERO_ENERGY,
       maxEnergy: heroDef.maxEnergy,
       attackCooldown: 0,
@@ -1937,6 +1989,9 @@ export class RunelineSim {
 
     if (fromHero) this.syncHeroSlotGeometry(fromHero, toSlot);
     if (toHero) this.syncHeroSlotGeometry(toHero, fromSlot);
+    if (this.mapDef.id === 'mirror_crossing') {
+      this.refreshDeployedHeroRanges();
+    }
 
     this.commandLog.push({
       tick: this.tick,
@@ -3246,7 +3301,7 @@ export class RunelineSim {
     postCastEnergyBase?: number,
   ): boolean {
     const def = HERO_DEFS[hero.id];
-    const bonus = this.getEffectiveTerrainBonus(hero.terrain);
+    const bonus = this.getEffectiveTerrainBonusForSlot(hero.slotIndex, hero.terrain);
     const rBonus = this.cachedRuneBonuses;
     const starMult = STAR_MULTIPLIERS[hero.star].ult;
     const starBurnMult = STAR_MULTIPLIERS[hero.star].burn;
@@ -3740,6 +3795,14 @@ export class RunelineSim {
       } else if (hero.id === 'chigang') {
         this.addUltGateShield(chigangBurningHits >= 3 || chigangHitBurningBoss ? 2 : 1);
       }
+      // 镜湖双渡「镜映连结」：破阵绝机为对岸搭档充能 (+6 能；飞升地脉 +10 能，受2s上限保护)
+      if (evalRes.grade === 'perfect') {
+        const mirrorPartner = this.getMirrorLinkedPartner(hero.slotIndex);
+        if (mirrorPartner) {
+          const mirrorEnergy = this.hasAscensionMapLeyline('leyline_mirror_tide') ? 10 : 6;
+          this.grantCappedAllyEnergy(mirrorPartner, mirrorEnergy);
+        }
+      }
     }
 
     // 连环阵印符、化劲筑垣符与青崖三才镇岳阵: perfect ult grants ally energy / gate shield (respects +2/cast cap)
@@ -4196,7 +4259,11 @@ export class RunelineSim {
     const weeklySpeedMult =
       (this.hasWeeklyMutator('mut_turbo_energy') ? 1.15 : 1) *
       (this.hasWeeklyMutator('mut_ascendant_stars') ? 1.06 : 1);
-    const leylineSpeedMult = this.hasAscensionMapLeyline('leyline_spring_echo') ? 1.04 : 1;
+    const leylineSpeedMult = this.hasAscensionMapLeyline('leyline_spring_echo')
+      ? 1.04
+      : this.hasAscensionMapLeyline('leyline_mirror_tide')
+        ? 1.04
+        : 1;
     const totalSpeedMult =
       speedScale * swiftMult * weeklySpeedMult * leylineSpeedMult * this.endlessEnemySpeedMult;
     const enemy: EnemyInternal = {
@@ -4496,6 +4563,14 @@ export class RunelineSim {
     }
 
     // 连环阵印符、化劲筑垣符与青崖三才镇岳阵 for delayed fire ult perfect timing
+    if (canSetup && evalRes.grade === 'perfect' && this.mapDef.id === 'mirror_crossing') {
+      const caster = this.findHeroByInstance(zone.heroInstanceId, zone.heroId);
+      const mirrorPartner = caster ? this.getMirrorLinkedPartner(caster.slotIndex) : null;
+      if (mirrorPartner) {
+        const mirrorEnergy = this.hasAscensionMapLeyline('leyline_mirror_tide') ? 10 : 6;
+        this.grantCappedAllyEnergy(mirrorPartner, mirrorEnergy);
+      }
+    }
     if (evalRes.grade === 'perfect') {
       if (this.cachedRuneBonuses.perfectUltAllyEnergy > 0) {
         this.grantAlliesEnergy(zone.heroInstanceId, this.cachedRuneBonuses.perfectUltAllyEnergy);
@@ -4736,9 +4811,16 @@ export class RunelineSim {
           this.hasAscensionMapLeyline('leyline_tri_balance')
             ? 0.12
             : 0;
+        const bridgeRapidBonus =
+          this.mapDef.id === 'mirror_crossing' &&
+          this.puzzleId === undefined &&
+          ((enemy.dangerRatio >= 0.18 && enemy.dangerRatio <= 0.28) ||
+            (enemy.dangerRatio >= 0.68 && enemy.dangerRatio <= 0.78))
+            ? 0.28
+            : 0;
         const effectiveSpeed =
           enemy.speed *
-          (1 + hasteBonus + eliteRageBonus + unshieldedGateRush) *
+          (1 + hasteBonus + eliteRageBonus + unshieldedGateRush + bridgeRapidBonus) *
           (1 - enemy.slowRatio);
         enemy.progress += effectiveSpeed * DT;
         if (enemy.progress > enemy.maxProgress) {
@@ -4793,6 +4875,22 @@ export class RunelineSim {
         } else {
           sampleMapPathInto(this.mapDef.id, enemy.progress, enemy);
           enemy.dangerRatio = totalLen > 0 ? enemy.progress / totalLen : 0;
+          // 镜湖双渡固有地形「双渡急澜」：非召唤敌初过中心双渡桥(>=20%路程)凝结 +14% 最大生命墨盾
+          if (
+            !enemy.isSummon &&
+            !enemy.bridgeShieldApplied &&
+            enemy.dangerRatio >= 0.2 &&
+            this.mapDef.id === 'mirror_crossing' &&
+            this.puzzleId === undefined
+          ) {
+            enemy.bridgeShieldApplied = true;
+            const bridgeShieldGain = Math.round(enemy.maxHp * 0.14);
+            const shieldCap = Math.round(enemy.maxHp * 0.65);
+            if (bridgeShieldGain > 0 && enemy.shield < shieldCap) {
+              enemy.shield = Math.min(shieldCap, enemy.shield + bridgeShieldGain);
+              enemy.maxShield = Math.max(enemy.maxShield, enemy.shield);
+            }
+          }
         }
       }
 
@@ -5348,7 +5446,7 @@ export class RunelineSim {
       if (proj.heroId === 'yexing' && hitCount >= 2) {
         const caster = this.findHeroByInstance(proj.heroInstanceId, proj.heroId);
         if (caster) {
-          const casterBonus = this.getEffectiveTerrainBonus(caster.terrain);
+          const casterBonus = this.getEffectiveTerrainBonusForSlot(caster.slotIndex, caster.terrain);
           const springLeylineBonus = this.hasAscensionMapLeyline('leyline_spring_echo') ? 0.24 : 0;
           const terrainEnergy =
             caster.terrain === 'spring'
@@ -5369,7 +5467,7 @@ export class RunelineSim {
       } else if (proj.heroId === 'qingsuo' && hitCount > 0 && this.gateShield > 0) {
         const caster = this.findHeroByInstance(proj.heroInstanceId, proj.heroId);
         if (caster) {
-          const casterBonus = this.getEffectiveTerrainBonus(caster.terrain);
+          const casterBonus = this.getEffectiveTerrainBonusForSlot(caster.slotIndex, caster.terrain);
           const springLeylineBonus = this.hasAscensionMapLeyline('leyline_spring_echo') ? 0.24 : 0;
           const terrainEnergy =
             caster.terrain === 'spring'
@@ -5682,7 +5780,7 @@ export class RunelineSim {
       if (!hero) continue;
 
       const def = HERO_DEFS[hero.id];
-      const bonus = this.getEffectiveTerrainBonus(hero.terrain);
+      const bonus = this.getEffectiveTerrainBonusForSlot(hero.slotIndex, hero.terrain);
       const starMult = STAR_MULTIPLIERS[hero.star];
       const springLeylineBonus = this.hasAscensionMapLeyline('leyline_spring_echo') ? 0.24 : 0;
       const terrainEnergyMult =
@@ -6061,6 +6159,14 @@ export class RunelineSim {
         ) {
           dmg *= 1.2;
         }
+        if (
+          isDirectHit &&
+          hero &&
+          this.hasAscensionMapLeyline('leyline_mirror_tide') &&
+          this.getMirrorLinkedPartner(hero.slotIndex) !== null
+        ) {
+          dmg *= 1.18;
+        }
       }
 
       // 裂石穿岩符 bonus damage vs naturally armored enemies
@@ -6157,12 +6263,18 @@ export class RunelineSim {
         dmg *= syn.lowHpDamageMult;
       }
 
-      // Critical strike (锋6 / 影4 / 影6 / 影锋 passive / 破锋锐符 / 绝影会心符 / 暗影纹章符 / 焚血灵引)
+      // Critical strike (锋6 / 影4 / 影6 / 影锋 passive / 破锋锐符 / 绝影会心符 / 暗影纹章符 / 焚血灵引 / 镜湖双映脉)
       const pactCritBonus =
         this.endlessEmberFrenzyStacks > 0 ? this.endlessEmberFrenzyStacks * 0.14 : 0;
+      const mirrorLeylineCrit =
+        hero &&
+        this.hasAscensionMapLeyline('leyline_mirror_tide') &&
+        this.getMirrorLinkedPartner(hero.slotIndex) !== null
+          ? 0.12
+          : 0;
       const totalCritChance = Math.min(
         0.95,
-        syn.critChance + rBonus.critChance + extraCritChance + pactCritBonus,
+        syn.critChance + rBonus.critChance + extraCritChance + pactCritBonus + mirrorLeylineCrit,
       );
       if (canCrit && totalCritChance > 0 && this.rng.next() < totalCritChance) {
         isCrit = true;
@@ -6220,7 +6332,14 @@ export class RunelineSim {
         this.hasAscensionMapLeyline('leyline_highland_pierce')
           ? 1.45
           : 1;
-      const shieldFactor = baseShieldFactor * runeShatterMult * leylineHighlandShatter;
+      const leylineMirrorShatter =
+        isDirectHit &&
+        hero &&
+        this.hasAscensionMapLeyline('leyline_mirror_tide') &&
+        this.getMirrorLinkedPartner(hero.slotIndex) !== null
+          ? 1.3
+          : 1;
+      const shieldFactor = baseShieldFactor * runeShatterMult * leylineHighlandShatter * leylineMirrorShatter;
       const effectiveShieldDmg = remainingDmg * shieldFactor;
       if (effectiveShieldDmg <= enemy.shield) {
         enemy.shield -= effectiveShieldDmg;
@@ -6836,7 +6955,7 @@ export class RunelineSim {
     hero.x = slotDef.x;
     hero.y = slotDef.y;
     hero.terrain = slotDef.terrain;
-    hero.effectiveRange = this.computeEffectiveRange(hero.id, slotDef.terrain);
+    hero.effectiveRange = this.computeEffectiveRange(hero.id, slotDef.terrain, slotIndex);
   }
 
   private findHeroByInstance(instanceId: number, fallbackHeroId: HeroId): HeroInternal | null {
@@ -6902,6 +7021,9 @@ export class RunelineSim {
       return { tag, count, activeTier, nextTier };
     });
     this.cachedBonuses = computeSynergyBonuses(this.cachedSynergies);
+    if (this.mapDef.id === 'mirror_crossing') {
+      this.refreshDeployedHeroRanges();
+    }
   }
 
   private cloneHero(hero: HeroInternal): HeroState {

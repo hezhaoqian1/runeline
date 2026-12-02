@@ -35,7 +35,13 @@ function distPointToSegment(
 
 describe('M4-3 / M6-2 / M10-3: Multi-map mountain trail registry (青崖山径 + 幽涧回廊 + 望星雪岭 + 太极墨涡)', () => {
   it('validates clean slot-to-road and slot-to-slot geometric clearance on every map', () => {
-    expect(ALL_MAP_IDS).toEqual(['qingya_trail', 'youjian_ravine', 'star_summit', 'ink_spiral']);
+    expect(ALL_MAP_IDS).toEqual([
+      'qingya_trail',
+      'youjian_ravine',
+      'star_summit',
+      'ink_spiral',
+      'mirror_crossing',
+    ]);
 
     for (const id of ALL_MAP_IDS) {
       const def = getMapDef(id);
@@ -68,9 +74,9 @@ describe('M4-3 / M6-2 / M10-3: Multi-map mountain trail registry (青崖山径 +
       }
     }
 
-    // Distinct terrain distributions: Map 1 balanced (3/3/2); Map 2 ult-cycle (2/3/3); Map 3 highland sniper (4/2/2); Map 4 choke spiral (2/4/2)
+    // Distinct terrain distributions: Map 1 balanced (3/3/2); Map 2 ult-cycle (2/3/3); Map 3 highland sniper (4/2/2); Map 4 choke spiral (2/4/2); Map 5 4-spring mirror bridge (2/2/4)
     const countTerrain = (
-      mapId: 'qingya_trail' | 'youjian_ravine' | 'star_summit' | 'ink_spiral',
+      mapId: 'qingya_trail' | 'youjian_ravine' | 'star_summit' | 'ink_spiral' | 'mirror_crossing',
       t: 'highland' | 'choke' | 'spring',
     ) => MAP_DEFS[mapId].slots.filter((s) => s.terrain === t).length;
     expect(countTerrain('qingya_trail', 'highland')).toBe(3);
@@ -83,10 +89,13 @@ describe('M4-3 / M6-2 / M10-3: Multi-map mountain trail registry (青崖山径 +
     expect(countTerrain('ink_spiral', 'highland')).toBe(2);
     expect(countTerrain('ink_spiral', 'choke')).toBe(4);
     expect(countTerrain('ink_spiral', 'spring')).toBe(2);
+    expect(countTerrain('mirror_crossing', 'highland')).toBe(2);
+    expect(countTerrain('mirror_crossing', 'choke')).toBe(2);
+    expect(countTerrain('mirror_crossing', 'spring')).toBe(4);
 
-    // M5-3 / M6-2 / M10-3: Verify Maps 2, 3, 4 pacing lengths (~2580-2750px matching Map 1), choke coverage, and gate defense
+    // M5-3 / M6-2 / M10-3 / Block 11: Verify Maps 2-5 pacing lengths (~2580-2800px matching Map 1), choke coverage, and gate defense
     const measureRoadCoverage = (
-      mapId: 'youjian_ravine' | 'star_summit' | 'ink_spiral',
+      mapId: 'youjian_ravine' | 'star_summit' | 'ink_spiral' | 'mirror_crossing',
       sx: number,
       sy: number,
       radius: number,
@@ -198,7 +207,7 @@ describe('M4-3 / M6-2 / M10-3: Multi-map mountain trail registry (青崖山径 +
     });
     expect(simDefault.getStateHash()).toBe(simExplicit1.getStateHash());
 
-    for (const altMap of ['youjian_ravine', 'star_summit', 'ink_spiral'] as const) {
+    for (const altMap of ['youjian_ravine', 'star_summit', 'ink_spiral', 'mirror_crossing'] as const) {
       const simAlt = new RunelineSim(7777, {
         waveSet: 'm1_full',
         mapId: altMap,

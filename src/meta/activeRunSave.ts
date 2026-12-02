@@ -248,11 +248,11 @@ export class ActiveRunSaveStore {
       if (!validateWeeklyReplayConfig(input.weeklyKey, replay, { allowLegacyRuleset: true }).ok) {
         return null;
       }
-      const wCfg = getWeeklyChallengeConfig(input.weeklyKey);
+      const expectedWeeklyMap = replay.options?.mapId ?? DEFAULT_MAP_ID;
       const replayMutators = replay.options?.weeklyMutators;
       if (
         snapshot.seed !== replay.seed ||
-        snapshot.mapId !== wCfg.mapId ||
+        snapshot.mapId !== expectedWeeklyMap ||
         snapshot.difficulty !== DEFAULT_DIFFICULTY_ID ||
         !replayMutators ||
         replayMutators.length !== 2 ||
@@ -365,9 +365,10 @@ export class ActiveRunSaveStore {
           return dropInvalid();
         }
         const wCfg = getWeeklyChallengeConfig(parsed.weeklyKey);
+        const expectedWeeklyMap = parsed.replay.options?.mapId ?? DEFAULT_MAP_ID;
         if (
           parsed.summary.seed !== wCfg.seed ||
-          parsed.summary.mapId !== wCfg.mapId ||
+          parsed.summary.mapId !== expectedWeeklyMap ||
           parsed.summary.difficulty !== DEFAULT_DIFFICULTY_ID
         ) {
           return dropInvalid();

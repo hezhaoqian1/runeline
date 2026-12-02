@@ -18,6 +18,7 @@ import {
   WEEK_KEY_PATTERN,
   getPuzzleDef,
   getWeeklyChallengeConfig,
+  getWeeklyChallengeMapIdForPoolSize,
   isValidDifficultyId,
   isValidEndlessPactId,
   isValidMapId,
@@ -945,16 +946,38 @@ export function getDailyChallengeMapId(dateKey: string): MapId {
   return getDailyChallengeMapIdForPoolSize(dateKey, ALL_MAP_IDS.length);
 }
 
+const HISTORICAL_DAILY_MAP_POOL_SIZES: readonly number[] = [3, 4];
+const HISTORICAL_WEEKLY_MAP_POOL_SIZES: readonly number[] = [4];
+
 /**
- * Accepts the current 4-map daily rotation as well as the legacy M7-1..M10-2
- * 3-map rotation (before Map 4 `ink_spiral` was added), so older players'
- * historical daily records & save backups never fail validation.
+ * Accepts the current 5-map daily rotation as well as the legacy 3-map (M7-1..M10-2)
+ * and 4-map (M10-3..Block 10) rotations, so older players' historical daily records
+ * & save backups never fail validation.
  */
 function isValidHistoricalDailyMapId(dateKey: string, mapId: unknown): boolean {
   if (!isValidMapId(mapId)) return false;
   if (mapId === getDailyChallengeMapId(dateKey)) return true;
-  if (ALL_MAP_IDS.length > 3 && mapId === getDailyChallengeMapIdForPoolSize(dateKey, 3)) {
-    return true;
+  for (let i = 0; i < HISTORICAL_DAILY_MAP_POOL_SIZES.length; i++) {
+    const poolSize = HISTORICAL_DAILY_MAP_POOL_SIZES[i]!;
+    if (ALL_MAP_IDS.length > poolSize && mapId === getDailyChallengeMapIdForPoolSize(dateKey, poolSize)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Accepts the current 5-map weekly rotation as well as the legacy 4-map rotation
+ * (M11-3..Block 10, before Map 5 `mirror_crossing` was added).
+ */
+function isValidHistoricalWeeklyMapId(weekKey: string, mapId: unknown): boolean {
+  if (!isValidMapId(mapId)) return false;
+  if (mapId === getWeeklyChallengeConfig(weekKey).mapId) return true;
+  for (let i = 0; i < HISTORICAL_WEEKLY_MAP_POOL_SIZES.length; i++) {
+    const poolSize = HISTORICAL_WEEKLY_MAP_POOL_SIZES[i]!;
+    if (ALL_MAP_IDS.length > poolSize && mapId === getWeeklyChallengeMapIdForPoolSize(weekKey, poolSize)) {
+      return true;
+    }
   }
   return false;
 }
@@ -1252,7 +1275,8 @@ export function validateWeeklyReplayConfig(
   }
   const opt = replay.options;
   const mapId = opt?.mapId ?? DEFAULT_MAP_ID;
-  if (mapId !== cfg.mapId) {
+  const validMap = allowLegacyRuleset ? isValidHistoricalWeeklyMapId(weekKey, mapId) : mapId === cfg.mapId;
+  if (!validMap) {
     return { ok: false, error: '周赛山道地图与本周官方题面不符' };
   }
   const diffId = opt?.difficulty ?? DEFAULT_DIFFICULTY_ID;
@@ -1715,12 +1739,14 @@ export function isValidWeeklyRecord(key: string, v: unknown): v is WeeklyBestRec
   const cfg = getWeeklyChallengeConfig(key);
   if (!isValidWeeklyMutatorPairForWeek(key, w.mutators, true)) return false;
   const repMutators = w.replay?.options?.weeklyMutators;
+  const repMapId = w.replay?.options?.mapId ?? DEFAULT_MAP_ID;
   return (
     w.weekKey === key &&
     typeof w.seed === 'number' &&
     Number.isFinite(w.seed) &&
     w.seed === cfg.seed &&
-    w.mapId === cfg.mapId &&
+    isValidHistoricalWeeklyMapId(key, w.mapId) &&
+    repMapId === w.mapId &&
     matchesMutatorPair(repMutators, w.mutators) &&
     typeof w.victory === 'boolean' &&
     typeof w.totalWaves === 'number' &&

@@ -7,6 +7,7 @@ import {
   RunelineSim,
   getPuzzleDef,
   getWeeklyChallengeConfig,
+  getWeeklyChallengeMapIdForPoolSize,
   type MapId,
   type WeeklyMutatorId,
 } from '../../src/sim';
@@ -36,6 +37,7 @@ import {
   validateAndParseSaveBackup,
 } from '../../src/meta/backup';
 import { ReplayPlayer } from '../../src/meta/replayPlayer';
+import { ActiveRunSaveStore } from '../../src/meta/activeRunSave';
 
 function createMemStorage() {
   const map = new Map<string, string>();
@@ -73,6 +75,13 @@ function legacy3MapDailyId(dateKey: string): MapId {
   const dayNumber = Math.floor(Date.UTC(y!, m! - 1, d!) / 86_400_000);
   const idx = ((dayNumber % 3) + 3) % 3;
   return ALL_MAP_IDS.slice(0, 3)[idx]!;
+}
+
+function legacy4MapDailyId(dateKey: string): MapId {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dayNumber = Math.floor(Date.UTC(y!, m! - 1, d!) / 86_400_000);
+  const idx = ((dayNumber % 4) + 4) % 4;
+  return ALL_MAP_IDS.slice(0, 4)[idx]!;
 }
 
 function makeSignedLegacyBackup(meta: Record<string, unknown>, settings: Record<string, unknown>): string {
@@ -416,10 +425,11 @@ describe('Legacy save & backup backward compatibility across M3 -> M15-1B', () =
   it('still rejects forged mutator pairs, cross-mixed weekly mutators, forged daily maps, and legacy rules on live submissions', () => {
     const legacyDate = '2026-12-02';
     const map3 = legacy3MapDailyId(legacyDate);
-    const map4 = getDailyChallengeConfig(legacyDate).mapId;
-    const forgedMap = ALL_MAP_IDS.find((m) => m !== map3 && m !== map4)!;
+    const map4 = legacy4MapDailyId(legacyDate);
+    const mapCur = getDailyChallengeConfig(legacyDate).mapId;
+    const forgedMap = ALL_MAP_IDS.find((m) => m !== map3 && m !== map4 && m !== mapCur)!;
 
-    // Daily: 3-map historical passes isValidDailyRecord, forged map STILL rejected, and live validateDailyReplayConfig STILL rejects 3-map!
+    // Daily: 3-map & 4-map historical records pass isValidDailyRecord, forged map STILL rejected, and live validateDailyReplayConfig STILL rejects legacy pools!
     const baseDaily = {
       dateKey: legacyDate,
       seed: getDailyChallengeSeed(legacyDate),
@@ -433,7 +443,62 @@ describe('Legacy save & backup backward compatibility across M3 -> M15-1B', () =
       updatedAt: 1795600000000,
     };
     expect(isValidDailyRecord(legacyDate, baseDaily)).toBe(true);
+    expect(isValidDailyRecord(legacyDate, { ...baseDaily, mapId: map4 })).toBe(true);
     expect(isValidDailyRecord(legacyDate, { ...baseDaily, mapId: forgedMap })).toBe(false);
+
+    // Weekly: legacy 4-map rotation record passes isValidWeeklyRecord when replay matches, while forged map fails
+    const legacy4WeekKey = '2026-W49';
+    const legacy4WeekMap = getWeeklyChallengeMapIdForPoolSize(legacy4WeekKey, 4);
+    const curWeekCfg = getWeeklyChallengeConfig(legacy4WeekKey);
+    const legacy4WeekSim = new RunelineSim(curWeekCfg.seed, {
+      mapId: legacy4WeekMap,
+      difficulty: 'normal',
+      waveSet: 'm1_full',
+      enableDraft: true,
+      enableRewards: true,
+      weeklyMutators: curWeekCfg.mutators,
+    });
+    for (const h of legacy4WeekSim.getSnapshot().draft!.candidates.slice(0, 3)) {
+      legacy4WeekSim.issueCommand({ type: 'pick_draft_hero', heroId: h });
+    }
+    legacy4WeekSim.issueCommand({ type: 'start_wave' });
+    legacy4WeekSim.step(30);
+    const legacy4WeekRec = {
+      weekKey: legacy4WeekKey,
+      seed: curWeekCfg.seed,
+      mapId: legacy4WeekMap,
+      mutators: [...curWeekCfg.mutators],
+      victory: false,
+      waveReached: 1,
+      totalWaves: 30,
+      baseHp: 0,
+      perfectUlts: 0,
+      stateHash: legacy4WeekSim.getStateHash(),
+      replay: legacy4WeekSim.exportReplay(),
+      verified: true,
+      updatedAt: 1795600000000,
+    };
+    expect(isValidWeeklyRecord(legacy4WeekKey, legacy4WeekRec)).toBe(true);
+    const forgedWeekMap = ALL_MAP_IDS.find((m) => m !== legacy4WeekMap && m !== curWeekCfg.mapId)!;
+    expect(isValidWeeklyRecord(legacy4WeekKey, { ...legacy4WeekRec, mapId: forgedWeekMap })).toBe(false);
+
+    // ActiveRunSaveStore MUST preserve mid-run legacy 4-map weekly saves across save -> load -> re-save without wiping!
+    const activeRunStorage = createMemStorage();
+    const activeStore = new ActiveRunSaveStore(activeRunStorage);
+    const savedLegacy4 = activeStore.save({
+      mode: 'weekly',
+      weeklyKey: legacy4WeekKey,
+      snapshot: legacy4WeekSim.getSnapshot(),
+      stateHash: legacy4WeekSim.getStateHash(),
+      replay: legacy4WeekSim.exportReplay(),
+      nowMs: 1795600001000,
+    });
+    expect(savedLegacy4).not.toBeNull();
+    expect(savedLegacy4!.summary.mapId).toBe(legacy4WeekMap);
+    const reloadedLegacy4 = activeStore.load();
+    expect(reloadedLegacy4).not.toBeNull();
+    expect(reloadedLegacy4!.summary.mapId).toBe(legacy4WeekMap);
+    expect(reloadedLegacy4!.stateHash).toBe(legacy4WeekSim.getStateHash());
 
     const liveLegacyDailySim = new RunelineSim(baseDaily.seed, {
       mapId: map3,
