@@ -502,7 +502,7 @@ export const META_MILESTONES: readonly MilestoneDef[] = [
     id: 'clear_boss_5',
     title: '破石镇关',
     conditionDesc: '击败第 5 波首领（闯过第 5 波）',
-    rewardHeroes: ['luodun'],
+    rewardHeroes: ['luodun', 'xuanshu'],
     rewardRunes: ['rune_choke_knock', 'rune_ult_shield', 'rune_jade_repair', 'rune_ink_breaker', 'rune_shield_bulwark'],
   },
   {
@@ -550,6 +550,7 @@ export const HERO_UNLOCK_COSTS: Readonly<Partial<Record<HeroId, number>>> = {
   xingren: 60,
   luodun: 80,
   moyu: 90,
+  xuanshu: 100,
   qingsuo: 110,
   shuangxing: 120,
   xueya: 130,

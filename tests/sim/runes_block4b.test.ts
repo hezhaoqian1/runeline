@@ -488,7 +488,9 @@ describe('Block 4B: 4 Build-Around Scaling & Synergy-Payoff Runes (44 -> 48) + a
     const summary = getCodexProgressSummary(reloaded.getData());
     expect(summary.runes.total).toBe(48);
     expect(summary.runes.discovered).toBe(40);
-    expect(summary.totalItems).toBe(96);
+    expect(summary.totalItems).toBe(
+      ALL_HERO_IDS.length + ALL_RUNE_IDS.length + 18 + 10,
+    );
     expect(summary.achievementsTotal).toBe(ACHIEVEMENTS.length);
     expect(reloaded.getData().unlockedAchievements).toContain('ach_rune_master_all');
     expect(reloaded.getData().discoveredRunes).toContain('rune_craft_ledger');

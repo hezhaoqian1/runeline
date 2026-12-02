@@ -63,7 +63,7 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
     name: '绝机连环星流',
     primaryTags: ['星'],
     secondaryTags: ['霜', '盾', '焰'],
-    preferredHeroes: ['xuanpan', 'qingsuo', 'shuangxing', 'chizhu', 'xingren', 'yexing', 'linyan', 'jinge'],
+    preferredHeroes: ['xuanpan', 'qingsuo', 'shuangxing', 'xuanshu', 'chizhu', 'xingren', 'yexing', 'linyan', 'jinge'],
     preferredRunes: [
       'rune_emblem_star',
       'rune_ult_tri_refund',
@@ -88,7 +88,7 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
     name: '玄霜控杀流',
     primaryTags: ['霜'],
     secondaryTags: ['锋', '星', '影'],
-    preferredHeroes: ['linyan', 'shuangxing', 'bingzhang', 'hanfeng', 'xueya', 'shuangzhu', 'jinge', 'moyu'],
+    preferredHeroes: ['linyan', 'shuangxing', 'xuanshu', 'bingzhang', 'hanfeng', 'xueya', 'shuangzhu', 'jinge', 'moyu'],
     preferredRunes: [
       'rune_emblem_frost',
       'rune_shatter_chill',

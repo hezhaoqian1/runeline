@@ -2768,6 +2768,7 @@ export class RunelineSim {
     gradeRefund: number,
     maxEnergy: number,
     grade: UltTimingGrade,
+    xuanshuControlledBonus = false,
   ): number {
     // Premature 过早散阵 casts forfeit ALL self-refunds (including 三曜回潮符) across all difficulties
     // so mindless early spam cannot out-cycle deliberate 破阵绝机 timing.
@@ -2777,6 +2778,8 @@ export class RunelineSim {
       selfRefund += 25;
     } else if (heroId === 'chiwei' && hitCount >= 3) {
       selfRefund += 20;
+    } else if (heroId === 'xuanshu' && xuanshuControlledBonus) {
+      selfRefund += 18;
     }
     if (this.cachedBonuses.ultMultiHitRefundRatio > 0 && hitCount >= 4) {
       const starRefundMult = grade === 'perfect' ? 1.0 : 0.5;
@@ -2862,6 +2865,7 @@ export class RunelineSim {
       evalRes.refundEnergy,
       hero.maxEnergy,
       evalRes.grade,
+      evalRes.controlledHits >= 3 || evalRes.hitControlledBoss,
     );
     const bossInterruptRefund = evalRes.hasBossTelegraph
       ? this.computeBossInterruptRefundBonus(hero.maxEnergy)
@@ -3074,6 +3078,8 @@ export class RunelineSim {
     hasBoss: boolean;
     hasBossCombo: boolean;
     hasBossTelegraph: boolean;
+    controlledHits: number;
+    hitControlledBoss: boolean;
     usedResonanceCombo: boolean;
     grade: UltTimingGrade;
     damageMult: number;
@@ -3093,6 +3099,8 @@ export class RunelineSim {
     let hasBoss = false;
     let hasBossCombo = false;
     let hasBossTelegraph = false;
+    let controlledHits = 0;
+    let hitControlledBoss = false;
 
     for (let i = 0; i < this.enemies.length; i++) {
       const enemy = this.enemies[i]!;
@@ -3106,6 +3114,10 @@ export class RunelineSim {
       if (ENEMY_DEFS[enemy.type].armor > 0) hasArmored = true;
       if (enemy.isBoss) hasBoss = true;
       if (enemy.bossTelegraphTimer > minTelegraphSec) hasBossTelegraph = true;
+      if (enemy.slowTimer > 0 || enemy.freezeTimer > 0) {
+        controlledHits += 1;
+        if (enemy.isBoss) hitControlledBoss = true;
+      }
       // True combo setup requires a prior team ULT setup debuff (ult freeze / ult armor-break / ult vuln), not passive basic debuffs;
       // for chizhu's 0.25s delayed fire ult, require setup to still be active at detonation!
       if (enemy.ultSetupTimer > minTelegraphSec) {
@@ -3211,6 +3223,8 @@ export class RunelineSim {
         hasBoss,
         hasBossCombo: false,
         hasBossTelegraph,
+        controlledHits,
+        hitControlledBoss,
         usedResonanceCombo: false,
         grade: 'early',
         damageMult: conflictDamageMult,
@@ -3242,6 +3256,8 @@ export class RunelineSim {
         hasBoss,
         hasBossCombo: rawHasBossCombo,
         hasBossTelegraph,
+        controlledHits,
+        hitControlledBoss,
         usedResonanceCombo,
         grade,
         damageMult,
@@ -3262,6 +3278,8 @@ export class RunelineSim {
         hasBoss,
         hasBossCombo: rawHasBossCombo,
         hasBossTelegraph,
+        controlledHits,
+        hitControlledBoss,
         usedResonanceCombo,
         grade,
         damageMult: earlyDamageMult,
@@ -3281,6 +3299,8 @@ export class RunelineSim {
       hasBoss,
       hasBossCombo: rawHasBossCombo,
       hasBossTelegraph,
+      controlledHits,
+      hitControlledBoss,
       usedResonanceCombo,
       grade,
       damageMult:
@@ -3453,7 +3473,8 @@ export class RunelineSim {
         hero.id === 'chiwei' ||
         hero.id === 'xueya' ||
         hero.id === 'moxiao' ||
-        hero.id === 'chigang');
+        hero.id === 'chigang' ||
+        hero.id === 'xuanshu');
 
     // Snapshot count so split-on-death spawns (e.g. ink_slime -> ink_runner) aren't hit by the same ult
     const initialEnemyCount = this.enemies.length;
@@ -3463,10 +3484,11 @@ export class RunelineSim {
     this.activeUltCanSetup = canSetup;
     this.activeUltConsumedSetup = false;
     const baseShatterMult = this.computeBaseShieldShatterMult(evalRes);
+    const xuanshuShatterBonus = hero.id === 'xuanshu' && canSetup ? 0.25 : 0;
     this.activeUltShieldShatterMult =
-      canSetup && this.endlessUltShatterMin > baseShatterMult
+      (canSetup && this.endlessUltShatterMin > baseShatterMult
         ? this.endlessUltShatterMin
-        : baseShatterMult;
+        : baseShatterMult) + xuanshuShatterBonus;
     const aggregateEvents = initialEnemyCount > 48;
     if (aggregateEvents) {
       this.suppressDamageEvents = true;
@@ -3491,6 +3513,21 @@ export class RunelineSim {
         chigangPreBurningIds.add(enemy.id);
         chigangBurningHits += 1;
         if (enemy.isBoss) chigangHitBurningBoss = true;
+      }
+    }
+    let xuanshuControlledHits = 0;
+    let xuanshuHitControlledBoss = false;
+    let xuanshuPreControlledIds: Set<number> | null = null;
+    // Snapshot pre-cast controlled targets before the damage loop so intra-ult slow never creates array-order dependence
+    if (hero.id === 'xuanshu') {
+      xuanshuPreControlledIds = new Set<number>();
+      for (let i = 0; i < initialEnemyCount; i++) {
+        const enemy = this.enemies[i]!;
+        if (enemy.hp <= 0 || enemy.leaked || (enemy.slowTimer <= 0 && enemy.freezeTimer <= 0)) continue;
+        if (distSq(enemy.x, enemy.y, cx, cy) > rSq) continue;
+        xuanshuPreControlledIds.add(enemy.id);
+        xuanshuControlledHits += 1;
+        if (enemy.isBoss) xuanshuHitControlledBoss = true;
       }
     }
     try {
@@ -3772,6 +3809,24 @@ export class RunelineSim {
           }
           break;
         }
+        case 'xuanshu': {
+          const isPreControlled = canSetup && xuanshuPreControlledIds?.has(enemy.id) === true;
+          const ctrlBonusMult = isPreControlled ? 1.35 : 1.0;
+          this.applyDamage(
+            enemy,
+            145 * ctrlBonusMult * ultScale,
+            hero.id,
+            hero.instanceId,
+            'ult',
+            isPreControlled,
+          );
+          if (enemy.hp > 0) {
+            const slowDur = 2.5 * ctrlMult * (1 - enemy.ccResist);
+            this.applyUltSlow(enemy, 0.35, slowDur);
+            this.syncEnemyDerivedSlow(enemy);
+          }
+          break;
+        }
       }
       this.activeUltConsumedSetup = false;
     }
@@ -3816,6 +3871,8 @@ export class RunelineSim {
         this.grantAlliesEnergy(hero.instanceId, 4);
       } else if (hero.id === 'chigang') {
         this.addUltGateShield(chigangBurningHits >= 3 || chigangHitBurningBoss ? 2 : 1);
+      } else if (hero.id === 'xuanshu' && (xuanshuControlledHits >= 3 || xuanshuHitControlledBoss)) {
+        this.grantAlliesEnergy(hero.instanceId, 5);
       }
       // 镜湖双渡「镜映连结」：破阵绝机为对岸搭档充能 (+6 能；飞升地脉 +10 能，受2s上限保护)
       if (evalRes.grade === 'perfect') {
@@ -3846,6 +3903,7 @@ export class RunelineSim {
       evalRes.refundEnergy,
       hero.maxEnergy,
       evalRes.grade,
+      xuanshuControlledHits >= 3 || xuanshuHitControlledBoss,
     );
     const bossRefundBonus = interruptedBossTelegraph
       ? this.computeBossInterruptRefundBonus(hero.maxEnergy)
@@ -5387,6 +5445,7 @@ export class RunelineSim {
           // Primary target receives full damage + 锋(4) fourth-hit boost; secondary splash scales by 60% (+rune)
           let rawDamage = isFullPrimary ? baseAoeDamage * fourthBonus : baseAoeDamage * secondaryMult;
 
+          let splashExtraPen = 0;
           if (proj.heroId === 'jinsha' && enemy.burnTimer > 0 && enemy.hp < enemy.maxHp * 0.5) {
             rawDamage *= 1.35;
           } else if (
@@ -5399,6 +5458,12 @@ export class RunelineSim {
             rawDamage *= 1.2;
           } else if (proj.heroId === 'qingsuo' && this.gateShield > 0 && enemy.shield > 0) {
             rawDamage *= 1.25;
+          } else if (
+            proj.heroId === 'xuanshu' &&
+            (enemy.slowTimer > 0 || enemy.freezeTimer > 0 || enemy.shield > 0)
+          ) {
+            rawDamage *= 1.28;
+            splashExtraPen = 0.35;
           }
 
           if (aggregateSplashEvents && !isPrimary) {
@@ -5415,6 +5480,7 @@ export class RunelineSim {
                 source,
                 proj.ignoreArmor,
                 true,
+                splashExtraPen,
               );
               splashAccum += this.suppressedDamageAccum;
               if (splashFirstEnemyId < 0 && this.suppressedDamageFirstEnemyId >= 0) {
@@ -5435,7 +5501,7 @@ export class RunelineSim {
               source,
               proj.ignoreArmor || (isPrimary && proj.isFourthHit),
               true,
-              0,
+              splashExtraPen,
               0,
               0,
               isPrimary && proj.isFourthHit,
@@ -5665,6 +5731,8 @@ export class RunelineSim {
         this.applyBasicSlow(enemy, 0.3, 1.8 * ctrlMult);
       } else if (id === 'xueya' && enemy.isFlying) {
         this.applyBasicSlow(enemy, 0.2, 1.5 * ctrlMult);
+      } else if (id === 'xuanshu') {
+        this.applyBasicSlow(enemy, 0.22, 1.6 * ctrlMult);
       }
     }
     if (id === 'xuanpan' && enemy.shield <= 0) {
