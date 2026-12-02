@@ -1055,6 +1055,25 @@ body {
   color: var(--ink-muted);
 }
 
+.inspector-mirror-chip {
+  font-size: 0.74em;
+  line-height: 1.32;
+  padding: 2px 5px;
+  border-radius: 3px;
+  margin-bottom: 4px;
+  background: rgba(31, 138, 140, 0.14);
+  border: 1px solid rgba(31, 138, 140, 0.45);
+  color: #0f5658;
+  font-weight: 700;
+  cursor: help;
+}
+
+.inspector-mirror-chip.leyline {
+  background: linear-gradient(90deg, rgba(31, 138, 140, 0.15), rgba(200, 138, 28, 0.18));
+  border-color: rgba(181, 119, 18, 0.62);
+  color: #5e3c06;
+}
+
 .inspector-meta {
   font-size: 0.78em;
   color: var(--ink-muted);
@@ -1160,6 +1179,14 @@ body {
   color: var(--ink-muted);
 }
 
+.slot-card.mirror-linked {
+  box-shadow: inset 0 2.5px 0 rgba(31, 138, 140, 0.75);
+}
+
+.slot-card.mirror-leyline {
+  box-shadow: inset 0 2.5px 0 rgba(200, 138, 28, 0.85);
+}
+
 .slot-card.selected {
   border-color: #25211e;
   box-shadow: 0 0 0 2px rgba(37, 33, 30, 0.35);
@@ -1257,6 +1284,35 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 4px;
+  min-width: 0;
+}
+
+.slot-mirror-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 0.72em;
+  font-weight: 700;
+  line-height: 1.35;
+  white-space: nowrap;
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: rgba(31, 138, 140, 0.16);
+  border: 1px solid rgba(31, 138, 140, 0.55);
+  color: #0e585a;
+}
+
+.slot-mirror-chip.leyline {
+  background: linear-gradient(90deg, rgba(31, 138, 140, 0.16), rgba(200, 138, 28, 0.22));
+  border-color: rgba(181, 119, 18, 0.65);
+  color: #6b4305;
+}
+
+.slot-mirror-chip.hidden {
+  display: none;
 }
 
 .hotkey-chip {
@@ -1270,6 +1326,8 @@ body {
   color: #f6efe0;
   font-weight: 700;
   font-size: 0.84em;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .terrain-chip {
@@ -1277,6 +1335,8 @@ body {
   padding: 1px 4px;
   border-radius: 3px;
   background: rgba(141, 128, 106, 0.16);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .terrain-chip.terrain-highland {
@@ -5452,6 +5512,26 @@ body {
     line-height: 1.28;
   }
 
+  .slot-head {
+    gap: 2px;
+  }
+
+  .slot-mirror-chip {
+    padding: 0 3px;
+    font-size: 0.68em;
+  }
+
+  .hotkey-chip {
+    min-width: 17px;
+    height: 17px;
+    font-size: 0.78em;
+  }
+
+  .terrain-chip {
+    padding: 1px 3px;
+    font-size: 0.72em;
+  }
+
   .boss-bar,
   .weekly-rules-strip,
   .endless-affix-strip,
@@ -5920,7 +6000,29 @@ body {
 
   .slot-card {
     min-height: 58px;
-    padding: 5px 6px;
+    padding: 5px 5px;
+    font-size: 11px;
+  }
+
+  .slot-head {
+    gap: 2px;
+  }
+
+  .hotkey-chip {
+    min-width: 15px;
+    height: 15px;
+    font-size: 0.8em;
+  }
+
+  .slot-mirror-chip {
+    padding: 0 2px;
+    font-size: 0.76em;
+    line-height: 1.25;
+  }
+
+  .terrain-chip {
+    padding: 0 3px;
+    font-size: 0.78em;
   }
 
   .slot-ult-name {
@@ -6232,7 +6334,29 @@ body {
 
   .slot-card {
     min-height: 42px;
-    padding: 2px 5px;
+    padding: 2px 4px;
+    font-size: 10.5px;
+  }
+
+  .slot-head {
+    gap: 2px;
+  }
+
+  .hotkey-chip {
+    min-width: 14px;
+    height: 14px;
+    font-size: 0.76em;
+  }
+
+  .slot-mirror-chip {
+    padding: 0 2px;
+    font-size: 0.72em;
+    line-height: 1.2;
+  }
+
+  .terrain-chip {
+    padding: 0 2px;
+    font-size: 0.74em;
   }
 
   .replay-analytics-card {

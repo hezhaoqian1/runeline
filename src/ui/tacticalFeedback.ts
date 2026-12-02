@@ -15,6 +15,7 @@ import {
   type EnemyId,
   type HeroId,
   type SimSnapshot,
+  type Tag,
   type TerrainType,
   type UltPreview,
   type WaveDef,
@@ -403,37 +404,166 @@ function formatDestTerrainBonus(
   return '';
 }
 
+export interface MirrorLinkPreview {
+  readonly linkedPartnerSlot: number | null;
+  readonly linkedPartnerName: string | null;
+  readonly sharedTags: readonly Tag[];
+  readonly sharedHighland: boolean;
+}
+
+export interface SlotMirrorLinkInfo {
+  readonly partnerSlot: number;
+  readonly partnerHotkey: number;
+  readonly partnerHeroId: HeroId;
+  readonly partnerName: string;
+  readonly sharedTags: readonly Tag[];
+  readonly sharedTerrain: TerrainType;
+  readonly sharedBonusShort: string;
+  readonly ultEnergyShare: number;
+  readonly leylineActive: boolean;
+  readonly badgeText: string;
+  readonly inspectorSummary: string;
+  readonly tooltip: string;
+}
+
 /**
- * Builds a concise 1-line tactical preview for the prep strip when a hero is selected
- * and the player hovers a candidate swap/deploy target slot.
+ * Quadratic arc control-point Y offset for Map 5 (mirror_crossing) live Mirror Link cords:
+ * Outer pairs (#1↔#8, #4↔#5) arc gracefully through the open northern (y≈180) and southern (y≈476)
+ * lake channels above/below the inner plinths so glowing cords never cross over hero portraits or roads;
+ * inner bridge pairs (#2↔#7, #3↔#6) span straight across the central bridge lake.
  */
-function computeMirrorLinkPreview(
+export function getMirrorCordControlOffset(pairIndex: number): number {
+  if (pairIndex === 0) return -108;
+  if (pairIndex === 3) return 108;
+  return 0;
+}
+
+function collectSharedHeroTags(heroA: HeroId, heroB: HeroId): Tag[] {
+  const tagsA = HERO_DEFS[heroA].tags;
+  const tagsB = HERO_DEFS[heroB].tags;
+  const shared: Tag[] = [];
+  for (let i = 0; i < tagsA.length; i++) {
+    const t = tagsA[i]!;
+    if (tagsB.includes(t) && !shared.includes(t)) {
+      shared.push(t);
+    }
+  }
+  return shared;
+}
+
+/**
+ * Projects whether placing/swapping `heroId` into `destSlot` activates Map 5's cross-bank
+ * Mirror Link, and whether the opposite partner grants 50% shared Highland range (`sharedHighland`).
+ * Shared by both the prep swap hint text (`hud.ts`) and live hover ghost range / cord preview (`BattleScene.ts`).
+ */
+export function computeMirrorLinkPreview(
   snapshot: SimSnapshot,
   heroId: HeroId,
   destSlot: number,
   vacatedSlot: number | null,
   displacedHeroId: HeroId | null,
-): { readonly linkedPartnerName: string | null; readonly sharedHighland: boolean } {
+): MirrorLinkPreview {
   const partnerSlot = getMapMirrorPartnerSlot(snapshot.mapId, destSlot);
   if (partnerSlot === null) {
-    return { linkedPartnerName: null, sharedHighland: false };
+    return { linkedPartnerSlot: null, linkedPartnerName: null, sharedTags: [], sharedHighland: false };
   }
   const partnerId =
     partnerSlot === vacatedSlot ? displacedHeroId : (snapshot.slots[partnerSlot]?.id ?? null);
   if (!partnerId || partnerId === heroId) {
-    return { linkedPartnerName: null, sharedHighland: false };
+    return { linkedPartnerSlot: null, linkedPartnerName: null, sharedTags: [], sharedHighland: false };
   }
-  const tagsA = HERO_DEFS[heroId].tags;
-  const tagsB = HERO_DEFS[partnerId].tags;
-  const sharesTag =
-    tagsA[0] === tagsB[0] || tagsA[0] === tagsB[1] || tagsA[1] === tagsB[0] || tagsA[1] === tagsB[1];
-  if (!sharesTag) {
-    return { linkedPartnerName: null, sharedHighland: false };
+  const sharedTags = collectSharedHeroTags(heroId, partnerId);
+  if (sharedTags.length === 0) {
+    return { linkedPartnerSlot: null, linkedPartnerName: null, sharedTags: [], sharedHighland: false };
   }
-  const partnerTerrain = getMapDef(snapshot.mapId).slots[partnerSlot]!.terrain;
+  const mapSlots = getMapDef(snapshot.mapId).slots;
+  const destTerrain = mapSlots[destSlot]?.terrain;
+  const partnerTerrain = mapSlots[partnerSlot]?.terrain;
   return {
+    linkedPartnerSlot: partnerSlot,
     linkedPartnerName: HERO_DEFS[partnerId].name,
-    sharedHighland: partnerTerrain === 'highland',
+    sharedTags,
+    sharedHighland: partnerTerrain === 'highland' && destTerrain !== 'highland',
+  };
+}
+
+/**
+ * Describes an active cross-bank Mirror Link on Map 5 (`mirror_crossing`) for bottom slot cards
+ * and the right-hand hero inspector (mirrors `src/sim/engine.ts` terrain & leyline formulas).
+ */
+export function describeSlotMirrorLink(
+  snapshot: SimSnapshot,
+  slotIndex: number,
+): SlotMirrorLinkInfo | null {
+  if (snapshot.mapId !== 'mirror_crossing') return null;
+  if (!snapshot.mirrorLinkedSlots || !snapshot.mirrorLinkedSlots.includes(slotIndex)) return null;
+  const partnerSlot = getMapMirrorPartnerSlot(snapshot.mapId, slotIndex);
+  if (partnerSlot === null) return null;
+  const hero = snapshot.slots[slotIndex];
+  const partner = snapshot.slots[partnerSlot];
+  if (!hero || !partner || hero.id === partner.id) return null;
+  const sharedTags = collectSharedHeroTags(hero.id, partner.id);
+  if (sharedTags.length === 0) return null;
+
+  const mapSlots = getMapDef(snapshot.mapId).slots;
+  const selfSlotDef = mapSlots[slotIndex]!;
+  const partnerSlotDef = mapSlots[partnerSlot]!;
+  const terrainResExtra = getTerrainResonanceExtraRatio(snapshot.endlessPacts);
+  const pBonus = getTerrainBonus(partnerSlotDef.terrain, snapshot.weeklyMutators, terrainResExtra);
+  const fmtHalfPct = (mult: number): string => `${Math.round((mult - 1) * 500) / 10}%`;
+
+  let sharedBonusShort = '';
+  let sharedBonusDetail = '';
+  if (partnerSlotDef.terrain !== selfSlotDef.terrain) {
+    if (partnerSlotDef.terrain === 'highland') {
+      const pct = fmtHalfPct(pBonus.rangeMult);
+      sharedBonusShort = `共高台+${pct}射程`;
+      sharedBonusDetail = `共享对岸高台 +${pct} 射程`;
+    } else if (partnerSlotDef.terrain === 'choke') {
+      const pct = fmtHalfPct(pBonus.aoeDamageMult);
+      sharedBonusShort = `共隘口+${pct}伤`;
+      sharedBonusDetail = `共享对岸隘口 +${pct} 范围伤`;
+    } else {
+      const pct = fmtHalfPct(pBonus.energyRateMult);
+      sharedBonusShort = `共泉眼+${pct}回能`;
+      sharedBonusDetail = `共享对岸泉眼 +${pct} 回能`;
+    }
+  }
+
+  const leylineActive = snapshot.activeMapLeyline?.id === 'leyline_mirror_tide';
+  const ultEnergyShare = leylineActive ? 10 : 6;
+  const partnerName = HERO_DEFS[partner.id].name;
+  const tagText = sharedTags.join('/');
+  const combinedShort = [
+    sharedBonusShort,
+    leylineActive ? '脉直伤+18%/暴+12%/碎盾+30%' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const bonusPart = sharedBonusShort ? ` · ${sharedBonusShort}` : '';
+  const inspectorSummary = `⇄ 镜映 #${partnerSlotDef.hotkey}${partnerName}(${tagText})${bonusPart} · 绝机回对岸+${ultEnergyShare}能${leylineActive ? ' · 双映脉✓' : ''}`;
+  const tooltip = [
+    `镜湖双渡 · 跨岸镜映连结：#${selfSlotDef.hotkey} ${HERO_DEFS[hero.id].name} ⇄ #${partnerSlotDef.hotkey} ${partnerName}（共鸣标签：${tagText}）`,
+    sharedBonusDetail ? `• ${sharedBonusDetail}` : null,
+    `• 破阵绝机命中时为对岸搭档回复 +${ultEnergyShare} 能量（2秒防刷上限保护）`,
+    leylineActive ? `• 飞升地脉「镜湖双映脉」生效：直伤/大招 +18% · 暴击 +12% · 对盾直伤 +30%` : null,
+  ]
+    .filter((line): line is string => line !== null)
+    .join('\n');
+
+  return {
+    partnerSlot,
+    partnerHotkey: partnerSlotDef.hotkey,
+    partnerHeroId: partner.id,
+    partnerName,
+    sharedTags,
+    sharedTerrain: partnerSlotDef.terrain,
+    sharedBonusShort: combinedShort,
+    ultEnergyShare,
+    leylineActive,
+    badgeText: `⇄#${partnerSlotDef.hotkey}`,
+    inspectorSummary,
+    tooltip,
   };
 }
 

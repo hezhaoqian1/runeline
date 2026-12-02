@@ -15,12 +15,15 @@ import {
   SETUP_ULT_HERO_IDS,
   SHIELD_ULT_HERO_IDS,
   buildPrepWaveIntel,
+  computeMirrorLinkPreview,
   computeModalGuideOffsetPx,
+  describeSlotMirrorLink,
   describeSwapFitBadge,
   evaluateLiveUltTactics,
   formatBossTelegraphBanner,
   formatPrepSwapHint,
   getBossBreakerHotkeys,
+  getMirrorCordControlOffset,
   getUpcomingWaveTerrainMask,
   isCanvasPointerBlocked,
   pickSpotlightUltSlot,
@@ -910,5 +913,113 @@ describe('M17-1: Battlefield Positioning & Manual Ult Timing Tactical Evaluators
     expect(endlessHtml).toContain('✓ W50 双王压境 +120晶');
     expect(endlessHtml).toContain('W60 墨渊六十 +160晶');
     expect(ALL_MAP_IDS.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('M18-5 / Map 5 Mirror Link UI: previews shared-Highland range parity, describes linked slot/inspector badges & clears inner plinth arcs', () => {
+    // 1) Puzzle #13 (mirror_crossing, Normal): starts with 0 links; after 2 swaps -> #1↔#8 (影) & #2↔#7 (星)
+    const pz13 = new RunelineSim(131313, { puzzleId: 'pz_13_mirror_crossing_link' });
+    expect(describeSlotMirrorLink(pz13.getSnapshot(), 0)).toBeNull();
+    expect(describeSlotMirrorLink(pz13.getSnapshot(), 7)).toBeNull();
+
+    // Preview swapping #2 yingfeng -> #1 Highland (opposite #8 linyan): lights up 影 link on [0, 7]
+    const prevYingToHighland = computeMirrorLinkPreview(
+      pz13.getSnapshot(),
+      'yingfeng',
+      0,
+      1,
+      'chizhu',
+    );
+    expect(prevYingToHighland.linkedPartnerSlot).toBe(7);
+    expect(prevYingToHighland.linkedPartnerName).toBe(HERO_DEFS.linyan.name);
+    expect(prevYingToHighland.sharedTags).toEqual(['影']);
+    expect(prevYingToHighland.sharedHighland).toBe(false); // partner #8 is spring, dest #1 is highland
+
+    pz13.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 1 }); // yingfeng #0 <-> linyan #7 linked!
+    const snapAfter1 = pz13.getSnapshot();
+    const linyanLink = describeSlotMirrorLink(snapAfter1, 7)!;
+    expect(linyanLink).not.toBeNull();
+    expect(linyanLink.partnerSlot).toBe(0);
+    expect(linyanLink.partnerHotkey).toBe(1);
+    expect(linyanLink.badgeText).toBe('⇄#1');
+    expect(linyanLink.sharedTags).toEqual(['影']);
+    expect(linyanLink.sharedBonusShort).toBe('共高台+12.5%射程');
+    expect(linyanLink.ultEnergyShare).toBe(6);
+    expect(linyanLink.leylineActive).toBe(false);
+    expect(linyanLink.inspectorSummary).toContain('⇄ 镜映 #1影锋(影)');
+    expect(linyanLink.inspectorSummary).toContain('共高台+12.5%射程');
+    expect(linyanLink.inspectorSummary).toContain('+6能');
+
+    // Hovering #8 (spring, opposite #1 Highland) with a 影 bench hero yields sharedHighland=true & exact projected range parity!
+    const benchPrev = computeMirrorLinkPreview(snapAfter1, 'moxiao', 7, null, null);
+    expect(benchPrev.linkedPartnerSlot).toBe(0);
+    expect(benchPrev.sharedHighland).toBe(true);
+    const projectedRange = computeProjectedHeroRange(
+      'moxiao',
+      'spring',
+      snapAfter1.runeBonuses,
+      snapAfter1.weeklyMutators,
+      0,
+      benchPrev.sharedHighland,
+    );
+    expect(projectedRange).toBeCloseTo(HERO_DEFS.moxiao.range * 1.125, 4);
+
+    // 2) Puzzle #16 (mirror_crossing, Abyss Seal + leyline_mirror_tide): 3 swaps activate all 3 pairs with +10 energy & leyline flag!
+    const pz16 = new RunelineSim(131616, { puzzleId: 'pz_16_mirror_twin_boss_finale' });
+    pz16.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 1 });
+    pz16.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 3 });
+    pz16.issueCommand({ type: 'swap_slot', fromSlot: 3, toSlot: 4 });
+    const snap16 = pz16.getSnapshot();
+    const bingzhangLink = describeSlotMirrorLink(snap16, 3)!; // #4 冰嶂 (Spring) <-> #5 雪鸦 (Highland)
+    expect(bingzhangLink).not.toBeNull();
+    expect(bingzhangLink.badgeText).toBe('⇄#5');
+    expect(bingzhangLink.leylineActive).toBe(true);
+    expect(bingzhangLink.ultEnergyShare).toBe(10);
+    expect(bingzhangLink.inspectorSummary).toContain('双映脉✓');
+    expect(bingzhangLink.tooltip).toContain('镜湖双映脉');
+    // Verify placed #4 冰嶂 effectiveRange matches computeProjectedHeroRange(..., sharedHighland = true)
+    const placedBing = snap16.slots[3]!;
+    expect(placedBing.effectiveRange).toBeCloseTo(
+      computeProjectedHeroRange(
+        placedBing.id,
+        placedBing.terrain,
+        snap16.runeBonuses,
+        snap16.weeklyMutators,
+        0,
+        true,
+      ),
+      4,
+    );
+
+    // 3) mut_choke_mastery & pact_terrain_resonance scale shared terrain bonuses accurately across Highland/Choke/Spring
+    const doubledSnap = { ...snapAfter1, weeklyMutators: ['mut_choke_mastery' as const] };
+    expect(describeSlotMirrorLink(doubledSnap, 7)?.sharedBonusShort).toBe('共高台+25%射程');
+    const resonanceSnap = { ...snapAfter1, endlessPacts: ['pact_terrain_resonance' as const] };
+    expect(describeSlotMirrorLink(resonanceSnap, 7)?.sharedBonusShort).toBe('共高台+18.8%射程');
+    expect(describeSlotMirrorLink(snapAfter1, 0)?.sharedBonusShort).toBe('共泉眼+15%回能');
+    expect(describeSlotMirrorLink(resonanceSnap, 0)?.sharedBonusShort).toBe('共泉眼+22.5%回能');
+    // Choke partner (#2 luodun <-> #7 chigang in pz_16)
+    expect(describeSlotMirrorLink(snap16, 6)?.sharedBonusShort).toContain('共隘口+12.5%伤');
+
+    // 4) computeMirrorLinkPreview edge cases: same-hero exclusion, self-pair swap, empty partner, non-mirror map
+    expect(computeMirrorLinkPreview(snapAfter1, 'yingfeng', 7, null, null).linkedPartnerSlot).toBeNull();
+    const selfSwapPrev = computeMirrorLinkPreview(snapAfter1, 'yingfeng', 7, 0, 'linyan');
+    expect(selfSwapPrev.linkedPartnerSlot).toBe(0);
+    expect(selfSwapPrev.sharedHighland).toBe(true);
+    expect(computeMirrorLinkPreview(snapAfter1, 'yingfeng', 7, 0, null).linkedPartnerSlot).toBeNull();
+
+    // 5) Non-mirror maps always return null for both describeSlotMirrorLink & computeMirrorLinkPreview
+    const qingyaSnap = new RunelineSim(17010, {
+      mapId: 'qingya_trail',
+      enableDraft: false,
+      starterHeroes: ['jinge', 'yingfeng'],
+    }).getSnapshot();
+    expect(describeSlotMirrorLink(qingyaSnap, 0)).toBeNull();
+    expect(computeMirrorLinkPreview(qingyaSnap, 'jinge', 7, 0, null).linkedPartnerSlot).toBeNull();
+
+    // 6) Outer mirror cord arc offsets clear inner plinths (#2/#7 north, #3/#6 south)
+    expect(getMirrorCordControlOffset(0)).toBeLessThan(-80);
+    expect(getMirrorCordControlOffset(1)).toBe(0);
+    expect(getMirrorCordControlOffset(2)).toBe(0);
+    expect(getMirrorCordControlOffset(3)).toBeGreaterThan(80);
   });
 });

@@ -4,23 +4,29 @@ import {
   ENEMY_DEFS,
   HERO_DEFS,
   LEAK_DANGER_RATIO,
+  MIRROR_CROSSING_PAIRS,
   computeProjectedHeroRange,
   getDifficultyDef,
   getHeroTerrainFit,
   getMapDef,
   getMapExitGateCenter,
+  getMapMirrorPartnerSlot,
   type HeroId,
   type MapId,
+  type RuneSlotDef,
   type SimEvent,
   type SimSnapshot,
   type UltPreview,
 } from '../sim';
 import {
+  computeMirrorLinkPreview,
   evaluateLiveUltTactics,
+  getMirrorCordControlOffset,
   getTerrainResonanceExtraRatio,
   getUpcomingWaveTerrainMask,
   pickSpotlightUltSlot,
   resolveCanvasBannerPosition,
+  type MirrorLinkPreview,
 } from '../ui/tacticalFeedback';
 import type { GraphicsQuality } from '../meta/settings';
 import {
@@ -178,6 +184,7 @@ export class BattleScene extends Phaser.Scene {
   private cachedPrepCueKey = '';
   private cachedPrepCueMask = 0;
 
+  private mirrorLinkGraphics!: Phaser.GameObjects.Graphics;
   private rangeGraphics!: Phaser.GameObjects.Graphics;
   private zoneGraphics!: Phaser.GameObjects.Graphics;
   private gateGraphics!: Phaser.GameObjects.Graphics;
@@ -262,6 +269,7 @@ export class BattleScene extends Phaser.Scene {
     generateProceduralTextures(this);
     this.buildMapStaticLayer(this.currentMapId);
 
+    this.mirrorLinkGraphics = this.add.graphics().setDepth(15);
     this.rangeGraphics = this.add.graphics().setDepth(18);
     this.zoneGraphics = this.add.graphics().setDepth(22);
     this.gateGraphics = this.add.graphics().setDepth(24);
@@ -528,6 +536,9 @@ export class BattleScene extends Phaser.Scene {
     this.activeChargerBuf.length = 0;
     this.cachedPrepCueKey = '';
     this.cachedPrepCueMask = 0;
+    if (this.mirrorLinkGraphics && this.mirrorLinkGraphics.scene) {
+      this.mirrorLinkGraphics.clear();
+    }
     if (this.rangeGraphics && this.rangeGraphics.scene) {
       this.rangeGraphics.clear();
     }
@@ -1396,6 +1407,196 @@ export class BattleScene extends Phaser.Scene {
     }
   }
 
+  private strokeQuadCurve(
+    g: Phaser.GameObjects.Graphics,
+    x0: number,
+    y0: number,
+    cx: number,
+    cy: number,
+    x1: number,
+    y1: number,
+    tStart: number,
+    tEnd: number,
+    steps: number,
+  ): void {
+    const segs = Math.max(4, steps);
+    g.beginPath();
+    for (let s = 0; s <= segs; s++) {
+      const t = tStart + ((tEnd - tStart) * s) / segs;
+      const omt = 1 - t;
+      const px = omt * omt * x0 + 2 * omt * t * cx + t * t * x1;
+      const py = omt * omt * y0 + 2 * omt * t * cy + t * t * y1;
+      if (s === 0) {
+        g.moveTo(px, py);
+      } else {
+        g.lineTo(px, py);
+      }
+    }
+    g.strokePath();
+  }
+
+  private drawMirrorDiamond(
+    g: Phaser.GameObjects.Graphics,
+    mx: number,
+    my: number,
+    radius: number,
+    fillHex: number,
+    strokeHex: number,
+    alpha: number,
+  ): void {
+    g.fillStyle(fillHex, alpha);
+    g.fillTriangle(mx, my - radius, mx + radius, my, mx, my + radius);
+    g.fillTriangle(mx, my - radius, mx, my + radius, mx - radius, my);
+    g.lineStyle(1.4, strokeHex, Math.min(1, alpha + 0.12));
+    g.beginPath();
+    g.moveTo(mx, my - radius);
+    g.lineTo(mx + radius, my);
+    g.lineTo(mx, my + radius);
+    g.lineTo(mx - radius, my);
+    g.closePath();
+    g.strokePath();
+  }
+
+  private drawMirrorLinkCords(
+    snapshot: SimSnapshot,
+    mapSlots: readonly RuneSlotDef[],
+    activePrepHeroId: HeroId | null,
+    isHoveringSwapTarget: boolean,
+    destMirrorPreview: MirrorLinkPreview | null,
+    focusSlot: number | null,
+  ): void {
+    const mg = this.mirrorLinkGraphics;
+    mg.clear();
+    if (snapshot.mapId !== 'mirror_crossing') return;
+
+    const linkedSlots = snapshot.mirrorLinkedSlots;
+    const leylineActive = snapshot.activeMapLeyline?.id === 'leyline_mirror_tide';
+    const pulse = 0.5 + 0.5 * Math.sin(this.pulseTime * 3.8);
+    const segs = this.quality === 'low' ? 10 : this.quality === 'medium' ? 14 : 18;
+    const haloSegs = this.arcSegs(24);
+
+    // Determine which mirror pairs will be activated by the current prep hover deploy/swap
+    let previewMask = 0;
+    const hoveredSlot = isHoveringSwapTarget ? this.hoveredSlot : null;
+    if (activePrepHeroId !== null && hoveredSlot !== null) {
+      if (destMirrorPreview && destMirrorPreview.linkedPartnerSlot !== null) {
+        for (let i = 0; i < MIRROR_CROSSING_PAIRS.length; i++) {
+          const [aIdx, bIdx] = MIRROR_CROSSING_PAIRS[i]!;
+          if (
+            (aIdx === hoveredSlot && bIdx === destMirrorPreview.linkedPartnerSlot) ||
+            (bIdx === hoveredSlot && aIdx === destMirrorPreview.linkedPartnerSlot)
+          ) {
+            previewMask |= 1 << i;
+          }
+        }
+      }
+      const hoveredHero = snapshot.slots[hoveredSlot] ?? null;
+      if (this.selectedSlot !== null && hoveredHero) {
+        const revPrev = computeMirrorLinkPreview(
+          snapshot,
+          hoveredHero.id,
+          this.selectedSlot,
+          hoveredSlot,
+          activePrepHeroId,
+        );
+        if (revPrev.linkedPartnerSlot !== null) {
+          for (let i = 0; i < MIRROR_CROSSING_PAIRS.length; i++) {
+            const [aIdx, bIdx] = MIRROR_CROSSING_PAIRS[i]!;
+            if (
+              (aIdx === this.selectedSlot && bIdx === revPrev.linkedPartnerSlot) ||
+              (bIdx === this.selectedSlot && aIdx === revPrev.linkedPartnerSlot)
+            ) {
+              previewMask |= 1 << i;
+            }
+          }
+        }
+      }
+    }
+
+    for (let i = 0; i < MIRROR_CROSSING_PAIRS.length; i++) {
+      const [aIdx, bIdx] = MIRROR_CROSSING_PAIRS[i]!;
+      const isLinked =
+        linkedSlots !== undefined && linkedSlots.includes(aIdx) && linkedSlots.includes(bIdx);
+      const isPreview = (previewMask & (1 << i)) !== 0;
+      if (!isLinked && !isPreview) continue;
+
+      const sa = mapSlots[aIdx]!;
+      const sb = mapSlots[bIdx]!;
+      const cx = (sa.x + sb.x) * 0.5;
+      const cy = (sa.y + sb.y) * 0.5 + getMirrorCordControlOffset(i);
+      const dist = Math.max(1, Math.hypot(sb.x - sa.x, sb.y - sa.y));
+      const padT = Math.min(0.22, 40 / dist);
+      const mx = 0.25 * sa.x + 0.5 * cx + 0.25 * sb.x;
+      const my = 0.25 * sa.y + 0.5 * cy + 0.25 * sb.y;
+
+      // Dim an existing link slightly if the hovered swap would move one of its heroes away without keeping the link
+      const wouldBreakOnHover =
+        isLinked &&
+        !isPreview &&
+        isHoveringSwapTarget &&
+        (aIdx === this.selectedSlot ||
+          bIdx === this.selectedSlot ||
+          aIdx === hoveredSlot ||
+          bIdx === hoveredSlot);
+
+      if (isPreview && !isLinked) {
+        // Luminous golden-cyan preview cord showing a new Mirror Link that will light up on click
+        mg.lineStyle(8.5, GOLD_PERFECT, 0.22 + 0.12 * pulse);
+        this.strokeQuadCurve(mg, sa.x, sa.y, cx, cy, sb.x, sb.y, padT, 1 - padT, segs);
+        mg.lineStyle(2.8, 0x38d2c6, 0.86 + 0.12 * pulse);
+        this.strokeQuadCurve(mg, sa.x, sa.y, cx, cy, sb.x, sb.y, padT, 1 - padT, segs);
+        this.drawMirrorDiamond(mg, mx, my, 6.2 + pulse * 0.9, 0xfff3c4, 0x1f8a8c, 0.94);
+        if (this.quality !== 'low') {
+          mg.lineStyle(2.0, 0x38d2c6, 0.72 + 0.2 * pulse);
+          this.strokeArcPoly(mg, sa.x, sa.y, 43.5, 0, Math.PI * 2, haloSegs, true);
+          this.strokeArcPoly(mg, sb.x, sb.y, 43.5, 0, Math.PI * 2, haloSegs, true);
+        }
+        continue;
+      }
+
+      const focused = focusSlot === aIdx || focusSlot === bIdx || isPreview;
+      const alphaScale = wouldBreakOnHover ? 0.36 : 1.0;
+      const outerHex = leylineActive ? 0xd99b26 : 0x1f8a8c;
+      const coreHex = leylineActive ? 0xf2c652 : 0x34c6bc;
+      const nodeFill = leylineActive ? 0xfff3c4 : 0xdafaf7;
+      const nodeStroke = leylineActive ? 0x9c6509 : 0x156c6e;
+
+      mg.lineStyle(
+        focused ? 8.5 : 6.2,
+        outerHex,
+        ((focused ? 0.26 : 0.16) + 0.08 * pulse) * alphaScale,
+      );
+      this.strokeQuadCurve(mg, sa.x, sa.y, cx, cy, sb.x, sb.y, padT, 1 - padT, segs);
+
+      mg.lineStyle(
+        focused ? 2.8 : 2.1,
+        coreHex,
+        ((focused ? 0.88 : 0.72) + 0.14 * pulse) * alphaScale,
+      );
+      this.strokeQuadCurve(mg, sa.x, sa.y, cx, cy, sb.x, sb.y, padT, 1 - padT, segs);
+
+      this.drawMirrorDiamond(
+        mg,
+        mx,
+        my,
+        focused ? 6.0 + pulse * 0.6 : 4.8 + pulse * 0.4,
+        nodeFill,
+        nodeStroke,
+        0.92 * alphaScale,
+      );
+
+      if (this.quality !== 'low') {
+        mg.lineStyle(
+          focused ? 2.1 : 1.5,
+          coreHex,
+          ((focused ? 0.7 : 0.46) + 0.16 * pulse) * alphaScale,
+        );
+        this.strokeArcPoly(mg, sa.x, sa.y, 42.5, 0, Math.PI * 2, haloSegs, true);
+        this.strokeArcPoly(mg, sb.x, sb.y, 42.5, 0, Math.PI * 2, haloSegs, true);
+      }
+    }
+  }
+
   private drawRangeAndSlotOverlays(snapshot: SimSnapshot): void {
     const g = this.rangeGraphics;
     g.clear();
@@ -1412,8 +1613,26 @@ export class BattleScene extends Phaser.Scene {
       this.hoveredSlot !== this.selectedSlot &&
       this.hoveredSlot >= 0 &&
       this.hoveredSlot < mapSlots.length;
+    const destMirrorPreview =
+      isHoveringSwapTarget && activePrepHeroId !== null && this.hoveredSlot !== null
+        ? computeMirrorLinkPreview(
+            snapshot,
+            activePrepHeroId,
+            this.hoveredSlot,
+            this.selectedSlot,
+            snapshot.slots[this.hoveredSlot]?.id ?? null,
+          )
+        : null;
 
     const focusSlot = this.selectedSlot ?? this.hoveredSlot;
+    this.drawMirrorLinkCords(
+      snapshot,
+      mapSlots,
+      activePrepHeroId,
+      isHoveringSwapTarget,
+      destMirrorPreview,
+      focusSlot,
+    );
     if (focusSlot !== null && focusSlot >= 0 && focusSlot < mapSlots.length) {
       const slotDef = mapSlots[focusSlot]!;
       const hero = snapshot.slots[focusSlot];
@@ -1426,10 +1645,20 @@ export class BattleScene extends Phaser.Scene {
         this.fillDiscPoly(g, hero.x, hero.y, hero.effectiveRange, 36);
         g.lineStyle(2.0, pal.hex, 0.62 * dimFactor);
         this.strokeArcPoly(g, hero.x, hero.y, hero.effectiveRange, 0, Math.PI * 2, 36, true);
-        // On highland, also show base unboosted range so player sees exact +25%/+37% terrain expansion
-        if (hero.terrain === 'highland' && hero.effectiveRange > def.range + 4) {
+        // On highland or mirror-shared highland, also show base unboosted range so player sees exact terrain/mirror expansion
+        const heroBaseRange = def.range * snapshot.runeBonuses.globalRangeMult;
+        const mirrorPartnerSlot =
+          hero.terrain !== 'highland' && snapshot.mirrorLinkedSlots?.includes(hero.slotIndex)
+            ? getMapMirrorPartnerSlot(snapshot.mapId, hero.slotIndex)
+            : null;
+        const hasMirrorSharedHighland =
+          mirrorPartnerSlot !== null && mapSlots[mirrorPartnerSlot]?.terrain === 'highland';
+        if (
+          (hero.terrain === 'highland' || hasMirrorSharedHighland) &&
+          hero.effectiveRange > heroBaseRange + 4
+        ) {
           g.lineStyle(1.3, 0x5c5347, 0.38 * dimFactor);
-          this.strokeArcPoly(g, hero.x, hero.y, def.range, 0, Math.PI * 2, 32, true);
+          this.strokeArcPoly(g, hero.x, hero.y, heroBaseRange, 0, Math.PI * 2, 32, true);
         }
       }
       g.lineStyle(2.8, this.selectedSlot === focusSlot ? 0x25211e : 0x8b7e68, 0.85);
@@ -1536,12 +1765,14 @@ export class BattleScene extends Phaser.Scene {
               : misMult < 1
                 ? DANGER_RED
                 : 0x7c705d;
+        const sharedHighland = Boolean(destMirrorPreview?.sharedHighland);
         const projRange = computeProjectedHeroRange(
           activePrepHeroId,
           targetSlot.terrain,
           snapshot.runeBonuses,
           snapshot.weeklyMutators,
           getTerrainResonanceExtraRatio(snapshot.endlessPacts),
+          sharedHighland,
         );
         const baseRange = HERO_DEFS[activePrepHeroId].range * snapshot.runeBonuses.globalRangeMult;
 
@@ -1562,8 +1793,8 @@ export class BattleScene extends Phaser.Scene {
             false,
           );
         }
-        // When hovering Highland, draw the inner unboosted range so player sees exact +25%/+37% reach gain live!
-        if (targetSlot.terrain === 'highland' && projRange > baseRange + 4) {
+        // When hovering Highland or mirror-shared Highland, draw the inner unboosted range so player sees exact reach gain live!
+        if ((targetSlot.terrain === 'highland' || sharedHighland) && projRange > baseRange + 4) {
           g.lineStyle(1.3, 0x5c5347, 0.44);
           this.strokeArcPoly(g, targetSlot.x, targetSlot.y, baseRange, 0, Math.PI * 2, 32, true);
         }

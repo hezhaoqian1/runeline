@@ -135,6 +135,7 @@ import {
   SHIELD_ULT_HERO_IDS,
   buildPrepWaveIntel,
   computeModalGuideOffsetPx,
+  describeSlotMirrorLink,
   describeSwapFitBadge,
   evaluateLiveUltTactics,
   formatBossTelegraphBanner,
@@ -301,6 +302,7 @@ export interface HudViewOptions {
 interface SlotCardRefs {
   readonly button: HTMLButtonElement;
   readonly hotkeyEl: HTMLSpanElement;
+  readonly mirrorEl: HTMLSpanElement;
   readonly terrainEl: HTMLSpanElement;
   readonly nameEl: HTMLSpanElement;
   readonly tagsEl: HTMLSpanElement;
@@ -1014,6 +1016,7 @@ export class HudController {
       btn.innerHTML = `
         <div class="slot-head">
           <span class="hotkey-chip">${slotDef.hotkey}</span>
+          <span class="slot-mirror-chip hidden" data-part="mirror"></span>
           <span class="terrain-chip terrain-${slotDef.terrain}">${slotDef.label}</span>
         </div>
         <div class="slot-hero-name">
@@ -1039,6 +1042,7 @@ export class HudController {
       this.slotCards.push({
         button: btn,
         hotkeyEl: btn.querySelector('.hotkey-chip') as HTMLSpanElement,
+        mirrorEl: btn.querySelector('[data-part="mirror"]') as HTMLSpanElement,
         terrainEl: btn.querySelector('.terrain-chip') as HTMLSpanElement,
         nameEl: btn.querySelector('[data-part="name"]') as HTMLSpanElement,
         tagsEl: btn.querySelector('[data-part="tags"]') as HTMLSpanElement,
@@ -2723,9 +2727,13 @@ export class HudController {
       !isReplay && snapshot.phase === 'prep' && snapshot.heroes.length > 1 && snapshot.bench.length < 6;
     const mobileActive = Boolean(explicitSelect && hero && !isReplay);
     const doubleTerrainBit = snapshot.weeklyMutators.includes('mut_choke_mastery') ? 1 : 0;
+    const mirrorInfo = hero ? describeSlotMirrorLink(snapshot, slotIndex) : null;
+    const mirrorKey = mirrorInfo
+      ? `${mirrorInfo.partnerSlot}:${mirrorInfo.partnerHeroId}:${mirrorInfo.leylineActive ? 1 : 0}`
+      : 'none';
 
     const key = hero
-      ? `${snapshot.mapId}:${snapshot.difficulty}:${doubleTerrainBit}:${terrainResExtra}:${slotIndex}:${hero.id}:${hero.star}:${Math.round(hero.effectiveRange)}:${canMoveBench ? 1 : 0}:${mobileActive ? 1 : 0}`
+      ? `${snapshot.mapId}:${snapshot.difficulty}:${doubleTerrainBit}:${terrainResExtra}:${slotIndex}:${hero.id}:${hero.star}:${Math.round(hero.effectiveRange)}:${canMoveBench ? 1 : 0}:${mobileActive ? 1 : 0}:${mirrorKey}`
       : `${snapshot.mapId}:${snapshot.difficulty}:${doubleTerrainBit}:${terrainResExtra}:${slotIndex}:empty:${snapshot.phase}:0`;
     const statsText = hero
       ? `伤 ${Math.round(hero.totalDamage)} · 杀 ${hero.kills} · 招 ${hero.ultCasts}`
@@ -2764,10 +2772,14 @@ export class HudController {
     const benchBtn = canMoveBench
       ? `<button class="hud-btn mini-btn" type="button" data-move-bench="${slotIndex}">移入备战席</button>`
       : '';
+    const mirrorHtml = mirrorInfo
+      ? `<div class="inspector-mirror-chip${mirrorInfo.leylineActive ? ' leyline' : ''}" title="${escapeHtml(mirrorInfo.tooltip)}">${escapeHtml(mirrorInfo.inspectorSummary)}</div>`
+      : '';
 
     this.inspectorEl.innerHTML = `
       <div class="panel-heading"><span>${def.name}${starText} · ${def.tags.join('/')}</span><span>#${slotDef.hotkey} ${terrain.label}</span></div>
       <div class="inspector-fit fit-${fit.fit}"><b>${fitLabel}</b> · ${fit.reason}</div>
+      ${mirrorHtml}
       <div class="inspector-meta">${def.title} · 射程 ${Math.round(hero.effectiveRange)}</div>
       <div class="inspector-line"><b>被动·${def.passiveName}</b>：${def.passiveDesc}</div>
       <div class="inspector-line"><b>大招·${def.ultName}</b>：${def.ultDesc}</div>
@@ -3098,6 +3110,9 @@ export class HudController {
         refs.lastRenderKey = emptyKey;
 
         refs.hotkeyEl.textContent = slotKeyLabel;
+        refs.mirrorEl.className = 'slot-mirror-chip hidden';
+        refs.mirrorEl.textContent = '';
+        refs.mirrorEl.title = '';
         refs.terrainEl.className = `terrain-chip terrain-${slotDef.terrain}`;
         refs.terrainEl.textContent = slotDef.label;
         const swapCls = swapBadge ? ` swap-target-${swapBadge.tone}` : '';
@@ -3160,11 +3175,25 @@ export class HudController {
           ? `${preview.grade}:${preview.ultConflict ? 1 : 0}:${willBreakCharge ? 1 : 0}:${isComboPerfect ? 1 : 0}:${isSetupPrime ? 1 : 0}:${willHitBanner ? 1 : 0}:${isChigangDoubleShield ? 1 : 0}:${refundEnergy}:${ocAmpPer10}:${preview.hitCount}`
           : 'none';
 
-      const slotKey = `${snapshot.mapId}|${slotKeyLabel}|${snapshot.phase}|${isReplay ? 1 : 0}|${snapshot.difficulty}|${hero.id}|${hero.star}|${isSelected ? 1 : 0}|${swapKey}|${pct}|${ocExtra}|${isReady ? 1 : 0}|${resonanceActive ? 1 : 0}|${willInterrupt ? 1 : 0}|${gradeKey}`;
+      const mirrorInfo = describeSlotMirrorLink(snapshot, i);
+      const mirrorKey = mirrorInfo
+        ? `${mirrorInfo.partnerSlot}:${mirrorInfo.partnerHeroId}:${mirrorInfo.leylineActive ? 1 : 0}:${mirrorInfo.sharedBonusShort}`
+        : 'none';
+
+      const slotKey = `${snapshot.mapId}|${slotKeyLabel}|${snapshot.phase}|${isReplay ? 1 : 0}|${snapshot.difficulty}|${hero.id}|${hero.star}|${isSelected ? 1 : 0}|${swapKey}|${mirrorKey}|${pct}|${ocExtra}|${isReady ? 1 : 0}|${resonanceActive ? 1 : 0}|${willInterrupt ? 1 : 0}|${gradeKey}`;
       if (slotKey === refs.lastRenderKey) continue;
       refs.lastRenderKey = slotKey;
 
       refs.hotkeyEl.textContent = slotKeyLabel;
+      if (mirrorInfo) {
+        refs.mirrorEl.className = `slot-mirror-chip${mirrorInfo.leylineActive ? ' leyline' : ''}`;
+        refs.mirrorEl.textContent = mirrorInfo.badgeText;
+        refs.mirrorEl.title = mirrorInfo.tooltip;
+      } else {
+        refs.mirrorEl.className = 'slot-mirror-chip hidden';
+        refs.mirrorEl.textContent = '';
+        refs.mirrorEl.title = '';
+      }
       refs.terrainEl.className = `terrain-chip terrain-${slotDef.terrain}`;
       refs.terrainEl.textContent = slotDef.label;
 
@@ -3192,8 +3221,13 @@ export class HudController {
         : '';
       const prepMismatchCls = isPrepMismatch ? ' prep-mismatch' : '';
       const swapTargetCls = swapBadge ? ` swap-target-${swapBadge.tone}` : '';
+      const mirrorCls = mirrorInfo
+        ? mirrorInfo.leylineActive
+          ? ' mirror-linked mirror-leyline'
+          : ' mirror-linked'
+        : '';
 
-      refs.button.className = `slot-card hero-color-${def.color}${isSelected ? ' selected' : ''}${readyClass}${prepMismatchCls}${swapTargetCls}`;
+      refs.button.className = `slot-card hero-color-${def.color}${mirrorCls}${isSelected ? ' selected' : ''}${readyClass}${prepMismatchCls}${swapTargetCls}`;
       const starMark = hero.star > 1 ? ` ${'★'.repeat(hero.star)}` : '';
       refs.nameEl.textContent = `${def.name}${starMark}`;
       refs.tagsEl.textContent = def.tags.join('·');
