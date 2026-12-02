@@ -110,7 +110,7 @@ describe('Hero #20: chigang (赤罡 · 镇炉重鼎 · 焰/盾)', () => {
     expect(closeHit!.normDmg / farHit!.normDmg).toBeCloseTo(1.35, 2);
   });
 
-  it('executes ult 赤鼎焚疆 (115 dmg + 4s burn, +1 shield normally vs +2 shield on >=3 burning enemies or burning Boss, 0 on early, capped at +2/cast) with bit-exact replay', () => {
+  it('executes ult 赤鼎焚疆 (120 dmg + canSetup 1.25x vs burning + 4s burn, +1/+2 shield, 0 on early, capped at +2/cast) with bit-exact replay', () => {
     // 1) Clean non-burning pack -> grants +1 gate shield and applies 4s ult burn
     const simClean = new RunelineSim(100002, {
       waveSet: 'm1_full',
@@ -132,11 +132,22 @@ describe('Hero #20: chigang (赤罡 · 镇炉重鼎 · 焰/盾)', () => {
       const p = simClean.previewUlt(6);
       if (p && p.grade !== 'early' && p.hitCount >= 3) {
         const preShield = pre.gateShield;
+        const preById = new Map(pre.enemies.map((e) => [e.id, e]));
         expect(pre.enemies.every((e) => e.burnTimer === 0)).toBe(true);
         expect(simClean.issueCommand({ type: 'cast_ult', slotIndex: 6 })).toBe(true);
+        const evs = simClean.drainEvents();
         const post = simClean.getSnapshot();
         expect(post.gateShield).toBe(preShield + 1);
         expect(post.enemies.some((e) => e.burnTimer >= 3.5)).toBe(true);
+        const dmgEv = evs.find((e) => e.type === 'damage' && e.heroId === 'chigang' && e.source === 'ult');
+        expect(dmgEv && dmgEv.type === 'damage').toBe(true);
+        if (dmgEv && dmgEv.type === 'damage') {
+          const targetBefore = preById.get(dmgEv.enemyId)!;
+          const normBase =
+            ((dmgEv.amount / (p.damageMult * (1 + targetBefore.vulnRatio))) * (100 + targetBefore.effectiveArmor)) /
+            100;
+          expect(normBase).toBeCloseTo(120, 1);
+        }
         testedCleanShield = true;
       }
     }
@@ -170,10 +181,23 @@ describe('Hero #20: chigang (赤罡 · 镇炉重鼎 · 焰/盾)', () => {
         );
         if (burningInRadius.length >= 3 || burningInRadius.some((e) => e.isBoss)) {
           const preShield = pre.gateShield;
+          const burningIds = new Set(burningInRadius.map((e) => e.id));
+          const preById = new Map(pre.enemies.map((e) => [e.id, e]));
           expect(preShield).toBeLessThanOrEqual(withExtraShieldSources ? 4 : 2);
           expect(simBurn.issueCommand({ type: 'cast_ult', slotIndex: 6 })).toBe(true);
+          const evs = simBurn.drainEvents();
           const post = simBurn.getSnapshot();
-          return { sim: simBurn, gained: post.gateShield - preShield };
+          let burningNormBase: number | null = null;
+          for (const ev of evs) {
+            if (ev.type === 'damage' && ev.heroId === 'chigang' && ev.source === 'ult' && burningIds.has(ev.enemyId)) {
+              const targetBefore = preById.get(ev.enemyId)!;
+              burningNormBase =
+                ((ev.amount / (p.damageMult * (1 + targetBefore.vulnRatio))) * (100 + targetBefore.effectiveArmor)) /
+                100;
+              break;
+            }
+          }
+          return { sim: simBurn, gained: post.gateShield - preShield, burningNormBase };
         }
       }
       return null;
@@ -181,8 +205,10 @@ describe('Hero #20: chigang (赤罡 · 镇炉重鼎 · 焰/盾)', () => {
 
     const isolatedDouble = measureBurningPackShield(false);
     expect(isolatedDouble).not.toBeNull();
-    // Strictly chigang's own burning-pack +2 grant (no 盾(4), no rune_ult_shield!)
+    // Strictly chigang's own burning-pack +2 grant (no 盾(4), no rune_ult_shield!) + exact 120 * 1.25 = 150 dmg vs pre-burning target
     expect(isolatedDouble!.gained).toBe(2);
+    expect(isolatedDouble!.burningNormBase).not.toBeNull();
+    expect(isolatedDouble!.burningNormBase!).toBeCloseTo(150, 1);
 
     // 2b) With 盾(4) + rune_ult_shield stacked, global +2/cast hard cap still clamps total gain to 2 (never 3-4)
     const cappedDouble = measureBurningPackShield(true);
@@ -194,16 +220,16 @@ describe('Hero #20: chigang (赤罡 · 镇炉重鼎 · 焰/盾)', () => {
     expect(ver.ok).toBe(true);
     expect(ver.hashMatched).toBe(true);
 
-    // 3) 'early' cast grants 0 gate shield
+    // 3) 'early' cast grants 0 gate shield AND 0 burning-combo bonus (stays 120 base even vs burning target!)
     const simEarly = new RunelineSim(100004, {
       waveSet: 'm1_full',
-      startWave: 1,
+      startWave: 5,
       enableDraft: false,
-      starterHeroes: ['chigang'],
+      starterHeroes: ['chizhu', 'chigang'],
       starterRunes: ['rune_wave_charge', 'rune_spring_surge'],
       weeklyMutators: ['mut_turbo_energy'],
     });
-    simEarly.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 6 });
+    simEarly.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 6 }); // chizhu ignites first enemy, chigang ults early
     simEarly.issueCommand({ type: 'start_wave' });
     let testedEarly = false;
     for (let t = 0; t < TICK_RATE * 30 && !testedEarly; t++) {
@@ -214,9 +240,27 @@ describe('Hero #20: chigang (赤罡 · 镇炉重鼎 · 焰/盾)', () => {
       if (!cg || cg.energy < cg.maxEnergy) continue;
       const p = simEarly.previewUlt(6);
       if (p && p.grade === 'early' && p.hitCount >= 1) {
+        const burningInRadius = pre.enemies.filter(
+          (e) => e.burnTimer > 0 && Math.hypot(e.x - p.x, e.y - p.y) <= p.radius,
+        );
+        if (burningInRadius.length === 0) continue;
         const preShield = pre.gateShield;
+        const preById = new Map(pre.enemies.map((e) => [e.id, e]));
+        const burningIds = new Set(burningInRadius.map((e) => e.id));
         expect(simEarly.issueCommand({ type: 'cast_ult', slotIndex: 6 })).toBe(true);
+        const evs = simEarly.drainEvents();
         expect(simEarly.getSnapshot().gateShield).toBe(preShield);
+        const dmgEv = evs.find(
+          (e) => e.type === 'damage' && e.heroId === 'chigang' && e.source === 'ult' && burningIds.has(e.enemyId),
+        );
+        expect(dmgEv && dmgEv.type === 'damage').toBe(true);
+        if (dmgEv && dmgEv.type === 'damage') {
+          const targetBefore = preById.get(dmgEv.enemyId)!;
+          const normBase =
+            ((dmgEv.amount / (p.damageMult * (1 + targetBefore.vulnRatio))) * (100 + targetBefore.effectiveArmor)) /
+            100;
+          expect(normBase).toBeCloseTo(120, 1);
+        }
         testedEarly = true;
       }
     }

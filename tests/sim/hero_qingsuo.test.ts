@@ -121,8 +121,8 @@ describe('Hero #17: qingsuo (青梭 · 织星灵梭 · 星/盾)', () => {
     expect(withShield!.energyDelta - noShield!.energyDelta).toBeCloseTo(expectedBonusEnergy, 2);
   });
 
-  it('executes ult 星盾织幕 (105 dmg + 2.8s 20% vuln setup + 1 gate shield + 3 ally energy on canSetup, gated on early) with bit-exact replay', () => {
-    // 1) Non-early cast grants +1 gateShield, +3 ally energy, 20% vuln, and ultSetupTimer > 0
+  it('executes ult 星盾织幕 (120 dmg + 3.2s 25% vuln setup + 1 gate shield + 4 ally energy on canSetup, gated on early) with bit-exact replay', () => {
+    // 1) Non-early cast grants +1 gateShield, +4 ally energy, 25% vuln, and ultSetupTimer > 0
     const sim = new RunelineSim(97003, {
       waveSet: 'm1_full',
       startWave: 5,
@@ -131,7 +131,7 @@ describe('Hero #17: qingsuo (青梭 · 织星灵梭 · 星/盾)', () => {
       starterRunes: ['rune_wave_charge', 'rune_spring_surge'],
     });
     sim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 6 }); // rear highland: keep out of early basic kill
-    sim.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 7 }); // chizhu waits to receive +3 ally energy
+    sim.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 7 }); // chizhu waits to receive +4 ally energy
     sim.issueCommand({ type: 'start_wave' });
 
     let testedGoodCast = false;
@@ -151,8 +151,8 @@ describe('Hero #17: qingsuo (青梭 · 织星灵梭 · 星/盾)', () => {
         expect(evs.some((e) => e.type === 'ult_cast' && e.heroId === 'qingsuo')).toBe(true);
         const post = sim.getSnapshot();
         expect(post.gateShield).toBe(preShield + 1);
-        expect(post.slots[7]!.energy - preAllyEnergy).toBeCloseTo(3, 2);
-        const debuffed = post.enemies.filter((e) => e.vulnRatio >= 0.199 && (e.ultSetupTimer ?? 0) > 2.0);
+        expect(post.slots[7]!.energy - preAllyEnergy).toBeCloseTo(4, 2);
+        const debuffed = post.enemies.filter((e) => e.vulnRatio >= 0.249 && (e.ultSetupTimer ?? 0) > 2.5);
         expect(debuffed.length).toBeGreaterThanOrEqual(1);
         testedGoodCast = true;
       }

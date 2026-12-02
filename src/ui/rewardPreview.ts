@@ -90,10 +90,10 @@ const HERO_CARD_SUMMARY: Readonly<Record<HeroId, { readonly role: string; readon
   yexing: { role: '暗影易伤', ultShort: '大招「星陨暗潮」· 135群伤+3.5s易伤30%影印（起手）' },
   shuangzhu: { role: '冰火双控', ultShort: '大招「冰火封途」· 110群伤+1.0s群冰+灼烧+3s冰印（起手）' },
   chiwei: { role: '溅射破甲', ultShort: '大招「焚岳横扫」· 140破甲3.5s+灼烧，中≥3敌返20能' },
-  qingsuo: { role: '织盾充能', ultShort: '大招「星盾织幕」· 105群伤+2.8s易伤20%+1盾+友军回能3（起手）' },
+  qingsuo: { role: '织盾充能', ultShort: '大招「星盾织幕」· 120群伤+3.2s易伤25%+1盾+友军回能4（起手）' },
   xueya: { role: '对空反隐', ultShort: '大招「霜羽掠影」· 155领跑群伤(对空/隐+30%)+2.5s轻减速' },
-  moxiao: { role: '破甲暴击', ultShort: '大招「裂甲断音」· 155无视甲(破甲/易伤+25%)+3.5s破甲' },
-  chigang: { role: '守关双盾', ultShort: '大招「赤鼎焚疆」· 115群伤+4s灼烧，中≥3灼烧/首领筑2盾' },
+  moxiao: { role: '破甲暴击', ultShort: '大招「裂甲断音」· 145无视甲(破甲/易伤+25%)+3.5s破甲' },
+  chigang: { role: '守关双盾', ultShort: '大招「赤鼎焚疆」· 120群伤(已灼烧+25%)+4s灼烧，焚群筑2盾' },
 };
 
 function formatHeroNameList(heroIds: readonly HeroId[]): string {

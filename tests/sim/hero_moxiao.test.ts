@@ -162,7 +162,7 @@ describe('Hero #19: moxiao (墨箫 · 断甲隐笛 · 影/锋)', () => {
     expect(hitStealthed).toBe(true);
   });
 
-  it('executes ult 裂甲断音 (155 ignore-armor + 3.5s armor break, exact +25% vs debuffed & Ascension Boss combo payoff) with bit-exact replay', () => {
+  it('executes ult 裂甲断音 (145 ignore-armor + 3.5s armor break, exact +25% vs debuffed & Ascension Boss combo payoff) with bit-exact replay', () => {
     const measureBossUlt = (withVulnSetup: boolean) => {
       const sim = new RunelineSim(99004, {
         difficulty: 'abyss_seal',
@@ -237,8 +237,8 @@ describe('Hero #19: moxiao (墨箫 · 断甲隐笛 · 影/锋)', () => {
     expect(solo).not.toBeNull();
     expect(combo).not.toBeNull();
 
-    // Exact 155 ignore-armor base when clean; exact 155 * 1.25 = 193.75 when target is vulnerable/armor-broken!
-    expect(solo!.baseUlt).toBeCloseTo(155, 1);
+    // Exact 145 ignore-armor base when clean; exact 145 * 1.25 = 181.25 when target is vulnerable/armor-broken!
+    expect(solo!.baseUlt).toBeCloseTo(145, 1);
     expect(solo!.armorBreakTimer).toBeGreaterThan(2.5);
     expect(solo!.ultSetupTimer).toBeGreaterThan(2.5); // Opening cast plants setup mark
 

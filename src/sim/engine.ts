@@ -3267,12 +3267,15 @@ export class RunelineSim {
     let interruptedBossTelegraph = false;
     let chigangBurningHits = 0;
     let chigangHitBurningBoss = false;
+    let chigangPreBurningIds: Set<number> | null = null;
     // Snapshot pre-cast burning targets before the damage loop so intra-ult 焰(4) burn-spread explosions never create array-order dependence
     if (hero.id === 'chigang') {
+      chigangPreBurningIds = new Set<number>();
       for (let i = 0; i < initialEnemyCount; i++) {
         const enemy = this.enemies[i]!;
         if (enemy.hp <= 0 || enemy.leaked || enemy.burnTimer <= 0) continue;
         if (distSq(enemy.x, enemy.y, cx, cy) > rSq) continue;
+        chigangPreBurningIds.add(enemy.id);
         chigangBurningHits += 1;
         if (enemy.isBoss) chigangHitBurningBoss = true;
       }
@@ -3497,9 +3500,9 @@ export class RunelineSim {
           break;
         }
         case 'qingsuo': {
-          this.applyDamage(enemy, 105 * ultScale, hero.id, hero.instanceId, 'ult', false);
+          this.applyDamage(enemy, 120 * ultScale, hero.id, hero.instanceId, 'ult', false);
           if (enemy.hp > 0) {
-            this.applyAuraVuln(enemy, 0.2, 2.8 * debuffCtrlMult, canSetup);
+            this.applyAuraVuln(enemy, 0.25, 3.2 * debuffCtrlMult, canSetup);
           }
           break;
         }
@@ -3521,14 +3524,15 @@ export class RunelineSim {
         case 'moxiao': {
           const debuffed = enemy.armorBreakTimer > 0 || enemy.vulnTimer > 0;
           const mult = debuffed ? 1.25 : 1.0;
-          this.applyDamage(enemy, 155 * mult * ultScale, hero.id, hero.instanceId, 'ult', true);
+          this.applyDamage(enemy, 145 * mult * ultScale, hero.id, hero.instanceId, 'ult', true);
           if (enemy.hp > 0) {
             this.applyArmorBreak(enemy, 3.5 * debuffCtrlMult, canSetup && !consumesSetupCombo);
           }
           break;
         }
         case 'chigang': {
-          this.applyDamage(enemy, 115 * ultScale, hero.id, hero.instanceId, 'ult', false);
+          const burnBonusMult = canSetup && chigangPreBurningIds?.has(enemy.id) ? 1.25 : 1.0;
+          this.applyDamage(enemy, 120 * burnBonusMult * ultScale, hero.id, hero.instanceId, 'ult', false);
           if (enemy.hp > 0) {
             this.applyBurn(
               enemy,
@@ -3577,7 +3581,7 @@ export class RunelineSim {
         this.grantAlliesEnergy(hero.instanceId, 4);
       } else if (hero.id === 'qingsuo') {
         this.addUltGateShield(1);
-        this.grantAlliesEnergy(hero.instanceId, 3);
+        this.grantAlliesEnergy(hero.instanceId, 4);
       } else if (hero.id === 'chigang') {
         this.addUltGateShield(chigangBurningHits >= 3 || chigangHitBurningBoss ? 2 : 1);
       }
