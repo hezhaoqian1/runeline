@@ -569,6 +569,149 @@ export const PUZZLE_TRIAL_DEFS: Readonly<Record<PuzzleTrialId, PuzzleTrialDef>> 
     tacticalHint: '备战按 #1↔#2、#1↔#4、#4↔#5 三步归位，一口气激活星(#1↔#8)/焰盾(#2↔#7)/霜(#5↔#4)全三组镜映！战中始终留至少 1 个满能大招盯紧双王 0.78 秒红警破招，其余大招用夜星/冰嶂起手，再接雪鸦/星刃/熔壁/赤罡触发绝境连招豁免与对岸 +10 回能（熔壁灼烧亦可助赤罡增伤叠双盾）。',
     rewardShards: 55,
   },
+
+  pz_17_xuanshu_spring_echo: {
+    id: 'pz_17_xuanshu_spring_echo',
+    index: 17,
+    title: '璇枢回潮',
+    subtitle: '幽涧回廊「幽泉回潮脉」× 第 21 英雄璇枢：冰控起手接璇玑落寒，穿甲碎盾返能连环收割',
+    tagLabel: '璇枢回潮',
+    seed: 131717,
+    mapId: 'youjian_ravine',
+    difficulty: 'ink_tribulation',
+    baseHp: 5,
+    enableMapLeyline: true,
+    placements: [
+      { slotIndex: 1, heroId: 'xueya', star: 1, initialEnergy: 80 },
+      { slotIndex: 2, heroId: 'linyan', star: 1, initialEnergy: 95 },
+      { slotIndex: 5, heroId: 'bingzhang', star: 1, initialEnergy: 95 },
+      { slotIndex: 7, heroId: 'xuanshu', star: 1, initialEnergy: 85 },
+    ],
+    starterRunes: ['rune_shatter_chill', 'rune_perfect_echo'],
+    waves: [
+      {
+        wave: 1,
+        name: '幽涧玄潮',
+        groups: [
+          { enemyId: 'ward_turtle', count: 8, startTime: 0.6, interval: 1.15, hpScale: 10.6 },
+          { enemyId: 'stone_brute', count: 6, startTime: 1.5, interval: 1.25, hpScale: 10.8 },
+          { enemyId: 'gale_moth', count: 10, startTime: 2.2, interval: 0.9, hpScale: 10.3 },
+        ],
+      },
+    ],
+    objectiveText: '激活幽涧回廊「幽泉回潮脉」，由泉眼冰控起手、隘口璇枢「璇玑落寒」连环返能清灭重盾空陆混合潮',
+    tacticalHint: '开局凛砚(#3)、冰嶂(#6)全陷隘口吃不到泉眼 +24% 回能与 +15% 控时，雪鸦(#2)困于隘口，璇枢(#8)更缩在末段高台！备战将凛砚移至 #1 泉眼、璇枢移至 #3 隘口、雪鸦移上 #4 高台、冰嶂移至 #5 泉眼；战中先放凛砚/冰嶂冰封起手，再立刻接璇枢「璇玑落寒」命中 ≥3 名受控敌触发免灵脉冲突、+35% 无视甲、+0.25 碎盾与返 18/友 5 能量！',
+    rewardShards: 45,
+  },
+
+  pz_18_vortex_aftershock: {
+    id: 'pz_18_vortex_aftershock',
+    index: 18,
+    title: '墨涡震波',
+    subtitle: '太极墨涡「墨涡聚势流」×「绝机震波」规则：忍住早开，用 ≥3 敌破阵绝机引爆 30% 无视甲碎盾余震',
+    tagLabel: '绝机震波',
+    seed: 131818,
+    mapId: 'ink_spiral',
+    difficulty: 'ink_tribulation',
+    baseHp: 5,
+    enableMapLeyline: true,
+    weeklyMutators: ['mut_aftershock_pulse'],
+    placements: [
+      { slotIndex: 0, heroId: 'chizhu', star: 1, initialEnergy: 85 },
+      { slotIndex: 1, heroId: 'yexing', star: 1, initialEnergy: 95 },
+      { slotIndex: 4, heroId: 'xuanshu', star: 1, initialEnergy: 85 },
+      { slotIndex: 6, heroId: 'chiwei', star: 1, initialEnergy: 85 },
+    ],
+    starterRunes: ['rune_wide_seal', 'rune_perfect_echo'],
+    waves: [
+      {
+        wave: 1,
+        name: '震盾墨涡',
+        groups: [
+          { enemyId: 'banner_spirit', count: 5, startTime: 0.5, interval: 2.2, hpScale: 5.6 },
+          { enemyId: 'ward_turtle', count: 8, startTime: 0.9, interval: 1.15, hpScale: 5.5 },
+          { enemyId: 'stone_brute', count: 7, startTime: 1.8, interval: 1.15, hpScale: 5.7 },
+        ],
+      },
+    ],
+    objectiveText: '在太极墨涡「墨涡聚势流」与奇局规则「绝机震波」下，借 ≥3 敌破阵绝机 30% 无视甲 1.5× 碎盾余震破除 8 秒周期叠盾潮',
+    tacticalHint: '「绝机震波」每 8 秒为全体敌军补 10% 墨盾（上限 25%），早开/灵脉冲突大招完全无法触发 30% 无视甲碎盾余震！备战将赤烛(#1)移入 #3 内圈隘口、夜星(#2)移至 #6 泉眼、璇枢(#5)移入 #4 内圈隘口、赤威(#7)移入 #8 内圈隘口，三核吃满墨涡聚势流隘口 +15% 群伤/+12% 范围并构成双线交叉火力；战中先放夜星起手易伤，再错峰接璇枢/赤烛/赤威 ≥3 敌破阵绝机连爆余震！',
+    rewardShards: 45,
+  },
+
+  pz_19_bastion_fervor_hold: {
+    id: 'pz_19_bastion_fervor_hold',
+    index: 19,
+    title: '玄盾激锋',
+    subtitle: '青崖「三才镇岳阵」×「玄盾激锋」规则：冲满 8 层阵眼护盾，换取全队 +28% 攻速与 +32% 暴击满血守关',
+    tagLabel: '玄盾激锋',
+    seed: 131919,
+    mapId: 'qingya_trail',
+    difficulty: 'ink_tribulation',
+    baseHp: 4,
+    enableMapLeyline: true,
+    weeklyMutators: ['mut_bastion_fervor'],
+    placements: [
+      { slotIndex: 1, heroId: 'jinge', star: 1, initialEnergy: 80 },
+      { slotIndex: 2, heroId: 'luodun', star: 1, initialEnergy: 90 },
+      { slotIndex: 4, heroId: 'chigang', star: 1, initialEnergy: 90 },
+      { slotIndex: 5, heroId: 'qingsuo', star: 1, initialEnergy: 95 },
+    ],
+    starterRunes: ['rune_ult_shield', 'rune_crit_edge'],
+    waves: [
+      {
+        wave: 1,
+        name: '玄盾铁潮',
+        groups: [
+          { enemyId: 'elite_warden', count: 3, startTime: 0.6, interval: 3.4, hpScale: 5.8 },
+          { enemyId: 'horn_charger', count: 7, startTime: 1.0, interval: 1.35, hpScale: 6.6 },
+          { enemyId: 'stone_brute', count: 6, startTime: 2.0, interval: 1.25, hpScale: 7.0 },
+        ],
+      },
+    ],
+    objectiveText: '在青崖「三才镇岳阵」与「玄盾激锋」下叠满 8 层阵眼护盾，靠 +28% 攻速 / +32% 暴击与近关增伤满血歼灭高血冲锋潮',
+    tacticalHint: '「玄盾激锋」令敌血 +14% 且非首领漏关多扣 1 血，但每层阵眼护盾（最高计 8 层）赋全队 +3.5% 攻速与 +4% 暴击！备战将金戈(#2)移上 #1 高台、熔壁(#3)移入 #2 隘口、赤罡(#5)移至 #3 泉眼激活三才镇岳阵（护盾上限 8→10，轻松稳守 8 层满激锋）；先放青梭(#6)起手易伤叠盾，以熔壁/金戈击退断冲阵角魅并由熔壁灼烧接赤罡叠双盾冲满攻速暴击！',
+    rewardShards: 45,
+  },
+
+  pz_20_xuanshu_abyss_finale: {
+    id: 'pz_20_xuanshu_abyss_finale',
+    index: 20,
+    title: '镜枢绝震',
+    subtitle: '3层·绝境终极试炼：镜湖双映脉 + 双渡急澜 + 绝机震波 + 玄盾激锋，全三组理想镜映迎战青崖墨主',
+    tagLabel: '双规终试',
+    seed: 132020,
+    mapId: 'mirror_crossing',
+    difficulty: 'abyss_seal',
+    baseHp: 8,
+    enableMapLeyline: true,
+    enableBridgeRapids: true,
+    weeklyMutators: ['mut_aftershock_pulse', 'mut_bastion_fervor'],
+    placements: [
+      { slotIndex: 1, heroId: 'luodun', star: 1, initialEnergy: 90 },
+      { slotIndex: 2, heroId: 'xuanshu', star: 1, initialEnergy: 90 },
+      { slotIndex: 3, heroId: 'chigang', star: 1, initialEnergy: 90 },
+      { slotIndex: 5, heroId: 'jinge', star: 1, initialEnergy: 85 },
+      { slotIndex: 6, heroId: 'linyan', star: 1, initialEnergy: 95 },
+      { slotIndex: 7, heroId: 'qingsuo', star: 1, initialEnergy: 95 },
+    ],
+    starterRunes: ['rune_gate_bastion', 'rune_perfect_echo', 'rune_combo_chain'],
+    waves: [
+      {
+        wave: 1,
+        name: '镜枢墨主',
+        groups: [
+          { enemyId: 'boss_w30_ink_sovereign', count: 1, startTime: 0.8, interval: 1.0, hpScale: 1.08 },
+          { enemyId: 'ward_turtle', count: 8, startTime: 1.2, interval: 1.35, hpScale: 9.0 },
+          { enemyId: 'banner_spirit', count: 4, startTime: 2.4, interval: 2.8, hpScale: 9.0 },
+          { enemyId: 'ink_runner', count: 12, startTime: 3.0, interval: 0.85, hpScale: 8.6 },
+        ],
+      },
+    ],
+    objectiveText: '3层·绝境镜湖双渡叠加「绝机震波 + 玄盾激锋」双规则，激活全 3 组镜映叠盾破震并打断斩杀青崖墨主',
+    tacticalHint: '开局零镜映激活！备战依序 #6→#1（金戈登高台配对 #8 青梭）、#2→#6（熔壁驻隘口）、#3→#2（璇枢驻隘口配对 #7 凛砚）、#4→#3（赤罡驻泉眼配对 #6 熔壁），四步一步到位达成 6 人全理想地形 + 全 3 组镜映！战中留至少 1 满能大招盯紧青崖墨主 0.78 秒红警破招，其余由凛砚/青梭起手，接璇枢/金戈免冲突破阵绝机连爆 30% 碎盾余震，熔壁灼烧接赤罡叠满 8 层玄盾激锋！',
+    rewardShards: 50,
+  },
 };
 
 export const ALL_PUZZLE_IDS: readonly PuzzleTrialId[] = [
@@ -588,6 +731,10 @@ export const ALL_PUZZLE_IDS: readonly PuzzleTrialId[] = [
   'pz_14_tri_balance_bastion',
   'pz_15_highland_pierce_siege',
   'pz_16_mirror_twin_boss_finale',
+  'pz_17_xuanshu_spring_echo',
+  'pz_18_vortex_aftershock',
+  'pz_19_bastion_fervor_hold',
+  'pz_20_xuanshu_abyss_finale',
 ];
 
 export function isValidPuzzleId(val: unknown): val is PuzzleTrialId {

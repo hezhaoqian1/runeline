@@ -533,6 +533,127 @@ const PUZZLE_SOLUTIONS: Readonly<Record<PuzzleTrialId, PuzzleSolutionPolicy>> = 
       return null;
     },
   },
+
+  // #17 璇枢回潮: 4 swaps ([2, 0], [7, 2], [1, 3], [5, 4]) place linyan/bingzhang on Map 2 springs (leyline_spring_echo), xuanshu on choke #2, xueya on highland #3
+  pz_17_xuanshu_spring_echo: {
+    prepSwaps: [
+      [2, 0],
+      [7, 2],
+      [1, 3],
+      [5, 4],
+    ],
+    decideUltSlot: (sim) => {
+      const snap = sim.getSnapshot();
+      // Setup freeze first (linyan #0 / bingzhang #4), then payoff (xuanshu #2 / xueya #3)
+      for (const slot of [0, 4, 2, 3]) {
+        const h = snap.slots[slot];
+        if (!h || h.energy < h.maxEnergy) continue;
+        const p = sim.previewUlt(slot);
+        if (!p) continue;
+        if (p.ultConflict && p.maxDangerRatio < 0.85) continue;
+        if (p.grade === 'perfect' || p.comboCount >= 2 || p.maxDangerRatio >= 0.74) {
+          return slot;
+        }
+      }
+      return null;
+    },
+  },
+
+  // #18 墨涡震波: 4 swaps ([0, 2], [1, 5], [4, 3], [6, 7]) pack chizhu/xuanshu/chiwei onto Map 4 inner double-lane chokes + yexing on spring #5 under mut_aftershock_pulse
+  pz_18_vortex_aftershock: {
+    prepSwaps: [
+      [0, 2],
+      [1, 5],
+      [4, 3],
+      [6, 7],
+    ],
+    decideUltSlot: (sim) => {
+      const snap = sim.getSnapshot();
+      // Lead with yexing (#5) vuln setup, then xuanshu (#3) / chizhu (#2) / chiwei (#7) >=3-hit perfect ults for 30% true-dmg 1.5x shatter aftershock!
+      for (const slot of [5, 3, 2, 7]) {
+        const h = snap.slots[slot];
+        if (!h || h.energy < h.maxEnergy) continue;
+        const p = sim.previewUlt(slot);
+        if (!p) continue;
+        if (p.ultConflict && p.maxDangerRatio < 0.85) continue;
+        if ((p.grade === 'perfect' && p.hitCount >= 3) || p.comboCount >= 2 || p.maxDangerRatio >= 0.72) {
+          return slot;
+        }
+      }
+      return null;
+    },
+  },
+
+  // #19 玄盾激锋: 3 swaps ([1, 0], [2, 1], [4, 2]) activate Map 1 三才镇岳阵 (cap 8->10) + mut_bastion_fervor (+28% AS / +32% Crit at 8 shields)
+  pz_19_bastion_fervor_hold: {
+    prepSwaps: [
+      [1, 0],
+      [2, 1],
+      [4, 2],
+    ],
+    decideUltSlot: (sim) => {
+      const snap = sim.getSnapshot();
+      const hasChargingHorn = snap.enemies.some(
+        (e) => e.type === 'horn_charger' && e.hasteTimer > 0 && e.freezeTimer <= 0,
+      );
+      if (hasChargingHorn) {
+        for (const slot of [1, 0]) {
+          const h = snap.slots[slot];
+          if (!h || h.energy < h.maxEnergy) continue;
+          const p = sim.previewUlt(slot);
+          if (p && !p.ultConflict && p.grade !== 'early' && p.hitCount >= 2) return slot;
+        }
+      }
+      // Setup qingsuo (#5) vuln+shield, luodun (#1) burn, chigang (#2) +2 shield on burning, jinge (#0) payoff
+      for (const slot of [5, 1, 2, 0]) {
+        const h = snap.slots[slot];
+        if (!h || h.energy < h.maxEnergy) continue;
+        const p = sim.previewUlt(slot);
+        if (!p) continue;
+        if (p.ultConflict && p.maxDangerRatio < 0.85) continue;
+        if (p.grade === 'perfect' || p.comboCount >= 2 || p.maxDangerRatio >= 0.72) {
+          return slot;
+        }
+      }
+      return null;
+    },
+  },
+
+  // #20 镜枢绝震: 4 swaps ([5, 0], [1, 5], [2, 1], [3, 2]) place all 6 heroes on exact ideal terrain + activate all 3 Mirror Links under dual Block 14 mutators + Abyss Sovereign Boss!
+  pz_20_xuanshu_abyss_finale: {
+    prepSwaps: [
+      [5, 0],
+      [1, 5],
+      [2, 1],
+      [3, 2],
+    ],
+    decideUltSlot: (sim) => {
+      const snap = sim.getSnapshot();
+      if (snap.anyBossTelegraph) {
+        for (const slot of [6, 7, 1, 0, 5, 2]) {
+          const h = snap.slots[slot];
+          if (!h || h.energy < h.maxEnergy) continue;
+          const p = sim.previewUlt(slot);
+          if (p?.willInterruptBoss) return slot;
+        }
+      }
+      const bossAlive = snap.activeBoss !== null && snap.activeBoss !== undefined;
+      const readyCount = snap.heroes.filter((h) => h.energy >= h.maxEnergy).length;
+      if (bossAlive && readyCount <= 1) return null;
+      // Setup linyan (#6) / qingsuo (#7), burn luodun (#5) -> chigang (#2) +2 shield, payoff xuanshu (#1) / jinge (#0)
+      for (const slot of [6, 7, 1, 5, 2, 0]) {
+        const h = snap.slots[slot];
+        if (!h || h.energy < h.maxEnergy) continue;
+        const p = sim.previewUlt(slot);
+        if (!p) continue;
+        if (p.ultConflict && p.maxDangerRatio < 0.86) continue;
+        if ((p.grade === 'perfect' && p.hitCount >= 3) || p.comboCount >= 2 || p.maxDangerRatio >= 0.76) {
+          return slot;
+        }
+      }
+      return null;
+    },
+  },
 };
 
 function solvePuzzle(puzzleId: PuzzleTrialId, prepWaitTicks = 0) {
@@ -554,6 +675,7 @@ function solvePuzzle(puzzleId: PuzzleTrialId, prepWaitTicks = 0) {
   let bossInterrupts = 0;
   const interruptedBossTypes = new Set<string>();
   let maxGateShield = 0;
+  let synergyDamageEvents = 0;
   for (let guard = 0; guard < 10; guard++) {
     const phase = sim.getPhase();
     if (phase === 'victory' || phase === 'defeat') break;
@@ -576,6 +698,9 @@ function solvePuzzle(puzzleId: PuzzleTrialId, prepWaitTicks = 0) {
           bossInterrupts += 1;
           interruptedBossTypes.add(ev.enemyType);
         }
+        if (ev.type === 'damage' && ev.source === 'synergy') {
+          synergyDamageEvents += 1;
+        }
       }
       if (sim.getPhase() !== 'wave') break;
     }
@@ -589,12 +714,13 @@ function solvePuzzle(puzzleId: PuzzleTrialId, prepWaitTicks = 0) {
     bossInterrupts,
     interruptedBossTypes,
     maxGateShield,
+    synergyDamageEvents,
   };
 }
 
-describe('M13-3a / Block 6 / Block 12: Curated Tactical Puzzle Trials (残局演武 · 16关)', () => {
-  it('defines 16 valid, well-structured trials covering all 5 maps and 580 total ink shards', () => {
-    expect(ALL_PUZZLE_IDS).toHaveLength(16);
+describe('M13-3a / Block 6 / Block 12 / Block 15: Curated Tactical Puzzle Trials (残局演武 · 20关)', () => {
+  it('defines 20 valid, well-structured trials covering all 5 maps and 765 total ink shards', () => {
+    expect(ALL_PUZZLE_IDS).toHaveLength(20);
     const seenMaps = new Set<string>();
     const seenDiffs = new Set<string>();
     let totalShards = 0;
@@ -630,7 +756,7 @@ describe('M13-3a / Block 6 / Block 12: Curated Tactical Puzzle Trials (残局演
 
     expect(seenMaps.size).toBe(5);
     expect(seenDiffs.size).toBe(3);
-    expect(totalShards).toBe(580);
+    expect(totalShards).toBe(765);
     expect(isValidPuzzleId('bogus_id')).toBe(false);
     expect(isValidPuzzleId('toString')).toBe(false);
   });
@@ -667,7 +793,8 @@ describe('M13-3a / Block 6 / Block 12: Curated Tactical Puzzle Trials (残局演
         puzzleId === 'pz_03_boss_interrupt' ||
         puzzleId === 'pz_08_ember_freeze' ||
         puzzleId === 'pz_12_dual_spirits_finale' ||
-        puzzleId === 'pz_16_mirror_twin_boss_finale'
+        puzzleId === 'pz_16_mirror_twin_boss_finale' ||
+        puzzleId === 'pz_20_xuanshu_abyss_finale'
       ) {
         expect(solved.bossInterrupts).toBeGreaterThanOrEqual(
           puzzleId === 'pz_16_mirror_twin_boss_finale' ? 2 : 1,
@@ -676,10 +803,29 @@ describe('M13-3a / Block 6 / Block 12: Curated Tactical Puzzle Trials (残局演
           expect(solved.interruptedBossTypes.has('boss_w5_rocklord')).toBe(true);
           expect(solved.interruptedBossTypes.has('boss_w15_frostgale')).toBe(true);
         }
+        if (puzzleId === 'pz_20_xuanshu_abyss_finale') {
+          expect(solved.interruptedBossTypes.has('boss_w30_ink_sovereign')).toBe(true);
+        }
       }
       if (puzzleId === 'pz_14_tri_balance_bastion') {
         // Proves leyline_tri_balance (+2 gateShield cap above normal cap 6) was genuinely active in combat!
         expect(solved.maxGateShield).toBeGreaterThan(6);
+      }
+      if (puzzleId === 'pz_18_vortex_aftershock' || puzzleId === 'pz_20_xuanshu_abyss_finale') {
+        // Proves mut_aftershock_pulse 30% true-damage aftershock genuinely fired during tactical play
+        expect(solved.synergyDamageEvents).toBeGreaterThan(0);
+      }
+      if (puzzleId === 'pz_19_bastion_fervor_hold' || puzzleId === 'pz_20_xuanshu_abyss_finale') {
+        // Proves mut_bastion_fervor full 8-stack cap was reached during tactical play
+        expect(solved.maxGateShield).toBeGreaterThanOrEqual(8);
+      }
+      if (
+        puzzleId === 'pz_17_xuanshu_spring_echo' ||
+        puzzleId === 'pz_18_vortex_aftershock' ||
+        puzzleId === 'pz_19_bastion_fervor_hold' ||
+        puzzleId === 'pz_20_xuanshu_abyss_finale'
+      ) {
+        expect(solved.snapshot.baseHp).toBe(def.baseHp);
       }
 
       // 4) Canonical replay export & RL2 compact share code round-trip
@@ -703,7 +849,7 @@ describe('M13-3a / Block 6 / Block 12: Curated Tactical Puzzle Trials (残局演
     });
   }
 
-  it('Block 6 (#9-#12) & Block 12 (#13-#16): enforces real positioning & ult-timing choices across all curated trials', () => {
+  it('Block 6 (#9-#12), Block 12 (#13-#16) & Block 15 (#17-#20): enforces real positioning & ult-timing choices across all curated trials', () => {
     const runPolicyMode = (puzzleId: PuzzleTrialId, doSwap: boolean, castUlts: boolean) => {
       const def = getPuzzleDef(puzzleId)!;
       const sim = new RunelineSim(def.seed, { puzzleId });
@@ -785,13 +931,17 @@ describe('M13-3a / Block 6 / Block 12: Curated Tactical Puzzle Trials (残局演
       return sim.getSnapshot().phase;
     };
 
-    const block12Ids: readonly PuzzleTrialId[] = [
+    const block12And15Ids: readonly PuzzleTrialId[] = [
       'pz_13_mirror_crossing_link',
       'pz_14_tri_balance_bastion',
       'pz_15_highland_pierce_siege',
       'pz_16_mirror_twin_boss_finale',
+      'pz_17_xuanshu_spring_echo',
+      'pz_18_vortex_aftershock',
+      'pz_19_bastion_fervor_hold',
+      'pz_20_xuanshu_abyss_finale',
     ];
-    for (const id of block12Ids) {
+    for (const id of block12And15Ids) {
       expect(runPolicyMode(id, true, false), `${id} swapped no-ult should fail`).toBe('defeat');
       expect(runPolicyMode(id, false, true), `${id} no-swap spam should fail`).toBe('defeat');
       expect(runNoSwapTactical(id), `${id} no-swap tactical should fail`).toBe('defeat');
@@ -883,6 +1033,58 @@ describe('M13-3a / Block 6 / Block 12: Curated Tactical Puzzle Trials (残局演
     pz16.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 3 });
     pz16.issueCommand({ type: 'swap_slot', fromSlot: 3, toSlot: 4 });
     expect(pz16.getSnapshot().mirrorLinkedSlots).toEqual([0, 1, 3, 4, 6, 7]);
+  });
+
+  it('Block 15 (#17-#20): verifies Map 2 & Map 4 Leylines, Hero #21 xuanshu, Block 14 puzzle mutators & full 5-map leyline coverage', () => {
+    // All 5 maps now have at least one enableMapLeyline puzzle showcase!
+    const leylineMaps = new Set(
+      ALL_PUZZLE_IDS.map((id) => PUZZLE_TRIAL_DEFS[id])
+        .filter((d) => d.enableMapLeyline)
+        .map((d) => d.mapId),
+    );
+    expect(leylineMaps.size).toBe(5);
+
+    // #17 璇枢回潮: Map 2 leyline_spring_echo + Hero #21 xuanshu
+    const pz17 = new RunelineSim(PUZZLE_TRIAL_DEFS.pz_17_xuanshu_spring_echo.seed, {
+      puzzleId: 'pz_17_xuanshu_spring_echo',
+    });
+    expect(pz17.getSnapshot().activeMapLeyline?.id).toBe('leyline_spring_echo');
+    expect(pz17.getSnapshot().heroes.some((h) => h.id === 'xuanshu')).toBe(true);
+
+    // #18 墨涡震波: Map 4 leyline_spiral_vortex + mut_aftershock_pulse
+    const pz18 = new RunelineSim(PUZZLE_TRIAL_DEFS.pz_18_vortex_aftershock.seed, {
+      puzzleId: 'pz_18_vortex_aftershock',
+    });
+    expect(pz18.getSnapshot().activeMapLeyline?.id).toBe('leyline_spiral_vortex');
+    expect(pz18.getSnapshot().weeklyMutators).toEqual(['mut_aftershock_pulse']);
+
+    // #19 玄盾激锋: Map 1 leyline_tri_balance + mut_bastion_fervor; triBalanceLeylineActive flips false -> true after 3 swaps
+    const pz19 = new RunelineSim(PUZZLE_TRIAL_DEFS.pz_19_bastion_fervor_hold.seed, {
+      puzzleId: 'pz_19_bastion_fervor_hold',
+    });
+    expect(pz19.getSnapshot().activeMapLeyline?.id).toBe('leyline_tri_balance');
+    expect(pz19.getSnapshot().weeklyMutators).toEqual(['mut_bastion_fervor']);
+    expect(pz19.getSnapshot().triBalanceLeylineActive).toBe(false);
+    pz19.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 0 });
+    pz19.issueCommand({ type: 'swap_slot', fromSlot: 2, toSlot: 1 });
+    pz19.issueCommand({ type: 'swap_slot', fromSlot: 4, toSlot: 2 });
+    expect(pz19.getSnapshot().triBalanceLeylineActive).toBe(true);
+
+    // #20 镜枢绝震: Map 5 leyline_mirror_tide + Bridge Rapids + BOTH Block 14 mutators; 0 -> 6 Mirror Links after 4 swaps
+    const pz20 = new RunelineSim(PUZZLE_TRIAL_DEFS.pz_20_xuanshu_abyss_finale.seed, {
+      puzzleId: 'pz_20_xuanshu_abyss_finale',
+    });
+    expect(pz20.getSnapshot().activeMapLeyline?.id).toBe('leyline_mirror_tide');
+    expect(pz20.getSnapshot().weeklyMutators).toEqual([
+      'mut_aftershock_pulse',
+      'mut_bastion_fervor',
+    ]);
+    expect(pz20.getSnapshot().mirrorLinkedSlots).toEqual([]);
+    pz20.issueCommand({ type: 'swap_slot', fromSlot: 5, toSlot: 0 });
+    pz20.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 5 });
+    pz20.issueCommand({ type: 'swap_slot', fromSlot: 2, toSlot: 1 });
+    pz20.issueCommand({ type: 'swap_slot', fromSlot: 3, toSlot: 2 });
+    expect(pz20.getSnapshot().mirrorLinkedSlots).toEqual([0, 1, 2, 5, 6, 7]);
   });
 
   it('blocks puzzle anti-cheat exploits (recruit_hero, enter_endless, hybrid override options)', () => {
@@ -1065,7 +1267,7 @@ describe('M13-3a / Block 6 / Block 12: Curated Tactical Puzzle Trials (残局演
     expect(badParsed.ok).toBe(false);
 
     // Block 12 backward-compatibility: legacy 12/12 backup with unlocked ach_puzzle_master preserves unlock without revocation,
-    // while a 12/16 save without ach_puzzle_master does NOT prematurely unlock it before clearing #13-#16.
+    // while a 12/20 save without ach_puzzle_master does NOT prematurely unlock it before clearing #13-#20.
     const legacy12Ids = ALL_PUZZLE_IDS.slice(0, 12);
     const unlocked12Meta = {
       ...meta.getData(),
@@ -1103,10 +1305,51 @@ describe('M13-3a / Block 6 / Block 12: Curated Tactical Puzzle Trials (残局演
     expect(importSaveBackupAtomic(unmastered12Json, metaUnmastered12, settingsUnmastered12).ok).toBe(
       true,
     );
-    // Re-clearing pz_01 on a 12/16 save must NOT prematurely unlock ach_puzzle_master (needs 16/16)
+    // Re-clearing pz_01 on a 12/20 save must NOT prematurely unlock ach_puzzle_master (needs 20/20)
     const reClear12 = metaUnmastered12.recordPuzzleClear(def.id, solved.replay, solved.stateHash);
     expect(reClear12.ok).toBe(true);
     expect(reClear12.newlyUnlockedAchievements ?? []).toHaveLength(0);
     expect(metaUnmastered12.getData().unlockedAchievements).not.toContain('ach_puzzle_master');
+
+    // Block 15 backward-compatibility: legacy 16/16 backup with unlocked ach_puzzle_master preserves unlock without revocation,
+    // while a 16/20 save without ach_puzzle_master does NOT prematurely unlock it before clearing #17-#20.
+    const legacy16Ids = ALL_PUZZLE_IDS.slice(0, 16);
+    const unlocked16Json = exportSaveBackupJson(
+      {
+        ...meta.getData(),
+        completedPuzzles: [...legacy16Ids],
+        puzzleRecords: {},
+        unlockedAchievements: ['ach_puzzle_master'] as const,
+      },
+      settings.get(),
+      1_760_000_000_007,
+    );
+    const storageLegacy16 = createMemoryStorage();
+    const metaLegacy16 = new MetaProgressStore(storageLegacy16);
+    const settingsLegacy16 = new SettingsStore(storageLegacy16);
+    expect(importSaveBackupAtomic(unlocked16Json, metaLegacy16, settingsLegacy16).ok).toBe(true);
+    expect(metaLegacy16.getData().completedPuzzles).toEqual(legacy16Ids);
+    expect(metaLegacy16.getData().unlockedAchievements).toContain('ach_puzzle_master');
+
+    const unmastered16Json = exportSaveBackupJson(
+      {
+        ...meta.getData(),
+        completedPuzzles: [...legacy16Ids],
+        puzzleRecords: {},
+        unlockedAchievements: [] as const,
+      },
+      settings.get(),
+      1_760_000_000_008,
+    );
+    const storageUnmastered16 = createMemoryStorage();
+    const metaUnmastered16 = new MetaProgressStore(storageUnmastered16);
+    const settingsUnmastered16 = new SettingsStore(storageUnmastered16);
+    expect(importSaveBackupAtomic(unmastered16Json, metaUnmastered16, settingsUnmastered16).ok).toBe(
+      true,
+    );
+    const reClear16 = metaUnmastered16.recordPuzzleClear(def.id, solved.replay, solved.stateHash);
+    expect(reClear16.ok).toBe(true);
+    expect(reClear16.newlyUnlockedAchievements ?? []).toHaveLength(0);
+    expect(metaUnmastered16.getData().unlockedAchievements).not.toContain('ach_puzzle_master');
   });
 });
