@@ -1,4 +1,5 @@
 import {
+  ALL_DIFFICULTY_IDS,
   ALL_ENDLESS_PACT_IDS,
   ALL_MAP_IDS,
   ALL_RUNE_IDS,
@@ -1562,6 +1563,238 @@ export function formatMutatorMatrixMarkdown(report: MutatorMatrixReport): string
     lines.push(
       `| ${r.name} | ${pct(r.winRate)} | ${fmtSignedPp(r.winRateDelta)} | ${r.avgFinalWave.toFixed(2)} | ${fmtSignedWave(r.avgWaveDelta)} | ${r.avgPerfectUlts.toFixed(1)} | ${archCols.join(' | ')} |`,
     );
+  }
+
+  return lines.join('\n');
+}
+
+// ===== Block 24: Single-Map Full-Spectrum Spotlight Report (3-Tier Campaign × Endless W60 × Key Mutators) =====
+
+export const DEFAULT_SPOTLIGHT_MUTATORS: readonly WeeklyMutatorId[] = [
+  'mut_aftershock_pulse',
+  'mut_bastion_fervor',
+  'mut_overcharge_tide',
+  'mut_ideal_resonance',
+];
+
+export interface MapSpotlightTierSummary {
+  readonly difficulty: DifficultyId;
+  readonly name: string;
+  readonly runs: number;
+  readonly victories: number;
+  readonly winRate: number;
+  readonly avgFinalWave: number;
+  readonly avgBaseHp: number;
+  readonly avgPerfectUlts: number;
+  readonly byArchetype: readonly MutatorArchetypeBreakdown[];
+}
+
+export interface MapSpotlightOptions {
+  readonly mapId?: MapId;
+  readonly baseSeed?: number;
+  readonly runsPerArchetype?: number;
+  readonly difficulties?: readonly DifficultyId[];
+  readonly archetypes?: readonly BuildArchetypeId[];
+  readonly includeEndless?: boolean;
+  readonly endlessDifficulty?: DifficultyId;
+  readonly maxEndlessWave?: number;
+  readonly mutators?: readonly WeeklyMutatorId[];
+  readonly mutatorDifficulty?: DifficultyId;
+  readonly ultPolicy?: UltPolicy;
+  readonly placementPolicy?: PlacementPolicy;
+}
+
+export interface MapSpotlightReport {
+  readonly mapId: MapId;
+  readonly mapName: string;
+  readonly baseSeed: number;
+  readonly runsPerArchetype: number;
+  readonly ultPolicy: UltPolicy;
+  readonly placementPolicy: PlacementPolicy;
+  readonly archetypes: readonly BuildArchetypeId[];
+  readonly tiers: readonly MapSpotlightTierSummary[];
+  readonly endless: EndlessMatrixReport | null;
+  readonly mutatorMatrix: MutatorMatrixReport | null;
+}
+
+/**
+ * Generates an integrated single-map diagnostic dossier (default: Map #5 mirror_crossing),
+ * combining multi-tier campaign balance, Endless W31-W60+ depth, and flagship mutator deltas
+ * under a single deterministic seed schedule.
+ */
+export function runMapSpotlight(opts: MapSpotlightOptions = {}): MapSpotlightReport {
+  const mapId: MapId = opts.mapId ?? 'mirror_crossing';
+  const baseSeed = opts.baseSeed ?? 202624;
+  const rawRuns = opts.runsPerArchetype ?? 2;
+  const runsPerArchetype = Number.isFinite(rawRuns) ? Math.max(1, Math.floor(rawRuns)) : 2;
+  const ultPolicy: UltPolicy = opts.ultPolicy ?? 'smart_ult';
+  const placementPolicy: PlacementPolicy = opts.placementPolicy ?? 'optimal';
+  const difficulties: readonly DifficultyId[] =
+    opts.difficulties && opts.difficulties.length > 0
+      ? Array.from(new Set(opts.difficulties))
+      : [...ALL_DIFFICULTY_IDS];
+  const archetypes: readonly BuildArchetypeId[] =
+    opts.archetypes && opts.archetypes.length > 0
+      ? Array.from(new Set(opts.archetypes))
+      : [...ALL_ARCHETYPE_IDS];
+  const includeEndless = opts.includeEndless ?? true;
+  const endlessDifficulty: DifficultyId = opts.endlessDifficulty ?? 'normal';
+  const maxEndlessWave = opts.maxEndlessWave ?? 60;
+  const mutators: readonly WeeklyMutatorId[] =
+    opts.mutators !== undefined
+      ? Array.from(new Set(opts.mutators))
+      : [...DEFAULT_SPOTLIGHT_MUTATORS];
+  const mutatorDifficulty: DifficultyId = opts.mutatorDifficulty ?? 'normal';
+
+  const seeds = makeSeedList(baseSeed, runsPerArchetype);
+  const tiers: MapSpotlightTierSummary[] = [];
+
+  for (let d = 0; d < difficulties.length; d++) {
+    const diff = difficulties[d]!;
+    const resultsByArch = new Map<BuildArchetypeId, SimRunResult[]>();
+    for (let a = 0; a < archetypes.length; a++) {
+      const arch = archetypes[a]!;
+      const list: SimRunResult[] = [];
+      for (let i = 0; i < seeds.length; i++) {
+        list.push(
+          runSingleSimulation({
+            seed: seeds[i]!,
+            archetype: arch,
+            ultPolicy,
+            placementPolicy,
+            simOptions: {
+              enableDraft: true,
+              enableRewards: true,
+              waveSet: 'm1_full',
+              mapId,
+              difficulty: diff,
+            },
+          }),
+        );
+      }
+      resultsByArch.set(arch, list);
+    }
+    const row = summarizeMutatorRow(null, DIFFICULTY_DEFS[diff].name, archetypes, resultsByArch, null);
+    tiers.push({
+      difficulty: diff,
+      name: DIFFICULTY_DEFS[diff].name,
+      runs: row.runs,
+      victories: row.victories,
+      winRate: row.winRate,
+      avgFinalWave: row.avgFinalWave,
+      avgBaseHp: row.avgRemainingHp,
+      avgPerfectUlts: row.avgPerfectUlts,
+      byArchetype: row.byArchetype,
+    });
+  }
+
+  const endless = includeEndless
+    ? runEndlessMatrix({
+        baseSeed,
+        runsPerCell: runsPerArchetype,
+        difficulty: endlessDifficulty,
+        ultPolicy,
+        placementPolicy,
+        maxEndlessWave,
+        maps: [mapId],
+        archetypes,
+      })
+    : null;
+
+  const mutatorMatrix =
+    mutators.length > 0
+      ? runMutatorMatrix({
+          baseSeed,
+          runsPerArchetype,
+          mapId,
+          difficulty: mutatorDifficulty,
+          ultPolicy,
+          placementPolicy,
+          mutators,
+          archetypes,
+          includeBaseline: true,
+        })
+      : null;
+
+  return {
+    mapId,
+    mapName: MAP_DEFS[mapId].name,
+    baseSeed,
+    runsPerArchetype,
+    ultPolicy,
+    placementPolicy,
+    archetypes,
+    tiers,
+    endless,
+    mutatorMatrix,
+  };
+}
+
+export function formatMapSpotlightMarkdown(report: MapSpotlightReport): string {
+  const lines: string[] = [];
+  lines.push(
+    `# Runeline Map Spotlight: ${report.mapName} (${report.mapId} · ${report.ultPolicy} · n=${report.runsPerArchetype}/arch)`,
+  );
+  lines.push('');
+  lines.push('## 1. 三档正战表现');
+  const tierHeader = [
+    '难度',
+    '胜率',
+    '均波',
+    '均残血',
+    '均绝机',
+    ...report.archetypes.map((a) => BUILD_ARCHETYPES[a].name),
+  ];
+  lines.push(`| ${tierHeader.join(' | ')} |`);
+  lines.push(`|${tierHeader.map((_, idx) => (idx === 0 ? '---' : '---:')).join('|')}|`);
+  for (let i = 0; i < report.tiers.length; i++) {
+    const t = report.tiers[i]!;
+    const archCols = t.byArchetype.map((a) => `${pct(a.winRate)} (W${a.avgFinalWave.toFixed(1)})`);
+    lines.push(
+      `| ${t.name} | ${pct(t.winRate)} (${t.victories}/${t.runs}) | ${t.avgFinalWave.toFixed(2)} | ${t.avgBaseHp.toFixed(1)} | ${t.avgPerfectUlts.toFixed(1)} | ${archCols.join(' | ')} |`,
+    );
+  }
+
+  if (report.endless) {
+    const o = report.endless.overall;
+    const diffLabel = DIFFICULTY_DEFS[report.endless.difficulty].name;
+    const avgEndStr = o.campaignClears > 0 ? `W${o.avgEndlessWave.toFixed(1)}` : '-';
+    lines.push('');
+    lines.push(`## 2. 无尽余潮深潜 (${diffLabel} · maxW=${report.endless.maxEndlessWave})`);
+    lines.push(
+      `Campaign WR: **${pct(o.campaignClearRate)}** (${o.campaignClears}/${o.runs}) | AvgEndlessW: **${avgEndStr}** | MaxW: **W${o.maxWave}** | W40+: ${pct(o.reachW40Rate)} | W50+: ${pct(o.reachW50Rate)} | 双王破关(W51+): ${pct(o.clearTwinBossW50Rate)}`,
+    );
+    lines.push('');
+    lines.push('| 流派 | 正战通关 | 无尽均深 | 最深波次 | W40+ | W50+ |');
+    lines.push('|---|---:|---:|---:|---:|---:|');
+    for (let i = 0; i < report.endless.byArchetype.length; i++) {
+      const a = report.endless.byArchetype[i]!;
+      const aAvgStr = a.campaignClears > 0 ? `W${a.avgEndlessWave.toFixed(1)}` : '-';
+      lines.push(
+        `| ${a.name} | ${pct(a.campaignClearRate)} | ${aAvgStr} | W${a.maxWave} | ${pct(a.reachW40Rate)} | ${pct(a.reachW50Rate)} |`,
+      );
+    }
+  }
+
+  if (report.mutatorMatrix) {
+    const m = report.mutatorMatrix;
+    const diffLabel = DIFFICULTY_DEFS[m.difficulty].name;
+    lines.push('');
+    lines.push(`## 3. 核心奇局对照 (${diffLabel})`);
+    if (m.baseline) {
+      lines.push(
+        `Baseline (无奇局): **${pct(m.baseline.winRate)}** (${m.baseline.victories}/${m.baseline.runs}) | AvgW: **${m.baseline.avgFinalWave.toFixed(2)}** | AvgPerfUlt: ${m.baseline.avgPerfectUlts.toFixed(1)}`,
+      );
+      lines.push('');
+    }
+    lines.push('| 奇局规则 | 胜率 | 胜率差 | 均波 | 均波差 | 均绝机 |');
+    lines.push('|---|---:|---:|---:|---:|---:|');
+    for (let i = 0; i < m.rows.length; i++) {
+      const r = m.rows[i]!;
+      lines.push(
+        `| ${r.name} | ${pct(r.winRate)} | ${fmtSignedPp(r.winRateDelta)} | ${r.avgFinalWave.toFixed(2)} | ${fmtSignedWave(r.avgWaveDelta)} | ${r.avgPerfectUlts.toFixed(1)} |`,
+      );
+    }
   }
 
   return lines.join('\n');
