@@ -902,7 +902,23 @@ export class RunelineSim {
   }
 
   private getMaxOvercharge(hero: HeroInternal): number {
-    return hero.maxEnergy + OVERCHARGE_BONUS + this.cachedRuneBonuses.extraOvercharge;
+    const mutOverchargeBonus = this.hasWeeklyMutator('mut_overcharge_tide') ? 25 : 0;
+    return (
+      hero.maxEnergy + OVERCHARGE_BONUS + this.cachedRuneBonuses.extraOvercharge + mutOverchargeBonus
+    );
+  }
+
+  private getEffectiveOverchargeAmpPer10(): number {
+    return (
+      this.cachedRuneBonuses.overchargeAmpPer10 +
+      (this.hasWeeklyMutator('mut_overcharge_tide') ? 0.08 : 0)
+    );
+  }
+
+  private isHeroIdealResonant(hero: HeroInternal): boolean {
+    if (getHeroTerrainFit(hero.id, hero.terrain).fit === 'ideal') return true;
+    const partner = this.getMirrorLinkedPartner(hero.slotIndex);
+    return partner !== null && getHeroTerrainFit(hero.id, partner.terrain).fit === 'ideal';
   }
 
   /**
@@ -2867,7 +2883,7 @@ export class RunelineSim {
       true,
     );
     const overchargeAmt = Math.max(0, hero.energy - hero.maxEnergy);
-    const overchargeMult = 1 + (overchargeAmt / 10) * this.cachedRuneBonuses.overchargeAmpPer10;
+    const overchargeMult = 1 + (overchargeAmt / 10) * this.getEffectiveOverchargeAmpPer10();
     const isTriPerfectPreview =
       evalRes.grade === 'perfect' && !evalRes.ultConflict && this.isTriBalanceLeylineActive();
     const triUltMult = isTriPerfectPreview ? 1.12 : 1.0;
@@ -2939,7 +2955,7 @@ export class RunelineSim {
     if (this.enemies.length === 0) return false;
 
     const overchargeAmt = Math.max(0, hero.energy - hero.maxEnergy);
-    const overchargeMult = 1 + (overchargeAmt / 10) * this.cachedRuneBonuses.overchargeAmpPer10;
+    const overchargeMult = 1 + (overchargeAmt / 10) * this.getEffectiveOverchargeAmpPer10();
 
     // Spend 100 energy while preserving any overcharge buffer earned by holding for a better window
     const postCastEnergyBase = Math.min(
@@ -4303,6 +4319,12 @@ export class RunelineSim {
     if (this.hasWeeklyMutator('mut_bastion_fervor')) {
       rawHp *= 1.14;
     }
+    if (this.hasWeeklyMutator('mut_overcharge_tide')) {
+      rawHp *= 1.12;
+    }
+    if (this.hasWeeklyMutator('mut_ideal_resonance')) {
+      rawHp *= 1.12;
+    }
     if (!def.isBoss && this.hasAscensionMapLeyline('leyline_spiral_vortex')) {
       rawHp *= 1.06;
     }
@@ -5624,6 +5646,10 @@ export class RunelineSim {
               : casterBonus.energyRateMult;
           const weeklyEnergyMult = this.hasWeeklyMutator('mut_turbo_energy') ? 1.35 : 1;
           const echoEnergyMult = this.echoReservoirTimer > 0 ? 1.2 : 1;
+          const idealResEnergyMult =
+            this.hasWeeklyMutator('mut_ideal_resonance') && this.isHeroIdealResonant(caster)
+              ? 1.1
+              : 1;
           this.addHeroEnergy(
             caster,
             1.5 *
@@ -5632,7 +5658,8 @@ export class RunelineSim {
               this.cachedRuneBonuses.energyGainMult *
               (1 + this.endlessEnergyRateBonus) *
               weeklyEnergyMult *
-              echoEnergyMult,
+              echoEnergyMult *
+              idealResEnergyMult,
             true,
           );
         }
@@ -5647,6 +5674,10 @@ export class RunelineSim {
               : casterBonus.energyRateMult;
           const weeklyEnergyMult = this.hasWeeklyMutator('mut_turbo_energy') ? 1.35 : 1;
           const echoEnergyMult = this.echoReservoirTimer > 0 ? 1.2 : 1;
+          const idealResEnergyMult =
+            this.hasWeeklyMutator('mut_ideal_resonance') && this.isHeroIdealResonant(caster)
+              ? 1.1
+              : 1;
           this.addHeroEnergy(
             caster,
             1.8 *
@@ -5655,7 +5686,8 @@ export class RunelineSim {
               this.cachedRuneBonuses.energyGainMult *
               (1 + this.endlessEnergyRateBonus) *
               weeklyEnergyMult *
-              echoEnergyMult,
+              echoEnergyMult *
+              idealResEnergyMult,
             true,
           );
         }
@@ -5982,7 +6014,9 @@ export class RunelineSim {
         hero.terrain === 'spring'
           ? bonus.energyRateMult + rBonus.springExtraEnergy + springLeylineBonus
           : bonus.energyRateMult;
-      const totalEnergyRate = terrainEnergyMult * teamEnergyRateMult;
+      const idealResEnergyMult =
+        this.hasWeeklyMutator('mut_ideal_resonance') && this.isHeroIdealResonant(hero) ? 1.1 : 1;
+      const totalEnergyRate = terrainEnergyMult * teamEnergyRateMult * idealResEnergyMult;
 
       this.addHeroEnergy(hero, def.passiveEnergyPerSec * totalEnergyRate * DT, true);
 
@@ -6064,7 +6098,8 @@ export class RunelineSim {
             consumed: false,
           });
 
-          this.addHeroEnergy(hero, def.energyPerAttack * totalEnergyRate, true);
+          const basicEnergyMutMult = this.hasWeeklyMutator('mut_overcharge_tide') ? 0.85 : 1;
+          this.addHeroEnergy(hero, def.energyPerAttack * totalEnergyRate * basicEnergyMutMult, true);
           if (hero.id === 'chizhu' && target.burnTimer > 0) {
             this.addHeroEnergy(hero, CHIZHU_PASSIVE_BONUS_ENERGY * totalEnergyRate, true);
           }
@@ -6307,6 +6342,15 @@ export class RunelineSim {
       ) {
         dmg *= this.difficultyDef.mismatchedTerrainDamageMult;
       }
+      if (
+        isDirectHit &&
+        this.hasWeeklyMutator('mut_ideal_resonance') &&
+        hero &&
+        !this.isHeroIdealResonant(hero) &&
+        getHeroTerrainFit(hero.id, hero.terrain).fit === 'neutral'
+      ) {
+        dmg *= 0.85;
+      }
 
       // Anti-air highland advantage: Highland heroes deal +25% damage vs flying enemies
       if (enemy.isFlying && hero && hero.terrain === 'highland') {
@@ -6488,6 +6532,10 @@ export class RunelineSim {
         (enemy.isBoss || enemy.isElite) && rBonus.vsBossEliteCritChance > 0
           ? rBonus.vsBossEliteCritChance
           : 0;
+      const idealResCrit =
+        hero && this.hasWeeklyMutator('mut_ideal_resonance') && this.isHeroIdealResonant(hero)
+          ? 0.12
+          : 0;
       const totalCritChance = Math.min(
         0.95,
         syn.critChance +
@@ -6496,7 +6544,8 @@ export class RunelineSim {
           pactCritBonus +
           mirrorLeylineCrit +
           bastionFervorCrit +
-          bossEliteRuneCrit,
+          bossEliteRuneCrit +
+          idealResCrit,
       );
       if (canCrit && totalCritChance > 0 && this.rng.next() < totalCritChance) {
         isCrit = true;
@@ -6537,6 +6586,13 @@ export class RunelineSim {
       hero !== null &&
       HERO_DEFS[hero.id].splashRadius === 0;
     const singleCritPen = isCrit && isSingleTargetBasic ? rBonus.singleCritArmorPen : 0;
+    const idealResPen =
+      isDirectHit &&
+      hero &&
+      this.hasWeeklyMutator('mut_ideal_resonance') &&
+      this.isHeroIdealResonant(hero)
+        ? 0.15
+        : 0;
     const totalPen = Math.min(
       1,
       syn.armorPenetration +
@@ -6544,7 +6600,8 @@ export class RunelineSim {
         controlledPen +
         extraArmorPen +
         leylineHighlandPen +
-        singleCritPen,
+        singleCritPen +
+        idealResPen,
     );
     const effectiveArmor = baseArmor * (1 - totalPen);
     let finalDamage = ignoreArmor ? dmg : dmg * (100 / (100 + effectiveArmor));

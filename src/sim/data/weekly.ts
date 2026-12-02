@@ -33,6 +33,8 @@ export const ALL_WEEKLY_MUTATOR_IDS: readonly WeeklyMutatorId[] = [
   'mut_ascendant_stars',
   'mut_aftershock_pulse',
   'mut_bastion_fervor',
+  'mut_overcharge_tide',
+  'mut_ideal_resonance',
 ];
 
 export const WEEKLY_MUTATOR_DEFS: Readonly<Record<WeeklyMutatorId, WeeklyMutatorDef>> = {
@@ -131,6 +133,22 @@ export const WEEKLY_MUTATOR_DEFS: Readonly<Record<WeeklyMutatorId, WeeklyMutator
     color: 'gold',
     desc: '每持有 1 点阵眼护盾，全队获得 +3.5% 攻速与 +4% 暴击率（至多计 8 点：+28% 攻速/+32% 暴击），但全敌血量 +14% 且非首领敌漏关伤害 +1',
     counterHint: '优先构筑盾系、护盾符文与筑盾英雄保持高额阵眼护盾，一旦失盾或漏怪代价陡增',
+  },
+  mut_overcharge_tide: {
+    id: 'mut_overcharge_tide',
+    name: '蓄势潮涌',
+    shortTag: '蓄势上限+25·每10蓄势大招+8% · 敌血+12%/普攻回能-15%',
+    color: 'cyan',
+    desc: '全队蓄势上限 +25，且每持有 10 点蓄势（超过 100 的溢出能量）令大招伤害 +8%（可与蓄势待发符叠加）；但敌军血量 +12% 且英雄普攻回能 -15%',
+    counterHint: '抢占泉眼与回能/蓄势符文，将能量蓄至 130~165+ 再卡破阵绝机释放，单发过载大招威力远超常规',
+  },
+  mut_ideal_resonance: {
+    id: 'mut_ideal_resonance',
+    name: '地脉同调',
+    shortTag: '绝配地形+12%暴击/+15%穿甲/+10%回能 · 错配-15%伤/敌血+12%',
+    color: 'gold',
+    desc: '部署在绝配地形（含镜湖跨岸镜映共享绝配地形）的英雄获得 +12% 暴击率、+15% 护甲穿透与 +10% 回能；错配地形英雄直伤与大招 -15%，且全敌血量 +12%',
+    counterHint: '备战严格按高台/隘口/泉眼绝配换位（镜湖双渡亦可借跨岸镜映触发同调），避开错配减伤惩罚',
   },
 };
 

@@ -1,7 +1,7 @@
 import type { RuneBonuses, RuneDef, RuneId, Tag } from '../types';
 
 /**
- * Full 48 Original Runes across 4 categories (stat / mechanic / economy / synergy)
+ * Full 52 Original Runes across 4 categories (stat / mechanic / economy / synergy)
  * and 3 rarities (common 凡品 / rare 灵品 / epic 玄品).
  * Every rune wires directly into deterministic 60Hz combat, terrain mastery,
  * manual ult precision, tactical counterplay, build-around scaling, or 2/4/6 synergy thresholds (including 6 Synergy Emblems).
