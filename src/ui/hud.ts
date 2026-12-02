@@ -120,16 +120,21 @@ import {
   computeDraftCandidatePreview,
   computeRewardDeltaChips,
   computeRewardImpact,
+  formatRewardCardDisplay,
   formatRewardContextPills,
   formatRewardContextStrip,
   getRewardCardMeta,
   pickRecommendedRewardIndex,
   recommendedTerrainLabel,
+  recommendedTerrainType,
   shouldHighlightNextCycleForecast,
 } from './rewardPreview';
 import {
+  CHARGE_SHATTER_ULT_HERO_IDS,
+  SHIELD_ULT_HERO_IDS,
   buildPrepWaveIntel,
   describeSwapFitBadge,
+  evaluateLiveUltTactics,
   formatBossTelegraphBanner,
   formatPrepSwapHint,
   getBossBreakerHotkeys,
@@ -577,7 +582,7 @@ export class HudController {
           <button class="hud-btn" type="button" data-action="guide" title="开启或关闭新手指引">指引</button>
           <button class="hud-btn" type="button" data-action="daily" title="每日固定种子挑战（全图鉴公平池）">每日</button>
           <button class="hud-btn" type="button" data-action="weekly" title="每周特殊规则挑战（固定周种子 + 双规则 + 回放复核最佳）">周赛</button>
-          <button class="hud-btn" type="button" data-action="open-puzzles" title="残局演武：8 关原创战术解谜，每关首通获赠局外墨晶">演武</button>
+          <button class="hud-btn" type="button" data-action="open-puzzles" title="残局演武：${ALL_PUZZLE_IDS.length} 关原创战术解谜，每关首通获赠局外墨晶">演武</button>
           <button class="hud-btn" type="button" data-action="open-meta" title="最高波次、通关阵容、图鉴解锁与回放校验">战绩</button>
           <button class="hud-btn" type="button" data-action="restart">重开</button>
         </div>
@@ -594,7 +599,7 @@ export class HudController {
         <button class="hud-btn primary mini-btn" type="button" data-action="apply-low-quality">切流畅省电</button>
         <button class="hud-btn mini-btn" type="button" data-action="dismiss-low-fps" title="忽略提示">×</button>
       </div>
-      <div class="hud-font-prewarm" aria-hidden="true"><span>✦★⚡⚠✓⇄×◆▲●△◇○0123456789连招破招绝机</span><b>✦★⚡⚠✓⇄×◆▲●△◇○0123456789连招破招绝机</b></div>
+      <div class="hud-font-prewarm" aria-hidden="true"><span>✦★⚡⚠✓⇄×◆▲●△◇○⚑🛡0123456789连招破招绝机断冲起手</span><b>✦★⚡⚠✓⇄×◆▲●△◇○⚑🛡0123456789连招破招绝机断冲起手</b></div>
 
       <div class="guide-banner hud-panel hidden" data-role="guide-banner">
         <span class="guide-badge" data-role="guide-badge"></span>
@@ -727,7 +732,7 @@ export class HudController {
               <div class="draft-pool-row">
                 <button class="draft-shards-pill" type="button" data-role="draft-shards-pill" data-action="draft-open-shards"></button>
                 <span class="draft-pool-pill" data-role="draft-pool-pill"></span>
-                <button class="hud-btn mini-btn" type="button" data-role="draft-puzzles-btn" data-action="draft-open-puzzles" title="残局演武：8 关原创战术解谜，每关首通赠墨晶">⚔ 演武</button>
+                <button class="hud-btn mini-btn" type="button" data-role="draft-puzzles-btn" data-action="draft-open-puzzles" title="残局演武：${ALL_PUZZLE_IDS.length} 关原创战术解谜，每关首通赠墨晶">⚔ 演武</button>
                 <button class="hud-btn mini-btn" type="button" data-role="draft-custom-btn" data-action="draft-open-custom" title="自由组合种子、山道、飞升与 0~3 条特殊规则，生成题面码发给好友挑战">⚙ 奇局</button>
                 <button class="hud-btn mini-btn" type="button" data-action="draft-open-unlocks">英雄图鉴</button>
                 <button class="hud-btn mini-btn" type="button" data-action="draft-open-settings" title="音量、画质与快捷键设置">设置</button>
@@ -1922,16 +1927,23 @@ export class HudController {
             .filter((h) => h.energy >= h.maxEnergy)
             .map((h) => {
               const p = options.ultPreviews[h.slotIndex];
-              const mark = p?.willInterruptBoss
-                ? '⚡破招'
-                : p?.grade === 'perfect' && p.comboCount >= 2
-                  ? '✦连招'
-                  : p?.grade === 'perfect'
-                    ? '★绝机'
-                    : '';
-                const slotAction = SLOT_KEY_ACTIONS[h.slotIndex] ?? 'slot1';
-                const slotKeyLabel = formatKeyCodeLabel(options.keybindings[slotAction]);
-                return `[${slotKeyLabel}]${HERO_DEFS[h.id].name}${mark}`;
+              const tactics = p ? evaluateLiveUltTactics(snapshot, p) : null;
+              const mark = p?.ultConflict
+                ? '⚠冲突'
+                : tactics?.willInterruptBoss
+                  ? '⚡破招'
+                  : tactics?.willBreakCharge
+                    ? '⚡断冲'
+                    : p?.grade === 'perfect' && tactics?.isComboPayoff
+                      ? '✦连招'
+                      : p?.grade === 'perfect'
+                        ? '★绝机'
+                        : tactics?.isSetupPrime
+                          ? '◇起手'
+                          : '';
+              const slotAction = SLOT_KEY_ACTIONS[h.slotIndex] ?? 'slot1';
+              const slotKeyLabel = formatKeyCodeLabel(options.keybindings[slotAction]);
+              return `[${slotKeyLabel}]${HERO_DEFS[h.id].name}${mark}`;
             })
             .join(' ')
         : '';
@@ -2087,7 +2099,7 @@ export class HudController {
     this.weeklyBtn.classList.toggle('weekly-active', options.runMode === 'weekly' && !isPuzzleActive);
     this.puzzleBtn.textContent = isPuzzleActive && !isReplay ? '演武中' : '演武';
     this.puzzleBtn.classList.toggle('puzzle-active', isPuzzleActive && !isReplay);
-    this.puzzleBtn.title = `残局演武（已破阵 ${puzzleCompletedCount}/${ALL_PUZZLE_IDS.length}）· 8 关原创战术解谜，每关首通赠墨晶`;
+    this.puzzleBtn.title = `残局演武（已破阵 ${puzzleCompletedCount}/${ALL_PUZZLE_IDS.length}）· ${ALL_PUZZLE_IDS.length} 关原创战术解谜，每关首通赠墨晶`;
     this.metaBtn.classList.toggle('has-unlock', canAffordMetaUnlock);
     this.metaBtn.title = canAffordMetaUnlock
       ? `当前 ${metaData.inkShards} 墨晶，可前往「图鉴与成就」直接解锁新英雄或新符文`
@@ -2286,8 +2298,8 @@ export class HudController {
     }
 
     const hasBench = snapshot.bench.length > 0;
-    const hasHighlandHero = snapshot.heroes.some((h) => h.terrain === 'highland');
-    const hasShadowHero = snapshot.heroes.some((h) => HERO_DEFS[h.id].tags.includes('影'));
+    const deployedSig = snapshot.heroes.map((h) => `${h.id}@${h.terrain[0]}`).join(',');
+    const benchSig = snapshot.bench.map((b) => b.id).join(',');
     const key = [
       snapshot.puzzleId ?? '',
       snapshot.wave,
@@ -2297,9 +2309,8 @@ export class HudController {
       snapshot.endlessAffixes.join(','),
       snapshot.weeklyMutators.join(','),
       hasBench ? 1 : 0,
-      snapshot.heroes.length > 0 ? 1 : 0,
-      hasHighlandHero ? 1 : 0,
-      hasShadowHero ? 1 : 0,
+      deployedSig,
+      benchSig,
     ].join('|');
     if (key === this.lastPrepWaveIntelKey) return;
     this.lastPrepWaveIntelKey = key;
@@ -2338,7 +2349,7 @@ export class HudController {
         ? `<span class="prep-intel-chip tone-neutral" title="${escapeHtml(hiddenEnemies.map((e) => `${e.name} ×${e.count}`).join(' / '))}">+${hiddenEnemies.length}类</span>`
         : '';
 
-    const visibleTraits = intel.traits.slice(0, 2);
+    const visibleTraits = intel.traits.slice(0, 3);
     const traitBadgesHtml = visibleTraits
       .map(
         (t) =>
@@ -2642,8 +2653,18 @@ export class HudController {
         const def = HERO_DEFS[b.id];
         const star = b.star > 1 ? ` ${'★'.repeat(b.star)}` : '';
         const sel = selectedBench === idx ? ' selected' : '';
+        const recTerrain = recommendedTerrainType(b.id);
+        const terrainShort = recTerrain === 'highland' ? '高' : recTerrain === 'choke' ? '隘' : '泉';
+        const counterTag = def.tags.includes('影')
+          ? '反隐'
+          : CHARGE_SHATTER_ULT_HERO_IDS.has(b.id)
+            ? '断冲'
+            : SHIELD_ULT_HERO_IDS.has(b.id)
+              ? '筑盾'
+              : '';
+        const counterHtml = counterTag ? `<span class="bench-counter-tag">${counterTag}</span>` : '';
         return `<button class="bench-chip${sel}" type="button" data-bench-idx="${idx}" ${snapshot.phase !== 'prep' ? 'disabled' : ''}>
-          <b>${def.name}${star}</b> <span>${def.tags.join('/')}</span>
+          <b>${def.name}${star}</b> <span>${def.tags.join('/')}</span><span class="bench-micro-tag t-${recTerrain}">${terrainShort}</span>${counterHtml}
         </button>`;
       })
       .join('');
@@ -2897,6 +2918,9 @@ export class HudController {
           : null
       : null;
 
+    const selectedSourceTerrain =
+      isPrepPhase && selectedSlot !== null ? mapSlots[selectedSlot]?.terrain : undefined;
+
     for (let i = 0; i < mapSlots.length; i++) {
       const slotDef = mapSlots[i]!;
       const slotAction = SLOT_KEY_ACTIONS[i];
@@ -2907,7 +2931,14 @@ export class HudController {
       const preview = ultPreviews[i] ?? null;
       const swapBadge =
         selectedHeroId !== null && i !== selectedSlot
-          ? describeSwapFitBadge(selectedHeroId, slotDef.terrain, snapshot.difficulty, selectedBench !== null)
+          ? describeSwapFitBadge(
+              selectedHeroId,
+              slotDef.terrain,
+              snapshot.difficulty,
+              selectedBench !== null,
+              selectedBench === null ? hero?.id : undefined,
+              selectedSourceTerrain,
+            )
           : null;
       const swapKey = swapBadge ? `${swapBadge.tone}:${swapBadge.label}` : 'none';
 
@@ -2951,16 +2982,33 @@ export class HudController {
       const isPrep = isPrepPhase;
       const isReady = snapshot.phase === 'wave' && hero.energy >= hero.maxEnergy;
       const resonanceActive = snapshot.phase === 'wave' && snapshot.ultResonanceTimer > 0;
-      const willInterrupt = isReady && Boolean(preview?.willInterruptBoss);
-      const isComboPerfect =
+      const tactics = isReady && preview ? evaluateLiveUltTactics(snapshot, preview) : null;
+      const willInterrupt = Boolean(tactics?.willInterruptBoss);
+      const willBreakCharge = Boolean(tactics?.willBreakCharge && !willInterrupt && !preview?.ultConflict);
+      const isComboPerfect = Boolean(
         isReady &&
-        !willInterrupt &&
-        !preview?.ultConflict &&
-        preview?.grade === 'perfect' &&
-        preview.comboCount >= 2;
+          !willInterrupt &&
+          !willBreakCharge &&
+          !preview?.ultConflict &&
+          preview?.grade === 'perfect' &&
+          tactics?.isComboPayoff,
+      );
+      const isSetupPrime = Boolean(
+        isReady &&
+          !willInterrupt &&
+          !willBreakCharge &&
+          !isComboPerfect &&
+          !preview?.ultConflict &&
+          preview?.grade !== 'perfect' &&
+          tactics?.isSetupPrime,
+      );
+      const refundEnergy = tactics?.refundEnergy ?? 0;
+      const isChigangDoubleShield = Boolean(tactics?.isChigangDoubleShield);
+      const willHitBanner = Boolean(tactics?.willHitBanner);
+      const ocAmpPer10 = snapshot.runeBonuses.overchargeAmpPer10;
       const gradeKey =
         isReady && preview
-          ? `${preview.grade}:${preview.ultConflict ? 1 : 0}:${isComboPerfect ? 1 : 0}:${preview.hitCount}`
+          ? `${preview.grade}:${preview.ultConflict ? 1 : 0}:${willBreakCharge ? 1 : 0}:${isComboPerfect ? 1 : 0}:${isSetupPrime ? 1 : 0}:${willHitBanner ? 1 : 0}:${isChigangDoubleShield ? 1 : 0}:${refundEnergy}:${ocAmpPer10}:${preview.hitCount}`
           : 'none';
 
       const slotKey = `${snapshot.mapId}|${slotKeyLabel}|${snapshot.phase}|${isReplay ? 1 : 0}|${snapshot.difficulty}|${hero.id}|${hero.star}|${isSelected ? 1 : 0}|${swapKey}|${pct}|${ocExtra}|${isReady ? 1 : 0}|${resonanceActive ? 1 : 0}|${willInterrupt ? 1 : 0}|${gradeKey}`;
@@ -2978,16 +3026,20 @@ export class HudController {
       const isConflict = isReady && Boolean(preview?.ultConflict);
       const isResonanceExempt = isReady && resonanceActive && Boolean(preview) && !isConflict;
       const interruptCls = willInterrupt ? ' timing-interrupt' : '';
+      const chargeBreakCls = !willInterrupt && willBreakCharge ? ' timing-charge-break' : '';
       const comboCls = isComboPerfect ? ' timing-combo' : '';
       const perfectCls =
-        !willInterrupt && !isComboPerfect && isReady && preview?.grade === 'perfect' ? ' timing-perfect' : '';
+        !willInterrupt && !willBreakCharge && !isComboPerfect && isReady && preview?.grade === 'perfect'
+          ? ' timing-perfect'
+          : '';
+      const setupCls = isSetupPrime ? ' timing-setup' : '';
       const resonanceCls = isConflict
         ? ' timing-conflict'
-        : isResonanceExempt && !willInterrupt && !isComboPerfect
+        : isResonanceExempt && !willInterrupt && !willBreakCharge && !isComboPerfect
           ? ' timing-exempt'
           : '';
       const readyClass = isReady
-        ? ` ready-${def.color}${interruptCls}${comboCls}${perfectCls}${resonanceCls}`
+        ? ` ready-${def.color}${interruptCls}${chargeBreakCls}${comboCls}${perfectCls}${setupCls}${resonanceCls}`
         : '';
       const prepMismatchCls = isPrepMismatch ? ' prep-mismatch' : '';
       const swapTargetCls = swapBadge ? ` swap-target-${swapBadge.tone}` : '';
@@ -3027,18 +3079,29 @@ export class HudController {
         } else if (willInterrupt) {
           refs.statusEl.className = 'ready-badge interrupt';
           refs.statusEl.textContent = resonanceActive
-            ? `⚡免冲 ×${preview.hitCount}`
+            ? `⚡破招·免冲 ×${preview.hitCount}`
             : `⚡破招 ×${preview.hitCount}`;
+        } else if (willBreakCharge) {
+          refs.statusEl.className = 'ready-badge charge-break';
+          refs.statusEl.textContent =
+            preview.grade === 'perfect'
+              ? `⚡断冲绝机 ×${preview.hitCount}`
+              : `⚡断冲 ×${preview.hitCount}`;
         } else if (isComboPerfect) {
           refs.statusEl.className = 'ready-badge combo';
           refs.statusEl.textContent = resonanceActive
-            ? `✦免冲 ×${preview.hitCount}`
+            ? `✦连招·免冲 ×${preview.hitCount}`
             : `✦连招 ×${preview.hitCount}`;
         } else if (preview.grade === 'perfect') {
           refs.statusEl.className = 'ready-badge perfect';
           refs.statusEl.textContent = resonanceActive
-            ? `★连招免冲 ×${preview.hitCount}`
-            : `★破阵绝机 ×${preview.hitCount}`;
+            ? `★绝机·免冲 ×${preview.hitCount}`
+            : willHitBanner
+              ? `⚑断幡绝机 ×${preview.hitCount}`
+              : `★破阵绝机 ×${preview.hitCount}`;
+        } else if (isSetupPrime) {
+          refs.statusEl.className = 'ready-badge setup';
+          refs.statusEl.textContent = `◇先手起手 ×${preview.hitCount}`;
         } else if (preview.grade === 'early') {
           refs.statusEl.className = 'ready-badge early';
           refs.statusEl.textContent = `过早散阵 ×${preview.hitCount}`;
@@ -3052,7 +3115,21 @@ export class HudController {
         refs.statusEl.className = isReady ? 'ready-badge' : '';
         refs.statusEl.textContent = isReady ? '大招就绪' : '蓄能中';
       }
-      refs.pctEl.textContent = ocExtra > 0 ? `100%+${ocExtra}` : `${pct}%`;
+
+      if (isReady && preview && !isConflict && refundEnergy >= 15) {
+        refs.pctEl.className = 'slot-payoff-pill';
+        refs.pctEl.textContent = `返${refundEnergy}能`;
+      } else if (isReady && preview && !isConflict && isChigangDoubleShield) {
+        refs.pctEl.className = 'slot-payoff-pill shield';
+        refs.pctEl.textContent = '🛡+2盾';
+      } else if (isReady && !isConflict && ocExtra >= 10 && ocAmpPer10 > 0) {
+        const ampPct = Math.round(Math.floor(ocExtra / 10) * ocAmpPer10 * 100);
+        refs.pctEl.className = 'slot-payoff-pill';
+        refs.pctEl.textContent = `+${ampPct}%蓄`;
+      } else {
+        refs.pctEl.className = '';
+        refs.pctEl.textContent = ocExtra > 0 ? `100%+${ocExtra}` : `${pct}%`;
+      }
     }
   }
 
@@ -3652,7 +3729,6 @@ export class HudController {
     this.rewardRerollBtn.textContent = `重随（剩 ${snapshot.rerolls} 次）[${rerollKeyLabel}]`;
 
     const recommendedIdx = pickRecommendedRewardIndex(snapshot.rewardChoices, snapshot);
-    const RUNE_DETAIL_KEYWORDS = /联动|上限|取高值|冷却|非首领|非召唤|最多|≤|每波|重随|保底|自动|叠加|仅对|满能/;
 
     this.rewardCardsEl.innerHTML = snapshot.rewardChoices
       .map((c, idx) => {
@@ -3660,6 +3736,7 @@ export class HudController {
         const isStarUp = c.willStarUp !== null;
         const activatesSyn = c.synergyDeltas.some((d) => d.activatesTier > 0);
         const meta = getRewardCardMeta(c);
+        const display = formatRewardCardDisplay(c, snapshot);
         const isRecommended = recommendedIdx === idx;
         const rarity = c.runeId ? RUNE_DEFS[c.runeId].rarity : null;
         const rarityCls = rarity ? ` rarity-${rarity}` : '';
@@ -3678,6 +3755,9 @@ export class HudController {
         const impact = computeRewardImpact(c, snapshot);
         const impactHtml = impact.text
           ? `<div class="reward-impact tone-${impact.tone}">${escapeHtml(impact.text)}</div>`
+          : '';
+        const tierBonusHtml = display.tierBonusLine
+          ? `<div class="reward-tier-bonus">${escapeHtml(display.tierBonusLine)}</div>`
           : '';
 
         const deltaChips = computeRewardDeltaChips(c, snapshot)
@@ -3699,16 +3779,18 @@ export class HudController {
         const roleChipHtml = meta.roleLabel
           ? `<span class="reward-role-chip${c.kind === 'rune' ? ' is-rune' : isPact ? ' is-pact' : ''}">${escapeHtml(meta.roleLabel)}</span>`
           : '';
+        const fitTagHtml = `<span class="reward-fit-tag tone-${display.fitTag.tone}">${escapeHtml(display.fitTag.label)}</span>`;
 
         let detailHtml = '';
         if (c.kind === 'hero' && meta.ultShort) {
-          detailHtml = `<div class="reward-ult-line">${escapeHtml(meta.ultShort)}</div><div class="choice-desc">被动：${escapeHtml(c.subline)}</div>`;
-        } else if (c.kind === 'rune' && c.subline && RUNE_DETAIL_KEYWORDS.test(c.subline)) {
-          detailHtml = `<div class="choice-desc rune-note">${escapeHtml(c.subline)}</div>`;
-        } else if (isPact && c.subline) {
-          detailHtml = `<div class="choice-desc pact-tradeoff">${escapeHtml(c.subline)}</div>`;
-        } else if (c.kind !== 'rune' && c.subline) {
-          detailHtml = `<div class="choice-desc">${escapeHtml(c.subline)}</div>`;
+          const passiveHtml = display.caveatLine
+            ? `<div class="reward-caveat">${escapeHtml(display.caveatLine)}</div>`
+            : '';
+          detailHtml = `<div class="reward-ult-line">${escapeHtml(meta.ultShort)}</div>${passiveHtml}`;
+        } else if (isPact && display.caveatLine) {
+          detailHtml = `<div class="choice-desc pact-tradeoff">${escapeHtml(display.caveatLine)}</div>`;
+        } else if (display.caveatLine) {
+          detailHtml = `<div class="reward-caveat">${escapeHtml(display.caveatLine)}</div>`;
         }
 
         const escapedKeyHint = escapeHtml(keyHint);
@@ -3716,6 +3798,7 @@ export class HudController {
           <div class="choice-top-row">
             <span class="hotkey-chip">${escapedKeyHint}</span>
             <span class="choice-top-badges">
+              ${fitTagHtml}
               ${isRecommended ? '<span class="reward-rec-badge">推荐</span>' : ''}
               ${isNew ? '<span class="new-unlock-badge">新解锁</span>' : ''}
               <span class="reward-badge${meta.badgeKind === 'star' ? ' star' : meta.badgeKind === 'syn' ? ' syn' : ''}${meta.isDoubleSynergy ? ' double-syn' : ''}">${escapeHtml(meta.badgeText)}</span>
@@ -3725,7 +3808,8 @@ export class HudController {
             <span class="reward-title">${escapeHtml(c.title)}</span>
             <span class="reward-identity-chips">${tagChipsHtml}${roleChipHtml}</span>
           </div>
-          <div class="reward-headline">${escapeHtml(c.headline)}</div>
+          <div class="reward-headline">${escapeHtml(display.headline)}</div>
+          ${tierBonusHtml}
           ${impactHtml}
           ${deltaChips ? `<div class="reward-deltas">${deltaChips}</div>` : ''}
           ${detailHtml}

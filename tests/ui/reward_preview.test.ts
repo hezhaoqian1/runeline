@@ -2,18 +2,23 @@ import { describe, expect, it } from 'vitest';
 import {
   ALL_ENDLESS_PACT_IDS,
   ALL_HERO_IDS,
+  ALL_RUNE_IDS,
   ENDLESS_AFFIX_DEFS,
   ENDLESS_PACT_DEFS,
   HERO_DEFS,
+  RUNE_DEFS,
   RunelineSim,
+  SYNERGY_DEFS,
   TICK_RATE,
   type RewardChoice,
+  type RuneId,
   type SimSnapshot,
 } from '../../src/sim';
 import {
   computeDraftCandidatePreview,
   computeRewardDeltaChips,
   computeRewardImpact,
+  formatRewardCardDisplay,
   formatRewardContextPills,
   formatRewardContextStrip,
   getRewardCardMeta,
@@ -407,5 +412,601 @@ describe('M5-2: Post-wave 3-choose-1 2-second readability preview & live impact 
     expect(pickRecommendedRewardIndex([fortifyChoice, reforgeChoice, imprintTier6], fullHpSwift)).toBe(2);
     // Close neutral pacts (gap < 8 pts): returns null (no forced bias)
     expect(pickRecommendedRewardIndex([makePactChoice(0, 'pact_overdrive_ult'), makePactChoice(1, 'pact_spirit_reforge')], fullHpSwift)).toBeNull();
+  });
+
+  it('M17-2: eliminates ALL 16 generic fallbacks across all 48 runes with live numeric board-specific impacts', () => {
+    expect(ALL_RUNE_IDS).toHaveLength(48);
+
+    const makeRuneChoice = (runeId: RuneId, extra?: Partial<RewardChoice>): RewardChoice => {
+      const def = RUNE_DEFS[runeId];
+      return {
+        index: 0,
+        kind: 'rune',
+        runeId,
+        title: def.name,
+        badge: def.rarity === 'epic' ? '玄品符文' : def.rarity === 'rare' ? '灵品符文' : '凡品符文',
+        color: def.color,
+        headline: def.shortEffect,
+        subline: def.desc,
+        willStarUp: null,
+        synergyDeltas: [],
+        ...extra,
+      };
+    };
+
+    const sim = new RunelineSim(17201, {
+      waveSet: 'm1_full',
+      startWave: 5, // Boss + heavy armor + shield
+      starterHeroes: ['jinge', 'chizhu', 'linyan', 'yingfeng'],
+    });
+    const snap = sim.getSnapshot();
+
+    // 1) Exhaustive guard across ALL 48 runes: ZERO runes ever hit the generic fallback
+    for (const runeId of ALL_RUNE_IDS) {
+      const impact = computeRewardImpact(makeRuneChoice(runeId), snap);
+      expect(impact.text.length, `${runeId} impact should be non-empty`).toBeGreaterThan(6);
+      expect(impact.text, `${runeId} must not use generic fallback`).not.toMatch(
+        /^全队 \d+ 名英雄立即生效$/,
+      );
+    }
+
+    // 2) Targeted verification of all 16 formerly generic runes
+    // rune_perfect_echo: live mult jump (1.50×→1.68× on normal, 1.60×→1.78× on ink_tribulation) + setup count
+    const echoImpact = computeRewardImpact(makeRuneChoice('rune_perfect_echo'), snap);
+    expect(echoImpact.tone).toBe('good');
+    expect(echoImpact.text).toContain('1.50×→1.68×');
+    expect(echoImpact.text).toContain('3 名'); // jinge, linyan, yingfeng
+
+    const tribSim = new RunelineSim(17202, {
+      waveSet: 'm1_full',
+      difficulty: 'ink_tribulation',
+      startWave: 2,
+      starterHeroes: ['jinge', 'chizhu'],
+      starterRunes: ['rune_spring_surge', 'rune_shield_bulwark'],
+      bonusTagCounts: { 锋: 4, 盾: 4, 星: 4, 影: 4 },
+    });
+    const tribSnap = tribSim.getSnapshot();
+    expect(computeRewardImpact(makeRuneChoice('rune_perfect_echo'), tribSnap).text).toContain(
+      '1.60×→1.78×',
+    );
+
+    // rune_overcharge_amp: live max overcharge buffer (40→+24% baseline, 50→+30% with rune_spring_surge)
+    const overBase = computeRewardImpact(makeRuneChoice('rune_overcharge_amp'), snap);
+    expect(overBase.text).toContain('+40能');
+    expect(overBase.text).toContain('+24%');
+    const overSpring = computeRewardImpact(makeRuneChoice('rune_overcharge_amp'), tribSnap);
+    expect(overSpring.text).toContain('+50能');
+    expect(overSpring.text).toContain('+30%');
+    expect(overSpring.text).toContain('泉眼涌流');
+
+    // rune_combo_chain: (N-1) allies × +3 energy + 星(4) cap note
+    const chainBase = computeRewardImpact(makeRuneChoice('rune_combo_chain'), snap);
+    expect(chainBase.text).toContain('3 名友军各 +3 能');
+    const chainStar4 = computeRewardImpact(makeRuneChoice('rune_combo_chain'), tribSnap);
+    expect(chainStar4.text).toContain('星(4)');
+
+    // rune_ult_power: cumulative ultDamageMult ×1.00→×1.24
+    const ultPow = computeRewardImpact(makeRuneChoice('rune_ult_power'), snap);
+    expect(ultPow.text).toContain('×1.00→×1.24');
+    expect(ultPow.text).toContain('绝机/蓄势乘算');
+
+    // rune_ult_shield: live gate shield / cap (4→6 baseline, 6→8 with 盾(4) + 玄垣 synergy)
+    const ultShieldBase = computeRewardImpact(makeRuneChoice('rune_ult_shield'), snap);
+    expect(ultShieldBase.text).toContain('4→6');
+    const ultShieldSyn = computeRewardImpact(makeRuneChoice('rune_ult_shield'), tribSnap);
+    expect(ultShieldSyn.text).toContain('8→10'); // 盾(4) cap 6 + bulwark 2 = 8 -> 10
+    expect(ultShieldSyn.text).toContain('盾(4)');
+    expect(ultShieldSyn.text).toContain('玄垣');
+
+    // rune_wave_charge: +18 on N heroes + Boss/charger/banner highlight
+    const waveChargeBoss = computeRewardImpact(makeRuneChoice('rune_wave_charge'), snap);
+    expect(waveChargeBoss.text).toContain('下波首领战');
+    expect(waveChargeBoss.text).toContain('+18');
+    const w12Snap = new RunelineSim(17203, {
+      waveSet: 'm1_full',
+      startWave: 12,
+      starterHeroes: ['jinge', 'chizhu'],
+    }).getSnapshot();
+    expect(computeRewardImpact(makeRuneChoice('rune_wave_charge'), w12Snap).text).toContain('冲阵角魅');
+
+    // rune_kill_siphon: +1.5 baseline good, warns when 影(4) active, category label = 大招连携
+    expect(getRewardCardMeta(makeRuneChoice('rune_kill_siphon')).roleLabel).toBe('大招连携');
+    const siphonBase = computeRewardImpact(makeRuneChoice('rune_kill_siphon'), snap);
+    expect(siphonBase.tone).toBe('good');
+    expect(siphonBase.text).toContain('+1.5');
+    const siphonWarn = computeRewardImpact(makeRuneChoice('rune_kill_siphon'), tribSnap);
+    expect(siphonWarn.tone).toBe('warn');
+    expect(siphonWarn.text).toContain('影(4)');
+
+    // rune_wide_seal: names splash heroes + 全队大招范围+18%
+    const wideImpact = computeRewardImpact(makeRuneChoice('rune_wide_seal'), snap);
+    expect(wideImpact.text).toContain('赤烛');
+    expect(wideImpact.text).toContain('全队大招范围+18%');
+
+    // rune_crit_edge & rune_keen_blade: live crit X%→min(95, X+Δ)%, innate-crit hero names, warns at/near 95% cap
+    const critBase = computeRewardImpact(makeRuneChoice('rune_crit_edge'), snap);
+    expect(critBase.tone).toBe('good');
+    expect(critBase.text).toContain('0%→18%');
+    expect(critBase.text).toContain('影锋');
+    const keenBase = computeRewardImpact(makeRuneChoice('rune_keen_blade'), snap);
+    expect(keenBase.tone).toBe('good');
+    expect(keenBase.text).toContain('0%→8%');
+    expect(keenBase.text).toContain('影锋');
+    const highCritSnap = new RunelineSim(17204, {
+      waveSet: 'm1_full',
+      startWave: 2,
+      starterHeroes: ['yingfeng', 'moxiao'],
+      bonusTagCounts: { 锋: 6, 影: 6 }, // 70% crit
+      starterRunes: ['rune_crit_edge'], // +18% -> 88% crit
+    }).getSnapshot();
+    const critCapWarn = computeRewardImpact(makeRuneChoice('rune_crit_edge'), highCritSnap);
+    expect(critCapWarn.tone).toBe('warn');
+    expect(critCapWarn.text).toContain('88%→95%');
+    expect(critCapWarn.text).toContain('墨箫');
+    const keenCapWarn = computeRewardImpact(makeRuneChoice('rune_keen_blade'), highCritSnap);
+    expect(keenCapWarn.tone).toBe('warn');
+    expect(keenCapWarn.text).toContain('88%→95%');
+
+    // rune_pierce_stone: live armor-pen X%→Y%, heavy-armor wave check, category label = 战术克制
+    expect(getRewardCardMeta(makeRuneChoice('rune_pierce_stone')).roleLabel).toBe('战术克制');
+    const pierceImpact = computeRewardImpact(makeRuneChoice('rune_pierce_stone'), tribSnap);
+    expect(pierceImpact.text).toContain('25%→55%');
+    expect(pierceImpact.text).toContain('重甲/首领');
+
+    // rune_long_sight: short-range heroes (<=205) + upcoming flying wave
+    const w3Snap = new RunelineSim(17205, {
+      waveSet: 'm1_full',
+      startWave: 3, // gale_moth flying wave
+      starterHeroes: ['chizhu', 'luodun'],
+    }).getSnapshot();
+    const longSight = computeRewardImpact(makeRuneChoice('rune_long_sight'), w3Snap);
+    expect(longSight.text).toContain('赤烛');
+    expect(longSight.text).toContain('熔壁');
+    expect(longSight.text).toContain('飞行');
+
+    // rune_rapid_brush: live team atkSpd +X%→+Y% + 锋(4) highlight
+    const rapidBrush = computeRewardImpact(makeRuneChoice('rune_rapid_brush'), tribSnap);
+    expect(rapidBrush.text).toContain('+15%→+36%');
+    expect(rapidBrush.text).toContain('锋(4)');
+
+    // rune_ink_weight: direct+ult +14% excluding burn DoT
+    const inkWeight = computeRewardImpact(makeRuneChoice('rune_ink_weight'), snap);
+    expect(inkWeight.text).toContain('×1.00→×1.14');
+    expect(inkWeight.text).toContain('灼烧');
+
+    // rune_first_strike & rune_mercy_cut: live armor-pen / atkSpd
+    const firstStrike = computeRewardImpact(makeRuneChoice('rune_first_strike'), tribSnap);
+    expect(firstStrike.text).toContain('≥75%血 +30%');
+    expect(firstStrike.text).toContain('25%→35%');
+    const mercyCut = computeRewardImpact(makeRuneChoice('rune_mercy_cut'), tribSnap);
+    expect(mercyCut.text).toContain('≤45%血 +36%');
+    expect(mercyCut.text).toContain('+15%→+24%');
+  });
+
+  it('M17-2: fixes setup-ult heroes, emblem >=6 warn, choke/cinder/gate/ledger/puzzle/ascension/banner accuracy bugs', () => {
+    const mkRune = (runeId: RuneId, extra?: Partial<RewardChoice>): RewardChoice => ({
+      index: 0,
+      kind: 'rune',
+      runeId,
+      title: RUNE_DEFS[runeId].name,
+      badge: '灵品符文',
+      color: RUNE_DEFS[runeId].color,
+      headline: RUNE_DEFS[runeId].shortEffect,
+      subline: RUNE_DEFS[runeId].desc,
+      willStarUp: null,
+      synergyDeltas: [],
+      ...extra,
+    });
+
+    // 1) SETUP_ULT_HERO_IDS recognizes moxiao, chiwei, yingfeng for rune_combo_tempo + HERO_CARD_SUMMARY tags them
+    for (const heroId of ['moxiao', 'chiwei', 'yingfeng'] as const) {
+      const meta = getRewardCardMeta({
+        index: 0,
+        kind: 'hero',
+        heroId,
+        title: HERO_DEFS[heroId].name,
+        badge: '招募英雄',
+        color: HERO_DEFS[heroId].color,
+        headline: '',
+        subline: '',
+        willStarUp: null,
+        synergyDeltas: [],
+      });
+      expect(meta.ultShort).toContain('（先手可起手）');
+
+      const pairSnap = new RunelineSim(17210, {
+        waveSet: 'm1_full',
+        startWave: 2,
+        starterHeroes: [heroId, 'xingren'],
+      }).getSnapshot();
+      const tempo = computeRewardImpact(mkRune('rune_combo_tempo'), pairSnap);
+      expect(tempo.tone).toBe('good');
+      expect(tempo.text).toContain(HERO_DEFS[heroId].name);
+    }
+
+    // 2) pickRecommendedRewardIndex checks FROST_CONTROL_HERO_IDS for pact_frost_shatter (even without 霜(2))
+    const frostSoloSnap: SimSnapshot = {
+      ...new RunelineSim(17211, {
+        waveSet: 'm1_full',
+        startWave: 35,
+        starterHeroes: ['linyan', 'xingren'], // only 1 frost hero (no 霜(2)), 0 armor-break heroes
+      }).getSnapshot(),
+      endlessMode: true,
+      baseHp: 20,
+      maxBaseHp: 20,
+      rerolls: 4,
+      endlessAffixes: ['swift_ink'],
+      nextEndlessAffixes: ['swift_ink'],
+    };
+    const frostShatterChoice: RewardChoice = {
+      index: 0,
+      kind: 'pact',
+      pactId: 'pact_frost_shatter',
+      title: ENDLESS_PACT_DEFS.pact_frost_shatter.name,
+      badge: '无尽奇策',
+      color: 'cyan',
+      headline: ENDLESS_PACT_DEFS.pact_frost_shatter.headline,
+      subline: ENDLESS_PACT_DEFS.pact_frost_shatter.subline,
+      willStarUp: null,
+      synergyDeltas: [],
+    };
+    const neutralFortifyChoice: RewardChoice = {
+      index: 1,
+      kind: 'pact',
+      pactId: 'pact_gate_fortify',
+      title: ENDLESS_PACT_DEFS.pact_gate_fortify.name,
+      badge: '无尽奇策',
+      color: 'gold',
+      headline: ENDLESS_PACT_DEFS.pact_gate_fortify.headline,
+      subline: ENDLESS_PACT_DEFS.pact_gate_fortify.subline,
+      willStarUp: null,
+      synergyDeltas: [],
+    };
+    // With linyan recognized via FROST_CONTROL_HERO_IDS, pact_frost_shatter scores 82 vs fortify 52 -> recommended!
+    expect(pickRecommendedRewardIndex([frostShatterChoice, neutralFortifyChoice], frostSoloSnap)).toBe(0);
+
+    // 3) All 6 Emblems at cur >= 6 return { text: '已满6阶（仅享副词条收益）', tone: 'warn' }
+    const maxedSnap = new RunelineSim(17212, {
+      waveSet: 'm1_full',
+      starterHeroes: ['jinge'],
+      bonusTagCounts: { 焰: 6, 霜: 6, 锋: 6, 盾: 6, 星: 6, 影: 6 },
+    }).getSnapshot();
+    const EMBLEMS: readonly RuneId[] = [
+      'rune_emblem_flame',
+      'rune_emblem_frost',
+      'rune_emblem_blade',
+      'rune_emblem_shield',
+      'rune_emblem_star',
+      'rune_emblem_shadow',
+    ];
+    for (const eid of EMBLEMS) {
+      expect(computeRewardImpact(mkRune(eid), maxedSnap)).toEqual({
+        text: '已满6阶（仅享副词条收益）',
+        tone: 'warn',
+      });
+    }
+
+    // 4) rune_choke_furnace distinguishes splash vs non-splash heroes on choke
+    // Slot 1 on qingya_trail is choke: linyan (splashRadius=0) vs chizhu (splashRadius=58)
+    const nonSplashChokeSnap = new RunelineSim(17213, {
+      starterHeroes: ['jinge', 'linyan'], // slot 0 highland (jinge), slot 1 choke (linyan)
+    }).getSnapshot();
+    const furnaceSingle = computeRewardImpact(mkRune('rune_choke_furnace'), nonSplashChokeSnap);
+    expect(furnaceSingle.tone).toBe('neutral');
+    expect(furnaceSingle.text).toContain('凛砚');
+    expect(furnaceSingle.text).toContain('仅大招受益');
+
+    const splashChokeSnap = new RunelineSim(17214, {
+      starterHeroes: ['jinge', 'chizhu'], // slot 1 choke (chizhu, splashRadius=58)
+    }).getSnapshot();
+    const furnaceSplash = computeRewardImpact(mkRune('rune_choke_furnace'), splashChokeSnap);
+    expect(furnaceSplash.tone).toBe('good');
+    expect(furnaceSplash.text).toContain('赤烛');
+    expect(furnaceSplash.text).toContain('溅射');
+
+    // 5) rune_choke_knock names choke hero when 0 knockback heroes + highlights horn_charger on W12
+    const w12NoKbSnap = new RunelineSim(17215, {
+      waveSet: 'm1_full',
+      startWave: 12,
+      starterHeroes: ['xingren', 'chizhu'], // 0 knockback heroes, chizhu on slot 1 (choke)
+    }).getSnapshot();
+    const chokeKnock = computeRewardImpact(mkRune('rune_choke_knock'), w12NoKbSnap);
+    expect(chokeKnock.tone).toBe('good');
+    expect(chokeKnock.text).toContain('赤烛');
+    expect(chokeKnock.text).toContain('下波含冲阵角魅');
+
+    // 6) rune_cinder_oil keeps tone: 'warn' when 0 burn heroes and notes 仍享穿甲+8%
+    const cinderWarn = computeRewardImpact(mkRune('rune_cinder_oil'), nonSplashChokeSnap);
+    expect(cinderWarn.tone).toBe('warn');
+    expect(cinderWarn.text).toContain('仍享穿甲+8%');
+
+    // 7) rune_gate_bastion includes 击退+20%/近阵眼+25%
+    const bastionImpact = computeRewardImpact(mkRune('rune_gate_bastion'), nonSplashChokeSnap);
+    expect(bastionImpact.text).toContain('击退+20%/近阵眼+25%');
+
+    // 8) rune_craft_ledger notes 已达+12%上限 when afterCount >= 8
+    const sevenRunesSnap = new RunelineSim(17216, {
+      starterHeroes: ['jinge'],
+      starterRunes: [
+        'rune_long_sight',
+        'rune_wave_charge',
+        'rune_rapid_brush',
+        'rune_wide_seal',
+        'rune_ink_weight',
+        'rune_ult_power',
+        'rune_first_strike',
+      ],
+    }).getSnapshot();
+    const ledgerCapped = computeRewardImpact(mkRune('rune_craft_ledger'), sevenRunesSnap);
+    expect(ledgerCapped.text).toContain('已达+12%上限');
+
+    // 9) getUpcomingWaveDef handles snapshot.puzzleId (pz_01_highland_antiair has gale_moth)
+    const puzzleSnap = new RunelineSim(17217, { puzzleId: 'pz_01_highland_antiair' }).getSnapshot();
+    const puzzlePills = formatRewardContextPills(puzzleSnap);
+    expect(puzzlePills.some((p) => p.text.includes('飞行'))).toBe(true);
+    expect(computeRewardImpact(mkRune('rune_sky_hunter'), puzzleSnap).text).toContain(
+      '下波含飞行/潜行敌',
+    );
+
+    // 10) Ascension veiledStealthSec / vanguardShieldRatio + mut_overclock_boss in sky_hunter & ink_breaker
+    // Wave 7 (scroll_summoner, no base stealth/flying) under abyss_seal (veiledStealthSec > 0)
+    const w7AbyssSnap = new RunelineSim(17218, {
+      waveSet: 'm1_full',
+      difficulty: 'abyss_seal',
+      startWave: 7,
+      starterHeroes: ['jinge'],
+    }).getSnapshot();
+    expect(computeRewardImpact(mkRune('rune_sky_hunter'), w7AbyssSnap).text).toContain(
+      '下波含飞行/潜行敌',
+    );
+    // Wave 2 (stone_brute, no base shield) under ink_tribulation (vanguardShieldRatio > 0)
+    const w2TribSnap = new RunelineSim(17219, {
+      waveSet: 'm1_full',
+      difficulty: 'ink_tribulation',
+      startWave: 2,
+      starterHeroes: ['jinge'],
+    }).getSnapshot();
+    expect(computeRewardImpact(mkRune('rune_ink_breaker'), w2TribSnap).text).toContain('下波含墨盾敌');
+    // Wave 10 (boss_w10_mistqueen has no base shieldRatio) with mut_overclock_boss
+    const w10OverclockSnap = new RunelineSim(17220, {
+      waveSet: 'm1_full',
+      startWave: 10,
+      starterHeroes: ['jinge'],
+      weeklyMutators: ['mut_overclock_boss'],
+    }).getSnapshot();
+    expect(computeRewardImpact(mkRune('rune_ink_breaker'), w10OverclockSnap).text).toContain(
+      '下波含墨盾敌',
+    );
+
+    // 11) formatRewardContextPills shows '墨幡' on W14 (banner_spirit) and keeps '护盾' on W6 (ward_turtle)
+    const w14Snap = new RunelineSim(17221, {
+      waveSet: 'm1_full',
+      startWave: 14,
+      starterHeroes: ['jinge'],
+    }).getSnapshot();
+    const w14Pills = formatRewardContextPills(w14Snap);
+    expect(w14Pills.some((p) => p.text.includes('墨幡'))).toBe(true);
+    const w6Snap = new RunelineSim(17222, {
+      waveSet: 'm1_full',
+      startWave: 6,
+      starterHeroes: ['jinge'],
+    }).getSnapshot();
+    const w6Pills = formatRewardContextPills(w6Snap);
+    expect(w6Pills.some((p) => p.text.includes('护盾'))).toBe(true);
+    expect(w6Pills.some((p) => p.text.includes('墨幡'))).toBe(false);
+  });
+
+  it('M17-2: formatRewardCardDisplay splits verbose synergy headlines cleanly, gives crisp fitTag, and omits redundant caveatLine on plain stat runes', () => {
+    const baseSnap = new RunelineSim(17230, {
+      waveSet: 'm1_full',
+      startWave: 5,
+      starterHeroes: ['jinge', 'linyan', 'chizhu'],
+    }).getSnapshot();
+
+    // 1) Verbose >38-char emblem synergy-tier activation headline splits cleanly into headline (<=34) + tierBonusLine
+    const flameTier4 = SYNERGY_DEFS['焰'].tiers[1]!;
+    const emblemChoice: RewardChoice = {
+      index: 0,
+      kind: 'rune',
+      runeId: 'rune_emblem_flame',
+      title: RUNE_DEFS.rune_emblem_flame.name,
+      badge: '激活 焰(4)',
+      color: 'vermilion',
+      headline: `${RUNE_DEFS.rune_emblem_flame.shortEffect} · 启「${flameTier4.label}」：${flameTier4.desc}`,
+      subline: RUNE_DEFS.rune_emblem_flame.desc,
+      willStarUp: null,
+      synergyDeltas: [{ tag: '焰', fromCount: 3, toCount: 4, activatesTier: 4, missingForNext: 2 }],
+    };
+    expect(emblemChoice.headline.length).toBeGreaterThan(38);
+    const emblemDisplay = formatRewardCardDisplay(emblemChoice, baseSnap);
+    expect(emblemDisplay.headline.length).toBeLessThanOrEqual(34);
+    expect(emblemDisplay.headline).toBe(RUNE_DEFS.rune_emblem_flame.shortEffect);
+    expect(emblemDisplay.tierBonusLine).toContain('焰(4)');
+    expect(emblemDisplay.tierBonusLine).toContain('爆燃');
+    expect(emblemDisplay.caveatLine).toBe('');
+    expect(emblemDisplay.fitTag).toEqual({ label: '✦ 启羁绊', tone: 'spike' });
+
+    // 2) Plain stat runes have ZERO redundant caveatLine; critical-rule runes surface strictly 1 concise caveat
+    const PLAIN_STAT_RUNES: readonly RuneId[] = [
+      'rune_rapid_brush',
+      'rune_long_sight',
+      'rune_wide_seal',
+      'rune_pierce_stone',
+      'rune_crit_edge',
+      'rune_keen_blade',
+      'rune_ult_power',
+      'rune_first_strike',
+      'rune_mercy_cut',
+      'rune_highland_crown',
+    ];
+    for (const rid of PLAIN_STAT_RUNES) {
+      const disp = formatRewardCardDisplay(
+        {
+          index: 0,
+          kind: 'rune',
+          runeId: rid,
+          title: RUNE_DEFS[rid].name,
+          badge: '凡品符文',
+          color: RUNE_DEFS[rid].color,
+          headline: RUNE_DEFS[rid].shortEffect,
+          subline: RUNE_DEFS[rid].desc,
+          willStarUp: null,
+          synergyDeltas: [],
+        },
+        baseSnap,
+      );
+      expect(disp.headline.length).toBeLessThanOrEqual(34);
+      expect(disp.caveatLine, `${rid} should omit redundant caveatLine`).toBe('');
+    }
+
+    const inkWeightDisp = formatRewardCardDisplay(
+      {
+        index: 0,
+        kind: 'rune',
+        runeId: 'rune_ink_weight',
+        title: RUNE_DEFS.rune_ink_weight.name,
+        badge: '凡品符文',
+        color: 'gold',
+        headline: RUNE_DEFS.rune_ink_weight.shortEffect,
+        subline: RUNE_DEFS.rune_ink_weight.desc,
+        willStarUp: null,
+        synergyDeltas: [],
+      },
+      baseSnap,
+    );
+    expect(inkWeightDisp.caveatLine).toContain('不增灼烧DoT');
+    expect(inkWeightDisp.fitTag).toEqual({ label: '✓ 立即可用', tone: 'good' });
+
+    const execDisp = formatRewardCardDisplay(
+      {
+        index: 0,
+        kind: 'rune',
+        runeId: 'rune_execute_seal',
+        title: RUNE_DEFS.rune_execute_seal.name,
+        badge: '玄品符文',
+        color: 'cyan',
+        headline: RUNE_DEFS.rune_execute_seal.shortEffect,
+        subline: RUNE_DEFS.rune_execute_seal.desc,
+        willStarUp: null,
+        synergyDeltas: [],
+      },
+      baseSnap,
+    );
+    expect(execDisp.caveatLine).toContain('仅非首领生效');
+    expect(execDisp.caveatLine).toContain('影(6)');
+
+    // 3) Wave-counter rune gets '✓ 克制下波', missing-prereq rune gets '⚠ 缺前置', star-up gets '★ 合2星'
+    const bossSlayerDisp = formatRewardCardDisplay(
+      {
+        index: 0,
+        kind: 'rune',
+        runeId: 'rune_boss_slayer',
+        title: RUNE_DEFS.rune_boss_slayer.name,
+        badge: '玄品符文',
+        color: 'vermilion',
+        headline: RUNE_DEFS.rune_boss_slayer.shortEffect,
+        subline: RUNE_DEFS.rune_boss_slayer.desc,
+        willStarUp: null,
+        synergyDeltas: [],
+      },
+      baseSnap,
+    );
+    expect(bossSlayerDisp.fitTag).toEqual({ label: '✓ 克制下波', tone: 'good' });
+
+    const missingPrereqDisp = formatRewardCardDisplay(
+      {
+        index: 0,
+        kind: 'rune',
+        runeId: 'rune_star_resonance',
+        title: RUNE_DEFS.rune_star_resonance.name,
+        badge: '灵品符文',
+        color: 'gold',
+        headline: RUNE_DEFS.rune_star_resonance.shortEffect,
+        subline: RUNE_DEFS.rune_star_resonance.desc,
+        willStarUp: null,
+        synergyDeltas: [],
+      },
+      baseSnap,
+    );
+    expect(missingPrereqDisp.fitTag).toEqual({ label: '⚠ 缺前置', tone: 'warn' });
+
+    const starUpDisp = formatRewardCardDisplay(
+      {
+        index: 0,
+        kind: 'hero',
+        heroId: 'chizhu',
+        title: '赤烛',
+        badge: '★ 升至2星',
+        color: 'vermilion',
+        headline: '2★：普攻+55% · 大招+35% · 攻速+12%',
+        subline: HERO_DEFS.chizhu.passiveDesc,
+        willStarUp: 2,
+        synergyDeltas: [],
+      },
+      baseSnap,
+    );
+    expect(starUpDisp.fitTag).toEqual({ label: '★ 合2星', tone: 'spike' });
+    expect(starUpDisp.caveatLine).toContain('被动：');
+
+    // 4) Double-synergy hero card splits verbose activation cleanly and all 20 heroes provide concise passive without duplicating ultShort
+    const doubleHeroDisp = formatRewardCardDisplay(
+      {
+        index: 1,
+        kind: 'hero',
+        heroId: 'bingzhang',
+        title: '冰嶂',
+        badge: '激活 霜(2)',
+        color: 'cyan',
+        headline: `启「凝寒」：${SYNERGY_DEFS['霜'].tiers[0]!.desc}`,
+        subline: HERO_DEFS.bingzhang.passiveDesc,
+        willStarUp: null,
+        synergyDeltas: [
+          { tag: '霜', fromCount: 1, toCount: 2, activatesTier: 2, missingForNext: 2 },
+          { tag: '盾', fromCount: 1, toCount: 2, activatesTier: 2, missingForNext: 2 },
+        ],
+      },
+      baseSnap,
+    );
+    expect(doubleHeroDisp.headline).toBe('双启 霜(2)+盾(2) · 寒钟镇岳');
+    expect(doubleHeroDisp.tierBonusLine).toContain('霜(2)');
+    expect(doubleHeroDisp.tierBonusLine).toContain('盾(2)');
+    expect(doubleHeroDisp.fitTag).toEqual({ label: '✦ 双启羁绊', tone: 'spike' });
+
+    for (const heroId of ALL_HERO_IDS) {
+      const hDisp = formatRewardCardDisplay(
+        {
+          index: 0,
+          kind: 'hero',
+          heroId,
+          title: HERO_DEFS[heroId].name,
+          badge: '招募英雄',
+          color: HERO_DEFS[heroId].color,
+          headline: `${HERO_DEFS[heroId].tags.join(' / ')} · 大招「${HERO_DEFS[heroId].ultName}」`,
+          subline: HERO_DEFS[heroId].passiveDesc,
+          willStarUp: null,
+          synergyDeltas: [],
+        },
+        baseSnap,
+      );
+      expect(hDisp.caveatLine.startsWith('被动：')).toBe(true);
+      expect(hDisp.caveatLine.length).toBeLessThanOrEqual(30);
+    }
+    // shuangxing passive must not duplicate ultShort's '回能4'
+    const shuangxingDisp = formatRewardCardDisplay(
+      {
+        index: 0,
+        kind: 'hero',
+        heroId: 'shuangxing',
+        title: '霜星',
+        badge: '招募英雄',
+        color: 'cyan',
+        headline: '',
+        subline: HERO_DEFS.shuangxing.passiveDesc,
+        willStarUp: null,
+        synergyDeltas: [],
+      },
+      baseSnap,
+    );
+    expect(shuangxingDisp.caveatLine).not.toContain('回能4');
   });
 });

@@ -5,9 +5,11 @@ import {
   RUNE_DEFS,
   SYNERGY_DEFS,
   generateEndlessWave,
+  getDifficultyDef,
   getEndlessCycleRange,
   getHeroTerrainFit,
   getMapDef,
+  getPuzzleDef,
   getTerrainBonus,
   getWaveDef,
   isValidEndlessAffixId,
@@ -44,6 +46,13 @@ export interface RewardCardMeta {
   readonly tags: readonly Tag[];
   readonly roleLabel: string;
   readonly ultShort: string;
+}
+
+export interface RewardCardDisplay {
+  readonly headline: string;
+  readonly tierBonusLine: string;
+  readonly caveatLine: string;
+  readonly fitTag: { readonly label: string; readonly tone: 'spike' | 'good' | 'neutral' | 'warn' };
 }
 
 const BURN_HERO_IDS: ReadonlySet<HeroId> = new Set([
@@ -96,6 +105,12 @@ const SHIELD_PROVIDER_HERO_IDS: ReadonlySet<HeroId> = new Set([
   'chigang',
 ]);
 
+const CONDITIONAL_SETUP_ULT_HERO_IDS: ReadonlySet<HeroId> = new Set([
+  'yingfeng',
+  'chiwei',
+  'moxiao',
+]);
+
 const SETUP_ULT_HERO_IDS: ReadonlySet<HeroId> = new Set([
   'jinge',
   'linyan',
@@ -107,6 +122,22 @@ const SETUP_ULT_HERO_IDS: ReadonlySet<HeroId> = new Set([
   'yexing',
   'shuangzhu',
   'qingsuo',
+  'yingfeng',
+  'chiwei',
+  'moxiao',
+]);
+
+const VANGUARD_SHIELD_ENEMY_IDS: ReadonlySet<string> = new Set([
+  'stone_brute',
+  'scroll_summoner',
+  'lotus_mender',
+  'elite_warden',
+]);
+
+const VEILED_FIRST_ENEMY_IDS: ReadonlySet<string> = new Set([
+  'scroll_summoner',
+  'lotus_mender',
+  'ember_mite',
 ]);
 
 const HERO_CARD_SUMMARY: Readonly<Record<HeroId, { readonly role: string; readonly ultShort: string }>> = {
@@ -120,17 +151,77 @@ const HERO_CARD_SUMMARY: Readonly<Record<HeroId, { readonly role: string; readon
   bingzhang: { role: '强控护盾', ultShort: '大招「寒钟镇岳」· 1.0s群冰+击退+1点护盾（起手）' },
   shuangxing: { role: '控场充能', ultShort: '大招「镜霜回潮」· 1.2s群冰+3.2s冰印+友军回能4（起手）' },
   xingren: { role: '群伤连发', ultShort: '大招「天星箭雨」· 150大范围箭雨，中≥4敌返25能' },
-  yingfeng: { role: '破隐单点', ultShort: '大招「追影七绝」· 195无视甲爆发+易伤20%' },
+  yingfeng: { role: '破隐单点', ultShort: '大招「追影七绝」· 195无视甲爆发+易伤20%（先手可起手）' },
   xuanpan: { role: '击退充能', ultShort: '大招「磐鼓齐鸣」· 105群伤+击退+全队回能8+1盾' },
   moyu: { role: '破甲易伤', ultShort: '大招「幽炉锁煞」· 95群伤+击退+4.0s易伤破甲阵（起手）' },
   yexing: { role: '暗影易伤', ultShort: '大招「星陨暗潮」· 135群伤+3.5s易伤30%影印（起手）' },
   shuangzhu: { role: '冰火双控', ultShort: '大招「冰火封途」· 110群伤+1.0s群冰+灼烧+3s冰印（起手）' },
-  chiwei: { role: '溅射破甲', ultShort: '大招「焚岳横扫」· 140破甲3.5s+灼烧，中≥3敌返20能' },
+  chiwei: { role: '溅射破甲', ultShort: '大招「焚岳横扫」· 140破甲3.5s+灼烧，中≥3敌返20能（先手可起手）' },
   qingsuo: { role: '织盾充能', ultShort: '大招「星盾织幕」· 120群伤+3.2s易伤25%+1盾+友军回能4（起手）' },
   xueya: { role: '对空反隐', ultShort: '大招「霜羽掠影」· 155领跑群伤(对空/隐+30%)+2.5s轻减速' },
-  moxiao: { role: '破甲暴击', ultShort: '大招「裂甲断音」· 145无视甲(破甲/易伤+25%)+3.5s破甲' },
+  moxiao: { role: '破甲暴击', ultShort: '大招「裂甲断音」· 145无视甲(破甲/易伤+25%)+3.5s破甲（先手可起手）' },
   chigang: { role: '守关双盾', ultShort: '大招「赤鼎焚疆」· 120群伤(已灼烧+25%)+4s灼烧，焚群筑2盾' },
 };
+
+const HERO_CONCISE_PASSIVE: Readonly<Record<HeroId, string>> = {
+  jinge: '被动：对带甲或≥70%血目标 +35%伤',
+  chizhu: '被动：溅射普攻；打灼烧敌额外回 3 能',
+  linyan: '被动：可反隐；对减速/冰封目标 +25%伤',
+  yanzhui: '被动：普攻附灼烧，对灼烧目标 +25%伤',
+  luodun: '被动：宽幅溅射普攻并点燃周围山魅',
+  jinsha: '被动：可反隐；对半血下灼烧敌 +35%伤',
+  hanfeng: '被动：普攻减速25%，对受控目标无视40%甲',
+  bingzhang: '被动：宽幅音波溅射减速30%（1.8s）',
+  shuangxing: '被动：溅射普攻减速25%',
+  xingren: '被动：超远射程；每第3箭 +45%无视甲星伤',
+  yingfeng: '被动：可反隐；自带25%暴击且对低血增伤',
+  xuanpan: '被动：溅射鼓浪削甲30%（1.5s）',
+  moyu: '被动：可反隐；溅射普攻附15%易伤（2.5s）',
+  yexing: '被动：可反隐；溅射命中多敌额外回 1.5 能',
+  shuangzhu: '被动：普攻兼施灼烧+减速，双状态目标 +40%伤',
+  chiwei: '被动：火戟溅射附灼烧，对带甲敌 +20%伤',
+  qingsuo: '被动：持盾时普攻 +1.8 能并对墨盾敌 +25%伤',
+  xueya: '被动：可反隐；对空/受控 +30%伤，对空附20%减速',
+  moxiao: '被动：可反隐；普攻穿甲30%，打破防敌+20%暴击',
+  chigang: '被动：普攻附灼烧；对近阵眼(≥55%)敌 +35%伤',
+};
+
+const CONCISE_SYNERGY_TIER_BONUS: Readonly<Record<Tag, Readonly<Record<2 | 4 | 6, string>>>> = {
+  焰: {
+    2: '焰(2) 余火：灼烧伤害 +35%',
+    4: '焰(4) 爆燃：灼烧直击+5% · 阵亡14%引爆传染',
+    6: '焰(6) 焚天：灼烧+110%/无视50%甲 · 直击+12%',
+  },
+  霜: {
+    2: '霜(2) 凝寒：控场时长+14% · 受控+15%伤',
+    4: '霜(4) 脆冰：冰封+15%易伤 · 普攻4%定身',
+    6: '霜(6) 极冬：霜大招范围+18% · 直击附碎冰伤',
+  },
+  锋: {
+    2: '锋(2) 疾刃：全队攻速+15% · 穿甲+25%',
+    4: '锋(4) 连斩：第4击190%真伤 · 顺劈3敌',
+    6: '锋(6) 绝锋：攻速+45%/穿甲+50%/暴击+30%',
+  },
+  盾: {
+    2: '盾(2) 磐阵：每波+3盾 · 击退+25%',
+    4: '盾(4) 固关：大招回1盾(上限6) · 持盾+5%伤',
+    6: '盾(6) 天垣：每波6盾(上限10) · 持盾+15%伤/漏怪减半',
+  },
+  星: {
+    2: '星(2) 引灵：全队回能速度 +18%',
+    4: '星(4) 共鸣：非散阵大招为友军回4能',
+    6: '星(6) 周天：回能+25% · 绝机+35% · ≥4敌返18%能',
+  },
+  影: {
+    2: '影(2) 洞微：全队反隐 · 半血以下+20%伤',
+    4: '影(4) 追魂：全队暴击+20% · 击杀回5能',
+    6: '影(6) 断魄：全队暴击+40%(1.85×) · ≤18%斩杀',
+  },
+};
+
+function formatConciseSynergyTierBonus(tag: Tag, tier: 2 | 4 | 6): string {
+  return CONCISE_SYNERGY_TIER_BONUS[tag][tier];
+}
 
 function formatHeroNameList(heroIds: readonly HeroId[]): string {
   if (heroIds.length === 0) return '';
@@ -164,7 +255,8 @@ function getRuneCategoryLabel(runeId: RuneId): string {
     eff.perfectUltShield ||
     eff.waveStartEnergy ||
     eff.ultDamageMult ||
-    eff.vsUltSetupDamageMult
+    eff.vsUltSetupDamageMult ||
+    eff.killEnergyBonus
   ) {
     return '大招连携';
   }
@@ -173,7 +265,8 @@ function getRuneCategoryLabel(runeId: RuneId): string {
     eff.vsStealthDamageMult ||
     eff.shieldDamageBonus ||
     eff.vsDebuffedDamageMult ||
-    eff.vsBossEliteDamageMult
+    eff.vsBossEliteDamageMult ||
+    eff.vsArmoredDamageMult
   ) {
     return '战术克制';
   }
@@ -187,6 +280,9 @@ function getRuneCategoryLabel(runeId: RuneId): string {
 }
 
 function getUpcomingWaveDef(snapshot: SimSnapshot): WaveDef | undefined {
+  if (snapshot.puzzleId) {
+    return getPuzzleDef(snapshot.puzzleId)?.waves[snapshot.wave - 1];
+  }
   if (snapshot.endlessMode && snapshot.wave > snapshot.totalWaves) {
     return generateEndlessWave(snapshot.wave);
   }
@@ -199,6 +295,147 @@ function getUpcomingWaveDef(snapshot: SimSnapshot): WaveDef | undefined {
           ? 'stress_400'
           : 'm0';
   return getWaveDef(waveSetId, snapshot.wave);
+}
+
+interface UpcomingWaveThreats {
+  readonly hasBoss: boolean;
+  readonly hasElite: boolean;
+  readonly hasFlying: boolean;
+  readonly hasStealth: boolean;
+  readonly hasShield: boolean;
+  readonly hasHeavyArmor: boolean;
+  readonly hasCharger: boolean;
+  readonly hasBanner: boolean;
+}
+
+function analyzeUpcomingWaveThreats(snapshot: SimSnapshot): UpcomingWaveThreats {
+  const nextWave = getUpcomingWaveDef(snapshot);
+  const diffDef = getDifficultyDef(snapshot.difficulty);
+  let hasBoss = false;
+  let hasElite = false;
+  let hasFlying = false;
+  let hasStealth = false;
+  let hasShield = false;
+  let hasHeavyArmor = false;
+  let hasCharger = false;
+  let hasBanner = false;
+  let hasVeiledCandidate = false;
+  let hasVanguardShieldCandidate = false;
+
+  if (nextWave) {
+    for (let i = 0; i < nextWave.groups.length; i++) {
+      const g = nextWave.groups[i]!;
+      const d = ENEMY_DEFS[g.enemyId];
+      if (d.isBoss) hasBoss = true;
+      if (d.isElite) hasElite = true;
+      if (d.isFlying) hasFlying = true;
+      if (d.isStealth) hasStealth = true;
+      if ((d.shieldRatio ?? 0) > 0 || (d.bannerShieldRatio ?? 0) > 0) hasShield = true;
+      if (d.armor >= 40 || d.isBoss || g.enemyId === 'elite_warden') hasHeavyArmor = true;
+      if (g.enemyId === 'horn_charger') hasCharger = true;
+      if (g.enemyId === 'banner_spirit') hasBanner = true;
+      if (d.isElite || VEILED_FIRST_ENEMY_IDS.has(g.enemyId)) hasVeiledCandidate = true;
+      if (d.isBoss || d.isElite || VANGUARD_SHIELD_ENEMY_IDS.has(g.enemyId)) {
+        hasVanguardShieldCandidate = true;
+      }
+    }
+  }
+
+  if (
+    (diffDef.veiledStealthSec > 0 && hasVeiledCandidate) ||
+    (diffDef.bossSkillVeilSec > 0 && hasBoss) ||
+    (snapshot.endlessMode && snapshot.endlessAffixes.includes('shroud_mist'))
+  ) {
+    hasStealth = true;
+  }
+
+  if (
+    (diffDef.vanguardShieldRatio > 0 && hasVanguardShieldCandidate) ||
+    snapshot.weeklyMutators.includes('mut_iron_vanguard') ||
+    (hasBoss && snapshot.weeklyMutators.includes('mut_overclock_boss')) ||
+    snapshot.endlessAffixes.includes('shield_tide')
+  ) {
+    hasShield = true;
+  }
+
+  return {
+    hasBoss,
+    hasElite,
+    hasFlying,
+    hasStealth,
+    hasShield,
+    hasHeavyArmor,
+    hasCharger,
+    hasBanner,
+  };
+}
+
+function computeTeamAttackSpeedMult(snapshot: SimSnapshot, extraRuneAtkSpd = 0): number {
+  let terrainResStacks = 0;
+  for (let i = 0; i < snapshot.endlessPacts.length; i++) {
+    if (snapshot.endlessPacts[i] === 'pact_terrain_resonance') terrainResStacks += 1;
+  }
+  const terrainResAtkSpd = terrainResStacks > 0 ? 1 + terrainResStacks * 0.15 : 1;
+  return (
+    snapshot.synergyBonuses.attackSpeedMult *
+    (snapshot.runeBonuses.attackSpeedMult + extraRuneAtkSpd) *
+    terrainResAtkSpd
+  );
+}
+
+function computeTeamArmorPen(snapshot: SimSnapshot, extraPen = 0): number {
+  return Math.min(
+    1,
+    snapshot.synergyBonuses.armorPenetration + snapshot.runeBonuses.armorPenetration + extraPen,
+  );
+}
+
+function computeTeamCritChanceRaw(snapshot: SimSnapshot, extraCrit = 0): number {
+  let emberFrenzyStacks = 0;
+  for (let i = 0; i < snapshot.endlessPacts.length; i++) {
+    if (snapshot.endlessPacts[i] === 'pact_ember_frenzy') emberFrenzyStacks += 1;
+  }
+  return (
+    snapshot.synergyBonuses.critChance +
+    snapshot.runeBonuses.critChance +
+    emberFrenzyStacks * 0.14 +
+    extraCrit
+  );
+}
+
+function computeEffectiveUltGateShieldCap(snapshot: SimSnapshot, extraCap = 0): number {
+  let fortifyStacks = 0;
+  for (let i = 0; i < snapshot.endlessPacts.length; i++) {
+    if (snapshot.endlessPacts[i] === 'pact_gate_fortify') fortifyStacks += 1;
+  }
+  const rawCap =
+    Math.max(4, snapshot.synergyBonuses.maxGateShield) +
+    snapshot.runeBonuses.maxGateShield +
+    fortifyStacks * 4 +
+    extraCap;
+  let scaled = rawCap;
+  if (snapshot.weeklyMutators.includes('mut_iron_vanguard')) {
+    scaled *= 2;
+  }
+  if (snapshot.weeklyMutators.includes('mut_glass_cannon')) {
+    scaled = Math.floor(scaled / 2);
+  }
+  return Math.max(1, scaled);
+}
+
+function computePerfectUltMult(snapshot: SimSnapshot, extraPerfect = 0): number {
+  let overdriveStacks = 0;
+  for (let i = 0; i < snapshot.endlessPacts.length; i++) {
+    if (snapshot.endlessPacts[i] === 'pact_overdrive_ult') overdriveStacks += 1;
+  }
+  const diffBonus = getDifficultyDef(snapshot.difficulty).perfectUltBonusMult;
+  const baseMult =
+    1.5 +
+    snapshot.runeBonuses.perfectUltExtraMult +
+    overdriveStacks * 0.35 +
+    diffBonus +
+    extraPerfect;
+  return snapshot.weeklyMutators.includes('mut_resonance_surge') ? baseMult * 1.3 : baseMult;
 }
 
 export interface DraftCandidatePreview {
@@ -388,12 +625,11 @@ export function formatRewardContextPills(
       if (nextWave.groups.some((g) => g.enemyId === 'mist_shade')) traits.push('隐身');
       if (nextWave.groups.some((g) => g.enemyId === 'gale_moth')) traits.push('飞行');
       if (nextWave.groups.some((g) => g.enemyId === 'lotus_mender')) traits.push('治疗');
-      if (nextWave.groups.some((g) => g.enemyId === 'ward_turtle' || g.enemyId === 'banner_spirit')) {
-        traits.push('护盾');
-      }
+      if (nextWave.groups.some((g) => g.enemyId === 'banner_spirit')) traits.push('墨幡');
+      if (nextWave.groups.some((g) => g.enemyId === 'ward_turtle')) traits.push('护盾');
       if (nextWave.groups.some((g) => g.enemyId === 'horn_charger')) traits.push('冲阵');
       if (traits.length > 0) {
-        pills.push({ text: `下波第${snapshot.wave}波 · 含${traits.slice(0, 2).join('/')}`, tone: 'normal' });
+        pills.push({ text: `下波第${snapshot.wave}波 · 含${traits.slice(0, 3).join('/')}`, tone: 'normal' });
       }
     }
   }
@@ -531,8 +767,8 @@ export function pickRecommendedRewardIndex(
         snapshot.synergies.some((s) => s.tag === '霜' && s.activeTier >= 2) ||
         snapshot.heroes.some(
           (h) =>
+            FROST_CONTROL_HERO_IDS.has(h.id) ||
             h.id === 'jinge' ||
-            h.id === 'hanfeng' ||
             h.id === 'moyu' ||
             h.id === 'chiwei' ||
             h.id === 'xuanpan' ||
@@ -663,6 +899,7 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
     const eff = def.effects;
     const { highland, choke, spring } = countTerrains(snapshot);
     const teamCount = snapshot.heroes.length;
+    const threats = analyzeUpcomingWaveThreats(snapshot);
 
     // 1) Special overlap / threshold warnings first (highest 2-second decision value!)
     if (runeId === 'rune_execute_seal') {
@@ -673,7 +910,7 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         };
       }
       return {
-        text: `全队 ${teamCount} 名英雄直击生效（非首领）`,
+        text: `全队 ${teamCount} 名英雄直击斩杀 ≤7%（非首领）`,
         tone: 'good',
       };
     }
@@ -695,6 +932,13 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
 
     // 2) Synergy Emblems
     if (eff.bonusTag) {
+      const cur = snapshot.synergies.find((s) => s.tag === eff.bonusTag)?.count ?? 0;
+      if (cur >= 6) {
+        return {
+          text: '已满6阶（仅享副词条收益）',
+          tone: 'warn',
+        };
+      }
       const delta = choice.synergyDeltas[0];
       if (delta && delta.activatesTier > 0) {
         return {
@@ -702,7 +946,6 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
           tone: 'good',
         };
       }
-      const cur = snapshot.synergies.find((s) => s.tag === eff.bonusTag)?.count ?? 0;
       return {
         text: `当前 ${eff.bonusTag} 计数 ${cur}→${cur + 1}（助冲高阶）`,
         tone: cur > 0 ? 'good' : 'neutral',
@@ -723,10 +966,28 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         : { text: '当前高台 0 名（备战调位即可吃满）', tone: 'warn' };
     }
     if (eff.chokeExtraAoe && !eff.knockbackMult) {
-      const ids = snapshot.heroes.filter((h) => h.terrain === 'choke').map((h) => h.id);
-      return ids.length > 0
-        ? { text: `当前隘口受益：${ids.length} 名${formatHeroNameList(ids)}`, tone: 'good' }
-        : { text: '当前隘口 0 名（备战调位即可吃满）', tone: 'warn' };
+      const chokeHeroes = snapshot.heroes.filter((h) => h.terrain === 'choke');
+      const splashIds = chokeHeroes.filter((h) => HERO_DEFS[h.id].splashRadius > 0).map((h) => h.id);
+      const singleIds = chokeHeroes.filter((h) => HERO_DEFS[h.id].splashRadius <= 0).map((h) => h.id);
+      if (chokeHeroes.length === 0) {
+        return { text: '当前隘口 0 名（备战调位溅射将即可吃满）', tone: 'warn' };
+      }
+      if (splashIds.length > 0 && singleIds.length > 0) {
+        return {
+          text: `隘口溅射吃满 ${splashIds.length} 名${formatHeroNameList(splashIds)} · 仅大招受益 ${singleIds.length} 名${formatHeroNameList(singleIds)}`,
+          tone: 'good',
+        };
+      }
+      if (splashIds.length > 0) {
+        return {
+          text: `隘口溅射+大招吃满：${splashIds.length} 名${formatHeroNameList(splashIds)}`,
+          tone: 'good',
+        };
+      }
+      return {
+        text: `隘口 ${singleIds.length} 名${formatHeroNameList(singleIds)}仅大招受益（换溅射将可吃满普攻）`,
+        tone: 'neutral',
+      };
     }
     if (eff.springExtraEnergy) {
       const ids = snapshot.heroes.filter((h) => h.terrain === 'spring').map((h) => h.id);
@@ -743,8 +1004,9 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         ? String(Math.round(rawPct))
         : rawPct.toFixed(1);
       const nextRerolls = snapshot.rerolls + (eff.grantRerolls ?? 0);
+      const capLabel = afterCount >= 8 ? '已达+12%上限' : '上限+12%';
       return {
-        text: `拾后持 ${afterCount} 符立刻全队 +${pctStr}%伤（上限+12%）· 重随 ${snapshot.rerolls}→${nextRerolls}`,
+        text: `拾后持 ${afterCount} 符立刻全队 +${pctStr}%伤（${capLabel}）· 重随 ${snapshot.rerolls}→${nextRerolls}`,
         tone: 'good',
       };
     }
@@ -768,6 +1030,20 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         const curShield = snapshot.synergyBonuses.waveStartShield + snapshot.runeBonuses.waveStartShield;
         parts.push(`每波护盾 ${curShield}→${curShield + eff.waveStartShield}`);
       }
+      if (eff.knockbackMult && eff.nearGateDamageMult) {
+        parts.push(
+          `击退+${Math.round(eff.knockbackMult * 100)}%/近阵眼+${Math.round(eff.nearGateDamageMult * 100)}%`,
+        );
+      } else if (eff.nearGateDamageMult) {
+        parts.push(`近阵眼+${Math.round(eff.nearGateDamageMult * 100)}%伤`);
+      }
+      if (eff.attackSpeedMult) {
+        const curAtkPct = Math.round((computeTeamAttackSpeedMult(snapshot, 0) - 1) * 100);
+        const nextAtkPct = Math.round(
+          (computeTeamAttackSpeedMult(snapshot, eff.attackSpeedMult) - 1) * 100,
+        );
+        parts.push(`全队攻速 +${curAtkPct}%→+${nextAtkPct}%`);
+      }
       return {
         text: parts.join(' · '),
         tone: fullHpOnly && !eff.grantRerolls ? 'warn' : 'good',
@@ -777,10 +1053,21 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
     // 5) Archetype / mechanic squad match counters with exact hero names
     if (eff.burnDamageMult || eff.extraBurnExplodeRatio || eff.vsBurningDamageMult) {
       const ids = snapshot.heroes.filter((h) => BURN_HERO_IDS.has(h.id)).map((h) => h.id);
-      const suffix = eff.vsBurningDamageMult ? '（对灼烧直伤+12%）' : '';
-      return ids.length > 0
-        ? { text: `当前灼烧英雄：${ids.length} 名${formatHeroNameList(ids)}${suffix}`, tone: 'good' }
-        : { text: '当前灼烧英雄 0 名（需搭配焰将）', tone: 'warn' };
+      const suffix = eff.vsBurningDamageMult
+        ? '（对灼烧直伤+12%）'
+        : eff.armorPenetration
+          ? ` · 穿甲+${Math.round(eff.armorPenetration * 100)}%`
+          : '';
+      if (ids.length > 0) {
+        return { text: `当前灼烧英雄：${ids.length} 名${formatHeroNameList(ids)}${suffix}`, tone: 'good' };
+      }
+      if (eff.armorPenetration) {
+        return {
+          text: `当前灼烧英雄 0 名（需搭配焰将 · 仍享穿甲+${Math.round(eff.armorPenetration * 100)}%）`,
+          tone: 'warn',
+        };
+      }
+      return { text: '当前灼烧英雄 0 名（需搭配焰将）', tone: 'warn' };
     }
     if (eff.shieldedDamageMult) {
       const ids = snapshot.heroes.filter((h) => SHIELD_PROVIDER_HERO_IDS.has(h.id)).map((h) => h.id);
@@ -804,10 +1091,27 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         : { text: '当前无护盾来源（需搭配盾脉/筑盾英雄）· 盾上限+2', tone: 'warn' };
     }
     if (eff.vsUltSetupDamageMult) {
-      const ids = snapshot.heroes.filter((h) => SETUP_ULT_HERO_IDS.has(h.id)).map((h) => h.id);
-      return ids.length > 0
-        ? { text: `当前起手将：${ids.length} 名${formatHeroNameList(ids)} · 连携+16%伤 / 回能+6%`, tone: 'good' }
-        : { text: '当前无起手大招英雄（仍享全队回能+6%）', tone: 'neutral' };
+      const allSetupIds = snapshot.heroes.filter((h) => SETUP_ULT_HERO_IDS.has(h.id)).map((h) => h.id);
+      const coreSetupIds = allSetupIds.filter((id) => !CONDITIONAL_SETUP_ULT_HERO_IDS.has(id));
+      const condSetupIds = allSetupIds.filter((id) => CONDITIONAL_SETUP_ULT_HERO_IDS.has(id));
+      if (coreSetupIds.length > 0) {
+        return {
+          text: `当前起手将：${allSetupIds.length} 名${formatHeroNameList(allSetupIds)} · 连携+16%伤 / 回能+6%`,
+          tone: 'good',
+        };
+      }
+      if (condSetupIds.length > 0) {
+        return teamCount >= 2
+          ? {
+              text: `当前先手起手将：${condSetupIds.length} 名${formatHeroNameList(condSetupIds)}（先开大起手）· 连携+16%伤 / 回能+6%`,
+              tone: 'good',
+            }
+          : {
+              text: `先手起手将：${condSetupIds.length} 名${formatHeroNameList(condSetupIds)}（缺队友连携 · 仍享回能+6%）`,
+              tone: 'neutral',
+            };
+      }
+      return { text: '当前无起手大招英雄（仍享全队回能+6%）', tone: 'neutral' };
     }
     if (eff.controlDurationMult || eff.vsControlledDamageMult) {
       const ids = snapshot.heroes.filter((h) => FROST_CONTROL_HERO_IDS.has(h.id)).map((h) => h.id);
@@ -816,13 +1120,26 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         : { text: '当前冰控英雄 0 名（需搭配霜将）', tone: 'warn' };
     }
     if (eff.knockbackMult) {
-      const ids = snapshot.heroes.filter((h) => KNOCKBACK_HERO_IDS.has(h.id)).map((h) => h.id);
-      return ids.length > 0 || choke > 0
-        ? {
-            text: `当前击退大招：${ids.length} 名${formatHeroNameList(ids)} · 隘口 ${choke} 名`,
-            tone: 'good',
-          }
-        : { text: '当前无击退大招且隘口 0 名', tone: 'warn' };
+      const kbIds = snapshot.heroes.filter((h) => KNOCKBACK_HERO_IDS.has(h.id)).map((h) => h.id);
+      const chokeIds = snapshot.heroes.filter((h) => h.terrain === 'choke').map((h) => h.id);
+      const chargerSuffix = threats.hasCharger ? ' · 下波含冲阵角魅' : '';
+      if (kbIds.length > 0) {
+        const chokePart =
+          chokeIds.length > 0
+            ? ` · 隘口 ${chokeIds.length} 名${formatHeroNameList(chokeIds)}`
+            : ' · 隘口 0 名';
+        return {
+          text: `当前击退大招：${kbIds.length} 名${formatHeroNameList(kbIds)}${chokePart}${chargerSuffix}`,
+          tone: 'good',
+        };
+      }
+      if (chokeIds.length > 0) {
+        return {
+          text: `无击退大招 · 隘口 ${chokeIds.length} 名${formatHeroNameList(chokeIds)}享+14%伤${chargerSuffix}`,
+          tone: 'good',
+        };
+      }
+      return { text: `当前无击退大招且隘口 0 名${chargerSuffix}`, tone: 'warn' };
     }
     if (eff.splashSecondaryBonus) {
       const ids = snapshot.heroes.filter((h) => HERO_DEFS[h.id].splashRadius > 0).map((h) => h.id);
@@ -842,31 +1159,166 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         ? { text: '已拥有同档返能（上限 28%）', tone: 'warn' }
         : { text: `全队 ${teamCount} 名英雄大招 ≥3 敌返能保底 28%`, tone: 'good' };
     }
+
+    // 6) Ult combo & energy amplification runes (live numeric caps & synergy awareness)
+    if (eff.perfectUltExtraMult) {
+      const curMult = computePerfectUltMult(snapshot, 0);
+      const nextMult = computePerfectUltMult(snapshot, eff.perfectUltExtraMult);
+      const setupIds = snapshot.heroes.filter((h) => SETUP_ULT_HERO_IDS.has(h.id)).map((h) => h.id);
+      return setupIds.length > 0
+        ? {
+            text: `破阵绝机 ${curMult.toFixed(2)}×→${nextMult.toFixed(2)}× · 当前起手将 ${setupIds.length} 名${formatHeroNameList(setupIds)}`,
+            tone: 'good',
+          }
+        : {
+            text: `破阵绝机 ${curMult.toFixed(2)}×→${nextMult.toFixed(2)}× · 全队 ${teamCount} 名大招吃满`,
+            tone: 'good',
+          };
+    }
+    if (eff.overchargeAmpPer10) {
+      const overchargeBuffer = snapshot.heroes[0]
+        ? Math.max(0, snapshot.heroes[0].maxOvercharge - snapshot.heroes[0].maxEnergy)
+        : 40 + snapshot.runeBonuses.extraOvercharge;
+      const afterAmpPer10 = snapshot.runeBonuses.overchargeAmpPer10 + eff.overchargeAmpPer10;
+      const maxBonusPct = Math.round((overchargeBuffer / 10) * afterAmpPer10 * 100);
+      const hasSpringSurge = snapshot.runeBonuses.extraOvercharge > 0;
+      const springIds = snapshot.heroes.filter((h) => h.terrain === 'spring').map((h) => h.id);
+      if (hasSpringSurge) {
+        return {
+          text: `蓄势上限 +${overchargeBuffer}能（最高大招 +${maxBonusPct}%）· 已联动泉眼涌流${springIds.length > 0 ? ` · 泉眼${springIds.length}名` : ''}`,
+          tone: 'good',
+        };
+      }
+      if (springIds.length > 0) {
+        return {
+          text: `蓄势上限 +${overchargeBuffer}能（最高大招 +${maxBonusPct}%）· 泉眼 ${springIds.length} 名${formatHeroNameList(springIds)}`,
+          tone: 'good',
+        };
+      }
+      return {
+        text: `蓄势上限 +${overchargeBuffer}能（最高大招 +${maxBonusPct}%）· 搭泉眼/涌流更佳`,
+        tone: 'good',
+      };
+    }
+    if (eff.perfectUltAllyEnergy) {
+      const allyCount = Math.max(0, teamCount - 1);
+      if (allyCount === 0) {
+        return { text: '需至少 2 名上阵英雄方可为友军充能', tone: 'warn' };
+      }
+      const hasStar4 = snapshot.synergies.some((s) => s.tag === '星' && s.activeTier >= 4);
+      return hasStar4
+        ? {
+            text: `每次绝机为 ${allyCount} 名友军各 +${eff.perfectUltAllyEnergy} 能（与星(4)共享2秒10能上限）`,
+            tone: 'good',
+          }
+        : {
+            text: `每次绝机为 ${allyCount} 名友军各 +${eff.perfectUltAllyEnergy} 能（共 +${allyCount * eff.perfectUltAllyEnergy} 能）`,
+            tone: 'good',
+          };
+    }
+    if (eff.ultDamageMult) {
+      const curUlt = snapshot.runeBonuses.ultDamageMult;
+      const nextUlt = curUlt + eff.ultDamageMult;
+      return {
+        text: `全队大招倍率 ×${curUlt.toFixed(2)}→×${nextUlt.toFixed(2)}（与绝机/蓄势乘算）`,
+        tone: 'good',
+      };
+    }
+    if (eff.perfectUltShield) {
+      const curCap = computeEffectiveUltGateShieldCap(snapshot, 0);
+      const nextCap = computeEffectiveUltGateShieldCap(snapshot, eff.maxGateShield ?? 0);
+      const shieldSyn = snapshot.synergies.find((s) => s.tag === '盾' && s.activeTier >= 4);
+      const hasBulwark = snapshot.runeBonuses.shieldedDamageMult > 1;
+      let synergyNote = '每次绝机回+1盾';
+      if (shieldSyn && hasBulwark) {
+        synergyNote = `联动盾(${shieldSyn.activeTier})+玄垣持盾增伤`;
+      } else if (shieldSyn) {
+        synergyNote = `联动盾(${shieldSyn.activeTier})持盾增伤`;
+      } else if (hasBulwark) {
+        synergyNote = '联动玄垣反震+10%伤';
+      }
+      return {
+        text: `当前 ${snapshot.gateShield}/${curCap} 盾 · 护盾上限 ${curCap}→${nextCap} · ${synergyNote}`,
+        tone: 'good',
+      };
+    }
+    if (eff.waveStartEnergy) {
+      if (threats.hasBoss) {
+        return {
+          text: `下波首领战 · 开波 ${teamCount} 名英雄各 +${eff.waveStartEnergy} 能，抢先蓄满破招`,
+          tone: 'good',
+        };
+      }
+      if (threats.hasCharger || threats.hasBanner) {
+        const threatLabel =
+          threats.hasCharger && threats.hasBanner
+            ? '冲阵/墨幡'
+            : threats.hasCharger
+              ? '冲阵角魅'
+              : '墨幡魅';
+        return {
+          text: `下波含${threatLabel} · 开波 ${teamCount} 名英雄各 +${eff.waveStartEnergy} 能抢先手`,
+          tone: 'good',
+        };
+      }
+      return {
+        text: `开波全队 ${teamCount} 名各 +${eff.waveStartEnergy} 能量（共 +${teamCount * eff.waveStartEnergy} 能）`,
+        tone: 'good',
+      };
+    }
+    if (eff.killEnergyBonus) {
+      if (snapshot.synergyBonuses.killEnergyGrant > 0) {
+        return {
+          text: `击杀 +${eff.killEnergyBonus} 能（⚠已具影(4) +${snapshot.synergyBonuses.killEnergyGrant}/杀，共争1.5s/10能上限）`,
+          tone: 'warn',
+        };
+      }
+      if (snapshot.weeklyMutators.includes('mut_horde_surge')) {
+        return {
+          text: `全队 ${teamCount} 名击杀 +${eff.killEnergyBonus} 能（叠墨潮 +2/杀，1.5s上限10能）`,
+          tone: 'good',
+        };
+      }
+      return {
+        text: `全队 ${teamCount} 名击杀非召唤敌 +${eff.killEnergyBonus} 能（1.5s内上限10能）`,
+        tone: 'good',
+      };
+    }
+
+    // 7) Wave-aware tactical counter runes
     if (eff.vsFlyingDamageMult || eff.vsStealthDamageMult) {
-      const nextWave = getUpcomingWaveDef(snapshot);
-      const hasAirOrStealth =
-        Boolean(
-          nextWave?.groups.some(
-            (g) => ENEMY_DEFS[g.enemyId].isFlying || ENEMY_DEFS[g.enemyId].isStealth,
-          ),
-        ) || (snapshot.endlessMode && snapshot.endlessAffixes.includes('shroud_mist'));
-      return hasAirOrStealth
-        ? { text: '下波含飞行/潜行敌 · 射程+8% / 对空+28% / 反隐+18%', tone: 'good' }
-        : { text: `全队 ${teamCount} 名英雄射程+8% · 对空+28% / 反隐+18%`, tone: 'good' };
+      if (threats.hasFlying || threats.hasStealth) {
+        const hasStealthDetect =
+          snapshot.synergyBonuses.teamStealthDetect ||
+          snapshot.heroes.some((h) => HERO_DEFS[h.id].canDetectStealth);
+        const advice =
+          threats.hasStealth && !hasStealthDetect
+            ? '（缺反隐手）'
+            : threats.hasFlying && highland === 0
+              ? '（高台无人）'
+              : '';
+        return {
+          text: `下波含飞行/潜行敌${advice} · 射程+8% / 对空+28% / 反隐+18%`,
+          tone: 'good',
+        };
+      }
+      return {
+        text: `全队 ${teamCount} 名英雄射程+8% · 对空+28% / 反隐+18%`,
+        tone: 'good',
+      };
     }
     if (eff.shieldDamageBonus) {
-      const nextWave = getUpcomingWaveDef(snapshot);
-      const hasShieldNext =
-        Boolean(
-          nextWave?.groups.some(
-            (g) => (ENEMY_DEFS[g.enemyId].shieldRatio ?? 0) > 0 || (ENEMY_DEFS[g.enemyId].bannerShieldRatio ?? 0) > 0,
-          ),
-        ) ||
-        snapshot.weeklyMutators.includes('mut_iron_vanguard') ||
-        snapshot.endlessAffixes.includes('shield_tide');
-      return hasShieldNext
-        ? { text: '下波含墨盾敌 · 全队碎盾 +45% · 护甲穿透 +12%', tone: 'good' }
-        : { text: `全队 ${teamCount} 名英雄对墨盾伤 +45% · 穿甲 +12%`, tone: 'good' };
+      const curPenPct = Math.round(computeTeamArmorPen(snapshot, 0) * 100);
+      const nextPenPct = Math.round(computeTeamArmorPen(snapshot, eff.armorPenetration ?? 0) * 100);
+      return threats.hasShield
+        ? {
+            text: `下波含墨盾敌 · 全队碎盾 +45% · 穿甲 ${curPenPct}%→${nextPenPct}%`,
+            tone: 'good',
+          }
+        : {
+            text: `全队 ${teamCount} 名英雄对墨盾伤 +45% · 穿甲 ${curPenPct}%→${nextPenPct}%`,
+            tone: 'good',
+          };
     }
     if (eff.vsDebuffedDamageMult) {
       const ids = snapshot.heroes.filter((h) => DEBUFF_HERO_IDS.has(h.id)).map((h) => h.id);
@@ -875,13 +1327,145 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         : { text: '当前无破甲/易伤英雄（需搭配起手破防将）', tone: 'warn' };
     }
     if (eff.vsBossEliteDamageMult) {
-      const nextWave = getUpcomingWaveDef(snapshot);
-      const hasBossOrElite = Boolean(
-        nextWave?.groups.some((g) => ENEMY_DEFS[g.enemyId].isBoss || ENEMY_DEFS[g.enemyId].isElite),
-      );
-      return hasBossOrElite
+      return threats.hasBoss || threats.hasElite
         ? { text: '下波含首领/精英 · 全队攻坚伤害 +20%', tone: 'good' }
         : { text: `全队 ${teamCount} 名英雄对精英与关底首领 +20%伤`, tone: 'good' };
+    }
+    if (eff.vsArmoredDamageMult) {
+      const curPen = computeTeamArmorPen(snapshot, 0);
+      const curPenPct = Math.round(curPen * 100);
+      const nextPenPct = Math.round(computeTeamArmorPen(snapshot, eff.armorPenetration ?? 0) * 100);
+      if (curPen >= 1) {
+        return {
+          text: `穿甲已满 100%（仍享对重甲 +15%伤）${threats.hasHeavyArmor ? ' · 下波含重甲/首领' : ''}`,
+          tone: threats.hasHeavyArmor ? 'good' : 'warn',
+        };
+      }
+      return threats.hasHeavyArmor
+        ? {
+            text: `下波含重甲/首领 · 穿甲 ${curPenPct}%→${nextPenPct}% · 对甲敌 +15%伤`,
+            tone: 'good',
+          }
+        : {
+            text: `全队穿甲 ${curPenPct}%→${nextPenPct}% · 对护甲敌 +15%伤`,
+            tone: 'good',
+          };
+    }
+
+    // 8) Conditional threshold & live team stat scaling runes
+    if (eff.vsHighHpDamageMult) {
+      const curPenPct = Math.round(computeTeamArmorPen(snapshot, 0) * 100);
+      const nextPenPct = Math.round(computeTeamArmorPen(snapshot, eff.armorPenetration ?? 0) * 100);
+      return {
+        text: `≥75%血 +30%伤 · 全队穿甲 ${curPenPct}%→${nextPenPct}%`,
+        tone: 'good',
+      };
+    }
+    if (eff.vsLowHpDamageMult) {
+      const curAtkPct = Math.round((computeTeamAttackSpeedMult(snapshot, 0) - 1) * 100);
+      const nextAtkPct = Math.round(
+        (computeTeamAttackSpeedMult(snapshot, eff.attackSpeedMult ?? 0) - 1) * 100,
+      );
+      const shadowNote = snapshot.synergyBonuses.lowHpDamageMult > 1 ? '（叠影2斩血）' : '';
+      return {
+        text: `≤45%血 +36%伤${shadowNote} · 全队攻速 +${curAtkPct}%→+${nextAtkPct}%`,
+        tone: 'good',
+      };
+    }
+    if (eff.critChance) {
+      const curCritRaw = computeTeamCritChanceRaw(snapshot, 0);
+      const curCritPct = Math.round(Math.min(0.95, curCritRaw) * 100);
+      const nextCritPct = Math.round(Math.min(0.95, curCritRaw + eff.critChance) * 100);
+      const atCritCap = curCritRaw >= 0.95;
+      const nearCritCap = !atCritCap && (curCritRaw >= 0.85 || curCritRaw + eff.critChance > 0.95);
+      const innateCritIds = snapshot.heroes
+        .filter((h) => h.id === 'yingfeng' || h.id === 'moxiao')
+        .map((h) => h.id);
+      const innateSuffix =
+        innateCritIds.length > 0 ? ` · 自带暴击${formatHeroNameList(innateCritIds)}` : '';
+
+      if (eff.critDamageBonus) {
+        const curCritMult = snapshot.synergyBonuses.critMult + snapshot.runeBonuses.critDamageBonus;
+        const nextCritMult = curCritMult + eff.critDamageBonus;
+        if (atCritCap) {
+          return {
+            text: `⚠全队暴击已满95%上限（仍享暴伤 ${curCritMult.toFixed(2)}×→${nextCritMult.toFixed(2)}×）${innateSuffix}`,
+            tone: 'warn',
+          };
+        }
+        if (nearCritCap) {
+          return {
+            text: `全队暴击 ${curCritPct}%→${nextCritPct}%（近95%上限）· 暴伤 ${curCritMult.toFixed(2)}×→${nextCritMult.toFixed(2)}×${innateSuffix}`,
+            tone: 'warn',
+          };
+        }
+        return {
+          text: `全队暴击 ${curCritPct}%→${nextCritPct}% · 暴伤 ${curCritMult.toFixed(2)}×→${nextCritMult.toFixed(2)}×${innateSuffix}`,
+          tone: 'good',
+        };
+      }
+
+      // rune_keen_blade (attackSpeedMult + critChance + armorPenetration)
+      const curAtkPct = Math.round((computeTeamAttackSpeedMult(snapshot, 0) - 1) * 100);
+      const nextAtkPct = Math.round(
+        (computeTeamAttackSpeedMult(snapshot, eff.attackSpeedMult ?? 0) - 1) * 100,
+      );
+      const curPenPct = Math.round(computeTeamArmorPen(snapshot, 0) * 100);
+      const nextPenPct = Math.round(computeTeamArmorPen(snapshot, eff.armorPenetration ?? 0) * 100);
+      const capWarn = atCritCap ? '（⚠暴击已满95%上限）' : nearCritCap ? '（近95%暴击上限）' : '';
+      return {
+        text: `暴击 ${curCritPct}%→${nextCritPct}%${capWarn} · 攻速 +${curAtkPct}%→+${nextAtkPct}% · 穿甲 ${curPenPct}%→${nextPenPct}%${innateSuffix}`,
+        tone: atCritCap || nearCritCap ? 'warn' : 'good',
+      };
+    }
+    if (eff.aoeRadiusMult) {
+      const splashIds = snapshot.heroes.filter((h) => HERO_DEFS[h.id].splashRadius > 0).map((h) => h.id);
+      const pct = Math.round(eff.aoeRadiusMult * 100);
+      return splashIds.length > 0
+        ? {
+            text: `溅射受益：${splashIds.length} 名${formatHeroNameList(splashIds)} · 全队大招范围+${pct}%`,
+            tone: 'good',
+          }
+        : {
+            text: `当前无溅射普攻 · 仍享全队大招范围+${pct}%（${teamCount} 名）`,
+            tone: 'neutral',
+          };
+    }
+    if (eff.globalRangeMult) {
+      const shortRangeIds = snapshot.heroes.filter((h) => HERO_DEFS[h.id].range <= 205).map((h) => h.id);
+      const curRangePct = Math.round((snapshot.runeBonuses.globalRangeMult - 1) * 100);
+      const nextRangePct = Math.round((snapshot.runeBonuses.globalRangeMult + eff.globalRangeMult - 1) * 100);
+      const parts = [`全队射程 +${curRangePct}%→+${nextRangePct}%`];
+      if (shortRangeIds.length > 0) {
+        parts.push(`短手受益 ${shortRangeIds.length} 名${formatHeroNameList(shortRangeIds)}`);
+      }
+      if (threats.hasFlying) {
+        parts.push('下波含飞行敌，提前拦截');
+      } else if (shortRangeIds.length === 0) {
+        parts.push(`${teamCount} 名跨弯道提前拦截`);
+      }
+      return { text: parts.join(' · '), tone: 'good' };
+    }
+    if (eff.attackSpeedMult) {
+      const curAtkPct = Math.round((computeTeamAttackSpeedMult(snapshot, 0) - 1) * 100);
+      const nextAtkPct = Math.round(
+        (computeTeamAttackSpeedMult(snapshot, eff.attackSpeedMult) - 1) * 100,
+      );
+      const hasBlade4 = snapshot.synergies.some((s) => s.tag === '锋' && s.activeTier >= 4);
+      return {
+        text: hasBlade4
+          ? `全队攻速 +${curAtkPct}%→+${nextAtkPct}% · 加速触发锋(4)连斩与普攻回能`
+          : `全队攻速 +${curAtkPct}%→+${nextAtkPct}% · 同步加快普攻回能`,
+        tone: 'good',
+      };
+    }
+    if (eff.globalDamageMult) {
+      const curMult = snapshot.runeBonuses.globalDamageMult;
+      const nextMult = curMult + eff.globalDamageMult;
+      return {
+        text: `全队 ${teamCount} 名直击与大招 ×${curMult.toFixed(2)}→×${nextMult.toFixed(2)}（+14%，不含灼烧DoT）`,
+        tone: 'good',
+      };
     }
 
     return {
@@ -1023,4 +1607,242 @@ export function computeRewardDeltaChips(
     }
   }
   return chips;
+}
+
+function getRuneCaveatLine(runeId: RuneId, snapshot: SimSnapshot): string {
+  switch (runeId) {
+    case 'rune_ult_tri_refund':
+      return '仅非散阵触发；与绝机22%返能取高值不叠加';
+    case 'rune_overcharge_amp': {
+      const overchargeBuffer = snapshot.heroes[0]
+        ? Math.max(0, snapshot.heroes[0].maxOvercharge - snapshot.heroes[0].maxEnergy)
+        : 40 + snapshot.runeBonuses.extraOvercharge;
+      const afterAmpPer10 = snapshot.runeBonuses.overchargeAmpPer10 + 0.06;
+      const maxPct = Math.round((overchargeBuffer / 10) * afterAmpPer10 * 100);
+      return `满能继续蓄势按0.8×积攒，满蓄最高+${maxPct}%`;
+    }
+    case 'rune_combo_chain':
+      return '与星(4)共享2秒内友军最多+10能上限';
+    case 'rune_kill_siphon':
+      return '仅击杀非召唤敌触发；1.5秒单人上限10能';
+    case 'rune_burn_spread':
+      return '引爆伤害有波次上限（基础55）并传染灼烧';
+    case 'rune_ink_weight':
+      return '仅直伤与大招生效，不增灼烧DoT';
+    case 'rune_burn_catalyst':
+      return '仅直伤追击生效，不增灼烧DoT';
+    case 'rune_execute_seal':
+      return '仅非首领生效；不叠加影(6)18%斩杀';
+    case 'rune_ink_breaker':
+      return '仅直击与大招碎盾生效，不含灼烧';
+    case 'rune_craft_ledger':
+      return '仅直伤/大招生效，上限+12%（8符封顶）';
+    default:
+      return '';
+  }
+}
+
+function computeRewardFitTag(
+  choice: RewardChoice,
+  snapshot: SimSnapshot,
+  impact: RewardImpactPill,
+): RewardCardDisplay['fitTag'] {
+  const activated = choice.synergyDeltas.filter((d) => d.activatesTier > 0);
+  if (choice.willStarUp !== null) {
+    return { label: `★ 合${choice.willStarUp}星`, tone: 'spike' };
+  }
+  if (activated.length >= 2) {
+    return { label: '✦ 双启羁绊', tone: 'spike' };
+  }
+  if (activated.length === 1) {
+    return { label: '✦ 启羁绊', tone: 'spike' };
+  }
+
+  if (impact.tone === 'warn') {
+    if (choice.kind === 'hero') {
+      const hasEmptySlot = snapshot.slots.some((s) => s === null);
+      return hasEmptySlot
+        ? { label: '⚠ 同名凑星', tone: 'warn' }
+        : { label: '⚠ 入备战席', tone: 'warn' };
+    }
+    if (choice.kind === 'pact') {
+      return { label: '⚠ 血限告急', tone: 'warn' };
+    }
+    if (choice.kind === 'rune' && choice.runeId) {
+      const runeId = choice.runeId;
+      if (runeId === 'rune_blood_pact') {
+        return { label: '⚠ 未达血线', tone: 'warn' };
+      }
+      if (runeId === 'rune_jade_repair' || runeId === 'rune_vanguard_oath') {
+        return { label: '⚠ 满血溢出', tone: 'warn' };
+      }
+      if (
+        runeId === 'rune_execute_seal' ||
+        runeId === 'rune_crit_edge' ||
+        runeId === 'rune_keen_blade' ||
+        runeId === 'rune_kill_siphon' ||
+        runeId === 'rune_ult_tri_refund' ||
+        runeId === 'rune_pierce_stone' ||
+        Boolean(RUNE_DEFS[runeId].effects.bonusTag)
+      ) {
+        return { label: '⚠ 收益溢出', tone: 'warn' };
+      }
+    }
+    return { label: '⚠ 缺前置', tone: 'warn' };
+  }
+
+  if (impact.tone === 'neutral') {
+    return { label: '· 过渡可用', tone: 'neutral' };
+  }
+
+  if (impact.text.includes('下波含') || impact.text.includes('下波首领')) {
+    return { label: '✓ 克制下波', tone: 'good' };
+  }
+  if (choice.kind === 'hero') {
+    if (choice.synergyDeltas.some((d) => d.toCount > d.fromCount && d.missingForNext === 1)) {
+      return { label: '✓ 差1启绊', tone: 'good' };
+    }
+    return { label: '✓ 立即可用', tone: 'good' };
+  }
+  if (choice.kind === 'pact') {
+    return { label: '✓ 绝配阵容', tone: 'good' };
+  }
+  if (choice.kind === 'rune' && choice.runeId) {
+    const eff = RUNE_DEFS[choice.runeId].effects;
+    const isArchetypeOrTerrain = Boolean(
+      eff.highlandDamageBonus ||
+        eff.highlandExtraRange ||
+        eff.chokeExtraAoe ||
+        eff.springExtraEnergy ||
+        eff.burnDamageMult ||
+        eff.extraBurnExplodeRatio ||
+        eff.vsBurningDamageMult ||
+        eff.controlDurationMult ||
+        eff.vsControlledDamageMult ||
+        eff.vsDebuffedDamageMult ||
+        eff.vsUltSetupDamageMult ||
+        eff.shieldedDamageMult ||
+        eff.knockbackMult ||
+        eff.splashSecondaryBonus ||
+        eff.highStarDamageMult,
+    );
+    const hasSynergyLink =
+      impact.text.includes('吃满') ||
+      impact.text.includes('联动') ||
+      impact.text.includes('立刻生效') ||
+      impact.text.includes('立刻 +10%伤') ||
+      impact.text.includes('锋(4)') ||
+      impact.text.includes('叠影2') ||
+      impact.text.includes('已达+12%上限') ||
+      (isArchetypeOrTerrain && /[2-9] 名/.test(impact.text));
+    if (hasSynergyLink) {
+      return { label: '✓ 绝配阵容', tone: 'good' };
+    }
+  }
+  return { label: '✓ 立即可用', tone: 'good' };
+}
+
+/**
+ * Formats 2-second scannable card display layers for hud.ts:
+ * - Splits verbose synergy-tier activation headlines into compact headline + tierBonusLine
+ * - Replaces noisy 19-rune RUNE_DETAIL_KEYWORDS desc dumps with strictly <=1 genuine caveatLine
+ * - Provides concise hero passive summaries without duplicating ultShort
+ * - Surfaces a single instant-scan verdict fitTag
+ */
+export function formatRewardCardDisplay(
+  choice: RewardChoice,
+  snapshot: SimSnapshot,
+): RewardCardDisplay {
+  const impact = computeRewardImpact(choice, snapshot);
+  const activated = choice.synergyDeltas.filter((d) => d.activatesTier > 0);
+  const fitTag = computeRewardFitTag(choice, snapshot, impact);
+
+  if (choice.kind === 'rune' && choice.runeId) {
+    const def = RUNE_DEFS[choice.runeId];
+    let headline = def.shortEffect;
+    let tierBonusLine = '';
+
+    if (activated.length > 0) {
+      tierBonusLine = activated
+        .map((d) => formatConciseSynergyTierBonus(d.tag, d.activatesTier as 2 | 4 | 6))
+        .join(' / ');
+    } else if (choice.headline.includes(' · 启「')) {
+      const splitIdx = choice.headline.indexOf(' · 启「');
+      const left = choice.headline.slice(0, splitIdx).trim();
+      const right = choice.headline.slice(splitIdx + 3).trim();
+      headline = left.length > 0 && left.length <= 34 ? left : def.shortEffect;
+      tierBonusLine = right;
+    } else if (choice.headline && choice.headline.length <= 34) {
+      headline = choice.headline;
+    }
+
+    return {
+      headline,
+      tierBonusLine,
+      caveatLine: getRuneCaveatLine(choice.runeId, snapshot),
+      fitTag,
+    };
+  }
+
+  if (choice.kind === 'hero' && choice.heroId) {
+    const def = HERO_DEFS[choice.heroId];
+    let headline = choice.headline || `${def.tags.join(' / ')} · 大招「${def.ultName}」`;
+    let tierBonusLine = '';
+
+    if (choice.willStarUp !== null) {
+      if (activated.length > 0) {
+        tierBonusLine = activated
+          .map((d) => formatConciseSynergyTierBonus(d.tag, d.activatesTier as 2 | 4 | 6))
+          .join(' / ');
+      }
+    } else if (activated.length >= 2) {
+      headline = `双启 ${activated.map((d) => `${d.tag}(${d.activatesTier})`).join('+')} · ${def.ultName}`;
+      tierBonusLine = activated
+        .map((d) => formatConciseSynergyTierBonus(d.tag, d.activatesTier as 2 | 4 | 6))
+        .join(' / ');
+    } else if (activated.length === 1) {
+      const act = activated[0]!;
+      const tierLabel = SYNERGY_DEFS[act.tag].tiers.find((t) => t.tier === act.activatesTier)?.label ?? '';
+      headline = `启 ${act.tag}(${act.activatesTier})「${tierLabel}」· ${def.ultName}`;
+      tierBonusLine = formatConciseSynergyTierBonus(act.tag, act.activatesTier as 2 | 4 | 6);
+    } else if (choice.headline.startsWith('启「') && choice.headline.includes('：')) {
+      const colonIdx = choice.headline.indexOf('：');
+      headline = `${choice.headline.slice(0, colonIdx)} · ${def.ultName}`;
+      tierBonusLine = choice.headline.slice(colonIdx + 1).trim();
+    }
+
+    return {
+      headline,
+      tierBonusLine,
+      caveatLine: HERO_CONCISE_PASSIVE[choice.heroId],
+      fitTag,
+    };
+  }
+
+  if (choice.kind === 'pact' && choice.pactId) {
+    const tierBonusLine =
+      activated.length > 0
+        ? activated
+            .map((d) => formatConciseSynergyTierBonus(d.tag, d.activatesTier as 2 | 4 | 6))
+            .join(' / ')
+        : '';
+    let caveatLine = '';
+    if (choice.subline.startsWith('代价：')) {
+      const dotIdx = choice.subline.indexOf(' · ');
+      caveatLine = dotIdx > 0 ? choice.subline.slice(0, dotIdx).trim() : choice.subline;
+    }
+    return {
+      headline: choice.headline,
+      tierBonusLine,
+      caveatLine,
+      fitTag,
+    };
+  }
+
+  return {
+    headline: choice.headline,
+    tierBonusLine: '',
+    caveatLine: '',
+    fitTag,
+  };
 }
