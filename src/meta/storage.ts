@@ -2301,7 +2301,7 @@ export class MetaProgressStore {
       snapshot.endlessMode && snapshot.wave > snapshot.totalWaves ? snapshot.wave : 0;
 
     // Zero-allocation fast path on no-op combat ticks: skip evaluateAchievements unless
-    // state mutated or one of the 4 live-only achievement thresholds is newly met.
+    // state mutated or one of the live-only achievement thresholds is newly met.
     if (!baseStateChanged) {
       const mayUnlockLiveOnly =
         (!this.unlockedAchievementSet.has('ach_first_blood') && liveWaveCleared >= 1) ||
@@ -2311,7 +2311,8 @@ export class MetaProgressStore {
           liveTotalPerfectUlts >= 100) ||
         (!this.unlockedAchievementSet.has('ach_endless_40') && liveEndlessWave >= 40) ||
         (!this.unlockedAchievementSet.has('ach_endless_50') && liveEndlessWave >= 50) ||
-        (!this.unlockedAchievementSet.has('ach_endless_twin_boss') && liveEndlessWave >= 51);
+        (!this.unlockedAchievementSet.has('ach_endless_twin_boss') && liveEndlessWave >= 51) ||
+        (!this.unlockedAchievementSet.has('ach_endless_60') && liveEndlessWave >= 60);
       if (!mayUnlockLiveOnly) {
         return EMPTY_LIVE_DISCOVERY;
       }
