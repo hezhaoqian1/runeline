@@ -9,8 +9,10 @@
  *   Shield/Flame/Blade/Star retuning & setup-gated shield melt).
  * - v4: 20-hero post-roster tuning (8a6e9be — qingsuo/chigang/xueya/moxiao
  *   numbers & canSetup pre-burning ult payoff; 16 original heroes untouched).
- * - v5 (CURRENT_BALANCE_VERSION): Block 5 two new mountain-spirit enemies (21ad7b0 — banner_spirit &
+ * - v5: Block 5 two new mountain-spirit enemies (21ad7b0 — banner_spirit &
  *   horn_charger integrated into W12-29 campaign waves & endless wave pool).
+ * - v6 (CURRENT_BALANCE_VERSION): Audit fix pass (cd3af7b — yanzhui burn detonation non-direct-hit fix,
+ *   Block 7 mutator rebalance, banner_spirit 0.18->0.14 shield & rune_burn_catalyst +9% tuning).
  *
  * Bumping policy:
  * - DO increment (+1) when changes alter existing deterministic replays: existing hero/rune/synergy/enemy/boss
@@ -21,7 +23,7 @@
  *   and `weeklyMutators` in `replay.options` / `RL2-v3` bitmasks), or UI/render/audio/meta changes.
  */
 export const LEGACY_BALANCE_VERSION = 1;
-export const CURRENT_BALANCE_VERSION = 5;
+export const CURRENT_BALANCE_VERSION = 6;
 export const MAX_BALANCE_VERSION = 65535;
 
 export type BalanceVersionRelation = 'match' | 'older' | 'newer';
