@@ -466,6 +466,7 @@ export class RunelineSim {
   private endlessBloodForgeStacks = 0;
   private endlessSymbiosisTimer = 0;
   private endlessRallyTimer = 0;
+  private mutAftershockShieldTimer = 0;
   private waveTime = 0;
   private baseHp: number;
   private maxBaseHp: number;
@@ -1539,6 +1540,10 @@ export class RunelineSim {
       h = mixFnvInt(h, this.weeklyMutators.length);
       for (let i = 0; i < this.weeklyMutators.length; i++) {
         h = mixFnvStr(h, this.weeklyMutators[i]!);
+      }
+      if (this.mutAftershockShieldTimer > 0) {
+        h = mixFnvInt(h, 0x4d53484c);
+        h = mixFnvFloat(h, this.mutAftershockShieldTimer);
       }
     }
     if (this.waveVeiledFirstSeen.size > 0) {
@@ -2707,6 +2712,7 @@ export class RunelineSim {
     this.waveVeiledFirstSeen.clear();
     this.endlessSymbiosisTimer = this.hasEndlessAffix('lotus_symbiosis') ? 6.0 : 0;
     this.endlessRallyTimer = this.hasEndlessAffix('banner_vanguard') ? 7.0 : 0;
+    this.mutAftershockShieldTimer = this.hasWeeklyMutator('mut_aftershock_pulse') ? 8.0 : 0;
     this.waveTime = 0;
     this.phase = 'wave';
 
@@ -3498,7 +3504,7 @@ export class RunelineSim {
     }
     let interruptedBossTelegraph = false;
     const shouldTrackDualEcho =
-      this.endlessDualEchoStacks > 0 && evalRes.grade === 'perfect' && !evalRes.ultConflict;
+      this.getPerfectUltAftershockRatio() > 0 && evalRes.grade === 'perfect' && !evalRes.ultConflict;
     const dualEchoEntries: { enemy: EnemyInternal; preTotal: number }[] = [];
     let chigangBurningHits = 0;
     let chigangHitBurningBoss = false;
@@ -4040,12 +4046,22 @@ export class RunelineSim {
     }
   }
 
+  private getPerfectUltAftershockRatio(): number {
+    const pactRatio =
+      this.endlessDualEchoStacks > 0
+        ? Math.min(0.8, 0.32 + (this.endlessDualEchoStacks - 1) * 0.24)
+        : 0;
+    const mutRatio = this.hasWeeklyMutator('mut_aftershock_pulse') ? 0.3 : 0;
+    return Math.min(1.0, pactRatio + mutRatio);
+  }
+
   private triggerDualEchoAftershock(
     heroId: HeroId,
     heroInstanceId: number,
     entries: readonly { enemy: EnemyInternal; preTotal: number }[],
   ): void {
-    const echoRatio = Math.min(0.8, 0.32 + (this.endlessDualEchoStacks - 1) * 0.24);
+    const echoRatio = this.getPerfectUltAftershockRatio();
+    if (echoRatio <= 0) return;
     for (let i = 0; i < entries.length; i++) {
       const { enemy, preTotal } = entries[i]!;
       if (enemy.hp <= 0 || enemy.leaked) continue;
@@ -4254,6 +4270,9 @@ export class RunelineSim {
     if (this.hasWeeklyMutator('mut_ascendant_stars')) {
       rawHp *= 1.1;
     }
+    if (this.hasWeeklyMutator('mut_bastion_fervor')) {
+      rawHp *= 1.14;
+    }
     if (!def.isBoss && this.hasAscensionMapLeyline('leyline_spiral_vortex')) {
       rawHp *= 1.06;
     }
@@ -4338,7 +4357,8 @@ export class RunelineSim {
     const swiftMult = this.hasEndlessAffix('swift_ink') ? 1.22 : 1;
     const weeklySpeedMult =
       (this.hasWeeklyMutator('mut_turbo_energy') ? 1.15 : 1) *
-      (this.hasWeeklyMutator('mut_ascendant_stars') ? 1.06 : 1);
+      (this.hasWeeklyMutator('mut_ascendant_stars') ? 1.06 : 1) *
+      (this.hasWeeklyMutator('mut_aftershock_pulse') ? 1.08 : 1);
     const leylineSpeedMult = this.hasAscensionMapLeyline('leyline_spring_echo')
       ? 1.04
       : this.hasAscensionMapLeyline('leyline_mirror_tide')
@@ -4363,7 +4383,10 @@ export class RunelineSim {
       speed: totalSpeedMult === 1 ? def.speed : def.speed * totalSpeedMult,
       armor: baseArmor,
       effectiveArmor: baseArmor,
-      leakDamage: def.leakDamage,
+      leakDamage:
+        !def.isBoss && this.hasWeeklyMutator('mut_bastion_fervor')
+          ? def.leakDamage + 1
+          : def.leakDamage,
       radius: def.radius,
       isFlying: Boolean(def.isFlying),
       stealthActive: Boolean(def.isStealth),
@@ -4580,7 +4603,7 @@ export class RunelineSim {
     }
     let interruptedBossTelegraph = false;
     const shouldTrackDualEcho =
-      this.endlessDualEchoStacks > 0 && evalRes.grade === 'perfect' && !evalRes.ultConflict;
+      this.getPerfectUltAftershockRatio() > 0 && evalRes.grade === 'perfect' && !evalRes.ultConflict;
     const dualEchoEntries: { enemy: EnemyInternal; preTotal: number }[] = [];
     try {
       for (let i = 0; i < initialEnemyCount; i++) {
@@ -4747,6 +4770,24 @@ export class RunelineSim {
           ally.hasteTimer = Math.max(ally.hasteTimer, 1.8);
           const shieldCap = Math.round(ally.maxHp * 0.65);
           const gain = Math.round(ally.maxHp * 0.08);
+          if (gain > 0 && ally.shield < shieldCap) {
+            ally.shield = Math.min(shieldCap, ally.shield + gain);
+            ally.maxShield = Math.max(ally.maxShield, ally.shield);
+          }
+        }
+      }
+    }
+
+    // Weekly Mutator: 绝机震波 (mut_aftershock_pulse) — every 8s grant non-summon foes +10% shield (cap 25%)
+    if (this.mutAftershockShieldTimer > 0) {
+      this.mutAftershockShieldTimer -= DT;
+      if (this.mutAftershockShieldTimer <= EPS) {
+        this.mutAftershockShieldTimer = 8.0;
+        for (let i = 0; i < this.enemies.length; i++) {
+          const ally = this.enemies[i]!;
+          if (ally.hp <= 0 || ally.leaked || ally.isSummon) continue;
+          const shieldCap = Math.round(ally.maxHp * 0.25);
+          const gain = Math.round(ally.maxHp * 0.1);
           if (gain > 0 && ally.shield < shieldCap) {
             ally.shield = Math.min(shieldCap, ally.shield + gain);
             ally.maxShield = Math.max(ally.maxShield, ally.shield);
@@ -5912,8 +5953,13 @@ export class RunelineSim {
             hero.terrain === 'highland' && this.hasAscensionMapLeyline('leyline_highland_pierce')
               ? 1.12
               : 1.0;
+          const bastionFervorAtkSpeed =
+            this.hasWeeklyMutator('mut_bastion_fervor') && this.gateShield > 0
+              ? 1 + Math.min(8, this.gateShield) * 0.035
+              : 1.0;
           const effectiveInterval =
-            def.attackInterval / (starAtkSpeed * teamAtkSpeedMult * highlandLeylineAtkSpeed);
+            def.attackInterval /
+            (starAtkSpeed * teamAtkSpeedMult * highlandLeylineAtkSpeed * bastionFervorAtkSpeed);
           hero.attackCooldown = effectiveInterval;
           hero.attackCount += 1;
           hero.facingAngle = Math.atan2(target.y - hero.y, target.x - hero.x);
@@ -5988,6 +6034,7 @@ export class RunelineSim {
     this.normalComboPayoffCooldown = 0;
     this.endlessSymbiosisTimer = 0;
     this.endlessRallyTimer = 0;
+    this.mutAftershockShieldTimer = 0;
 
     this.events.push({
       type: 'wave_cleared',
@@ -6362,9 +6409,18 @@ export class RunelineSim {
         this.getMirrorLinkedPartner(hero.slotIndex) !== null
           ? 0.12
           : 0;
+      const bastionFervorCrit =
+        this.hasWeeklyMutator('mut_bastion_fervor') && this.gateShield > 0
+          ? Math.min(8, this.gateShield) * 0.04
+          : 0;
       const totalCritChance = Math.min(
         0.95,
-        syn.critChance + rBonus.critChance + extraCritChance + pactCritBonus + mirrorLeylineCrit,
+        syn.critChance +
+          rBonus.critChance +
+          extraCritChance +
+          pactCritBonus +
+          mirrorLeylineCrit +
+          bastionFervorCrit,
       );
       if (canCrit && totalCritChance > 0 && this.rng.next() < totalCritChance) {
         isCrit = true;

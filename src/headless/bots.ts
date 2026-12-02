@@ -272,6 +272,11 @@ export function scoreHeroForArchetype(
       score += 5;
     }
   }
+  if (snapshot.weeklyMutators.includes('mut_bastion_fervor')) {
+    if (SHIELD_ULT_HEROES.has(heroId) || def.tags.includes('盾')) {
+      score += 8;
+    }
+  }
 
   // Reward AoE wave-clear early
   const hasSplash = snapshot.heroes.some((h) => HERO_DEFS[h.id].splashRadius > 0);
@@ -410,6 +415,27 @@ export function scoreRuneForArchetype(
   }
   if (snapshot.weeklyMutators.includes('mut_ascendant_stars') && runeId === 'rune_star_resonance') {
     score += 8;
+  }
+  if (snapshot.weeklyMutators.includes('mut_aftershock_pulse')) {
+    if (
+      runeId === 'rune_perfect_echo' ||
+      runeId === 'rune_combo_chain' ||
+      runeId === 'rune_ult_tri_refund' ||
+      runeId === 'rune_ink_breaker'
+    ) {
+      score += 6;
+    }
+  }
+  if (snapshot.weeklyMutators.includes('mut_bastion_fervor')) {
+    if (
+      runeId === 'rune_shield_bulwark' ||
+      runeId === 'rune_ult_shield' ||
+      runeId === 'rune_jade_repair' ||
+      runeId === 'rune_emblem_shield' ||
+      runeId === 'rune_crit_edge'
+    ) {
+      score += 7;
+    }
   }
 
   // Ascension map-signature leyline rune synergy (Block 8)

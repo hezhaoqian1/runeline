@@ -521,8 +521,9 @@ describe('Legacy save & backup backward compatibility across M3 -> M15-1B', () =
       }),
     ).toBe(false);
 
-    // Arbitrary forged pair matching neither legacy6, legacy8, nor current -> MUST FAIL
+    // Arbitrary forged pair matching neither legacy6, legacy8, legacy10, nor current -> MUST FAIL
     const legacy8Mutators = getLegacyWeeklyMutatorsForPoolSize(weekKey, 8);
+    const legacy10Mutators = getLegacyWeeklyMutatorsForPoolSize(weekKey, 10);
     let forgedPair: [WeeklyMutatorId, WeeklyMutatorId] | null = null;
     for (let i = 0; i < ALL_WEEKLY_MUTATOR_IDS.length && !forgedPair; i++) {
       for (let j = i + 1; j < ALL_WEEKLY_MUTATOR_IDS.length && !forgedPair; j++) {
@@ -531,7 +532,8 @@ describe('Legacy save & backup backward compatibility across M3 -> M15-1B', () =
         const matchesCur = a === currentMutators[0] && b === currentMutators[1];
         const matchesLeg6 = a === legacyMutators[0] && b === legacyMutators[1];
         const matchesLeg8 = a === legacy8Mutators[0] && b === legacy8Mutators[1];
-        if (!matchesCur && !matchesLeg6 && !matchesLeg8) forgedPair = [a, b];
+        const matchesLeg10 = a === legacy10Mutators[0] && b === legacy10Mutators[1];
+        if (!matchesCur && !matchesLeg6 && !matchesLeg8 && !matchesLeg10) forgedPair = [a, b];
       }
     }
     expect(forgedPair).not.toBeNull();
