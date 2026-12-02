@@ -230,6 +230,20 @@ export const ENEMY_CODEX_META: Readonly<Record<EnemyId, EnemyCodexMeta>> = {
     mechanicSummary: '技能「墨潮覆岳」三相轮转：叠盾 / 召墨行魅 / 突进 70px，且漏关一击破阵（20 伤）。',
     counterTip: '全员留绝机连招轮番破招，先清医魅与龟魅，压住三相节奏即可封山告捷。',
   },
+  banner_spirit: {
+    firstWave: 14,
+    firstWaveHint: '第 14 波起出没',
+    roleTag: '护阵旗手',
+    mechanicSummary: '每 4.4 秒挥动墨幡，为 145px 内至多 4 名非首领友军附加 18% 墨盾（上限 30%）与 1.4 秒疾驰。',
+    counterTip: '高台狙击优先速斩低甲墨幡魅，或以冰封定身断旗、用破阵绝机/破墨镇盾符集中碎盾。',
+  },
+  horn_charger: {
+    firstWave: 12,
+    firstWaveHint: '第 12 波起出没',
+    roleTag: '蓄锋冲阵',
+    mechanicSummary: '每 4.8 秒发起 2.2 秒高速冲锋，漏关扣 3 血；冲锋期受击退或冰封会立刻断冲并陷入 2.5 秒 25% 失衡易伤。',
+    counterTip: '趁冲锋读秒用盾系击退或霜系冰封打断，接高台/星系爆发在失衡易伤期内迅速击杀。',
+  },
 };
 
 export const PACT_CODEX_META: Readonly<Record<EndlessPactId, PactCodexMeta>> = {

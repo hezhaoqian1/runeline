@@ -232,6 +232,8 @@ export type PrepWaveTraitKey =
   | 'stealth'
   | 'healer'
   | 'shield'
+  | 'banner'
+  | 'charger'
   | 'split'
   | 'explode'
   | 'summon'
@@ -344,11 +346,23 @@ const ENEMY_INTEL_META: Readonly<Record<EnemyId, EnemyIntelMeta>> = {
     priority: 4,
     counterHint: '周期为周围敌军回血，优先点杀或大招先手压制',
   },
+  banner_spirit: {
+    shortTrait: '幡',
+    tone: 'gold',
+    priority: 4,
+    counterHint: '每 4.4s 为周围敌军赋 18% 墨盾与加速，高台速斩或冰封断旗，破阵绝机集中碎盾',
+  },
   ward_turtle: {
     shortTrait: '盾',
     tone: 'cyan',
     priority: 5,
     counterHint: '自带厚墨盾，留破阵绝机享高额碎盾爆发',
+  },
+  horn_charger: {
+    shortTrait: '冲',
+    tone: 'danger',
+    priority: 5,
+    counterHint: '周期高速冲锋，冲锋期受击退或冰封立刻断冲并附 2.5s 25% 失衡易伤',
   },
   scroll_summoner: {
     shortTrait: '召',
@@ -437,6 +451,8 @@ export function buildPrepWaveIntel(snapshot: SimSnapshot): PrepWaveIntel | null 
   let hasStealth = false;
   let hasHealer = false;
   let hasShield = false;
+  let hasBanner = false;
+  let hasCharger = false;
   let hasSplit = false;
   let hasExplode = false;
   let hasSummon = false;
@@ -458,6 +474,11 @@ export function buildPrepWaveIntel(snapshot: SimSnapshot): PrepWaveIntel | null 
     if (def.isStealth) hasStealth = true;
     if (def.healInterval && def.healInterval > 0) hasHealer = true;
     if (def.shieldRatio && def.shieldRatio > 0) hasShield = true;
+    if (def.bannerShieldRatio && def.bannerShieldRatio > 0) {
+      hasBanner = true;
+      hasShield = true;
+    }
+    if (def.chargeInterval && def.chargeInterval > 0) hasCharger = true;
     if (def.splitCount && def.splitCount > 0) hasSplit = true;
     if (def.explodeRadius && def.explodeRadius > 0) hasExplode = true;
     if (def.summonInterval && def.summonInterval > 0) hasSummon = true;
@@ -547,6 +568,22 @@ export function buildPrepWaveIntel(snapshot: SimSnapshot): PrepWaveIntel | null 
       label: '⛨ 护盾·绝机碎盾',
       tone: 'cyan',
       tooltip: '敌军携带护盾，破阵绝机可打出高额碎盾收益',
+    });
+  }
+  if (hasBanner) {
+    traits.push({
+      key: 'banner',
+      label: '⚑ 墨幡·速斩断盾',
+      tone: 'gold',
+      tooltip: '墨幡魅周期为周围非首领友军加墨盾与加速，高台点杀或冰封可阻断挥幡',
+    });
+  }
+  if (hasCharger) {
+    traits.push({
+      key: 'charger',
+      label: '⚡ 冲阵·击退/冰封断冲',
+      tone: 'danger',
+      tooltip: '冲阵角魅周期高速突进，冲锋时受击退或冰封立刻断冲并陷入 25% 失衡易伤',
     });
   }
   if (hasExplode) {

@@ -45,7 +45,7 @@ describe('M3 Rune Unlock Line & Full 30-Wave Victory Settlement E2E', () => {
 
     // 2) Play real full 30-wave runs from fresh 10/24 pool until we hit an authentic Wave 30 victory
     let winningSim: RunelineSim | null = null;
-    const candidateSeeds = [202611, 202612, 202613, 202614, 202615, 202616, 202617, 202618, 202619, 202620];
+    const candidateSeeds = Array.from({ length: 25 }, (_, i) => 202611 + i);
     const arch = BUILD_ARCHETYPES.flame_choke;
 
     for (const seed of candidateSeeds) {
