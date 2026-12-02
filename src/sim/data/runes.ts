@@ -1,10 +1,10 @@
 import type { RuneBonuses, RuneDef, RuneId, Tag } from '../types';
 
 /**
- * Full 44 Original Runes across 4 categories (stat / mechanic / economy / synergy)
+ * Full 48 Original Runes across 4 categories (stat / mechanic / economy / synergy)
  * and 3 rarities (common 凡品 / rare 灵品 / epic 玄品).
  * Every rune wires directly into deterministic 60Hz combat, terrain mastery,
- * manual ult precision, tactical counterplay, or 2/4/6 synergy thresholds (including 6 Synergy Emblems).
+ * manual ult precision, tactical counterplay, build-around scaling, or 2/4/6 synergy thresholds (including 6 Synergy Emblems).
  * Indices 0..39 remain frozen for RL1/RL2-v2 wire compatibility; new runes append strictly at 40+.
  */
 export const RUNE_DEFS: Readonly<Record<RuneId, RuneDef>> = {
@@ -466,6 +466,48 @@ export const RUNE_DEFS: Readonly<Record<RuneId, RuneDef>> = {
     desc: '全队对赤纹巡山魁等精英与所有关底首领伤害额外 +20%（专攻第 13 波后重甲精英与第 30 波终战首领）。',
     effects: { vsBossEliteDamageMult: 0.2 },
   },
+
+  // ===== Block 4B: 4 Build-Around Scaling & Synergy-Payoff Runes (indices 44..47) =====
+  rune_shield_bulwark: {
+    id: 'rune_shield_bulwark',
+    name: '玄垣反震符',
+    category: 'mechanic',
+    rarity: 'rare',
+    color: 'gold',
+    shortEffect: '阵眼持盾全队+10%伤 · 盾上限+2',
+    desc: '封山阵眼保有护盾（≥1 点）时，全队造成伤害额外 +10%，且阵眼护盾上限永久 +2（与镇岳/青梭/赤罡强联动）。',
+    effects: { shieldedDamageMult: 0.1, maxGateShield: 2 },
+  },
+  rune_burn_catalyst: {
+    id: 'rune_burn_catalyst',
+    name: '烬墨引燃符',
+    category: 'mechanic',
+    rarity: 'rare',
+    color: 'vermilion',
+    shortEffect: '对灼烧目标全队直伤+12%',
+    desc: '全队普攻与大招命中已灼烧目标时直接伤害额外 +12%（专注直伤追击，不与持续灼烧叠乘）。',
+    effects: { vsBurningDamageMult: 0.12 },
+  },
+  rune_combo_tempo: {
+    id: 'rune_combo_tempo',
+    name: '连珠御气符',
+    category: 'mechanic',
+    rarity: 'epic',
+    color: 'cyan',
+    shortEffect: '对起手印记目标+16%伤 · 回能+6%',
+    desc: '攻击带有大招起手印记的目标时全队伤害额外 +16%（放大绝机连携收割窗口），且全队普攻与自然回能 +6%。',
+    effects: { vsUltSetupDamageMult: 0.16, energyGainMult: 0.06 },
+  },
+  rune_craft_ledger: {
+    id: 'rune_craft_ledger',
+    name: '百符秘录符',
+    category: 'economy',
+    rarity: 'rare',
+    color: 'gold',
+    shortEffect: '每持1符+1.5%伤(上限+12%) · +1重随',
+    desc: '立刻获得 1 次重随；你每持有 1 枚符文（含本符），全队直接与技能伤害额外 +1.5%（最高叠加至 +12%）。',
+    effects: { damagePerRuneBonus: 0.015, grantRerolls: 1 },
+  },
 };
 
 export const ALL_RUNE_IDS: readonly RuneId[] = Object.keys(RUNE_DEFS) as RuneId[];
@@ -519,6 +561,10 @@ export function createEmptyRuneBonuses(): RuneBonuses {
     shieldDamageBonus: 0,
     vsDebuffedDamageMult: 1.0,
     vsBossEliteDamageMult: 1.0,
+    shieldedDamageMult: 1.0,
+    vsBurningDamageMult: 1.0,
+    vsUltSetupDamageMult: 1.0,
+    runeCountDamageMult: 1.0,
   };
 }
 
@@ -566,6 +612,10 @@ export function computeRuneBonuses(ownedRunes: readonly RuneId[]): RuneBonuses {
   let shieldDamageBonus = 0;
   let vsDebuffedDamageMult = 1.0;
   let vsBossEliteDamageMult = 1.0;
+  let shieldedDamageMult = 1.0;
+  let vsBurningDamageMult = 1.0;
+  let vsUltSetupDamageMult = 1.0;
+  let damagePerRuneBonus = 0;
 
   for (let i = 0; i < ownedRunes.length; i++) {
     const e = RUNE_DEFS[ownedRunes[i]!].effects;
@@ -614,7 +664,14 @@ export function computeRuneBonuses(ownedRunes: readonly RuneId[]): RuneBonuses {
     if (e.shieldDamageBonus) shieldDamageBonus += e.shieldDamageBonus;
     if (e.vsDebuffedDamageMult) vsDebuffedDamageMult += e.vsDebuffedDamageMult;
     if (e.vsBossEliteDamageMult) vsBossEliteDamageMult += e.vsBossEliteDamageMult;
+    if (e.shieldedDamageMult) shieldedDamageMult += e.shieldedDamageMult;
+    if (e.vsBurningDamageMult) vsBurningDamageMult += e.vsBurningDamageMult;
+    if (e.vsUltSetupDamageMult) vsUltSetupDamageMult += e.vsUltSetupDamageMult;
+    if (e.damagePerRuneBonus) damagePerRuneBonus += e.damagePerRuneBonus;
   }
+
+  const runeCountDamageMult =
+    damagePerRuneBonus > 0 ? 1 + Math.min(0.12, damagePerRuneBonus * ownedRunes.length) : 1.0;
 
   return {
     attackSpeedMult,
@@ -660,5 +717,9 @@ export function computeRuneBonuses(ownedRunes: readonly RuneId[]): RuneBonuses {
     shieldDamageBonus,
     vsDebuffedDamageMult,
     vsBossEliteDamageMult,
+    shieldedDamageMult,
+    vsBurningDamageMult,
+    vsUltSetupDamageMult,
+    runeCountDamageMult,
   };
 }

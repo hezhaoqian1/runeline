@@ -88,6 +88,27 @@ const DEBUFF_HERO_IDS: ReadonlySet<HeroId> = new Set([
   'moxiao',
 ]);
 
+const SHIELD_PROVIDER_HERO_IDS: ReadonlySet<HeroId> = new Set([
+  'luodun',
+  'bingzhang',
+  'xuanpan',
+  'qingsuo',
+  'chigang',
+]);
+
+const SETUP_ULT_HERO_IDS: ReadonlySet<HeroId> = new Set([
+  'jinge',
+  'linyan',
+  'jinsha',
+  'hanfeng',
+  'bingzhang',
+  'shuangxing',
+  'moyu',
+  'yexing',
+  'shuangzhu',
+  'qingsuo',
+]);
+
 const HERO_CARD_SUMMARY: Readonly<Record<HeroId, { readonly role: string; readonly ultShort: string }>> = {
   jinge: { role: '破甲先手', ultShort: '大招「裂石镇岳」· 170无视甲+击退+破甲4.5s（起手）' },
   chizhu: { role: '溅射灼烧', ultShort: '大招「焚径符阵」· 0.25s示警爆燃145+4s强灼烧' },
@@ -142,7 +163,8 @@ function getRuneCategoryLabel(runeId: RuneId): string {
     eff.perfectUltAllyEnergy ||
     eff.perfectUltShield ||
     eff.waveStartEnergy ||
-    eff.ultDamageMult
+    eff.ultDamageMult ||
+    eff.vsUltSetupDamageMult
   ) {
     return '大招连携';
   }
@@ -154,6 +176,9 @@ function getRuneCategoryLabel(runeId: RuneId): string {
     eff.vsBossEliteDamageMult
   ) {
     return '战术克制';
+  }
+  if (eff.shieldedDamageMult) {
+    return '战力增幅';
   }
   if (def.category === 'economy' || eff.healBaseHp || eff.grantRerolls || eff.waveStartShield || eff.maxGateShield) {
     return '续航经济';
@@ -710,7 +735,19 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         : { text: '当前泉眼 0 名（备战可调位）· 全队蓄势+10', tone: 'warn' };
     }
 
-    // 4) Economy: heal / reroll immediate preview
+    // 4) Economy & scaling ledger: heal / reroll / rune-count immediate preview
+    if (eff.damagePerRuneBonus) {
+      const afterCount = snapshot.runes.length + 1;
+      const rawPct = Math.min(0.12, eff.damagePerRuneBonus * afterCount) * 100;
+      const pctStr = Number.isInteger(Math.round(rawPct * 10) / 10)
+        ? String(Math.round(rawPct))
+        : rawPct.toFixed(1);
+      const nextRerolls = snapshot.rerolls + (eff.grantRerolls ?? 0);
+      return {
+        text: `拾后持 ${afterCount} 符立刻全队 +${pctStr}%伤（上限+12%）· 重随 ${snapshot.rerolls}→${nextRerolls}`,
+        tone: 'good',
+      };
+    }
     if (eff.healBaseHp || eff.grantRerolls) {
       const parts: string[] = [];
       let fullHpOnly = false;
@@ -738,11 +775,39 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
     }
 
     // 5) Archetype / mechanic squad match counters with exact hero names
-    if (eff.burnDamageMult || eff.extraBurnExplodeRatio) {
+    if (eff.burnDamageMult || eff.extraBurnExplodeRatio || eff.vsBurningDamageMult) {
       const ids = snapshot.heroes.filter((h) => BURN_HERO_IDS.has(h.id)).map((h) => h.id);
+      const suffix = eff.vsBurningDamageMult ? '（对灼烧直伤+12%）' : '';
       return ids.length > 0
-        ? { text: `当前灼烧英雄：${ids.length} 名${formatHeroNameList(ids)}`, tone: 'good' }
+        ? { text: `当前灼烧英雄：${ids.length} 名${formatHeroNameList(ids)}${suffix}`, tone: 'good' }
         : { text: '当前灼烧英雄 0 名（需搭配焰将）', tone: 'warn' };
+    }
+    if (eff.shieldedDamageMult) {
+      const ids = snapshot.heroes.filter((h) => SHIELD_PROVIDER_HERO_IDS.has(h.id)).map((h) => h.id);
+      const hasShieldSource =
+        snapshot.gateShield > 0 ||
+        ids.length > 0 ||
+        snapshot.synergies.some((s) => s.tag === '盾' && s.activeTier >= 2) ||
+        snapshot.runeBonuses.waveStartShield > 0 ||
+        snapshot.runeBonuses.perfectUltShield > 0;
+      if (snapshot.gateShield > 0) {
+        return {
+          text: `当前阵眼 ${snapshot.gateShield} 盾立刻 +10%伤${ids.length > 0 ? ` · 护盾将${formatHeroNameList(ids)}` : ''}`,
+          tone: 'good',
+        };
+      }
+      if (ids.length > 0) {
+        return { text: `当前护盾将：${ids.length} 名${formatHeroNameList(ids)} · 盾上限+2`, tone: 'good' };
+      }
+      return hasShieldSource
+        ? { text: '已具盾脉/护盾符文供盾 · 持盾全队+10%伤 · 盾上限+2', tone: 'good' }
+        : { text: '当前无护盾来源（需搭配盾脉/筑盾英雄）· 盾上限+2', tone: 'warn' };
+    }
+    if (eff.vsUltSetupDamageMult) {
+      const ids = snapshot.heroes.filter((h) => SETUP_ULT_HERO_IDS.has(h.id)).map((h) => h.id);
+      return ids.length > 0
+        ? { text: `当前起手将：${ids.length} 名${formatHeroNameList(ids)} · 连携+16%伤 / 回能+6%`, tone: 'good' }
+        : { text: '当前无起手大招英雄（仍享全队回能+6%）', tone: 'neutral' };
     }
     if (eff.controlDurationMult || eff.vsControlledDamageMult) {
       const ids = snapshot.heroes.filter((h) => FROST_CONTROL_HERO_IDS.has(h.id)).map((h) => h.id);

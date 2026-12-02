@@ -76,15 +76,15 @@ function makeBaseSnapshot(seed = 10101): { sim: RunelineSim; snap: SimSnapshot }
 }
 
 describe('M10-1: Full discovery codex & achievements data layer', () => {
-  it('covers all codex items (20 heroes + 44 runes + 18 enemies + 8 pacts = 90) and 19 achievements with complete metadata', () => {
+  it('covers all codex items (20 heroes + 48 runes + 18 enemies + 8 pacts = 94) and 20 achievements with complete metadata', () => {
     expect(ALL_HERO_IDS.length).toBe(20);
-    expect(ALL_RUNE_IDS.length).toBe(44);
+    expect(ALL_RUNE_IDS.length).toBe(48);
     expect(ALL_ENEMY_IDS.length).toBe(18);
     expect(REGULAR_ENEMY_IDS.length).toBe(12);
     expect(BOSS_ENEMY_IDS.length).toBe(6);
     expect(ALL_ENDLESS_PACT_IDS.length).toBe(8);
-    expect(ACHIEVEMENTS.length).toBe(19);
-    expect(new Set(ALL_ACHIEVEMENT_IDS).size).toBe(19);
+    expect(ACHIEVEMENTS.length).toBe(20);
+    expect(new Set(ALL_ACHIEVEMENT_IDS).size).toBe(20);
 
     for (const enemyId of ALL_ENEMY_IDS) {
       const meta = ENEMY_CODEX_META[enemyId];
@@ -108,9 +108,9 @@ describe('M10-1: Full discovery codex & achievements data layer', () => {
 
     const store = new MetaProgressStore(new CountingMemoryStorage());
     const summary = getCodexProgressSummary(store.getData());
-    expect(summary.totalItems).toBe(90);
+    expect(summary.totalItems).toBe(94);
     expect(summary.totalDiscovered).toBe(0);
-    expect(summary.achievementsTotal).toBe(19);
+    expect(summary.achievementsTotal).toBe(20);
     expect(summary.achievementsUnlocked).toBe(0);
   });
 
@@ -542,18 +542,18 @@ describe('M10-1: Full discovery codex & achievements data layer', () => {
       replayVerifyResult: null,
     });
 
-    // Heroes subtab: 90-item overview + explicit discovery hint on unlocked-but-undiscovered heroes
+    // Heroes subtab: 94-item overview + explicit discovery hint on unlocked-but-undiscovered heroes
     const heroesHtml = renderMetaModalBody(buildView('heroes'));
-    expect(heroesHtml).toContain('全收集图鉴点亮：7 / 90');
-    expect(heroesHtml).toContain('还差 83 项待点亮');
+    expect(heroesHtml).toContain('全收集图鉴点亮：7 / 94');
+    expect(heroesHtml).toContain('还差 87 项待点亮');
     expect(heroesHtml).toContain('★ 已点亮');
     expect(heroesHtml).toContain('点亮条件：开局点将或波后招募上阵 1 次');
 
-    // Runes subtab: 'undiscovered' filter lists 43 remaining runes with explicit pick condition
+    // Runes subtab: 'undiscovered' filter lists 47 remaining runes with explicit pick condition
     const undiscRunesHtml = renderMetaModalBody(
       buildView('runes', { runeFilter: 'undiscovered' }),
     );
-    expect(undiscRunesHtml).toContain('未点亮 (43)');
+    expect(undiscRunesHtml).toContain('未点亮 (47)');
     expect(undiscRunesHtml).toContain('点亮条件：波后三选一拾取 1 次');
     expect(undiscRunesHtml).not.toContain('data-codex-rune="rune_ink_weight"');
 
@@ -573,8 +573,8 @@ describe('M10-1: Full discovery codex & achievements data layer', () => {
 
     // Achievements subtab: unlocked + locked filters + ink shard summary + progress bars
     const achAllHtml = renderMetaModalBody(buildView('achievements', { achievementFilter: 'all' }));
-    expect(achAllHtml).toContain('成就殿堂：已达成 1 / 19 项');
-    expect(achAllHtml).toContain('已领成就墨晶 25 / 940');
+    expect(achAllHtml).toContain('成就殿堂：已达成 1 / 20 项');
+    expect(achAllHtml).toContain('已领成就墨晶 25 / 1000');
     expect(achAllHtml).toContain('初试锋芒');
     expect(achAllHtml).toContain('累计破招 1 / 5 次');
 

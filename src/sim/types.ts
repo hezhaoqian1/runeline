@@ -125,7 +125,11 @@ export type RuneId =
   | 'rune_sky_hunter'
   | 'rune_ink_breaker'
   | 'rune_debuff_surge'
-  | 'rune_boss_slayer';
+  | 'rune_boss_slayer'
+  | 'rune_shield_bulwark'
+  | 'rune_burn_catalyst'
+  | 'rune_combo_tempo'
+  | 'rune_craft_ledger';
 
 export interface RuneEffectPatch {
   readonly attackSpeedMult?: number;
@@ -173,6 +177,10 @@ export interface RuneEffectPatch {
   readonly shieldDamageBonus?: number;
   readonly vsDebuffedDamageMult?: number;
   readonly vsBossEliteDamageMult?: number;
+  readonly shieldedDamageMult?: number;
+  readonly vsBurningDamageMult?: number;
+  readonly vsUltSetupDamageMult?: number;
+  readonly damagePerRuneBonus?: number;
 }
 
 export interface RuneDef {
@@ -230,6 +238,10 @@ export interface RuneBonuses {
   readonly shieldDamageBonus: number;
   readonly vsDebuffedDamageMult: number;
   readonly vsBossEliteDamageMult: number;
+  readonly shieldedDamageMult: number;
+  readonly vsBurningDamageMult: number;
+  readonly vsUltSetupDamageMult: number;
+  readonly runeCountDamageMult: number;
 }
 
 export interface SynergyDeltaPreview {

@@ -508,6 +508,7 @@ export class RunelineSim {
   private ultGateShieldGainedThisCast = 0;
   private activeUltShieldShatterMult = 1.5;
   private activeUltCanSetup = false;
+  private activeUltConsumedSetup = false;
   private suppressDamageEvents = false;
   private suppressedDamageAccum = 0;
   private suppressedDamageFirstEnemyId = -1;
@@ -3261,7 +3262,9 @@ export class RunelineSim {
     const initialEnemyCount = this.enemies.length;
     const prevShieldShatterMult = this.activeUltShieldShatterMult;
     const prevUltCanSetup = this.activeUltCanSetup;
+    const prevUltConsumedSetup = this.activeUltConsumedSetup;
     this.activeUltCanSetup = canSetup;
+    this.activeUltConsumedSetup = false;
     const baseShatterMult = this.computeBaseShieldShatterMult(evalRes);
     this.activeUltShieldShatterMult =
       canSetup && this.endlessUltShatterMin > baseShatterMult
@@ -3296,9 +3299,11 @@ export class RunelineSim {
       if (enemy.hp <= 0 || enemy.leaked) continue;
       if (distSq(enemy.x, enemy.y, cx, cy) > rSq) continue;
       hitCount += 1;
-      if (consumesSetupCombo && enemy.ultSetupTimer > 0) {
+      const hadUltSetupBeforeConsume = enemy.ultSetupTimer > 0;
+      if (consumesSetupCombo && hadUltSetupBeforeConsume) {
         enemy.ultSetupTimer = 0;
       }
+      this.activeUltConsumedSetup = consumesSetupCombo && hadUltSetupBeforeConsume;
       // Manual ults reveal stealthed enemies and interrupt red-telegraphed boss skills!
       this.revealStealthOnHit(enemy, ULT_REVEAL_SEC);
       if (enemy.bossTelegraphTimer > 0) {
@@ -3556,10 +3561,12 @@ export class RunelineSim {
           break;
         }
       }
+      this.activeUltConsumedSetup = false;
     }
     } finally {
       this.activeUltShieldShatterMult = prevShieldShatterMult;
       this.activeUltCanSetup = prevUltCanSetup;
+      this.activeUltConsumedSetup = prevUltConsumedSetup;
       if (aggregateEvents) {
         this.suppressDamageEvents = false;
         if (this.suppressedDamageAccum > 0 && this.suppressedDamageFirstEnemyId >= 0) {
@@ -4202,7 +4209,9 @@ export class RunelineSim {
     const initialEnemyCount = this.enemies.length;
     const prevShieldShatterMult = this.activeUltShieldShatterMult;
     const prevUltCanSetup = this.activeUltCanSetup;
+    const prevUltConsumedSetup = this.activeUltConsumedSetup;
     this.activeUltCanSetup = canSetup;
+    this.activeUltConsumedSetup = false;
     const baseShatterMult = this.computeBaseShieldShatterMult(evalRes);
     this.activeUltShieldShatterMult =
       canSetup && this.endlessUltShatterMin > baseShatterMult
@@ -4222,15 +4231,18 @@ export class RunelineSim {
         if (enemy.hp <= 0 || enemy.leaked) continue;
         if (distSq(enemy.x, enemy.y, zone.x, zone.y) <= rSq) {
           hitCount += 1;
-          if (consumesSetupCombo && enemy.ultSetupTimer > 0) {
+          const hadUltSetupBeforeConsume = enemy.ultSetupTimer > 0;
+          if (consumesSetupCombo && hadUltSetupBeforeConsume) {
             enemy.ultSetupTimer = 0;
           }
+          this.activeUltConsumedSetup = consumesSetupCombo && hadUltSetupBeforeConsume;
           this.revealStealthOnHit(enemy, ULT_REVEAL_SEC);
           if (enemy.bossTelegraphTimer > 0) {
             this.interruptBossTelegraph(enemy, zone.heroId);
             interruptedBossTelegraph = true;
           }
           this.applyDamage(enemy, rawDamage, zone.heroId, zone.heroInstanceId, 'ult', false);
+          this.activeUltConsumedSetup = false;
           if (enemy.hp > 0) {
             const burnTimingMult = this.difficultyDef.ultConflictDamageMult < 1 ? evalRes.damageMult : 1.0;
             this.applyBurn(
@@ -4247,6 +4259,7 @@ export class RunelineSim {
     } finally {
       this.activeUltShieldShatterMult = prevShieldShatterMult;
       this.activeUltCanSetup = prevUltCanSetup;
+      this.activeUltConsumedSetup = prevUltConsumedSetup;
       if (aggregateEvents) {
         this.suppressDamageEvents = false;
         if (this.suppressedDamageAccum > 0 && this.suppressedDamageFirstEnemyId >= 0) {
@@ -5705,9 +5718,12 @@ export class RunelineSim {
         dmg *= 1.25;
       }
 
-      // 重墨凝锋符 (direct) + Endless Pact global damage bonus (direct/ult/burn)
+      // 重墨凝锋符 + 百符秘录符 (direct) + Endless Pact global damage bonus (direct/ult/burn)
       if (isDirectHit && rBonus.globalDamageMult > 1) {
         dmg *= rBonus.globalDamageMult;
+      }
+      if (isDirectHit && rBonus.runeCountDamageMult > 1) {
+        dmg *= rBonus.runeCountDamageMult;
       }
       if (this.endlessGlobalDamageMult > 1) {
         dmg *= this.endlessGlobalDamageMult;
@@ -5779,14 +5795,24 @@ export class RunelineSim {
         dmg *= 1 + 0.25 * this.endlessFrostShatterStacks;
       }
 
-      // 焰(4/6) direct hit damage bonus against burning targets
-      if (enemy.burnTimer > 0 && isDirectHit && syn.vsBurningDamageMult > 1) {
-        dmg *= syn.vsBurningDamageMult;
+      // 焰(4/6) + 烬墨引燃符 direct hit damage bonus against burning targets
+      const burnDirectMult = syn.vsBurningDamageMult * rBonus.vsBurningDamageMult;
+      if (enemy.burnTimer > 0 && isDirectHit && burnDirectMult > 1) {
+        dmg *= burnDirectMult;
       }
 
-      // 盾(4/6) team damage bonus while gate shield holds
-      if (this.gateShield > 0 && syn.shieldedTeamDamageMult > 1) {
-        dmg *= syn.shieldedTeamDamageMult;
+      // 连珠御气符 bonus damage against ult-setup marked targets (including payoff ult consuming the mark)
+      if (
+        rBonus.vsUltSetupDamageMult > 1 &&
+        (enemy.ultSetupTimer > 0 || (isUltSource && this.activeUltConsumedSetup))
+      ) {
+        dmg *= rBonus.vsUltSetupDamageMult;
+      }
+
+      // 盾(4/6) + 玄垣反震符 team damage bonus while gate shield holds
+      const shieldedMult = syn.shieldedTeamDamageMult * rBonus.shieldedDamageMult;
+      if (this.gateShield > 0 && shieldedMult > 1) {
+        dmg *= shieldedMult;
       }
 
       // 盾(4/6) + 镇岳血誓符 / 前锋铁誓符 near-gate bonus damage

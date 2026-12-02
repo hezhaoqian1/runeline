@@ -66,6 +66,7 @@ export type AchievementId =
   | 'ach_hero_roster_12'
   | 'ach_hero_roster_all'
   | 'ach_rune_scholar_30'
+  | 'ach_rune_master_all'
   | 'ach_perfect_15_run'
   | 'ach_boss_breaker'
   | 'ach_perfect_100_total'
@@ -316,7 +317,7 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     icon: '图',
   },
 
-  // Collection & Build (7)
+  // Collection & Build (8)
   {
     id: 'ach_three_star',
     category: 'collection',
@@ -372,6 +373,14 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     desc: '符文图鉴累计点亮达到 30 枚',
     shardReward: 50,
     icon: '符',
+  },
+  {
+    id: 'ach_rune_master_all',
+    category: 'collection',
+    title: '万符通玄',
+    desc: '符文图鉴累计点亮达到 40 枚',
+    shardReward: 60,
+    icon: '篆',
   },
 
   // Mastery (4)
@@ -548,6 +557,7 @@ export function evaluateAchievements(
     ach_hero_roster_12: summary.heroes.discovered >= 12,
     ach_hero_roster_all: summary.heroes.discovered >= ALL_HERO_IDS.length,
     ach_rune_scholar_30: summary.runes.discovered >= 30,
+    ach_rune_master_all: summary.runes.discovered >= 40,
     ach_perfect_15_run: Math.max(data.bestRunPerfectUlts, ctx?.liveRunPerfectUlts ?? 0) >= 15,
     ach_boss_breaker: data.totalBossInterrupts >= 5,
     ach_perfect_100_total: Math.max(data.totalPerfectUlts, ctx?.liveTotalPerfectUlts ?? 0) >= 100,
@@ -619,6 +629,10 @@ function computeAchievementProgress(
     case 'ach_rune_scholar_30': {
       const cur = Math.min(30, summary.runes.discovered);
       return { text: `已点亮 ${cur} / 30 枚符文`, ratio: cur / 30 };
+    }
+    case 'ach_rune_master_all': {
+      const cur = Math.min(40, summary.runes.discovered);
+      return { text: `已点亮 ${cur} / 40 枚符文`, ratio: cur / 40 };
     }
     case 'ach_perfect_15_run': {
       const cur = Math.min(15, data.bestRunPerfectUlts);

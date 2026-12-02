@@ -47,6 +47,7 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
       'rune_burn_spread',
       'rune_cinder_oil',
       'rune_wide_seal',
+      'rune_burn_catalyst',
       'rune_ult_power',
       'rune_perfect_echo',
       'rune_ult_tri_refund',
@@ -72,7 +73,9 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
       'rune_ult_power',
       'rune_debuff_surge',
       'rune_ink_breaker',
+      'rune_combo_tempo',
       'rune_boss_slayer',
+      'rune_craft_ledger',
       'rune_wave_charge',
       'rune_kill_siphon',
       'rune_tri_terrain',
@@ -95,6 +98,7 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
       'rune_ult_tri_refund',
       'rune_debuff_surge',
       'rune_sky_hunter',
+      'rune_combo_tempo',
       'rune_keen_blade',
       'rune_wide_seal',
       'rune_execute_seal',
@@ -118,6 +122,7 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
       'rune_boss_slayer',
       'rune_sky_hunter',
       'rune_execute_seal',
+      'rune_craft_ledger',
       'rune_long_sight',
       'rune_rapid_brush',
       'rune_ink_weight',
@@ -139,6 +144,7 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
       'rune_perfect_echo',
       'rune_ult_tri_refund',
       'rune_ink_breaker',
+      'rune_shield_bulwark',
       'rune_boss_slayer',
       'rune_debuff_surge',
       'rune_vanguard_oath',
@@ -171,6 +177,16 @@ const SHIELD_ULT_HEROES: ReadonlySet<HeroId> = new Set([
   'luodun',
   'bingzhang',
   'qingsuo',
+  'chigang',
+]);
+
+const BURN_BOT_HEROES: ReadonlySet<HeroId> = new Set([
+  'chizhu',
+  'yanzhui',
+  'luodun',
+  'jinsha',
+  'shuangzhu',
+  'chiwei',
   'chigang',
 ]);
 
@@ -292,6 +308,28 @@ export function scoreRuneForArchetype(
     ).length >= 3
   ) {
     score += 4;
+  }
+  if (runeId === 'rune_shield_bulwark') {
+    const hasShieldEngine =
+      snapshot.gateShield > 0 ||
+      snapshot.synergies.some((s) => s.tag === '盾' && s.activeTier >= 2) ||
+      snapshot.heroes.some((h) => SHIELD_ULT_HEROES.has(h.id)) ||
+      snapshot.runeBonuses.waveStartShield > 0 ||
+      snapshot.runeBonuses.perfectUltShield > 0;
+    score += hasShieldEngine ? 2 : -6;
+  }
+  if (runeId === 'rune_burn_catalyst') {
+    const burnCount = snapshot.heroes.filter((h) => BURN_BOT_HEROES.has(h.id)).length;
+    if (burnCount >= 2) score += 2;
+    else if (burnCount === 0) score -= 6;
+  }
+  if (runeId === 'rune_combo_tempo') {
+    const setupCount = snapshot.heroes.filter((h) => SETUP_ULT_HEROES.has(h.id)).length;
+    if (setupCount >= 2) score += 1;
+  }
+  if (runeId === 'rune_craft_ledger') {
+    if (snapshot.runes.length >= 5) score += 3;
+    else if (snapshot.runes.length >= 3) score += 1;
   }
 
   // Low HP makes healing / shield / clutch runes high priority
@@ -646,7 +684,7 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
         priority = 92 + (isSetup ? 12 : 0) + preview.maxDangerRatio * 22;
       } else if (
         snap.gateShield <= 0 &&
-        hasShieldTier6 &&
+        (hasShieldTier6 || snap.runeBonuses.shieldedDamageMult > 1) &&
         SHIELD_ULT_HEROES.has(h.id) &&
         preview.maxDangerRatio >= 0.35
       ) {
