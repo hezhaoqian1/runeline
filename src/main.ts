@@ -123,6 +123,7 @@ import type {
 } from './ui/metaModal';
 import { OnboardingTracker } from './ui/onboarding';
 import { LowFpsMonitor, getPeriodicUpdateTicks } from './ui/perfGuard';
+import { isCanvasPointerBlocked } from './ui/tacticalFeedback';
 
 const DEFAULT_SEED = 20261128;
 const MAX_CATCHUP_STEPS_1X = 2;
@@ -308,6 +309,14 @@ class RunelineApp {
     this.scene = new BattleScene({
       onSlotClick: (slotIndex) => this.handleCanvasSlotClick(slotIndex),
       onSlotHover: (slotIndex) => {
+        if (this.isCanvasInputBlocked() || (this.resumeWavePaused && this.replayPlayer === null)) {
+          if (this.hoveredSlot !== null) {
+            this.hoveredSlot = null;
+            this.syncSceneSelection();
+            this.renderHudNow();
+          }
+          return;
+        }
         this.hoveredSlot = slotIndex;
         this.syncSceneSelection();
         this.renderHudNow();
@@ -3062,7 +3071,21 @@ class RunelineApp {
     }
   }
 
+  private isCanvasInputBlocked(): boolean {
+    const activePhase = this.replayPlayer !== null ? undefined : this.sim.getSnapshot().phase;
+    return isCanvasPointerBlocked({
+      welcomeOpen: this.welcomeOpen,
+      metaModalOpen: this.metaModalOpen,
+      settingsModalOpen: this.settingsModalOpen,
+      cheatsheetModalOpen: this.cheatsheetModalOpen,
+      customModalOpen: this.customModalOpen,
+      puzzleModalOpen: this.puzzleModalOpen,
+      phase: activePhase,
+    });
+  }
+
   private handleCanvasSlotClick(slotIndex: number): void {
+    if (this.isCanvasInputBlocked()) return;
     if (this.replayPlayer !== null) {
       if (slotIndex < 0 || slotIndex >= RUNE_SLOTS.length) {
         this.selectedSlot = null;
@@ -3102,6 +3125,7 @@ class RunelineApp {
   }
 
   private handleSlotButtonClick(slotIndex: number): void {
+    if (this.isCanvasInputBlocked()) return;
     if (this.replayPlayer !== null) {
       this.selectedSlot = this.selectedSlot === slotIndex ? null : slotIndex;
       this.syncSceneSelection();

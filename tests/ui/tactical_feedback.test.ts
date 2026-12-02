@@ -18,6 +18,7 @@ import {
   formatPrepSwapHint,
   getBossBreakerHotkeys,
   getUpcomingWaveTerrainMask,
+  isCanvasPointerBlocked,
   pickSpotlightUltSlot,
   resolveLiveUnlockToastPlacement,
   ultPreviewWillPrimeSetup,
@@ -773,5 +774,35 @@ describe('M17-1: Battlefield Positioning & Manual Ult Timing Tactical Evaluators
         hasPrepStrip: false,
       }),
     ).toBe('default');
+  });
+
+  it('M18-2: blocks Phaser canvas pointer clicks/hovers whenever any overlay modal or modal phase is open', () => {
+    const clearFlags = {
+      welcomeOpen: false,
+      metaModalOpen: false,
+      settingsModalOpen: false,
+      cheatsheetModalOpen: false,
+      customModalOpen: false,
+      puzzleModalOpen: false,
+    };
+
+    expect(isCanvasPointerBlocked({ ...clearFlags, phase: 'prep' })).toBe(false);
+    expect(isCanvasPointerBlocked({ ...clearFlags, phase: 'wave' })).toBe(false);
+    expect(isCanvasPointerBlocked({ ...clearFlags })).toBe(false);
+
+    // Every overlay modal flag must block canvas input even during prep/wave/replay (phase omitted)
+    expect(isCanvasPointerBlocked({ ...clearFlags, metaModalOpen: true })).toBe(true);
+    expect(isCanvasPointerBlocked({ ...clearFlags, welcomeOpen: true, phase: 'prep' })).toBe(true);
+    expect(isCanvasPointerBlocked({ ...clearFlags, metaModalOpen: true, phase: 'prep' })).toBe(true);
+    expect(isCanvasPointerBlocked({ ...clearFlags, settingsModalOpen: true, phase: 'wave' })).toBe(true);
+    expect(isCanvasPointerBlocked({ ...clearFlags, cheatsheetModalOpen: true, phase: 'wave' })).toBe(true);
+    expect(isCanvasPointerBlocked({ ...clearFlags, customModalOpen: true, phase: 'prep' })).toBe(true);
+    expect(isCanvasPointerBlocked({ ...clearFlags, puzzleModalOpen: true, phase: 'prep' })).toBe(true);
+
+    // Non-replay modal phases must also block canvas input
+    expect(isCanvasPointerBlocked({ ...clearFlags, phase: 'draft' })).toBe(true);
+    expect(isCanvasPointerBlocked({ ...clearFlags, phase: 'reward' })).toBe(true);
+    expect(isCanvasPointerBlocked({ ...clearFlags, phase: 'victory' })).toBe(true);
+    expect(isCanvasPointerBlocked({ ...clearFlags, phase: 'defeat' })).toBe(true);
   });
 });

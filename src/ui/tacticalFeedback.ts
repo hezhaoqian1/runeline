@@ -964,3 +964,36 @@ export function resolveLiveUnlockToastPlacement(params: {
   if (params.hasSkyGuide || params.hasModeStrip || params.hasPrepStrip) return 'below-top';
   return 'default';
 }
+
+/**
+ * Returns true when an HTML overlay modal (Welcome, Meta/Codex, Settings, Cheatsheet,
+ * Custom Workshop, Puzzle Gallery, or non-replay Draft/Reward/End modal) is covering the
+ * battlefield canvas, so Phaser canvas pointer clicks/hovers must NOT leak through and
+ * silently select, swap, or cast ults behind the open modal.
+ */
+export function isCanvasPointerBlocked(params: {
+  readonly welcomeOpen: boolean;
+  readonly metaModalOpen: boolean;
+  readonly settingsModalOpen: boolean;
+  readonly cheatsheetModalOpen: boolean;
+  readonly customModalOpen: boolean;
+  readonly puzzleModalOpen: boolean;
+  readonly phase?: SimSnapshot['phase'];
+}): boolean {
+  if (
+    params.welcomeOpen ||
+    params.metaModalOpen ||
+    params.settingsModalOpen ||
+    params.cheatsheetModalOpen ||
+    params.customModalOpen ||
+    params.puzzleModalOpen
+  ) {
+    return true;
+  }
+  return (
+    params.phase === 'draft' ||
+    params.phase === 'reward' ||
+    params.phase === 'victory' ||
+    params.phase === 'defeat'
+  );
+}

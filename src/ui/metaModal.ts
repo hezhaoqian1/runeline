@@ -405,26 +405,16 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
             <strong>全收集图鉴点亮：${summary.totalDiscovered} / ${summary.totalItems}（${totalPct}%）</strong>
             <span class="codex-overview-gap">${remainingTotal > 0 ? `还差 ${remainingTotal} 项待点亮 · 遭遇/使用 1 次即永久记录` : `✦ 全图鉴 ${summary.totalItems} 项已全部点亮！`}</span>
           </div>
-          <div class="codex-overview-chips">
+          <div class="codex-overview-chips" data-role="codex-subtabs">
             <button class="codex-overview-chip${codexSubTab === 'heroes' ? ' active' : ''}" type="button" data-codex-subtab="heroes">英雄 ${summary.heroes.discovered}/${summary.heroes.total}</button>
             <button class="codex-overview-chip${codexSubTab === 'runes' ? ' active' : ''}" type="button" data-codex-subtab="runes">符文 ${summary.runes.discovered}/${summary.runes.total}</button>
-            <button class="codex-overview-chip${codexSubTab === 'enemies' ? ' active' : ''}" type="button" data-codex-subtab="enemies">敌怪 ${summary.enemies.discovered}/${summary.enemies.total}</button>
+            <button class="codex-overview-chip${codexSubTab === 'enemies' ? ' active' : ''}" type="button" data-codex-subtab="enemies">山魅 ${summary.enemies.discovered}/${summary.enemies.total}</button>
             <button class="codex-overview-chip${codexSubTab === 'pacts' ? ' active' : ''}" type="button" data-codex-subtab="pacts">奇策 ${summary.pacts.discovered}/${summary.pacts.total}</button>
             <button class="codex-overview-chip ach${codexSubTab === 'achievements' ? ' active' : ''}" type="button" data-codex-subtab="achievements">🏆 成就 ${summary.achievementsUnlocked}/${summary.achievementsTotal}</button>
+            <button class="codex-overview-chip${codexSubTab === 'milestones' ? ' active' : ''}" type="button" data-codex-subtab="milestones">里程碑 ${unlockedSet.size}/${META_MILESTONES.length}</button>
           </div>
         </div>
         <div class="codex-prog-track overview-track"><div class="codex-prog-fill" style="width:${totalPct}%"></div></div>
-      </div>
-    `;
-
-    const subTabsHtml = `
-      <div class="codex-subtabs" data-role="codex-subtabs">
-        <button class="hud-btn mini-btn${codexSubTab === 'heroes' ? ' primary' : ''}" type="button" data-codex-subtab="heroes">英雄 (${summary.heroes.discovered}/${summary.heroes.total})</button>
-        <button class="hud-btn mini-btn${codexSubTab === 'runes' ? ' primary' : ''}" type="button" data-codex-subtab="runes">符文 (${summary.runes.discovered}/${summary.runes.total})</button>
-        <button class="hud-btn mini-btn${codexSubTab === 'enemies' ? ' primary' : ''}" type="button" data-codex-subtab="enemies">山魅图鉴 (${summary.enemies.discovered}/${summary.enemies.total})</button>
-        <button class="hud-btn mini-btn${codexSubTab === 'pacts' ? ' primary' : ''}" type="button" data-codex-subtab="pacts">无尽奇策 (${summary.pacts.discovered}/${summary.pacts.total})</button>
-        <button class="hud-btn mini-btn${codexSubTab === 'achievements' ? ' primary' : ''}" type="button" data-codex-subtab="achievements">成就殿堂 (${summary.achievementsUnlocked}/${summary.achievementsTotal})</button>
-        <button class="hud-btn mini-btn${codexSubTab === 'milestones' ? ' primary' : ''}" type="button" data-codex-subtab="milestones">里程碑 (${unlockedSet.size}/${META_MILESTONES.length})</button>
       </div>
     `;
 
@@ -870,7 +860,6 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
       </div>
       ${overviewStripHtml}
       ${feedbackHtml}
-      ${subTabsHtml}
       ${sectionHtml}
     `;
   }

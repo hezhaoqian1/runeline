@@ -2073,7 +2073,8 @@ export class HudController {
     const isPuzzleActive = snapshot.puzzleId !== undefined;
     const puzzleIsCompleted =
       snapshot.puzzleId !== undefined && metaData.completedPuzzles.includes(snapshot.puzzleId);
-    const topKey = `${isReplay ? 1 : 0}|${snapshot.phase}|${snapshot.mapId}|${snapshot.puzzleId ?? ''}:${puzzleIsCompleted ? 1 : 0}:${puzzleCompletedCount}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${endlessAffixKey}|${weeklyMutKey}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.welcomeOpen ? 1 : 0}|${options.runMode}|${customTopKey}|${options.activeRunDailyDate}|${options.activeRunWeeklyKey}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${startKeyLabel}|${speedKeyLabel}|${slotKeysSig}|${options.selectedSlot}|${options.selectedBench}|${prepHoverKey}|${prepMismatchCount}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
+    const leylineKey = `${snapshot.activeMapLeyline?.id ?? ''}:${snapshot.triBalanceLeylineActive ? 1 : 0}`;
+    const topKey = `${isReplay ? 1 : 0}|${snapshot.phase}|${snapshot.mapId}|${leylineKey}|${snapshot.puzzleId ?? ''}:${puzzleIsCompleted ? 1 : 0}:${puzzleCompletedCount}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${endlessAffixKey}|${weeklyMutKey}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.welcomeOpen ? 1 : 0}|${options.runMode}|${customTopKey}|${options.activeRunDailyDate}|${options.activeRunWeeklyKey}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${startKeyLabel}|${speedKeyLabel}|${slotKeysSig}|${options.selectedSlot}|${options.selectedBench}|${prepHoverKey}|${prepMismatchCount}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
     if (topKey === this.lastTopKey) return;
     this.lastTopKey = topKey;
 
@@ -2114,11 +2115,19 @@ export class HudController {
             : '山道静谧';
 
     const puzzleDef = snapshot.puzzleId ? getPuzzleDef(snapshot.puzzleId) : undefined;
+    const activeLeyline = snapshot.activeMapLeyline;
+    const leylineSuffix = activeLeyline
+      ? activeLeyline.id === 'leyline_tri_balance'
+        ? snapshot.triBalanceLeylineActive
+          ? ' · 三才阵✓'
+          : ' · 三才未齐'
+        : ` · ${activeLeyline.name}`
+      : '';
     this.tierPillEl.textContent = puzzleDef
       ? `演武 #${puzzleDef.index} · ${mapName} · ${diffDef.tierLabel}`
       : options.isCustomMode && !isReplay
-        ? `奇局 · ${mapName} · ${diffDef.tierLabel}`
-        : `${mapName} · ${diffDef.tierLabel}`;
+        ? `奇局 · ${mapName} · ${diffDef.tierLabel}${leylineSuffix}`
+        : `${mapName} · ${diffDef.tierLabel}${leylineSuffix}`;
     this.tierPillEl.className = `stat-pill tier-pill tier-${diffDef.id}${puzzleDef ? ' puzzle-pill' : options.isCustomMode && !isReplay ? ' custom-pill' : ''}`;
     const affixTooltip =
       diffDef.affixes.length > 0
@@ -2129,7 +2138,16 @@ export class HudController {
             })
             .join('\n')}`
         : '';
-    this.tierPillEl.title = `当前山道：${mapName} · 飞升 ${diffDef.tier}/3 · ${diffDef.shortDesc}${affixTooltip}`;
+    const leylineTooltip = activeLeyline
+      ? `\n山道专属地脉「${activeLeyline.name}」${
+          activeLeyline.id === 'leyline_tri_balance'
+            ? snapshot.triBalanceLeylineActive
+              ? '（当前已激活 ✓）'
+              : '（高台/隘口/泉眼三地形各站非错配将激活）'
+            : ''
+        }：\n• ${activeLeyline.desc}\n• 策略：${activeLeyline.counterHint}`
+      : '';
+    this.tierPillEl.title = `当前山道：${mapName} · 飞升 ${diffDef.tier}/3 · ${diffDef.shortDesc}${leylineTooltip}${affixTooltip}`;
     const showPuzzleSeed = puzzleDef !== undefined;
     const showCustomSeed = !showPuzzleSeed && options.isCustomMode && !isReplay;
     const showDailySeed = !showPuzzleSeed && !showCustomSeed && options.runMode === 'daily' && !isReplay;
@@ -2520,9 +2538,9 @@ export class HudController {
     this.bossBarEl.classList.remove('hidden');
     const def = ENEMY_DEFS[boss.type];
     const tags: string[] = [];
-    if (boss.isFlying) tags.push('飞行');
-    if (boss.isStealth) tags.push('隐身');
-    const tagStr = tags.length > 0 ? ` [${tags.join('·')}]` : '';
+    if (boss.isFlying) tags.push('飞行·高台防空');
+    if (boss.isStealth) tags.push('隐身·影/大招破隐');
+    const tagStr = tags.length > 0 ? ` [${tags.join(' | ')}]` : '';
     this.bossNameEl.textContent = `首领 · ${def.name}${tagStr}`;
     this.bossNumbersEl.textContent =
       shInt > 0 ? `${hpInt} / ${boss.maxHp} (+${shInt}盾)` : `${hpInt} / ${boss.maxHp}`;
@@ -3562,6 +3580,7 @@ export class HudController {
       const weeklyPillTitle = `本周每周挑战（${curWeekKey} · 周种子 #${curWeeklyCfg.seed} · ${MAP_DEFS[curWeeklyCfg.mapId].name}）\n特殊规则：${weeklyMutSummary}\n距下周一换题 ${weeklyCountdown}`;
       const weeklyLaunchHtml = `<button class="draft-weekly-launch-pill${weekRec?.victory ? ' cleared' : ''}" type="button" data-action="draft-start-weekly" title="${escapeHtml(weeklyPillTitle)}">${escapeHtml(weeklyPillText)}</button>`;
 
+      const curDiff = getDifficultyDef(snapshot.difficulty);
       const mapPills = ALL_MAP_IDS.map((id) => {
         const m = MAP_DEFS[id];
         const active = snapshot.mapId === id ? ' active' : '';
@@ -3572,7 +3591,11 @@ export class HudController {
             .replace(/高台/g, '高')
             .replace(/隘口/g, '隘')
             .replace(/泉眼/g, '泉') ?? m.tagline;
-        return `<button class="rune-filter-pill${active}" type="button" data-select-map="${id}" title="${escapeHtml(`${m.name} · ${m.tagline}`)}">${m.name} · ${compactTerrain}</button>`;
+        const leylineHint =
+          curDiff.tier >= 2
+            ? `\n飞升专属地脉「${m.ascensionLeyline.name}」：${m.ascensionLeyline.shortTag}\n${m.ascensionLeyline.desc}\n策略：${m.ascensionLeyline.counterHint}`
+            : '';
+        return `<button class="rune-filter-pill${active}" type="button" data-select-map="${id}" title="${escapeHtml(`${m.name} · ${m.tagline}${leylineHint}`)}">${m.name} · ${compactTerrain}</button>`;
       }).join('');
       const diffPills = ALL_DIFFICULTY_IDS.map((id) => {
         const d = DIFFICULTY_DEFS[id];
@@ -3591,7 +3614,6 @@ export class HudController {
           : `🔒 未解锁：${d.unlockConditionDesc}\n词缀：${d.shortDesc}`;
         return `<button class="rune-filter-pill diff-pill-${id}${active}${lockedCls}${newDiffCls}" type="button" data-select-difficulty="${id}" data-locked="${unlocked ? '0' : '1'}" data-new-unlock="${isNewDiff ? '1' : '0'}" title="${escapeHtml(pillTitle)}">${pillText}</button>`;
       }).join('');
-      const curDiff = getDifficultyDef(snapshot.difficulty);
       const hpBonusPct = Math.round((curDiff.enemyHpMult - 1) * 100);
       const statHead =
         hpBonusPct > 0
@@ -3601,9 +3623,13 @@ export class HudController {
         curDiff.tier === 1
           ? curDiff.shortDesc
           : `${statHead} · ${curDiff.baseHp}命 · ${curDiff.ultResonanceWindowSec}s震荡 · 未断震盾${curDiff.bossSkillGateShock}/伤1命 · 失位-${Math.round((1 - curDiff.mismatchedTerrainDamageMult) * 100)}%`;
+      const activeMapLeyline = curDiff.tier >= 2 ? MAP_DEFS[snapshot.mapId].ascensionLeyline : null;
+      const leylineChipHtml = activeMapLeyline
+        ? `<span class="affix-chip leyline-chip color-${activeMapLeyline.color}" data-leyline-id="${activeMapLeyline.id}" title="${escapeHtml(`山道专属地脉「${activeMapLeyline.name}」\n${activeMapLeyline.desc}\n策略：${activeMapLeyline.counterHint}`)}">地脉 · ${escapeHtml(activeMapLeyline.name)}（${escapeHtml(activeMapLeyline.shortTag)}）</span>`
+        : '';
       const affixStripHtml =
-        curDiff.affixes.length > 0
-          ? `<div class="draft-affix-row" data-role="draft-affix-row"><span class="draft-map-label">本层词缀：</span>${curDiff.affixes
+        curDiff.affixes.length > 0 || leylineChipHtml
+          ? `<div class="draft-affix-row" data-role="draft-affix-row"><span class="draft-map-label">本层词缀：</span>${leylineChipHtml}${curDiff.affixes
               .map((aid) => {
                 const a = ASCENSION_AFFIX_DEFS[aid];
                 const isTier3Only = aid === 'veiled_raiders' || aid === 'deathward_pulse';
@@ -3922,28 +3948,51 @@ export class HudController {
     const puzzleDef = snapshot.puzzleId ? getPuzzleDef(snapshot.puzzleId) : undefined;
     const isPuzzle = puzzleDef !== undefined;
     const endMeta = options.metaModal.metaData;
-    const nextAscensionGoal =
-      !isPuzzle && !options.isCustomMode && options.runMode === 'standard'
-        ? getNextAscensionGoal(endMeta)
-        : null;
-    const queuedHeroNames =
-      !isPuzzle && !options.isCustomMode && options.runMode === 'standard'
-        ? endMeta.pendingSpotlightHeroes
-            .filter((id) => Object.prototype.hasOwnProperty.call(HERO_DEFS, id))
-            .slice(0, 5)
-            .map((id) => HERO_DEFS[id].name)
-        : [];
-    const queuedRuneNames =
-      !isPuzzle && !options.isCustomMode && options.runMode === 'standard'
-        ? endMeta.pendingSpotlightRunes
-            .filter((id) => Object.prototype.hasOwnProperty.call(RUNE_DEFS, id))
-            .slice(0, 3)
-            .map((id) => RUNE_DEFS[id].name)
-        : [];
-    const queuedDiffLabels =
-      !isPuzzle && !options.isCustomMode && options.runMode === 'standard' && !endMeta.unlockAllOverride
+    const isStandardEnd = !isPuzzle && !options.isCustomMode && options.runMode === 'standard';
+    const nextAscensionGoal = isStandardEnd ? getNextAscensionGoal(endMeta) : null;
+    const hasMilestoneUnlocks = Boolean(outcome && outcome.newlyUnlockedMilestones.length > 0);
+    const announcedHeroIds = new Set<HeroId>(
+      hasMilestoneUnlocks ? (outcome?.newlyUnlockedHeroes ?? []) : [],
+    );
+    const announcedRuneIds = new Set<RuneId>(
+      hasMilestoneUnlocks ? (outcome?.newlyUnlockedRunes ?? []) : [],
+    );
+    const announcedDiffId = outcome?.newlyUnlockedDifficulty ?? null;
+    const hasAnyQueuedSpotlight =
+      isStandardEnd &&
+      (endMeta.pendingSpotlightHeroes.some((id) =>
+        Object.prototype.hasOwnProperty.call(HERO_DEFS, id),
+      ) ||
+        endMeta.pendingSpotlightRunes.some((id) =>
+          Object.prototype.hasOwnProperty.call(RUNE_DEFS, id),
+        ));
+    const extraQueuedHeroes = isStandardEnd
+      ? endMeta.pendingSpotlightHeroes
+          .filter(
+            (id) =>
+              Object.prototype.hasOwnProperty.call(HERO_DEFS, id) && !announcedHeroIds.has(id),
+          )
+          .slice(0, 5)
+          .map((id) => HERO_DEFS[id].name)
+      : [];
+    const extraQueuedRunes = isStandardEnd
+      ? endMeta.pendingSpotlightRunes
+          .filter(
+            (id) =>
+              Object.prototype.hasOwnProperty.call(RUNE_DEFS, id) && !announcedRuneIds.has(id),
+          )
+          .slice(0, 3)
+          .map((id) => RUNE_DEFS[id].name)
+      : [];
+    const extraQueuedDiffs =
+      isStandardEnd && !endMeta.unlockAllOverride
         ? endMeta.pendingSpotlightDifficulties
-            .filter((id) => id !== 'normal' && isDifficultyUnlocked(endMeta, id))
+            .filter(
+              (id) =>
+                id !== 'normal' &&
+                id !== announcedDiffId &&
+                isDifficultyUnlocked(endMeta, id),
+            )
             .map((id) => DIFFICULTY_DEFS[id].tierLabel)
         : [];
     const unlockKey = outcome
@@ -3955,7 +4004,7 @@ export class HudController {
     const timelineSig = options.runTimeline
       ? `${options.runTimeline.waves.length}:${options.runTimeline.totalHpLost}:${options.runTimeline.totalBossInterrupts}`
       : '0';
-    const key = `${snapshot.phase}:${snapshot.puzzleId ?? ''}:${puzzleOutcomeKey}:${endMeta.completedPuzzles.length}:${snapshot.endlessMode ? 1 : 0}:${snapshot.nextEndlessAffixes.join(',')}:${snapshot.mapId}:${snapshot.difficulty}:${snapshot.seed}:${snapshot.wave}:${snapshot.baseHp}:${snapshot.stats.ultCasts}:${snapshot.stats.enemiesKilled}:${options.runMode}:${options.isCustomMode ? 1 : 0}:${options.activeRunDailyDate}:${options.activeRunWeeklyKey}:${endMeta.inkShards}:${queuedHeroNames.join(',')}:${queuedRuneNames.join(',')}:${queuedDiffLabels.join(',')}:${unlockKey}:${nextAscensionGoal?.nextTier ?? ''}:${nextAscensionGoal?.progressText ?? ''}:${options.endReplayStatus}:${timelineSig}`;
+    const key = `${snapshot.phase}:${snapshot.puzzleId ?? ''}:${puzzleOutcomeKey}:${endMeta.completedPuzzles.length}:${snapshot.endlessMode ? 1 : 0}:${snapshot.nextEndlessAffixes.join(',')}:${snapshot.mapId}:${snapshot.difficulty}:${snapshot.seed}:${snapshot.wave}:${snapshot.baseHp}:${snapshot.stats.ultCasts}:${snapshot.stats.enemiesKilled}:${options.runMode}:${options.isCustomMode ? 1 : 0}:${options.activeRunDailyDate}:${options.activeRunWeeklyKey}:${endMeta.inkShards}:${hasAnyQueuedSpotlight ? 1 : 0}:${extraQueuedHeroes.join(',')}:${extraQueuedRunes.join(',')}:${extraQueuedDiffs.join(',')}:${unlockKey}:${nextAscensionGoal?.nextTier ?? ''}:${nextAscensionGoal?.progressText ?? ''}:${options.endReplayStatus}:${timelineSig}`;
     if (key === this.lastModalKey) return;
     this.lastModalKey = key;
 
@@ -4092,7 +4141,8 @@ export class HudController {
         heroNames ? `英雄 ${heroNames}` : '',
         runeNames ? `符文 ${runeNames}${runeMore}` : '',
       ].filter(Boolean);
-      badges.push(`新解锁里程碑 ${mTitles}：${rewardParts.join(' · ')}`);
+      const spotlightHint = hasAnyQueuedSpotlight ? '（下局点将与首波三选一即刻亮相）' : '';
+      badges.push(`新解锁里程碑 ${mTitles}：${rewardParts.join(' · ')}${spotlightHint}`);
     }
     if (outcome && outcome.newlyUnlockedAchievements.length > 0) {
       const achTitles = outcome.newlyUnlockedAchievements.map((a) => `「${a.title}」`).join(' ');
@@ -4105,11 +4155,11 @@ export class HudController {
         `获得局外墨晶 +${outcome.inkShardsEarned}（当前余额 ${endMeta.inkShards}，可在「查看图鉴」直接解锁英雄与符文）`,
       );
     }
-    if (queuedHeroNames.length > 0 || queuedRuneNames.length > 0 || queuedDiffLabels.length > 0) {
+    if (extraQueuedHeroes.length > 0 || extraQueuedRunes.length > 0 || extraQueuedDiffs.length > 0) {
       const queuedParts = [
-        queuedDiffLabels.length > 0 ? `飞升 ${queuedDiffLabels.join('、')}` : '',
-        queuedHeroNames.length > 0 ? `英雄 ${queuedHeroNames.join('、')}` : '',
-        queuedRuneNames.length > 0 ? `符文 ${queuedRuneNames.join('、')}` : '',
+        extraQueuedDiffs.length > 0 ? `飞升 ${extraQueuedDiffs.join('、')}` : '',
+        extraQueuedHeroes.length > 0 ? `英雄 ${extraQueuedHeroes.join('、')}` : '',
+        extraQueuedRunes.length > 0 ? `符文 ${extraQueuedRunes.join('、')}` : '',
       ].filter(Boolean);
       badges.push(
         `✦ 待下局亮相：${queuedParts.join(' · ')}（点击下方「同种子重战」或「换种子开局」即刻可见）`,
