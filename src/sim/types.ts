@@ -601,7 +601,11 @@ export type PuzzleTrialId =
   | 'pz_17_xuanshu_spring_echo'
   | 'pz_18_vortex_aftershock'
   | 'pz_19_bastion_fervor_hold'
-  | 'pz_20_xuanshu_abyss_finale';
+  | 'pz_20_xuanshu_abyss_finale'
+  | 'pz_21_interrupt_surge_twin'
+  | 'pz_22_mirror_harmony_tri'
+  | 'pz_23_pierce_afterburn_shatter'
+  | 'pz_24_echo_reservoir_crescendo';
 
 export interface PuzzleHeroPlacement {
   readonly slotIndex: number;

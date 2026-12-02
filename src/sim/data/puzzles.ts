@@ -1,7 +1,7 @@
 import type { PuzzleTrialDef, PuzzleTrialId } from '../types';
 
 /**
- * 20 Curated Tactical Puzzle Trials (「残局演武」) covering every flagship mechanic of Runeline:
+ * 24 Curated Tactical Puzzle Trials (「残局演武」) covering every flagship mechanic of Runeline:
  * 1. Highland anti-air swap (风纸蛾)
  * 2. Frost -> Flame combo chain (✦连招绝机)
  * 3. 1.2s Boss red-telegraph interrupt (镇崖石王 · 墨劫飞升)
@@ -22,6 +22,10 @@ import type { PuzzleTrialDef, PuzzleTrialId } from '../types';
  * 18. `mut_aftershock_pulse` >=3-target shatter aftershock under `leyline_spiral_vortex` (墨涡震波 · 太极墨涡 · 墨劫)
  * 19. `mut_bastion_fervor` 8-stack gate-shield AS/crit payoff under `leyline_tri_balance` (玄盾激锋 · 青崖山径 · 墨劫)
  * 20. Abyss Seal finale uniting Map #5 `leyline_mirror_tide` + Bridge Rapids + dual mutators + `xuanshu` vs 青崖墨主 (镜枢绝震 · 镜湖双渡 · 绝境)
+ * 21. Block 18 `rune_interrupt_surge` Twin-Boss (幽雾纸姬 + 枯莲法相) telegraph interrupt energy+vuln engine (望星雪岭 · 墨劫)
+ * 22. Block 18 `rune_mirror_harmony` 3× 4-tier synergy cap + Map #5 double Mirror Link cross-bank surge (镜湖双渡 · 墨劫)
+ * 23. Block 18 `rune_pierce_afterburn` single-target crit 20% armor pen + 18% shield shatter vs `mut_iron_vanguard` (青崖山径 · 墨劫)
+ * 24. Block 18 `rune_echo_reservoir` + `rune_overcharge_amp` Map #5 Abyss Seal 3-link finale vs 焚山炭尊 (镜湖双渡 · 绝境)
  *
  * Every trial is deterministically verified to:
  * - FAIL if played passively (no swaps / no manual ults)
@@ -716,6 +720,154 @@ export const PUZZLE_TRIAL_DEFS: Readonly<Record<PuzzleTrialId, PuzzleTrialDef>> 
     tacticalHint: '开局零镜映激活！备战依序 #6→#1（金戈登高台配对 #8 青梭）、#2→#6（熔壁驻隘口）、#3→#2（璇枢驻隘口配对 #7 凛砚）、#4→#3（赤罡驻泉眼配对 #6 熔壁），四步一步到位达成 6 人全理想地形 + 全 3 组镜映！战中留至少 1 满能大招盯紧青崖墨主 0.78 秒红警破招，其余由凛砚/青梭起手，接璇枢/金戈免冲突破阵绝机连爆 30% 碎盾余震，熔壁灼烧接赤罡叠满 8 层玄盾激锋！',
     rewardShards: 50,
   },
+
+  pz_21_interrupt_surge_twin: {
+    id: 'pz_21_interrupt_surge_twin',
+    index: 21,
+    title: '断势回澜',
+    subtitle: '断势回澜符 × 孤峰裂甲势：三高台齐射并精准打断幽雾纸姬与枯莲法相双王红警，连环回能易伤反杀',
+    tagLabel: '断势破招',
+    seed: 132121,
+    mapId: 'star_summit',
+    difficulty: 'ink_tribulation',
+    baseHp: 8,
+    enableMapLeyline: true,
+    placements: [
+      { slotIndex: 3, heroId: 'jinge', star: 1, initialEnergy: 85 },
+      { slotIndex: 4, heroId: 'moxiao', star: 1, initialEnergy: 85 },
+      { slotIndex: 6, heroId: 'xingren', star: 1, initialEnergy: 80 },
+      { slotIndex: 7, heroId: 'linyan', star: 1, initialEnergy: 95 },
+    ],
+    starterRunes: ['rune_interrupt_surge', 'rune_combo_chain'],
+    waves: [
+      {
+        wave: 1,
+        name: '双王断势',
+        groups: [
+          { enemyId: 'boss_w10_mistqueen', count: 1, startTime: 0.7, interval: 1.0, hpScale: 1.85 },
+          { enemyId: 'boss_w20_healer_king', count: 1, startTime: 7.5, interval: 1.0, hpScale: 1.55 },
+          { enemyId: 'elite_warden', count: 3, startTime: 1.8, interval: 3.2, hpScale: 6.4 },
+          { enemyId: 'stone_brute', count: 6, startTime: 1.2, interval: 1.45, hpScale: 6.6 },
+        ],
+      },
+    ],
+    objectiveText: '激活望星雪岭「孤峰裂甲势」，借「断势回澜符」打断幽雾纸姬与枯莲法相红警读条，触发全队 +15 能与 3 秒易伤连招斩杀双王',
+    tacticalHint: '开局三名远程核全困低位、凛砚(#8)反站高台！备战依序 #4→#1（金戈登高台）、#5→#3（墨箫登高台）、#7→#6（星刃登高台）、#8→#7（凛砚入泉眼）吃满孤峰裂甲势！战中务必留满能大招紧盯双王 0.96 秒红警——每次打断立刻触发「断势回澜符」全队 +15 能 + 3 秒 25% 起手易伤，无缝接墨箫/星刃连招绝机并享 +10% 首领暴击！',
+    rewardShards: 45,
+  },
+
+  pz_22_mirror_harmony_tri: {
+    id: 'pz_22_mirror_harmony_tri',
+    index: 22,
+    title: '双契映灵',
+    subtitle: '双契映灵符 × 镜湖双映脉：霜(4)+锋(4)+影(4) 叠满 3 层增伤攻速，配双组跨岸镜映击穿急澜隐盾潮',
+    tagLabel: '双契三绊',
+    seed: 132222,
+    mapId: 'mirror_crossing',
+    difficulty: 'ink_tribulation',
+    baseHp: 5,
+    enableMapLeyline: true,
+    enableBridgeRapids: true,
+    placements: [
+      { slotIndex: 1, heroId: 'moxiao', star: 1, initialEnergy: 85 },
+      { slotIndex: 2, heroId: 'hanfeng', star: 1, initialEnergy: 85 },
+      { slotIndex: 4, heroId: 'linyan', star: 1, initialEnergy: 95 },
+      { slotIndex: 5, heroId: 'yexing', star: 1, initialEnergy: 95 },
+    ],
+    starterRunes: ['rune_mirror_harmony', 'rune_ink_breaker'],
+    bonusTagCounts: { 霜: 2, 锋: 2, 影: 1 },
+    waves: [
+      {
+        wave: 1,
+        name: '三契急澜',
+        groups: [
+          { enemyId: 'ward_turtle', count: 8, startTime: 0.6, interval: 1.25, hpScale: 8.6 },
+          { enemyId: 'mist_shade', count: 10, startTime: 1.2, interval: 1.05, hpScale: 8.2 },
+          { enemyId: 'banner_spirit', count: 4, startTime: 2.2, interval: 2.8, hpScale: 8.4 },
+          { enemyId: 'stone_brute', count: 6, startTime: 3.0, interval: 1.45, hpScale: 8.8 },
+        ],
+      },
+    ],
+    objectiveText: '发挥「双契映灵符」霜(4)/锋(4)/影(4) 满 3 层 +18%伤/+12%攻速，在镜湖双渡激活 2 组理想镜映零损剿灭急澜潜盾编队',
+    tacticalHint: '开局零镜映且四人全错位！备战依序 #3→#1（寒锋登北高台）、#5→#8（凛砚入北泉眼，点亮 1↔8 霜镜映）、#2→#5（墨箫登南高台）、#6→#4（夜星入南泉眼，点亮 4↔5 影镜映），四步达成全理想地形 + 双镜映！战中先由凛砚/夜星在桥心挂冰封与易伤起手，再错峰接寒锋/墨箫破阵绝机触发镜映 +10 跨岸充能与 30% 碎盾！',
+    rewardShards: 45,
+  },
+
+  pz_23_pierce_afterburn_shatter: {
+    id: 'pz_23_pierce_afterburn_shatter',
+    index: 23,
+    title: '裂甲追星',
+    subtitle: '裂甲追星符 × 三才镇岳阵 × 重甲铁壁：单体高暴击穿甲 + 18% 碎盾撕开铁壁重盾与镇崖石王',
+    tagLabel: '裂甲碎盾',
+    seed: 132323,
+    mapId: 'qingya_trail',
+    difficulty: 'ink_tribulation',
+    baseHp: 4,
+    enableMapLeyline: true,
+    weeklyMutators: ['mut_iron_vanguard'],
+    placements: [
+      { slotIndex: 1, heroId: 'jinge', star: 1, initialEnergy: 85 },
+      { slotIndex: 4, heroId: 'yingfeng', star: 1, initialEnergy: 85 },
+      { slotIndex: 6, heroId: 'luodun', star: 1, initialEnergy: 90 },
+      { slotIndex: 7, heroId: 'linyan', star: 1, initialEnergy: 95 },
+    ],
+    starterRunes: ['rune_pierce_afterburn', 'rune_crit_edge', 'rune_keen_blade'],
+    bonusTagCounts: { 影: 4 },
+    waves: [
+      {
+        wave: 1,
+        name: '铁壁石王',
+        groups: [
+          { enemyId: 'boss_w5_rocklord', count: 1, startTime: 0.8, interval: 1.0, hpScale: 2.85 },
+          { enemyId: 'elite_warden', count: 4, startTime: 1.4, interval: 2.4, hpScale: 8.4 },
+          { enemyId: 'ward_turtle', count: 7, startTime: 1.8, interval: 1.25, hpScale: 8.6 },
+          { enemyId: 'stone_brute', count: 6, startTime: 3.0, interval: 1.3, hpScale: 8.8 },
+        ],
+      },
+    ],
+    objectiveText: '在青崖「三才镇岳阵」与「重甲铁壁」下激活三地形阵眼，靠单体高暴击英雄触发「裂甲追星符」+20% 穿甲与 18% 碎盾斩杀石王',
+    tacticalHint: '开局泉眼空置导致「三才镇岳阵」未激活，且双高台核心陷于隘口！备战依序 #2→#1（金戈登高台）、#5→#4（影锋登高台）、#7→#2（熔壁驻隘口）、#8→#3（凛砚入泉眼），瞬间点亮三才镇岳阵！影(6)+暴击符令金戈/影锋/凛砚单体普攻达 74%~95% 高暴击并频触发「裂甲追星符」直削 18% 当前墨盾；战中留大招打断镇崖石王红警，凛砚起手接影锋/金戈绝机收割！',
+    rewardShards: 50,
+  },
+
+  pz_24_echo_reservoir_crescendo: {
+    id: 'pz_24_echo_reservoir_crescendo',
+    index: 24,
+    title: '余韵绝潮',
+    subtitle: '3层·绝境终局：余韵蓄灵符 × 蓄势待发符 × 镜湖三镜映，连环破阵绝机迎战首次登场的焚山炭尊',
+    tagLabel: '余韵蓄灵',
+    seed: 132424,
+    mapId: 'mirror_crossing',
+    difficulty: 'abyss_seal',
+    baseHp: 6,
+    enableMapLeyline: true,
+    enableBridgeRapids: true,
+    placements: [
+      { slotIndex: 1, heroId: 'xuanshu', star: 1, initialEnergy: 95 },
+      { slotIndex: 2, heroId: 'chizhu', star: 1, initialEnergy: 95 },
+      { slotIndex: 3, heroId: 'xingren', star: 1, initialEnergy: 95 },
+      { slotIndex: 5, heroId: 'linyan', star: 1, initialEnergy: 105 },
+      { slotIndex: 6, heroId: 'chigang', star: 1, initialEnergy: 95 },
+      { slotIndex: 7, heroId: 'qingsuo', star: 1, initialEnergy: 105 },
+    ],
+    starterRunes: ['rune_echo_reservoir', 'rune_overcharge_amp', 'rune_perfect_echo'],
+    waves: [
+      {
+        wave: 1,
+        name: '炭尊绝潮',
+        groups: [
+          { enemyId: 'boss_w25_ember_titan', count: 1, startTime: 1.0, interval: 1.0, hpScale: 1.68 },
+          { enemyId: 'ward_turtle', count: 8, startTime: 0.7, interval: 1.22, hpScale: 10.6 },
+          { enemyId: 'banner_spirit', count: 4, startTime: 1.6, interval: 2.55, hpScale: 10.2 },
+          { enemyId: 'ember_mite', count: 10, startTime: 2.2, interval: 0.9, hpScale: 10.0 },
+          { enemyId: 'gale_moth', count: 10, startTime: 3.4, interval: 0.9, hpScale: 10.0 },
+        ],
+      },
+    ],
+    objectiveText: '3层·绝境镜湖双渡终试：三步换位激活全 3 组理想镜映，借「余韵蓄灵符 + 蓄势待发符」续航绝机潮并打断斩杀焚山炭尊',
+    tacticalHint: '开局零镜映且四核错位！备战仅需三步：#4→#1（星刃登高台配对 #8 青梭激活星镜映）、#3↔#6（凛砚归泉眼）、#2↔#6（赤烛入北隘配对 #7 赤罡激活焰镜映，璇枢落南隘配对 #3 凛砚激活霜镜映），一步到位 6 人全理想地形 + 全 3 组镜映！战中善用「余韵蓄灵符」+15 蓄势上限过载蓄力，由凛砚/青梭起手接璇枢/赤烛（0.25s 延迟引爆同样触发余韵）/星刃连环破阵绝机，务必留大招打断焚山炭尊 0.78 秒「炭火夺灵」红警！',
+    rewardShards: 55,
+  },
 };
 
 export const ALL_PUZZLE_IDS: readonly PuzzleTrialId[] = [
@@ -739,6 +891,10 @@ export const ALL_PUZZLE_IDS: readonly PuzzleTrialId[] = [
   'pz_18_vortex_aftershock',
   'pz_19_bastion_fervor_hold',
   'pz_20_xuanshu_abyss_finale',
+  'pz_21_interrupt_surge_twin',
+  'pz_22_mirror_harmony_tri',
+  'pz_23_pierce_afterburn_shatter',
+  'pz_24_echo_reservoir_crescendo',
 ];
 
 export function isValidPuzzleId(val: unknown): val is PuzzleTrialId {
