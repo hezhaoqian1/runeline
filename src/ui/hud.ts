@@ -175,6 +175,7 @@ export interface HudCallbacks {
   readonly onCustomSetSeed: (seed: number) => void;
   readonly onCustomRandomSeed: () => void;
   readonly onCustomCopyCode: () => void;
+  readonly onCustomCopyLink: () => void;
   readonly onCustomApplyCode: (rawCode: string) => void;
   readonly onStartCustomChallenge: () => void;
   readonly onExitCustomMode: () => void;
@@ -210,6 +211,7 @@ export interface HudCallbacks {
   ) => string | null;
   readonly onWatchCurrentReplay: () => void;
   readonly onCopyCurrentReplay: () => void;
+  readonly onCopyCurrentReplayLink: () => void;
   readonly onExportCurrentRunCard: () => void;
   readonly onVerifyCurrentRun: () => void;
   readonly onReplayTogglePause: () => void;
@@ -220,6 +222,7 @@ export interface HudCallbacks {
   readonly onReplayRestart: () => void;
   readonly onReplaySeekRatio: (ratio: number) => void;
   readonly onReplayCopyCode: () => void;
+  readonly onReplayCopyLink: () => void;
   readonly onReplayToggleAnalytics: () => void;
   readonly onReplayExportCard: () => void;
   readonly onReplayExit: () => void;
@@ -665,6 +668,7 @@ export class HudController {
           <button class="hud-btn mini-btn" type="button" data-action="replay-toggle-analytics" title="展开/收起实时英雄伤害复盘">📊 复盘</button>
           <button class="hud-btn mini-btn" type="button" data-action="replay-export-card" title="导出带可用 RL2 分享码的宣纸战绩图 PNG">🖼 战绩图</button>
           <button class="hud-btn mini-btn" type="button" data-action="replay-copy-code" title="复制本局紧凑 RL2 分享码">📋 分享码</button>
+          <button class="hud-btn mini-btn" type="button" data-action="replay-copy-link" title="复制点开即自动观战的网页分享链接">🔗 链接</button>
           <button class="hud-btn mini-btn danger-btn" type="button" data-action="replay-exit" title="退出回放观战返回当前对局 [Esc]">✕ 退出</button>
         </div>
       </div>
@@ -765,6 +769,7 @@ export class HudController {
           <div class="modal-replay-bar">
             <button class="hud-btn primary mini-btn" type="button" data-action="watch-current-replay">▶ 观看回放</button>
             <button class="hud-btn mini-btn" type="button" data-action="copy-replay">复制分享码</button>
+            <button class="hud-btn mini-btn" type="button" data-action="copy-replay-link" title="复制点开即自动观战的网页分享链接">🔗 复制链接</button>
             <button class="hud-btn mini-btn" type="button" data-action="export-run-card" title="生成含完整可用 RL2 分享码的宣纸水墨战绩图 PNG">🖼 战绩图 PNG</button>
             <button class="hud-btn mini-btn" type="button" data-action="verify-current">校验本局回放</button>
             <span class="modal-replay-status" data-role="modal-replay-status"></span>
@@ -1131,6 +1136,9 @@ export class HudController {
           case 'custom-copy-code':
             callbacks.onCustomCopyCode();
             break;
+          case 'custom-copy-link':
+            callbacks.onCustomCopyLink();
+            break;
           case 'custom-apply-code': {
             const inputEl = this.customBodyEl.querySelector<HTMLInputElement>('[data-role="custom-code-input"]');
             callbacks.onCustomApplyCode(inputEl?.value ?? '');
@@ -1304,6 +1312,11 @@ export class HudController {
       callbacks.onCopyCurrentReplay,
       { signal },
     );
+    (root.querySelector('[data-action="copy-replay-link"]') as HTMLButtonElement).addEventListener(
+      'click',
+      callbacks.onCopyCurrentReplayLink,
+      { signal },
+    );
     (root.querySelector('[data-action="export-run-card"]') as HTMLButtonElement).addEventListener(
       'click',
       callbacks.onExportCurrentRunCard,
@@ -1344,6 +1357,9 @@ export class HudController {
               return;
             case 'replay-copy-code':
               callbacks.onReplayCopyCode();
+              return;
+            case 'replay-copy-link':
+              callbacks.onReplayCopyLink();
               return;
             case 'replay-exit':
               callbacks.onReplayExit();

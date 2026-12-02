@@ -89,14 +89,15 @@ export function renderCustomModalBody(state: CustomModalViewState): string {
           />
           <button class="hud-btn mini-btn" type="button" data-action="custom-random-seed">🎲 随机</button>
           <button class="hud-btn mini-btn" type="button" data-action="custom-copy-code">📋 复制题面码</button>
+          <button class="hud-btn mini-btn" type="button" data-action="custom-copy-link" title="复制点开即载入本奇局的网页分享链接">🔗 复制链接</button>
         </div>
         <div class="custom-import-row">
           <input
             class="custom-text-input"
             type="text"
-            placeholder="粘贴好友发来的 RLC-... 题面码"
+            placeholder="粘贴好友发来的 RLC-... 题面码或分享链接"
             data-role="custom-code-input"
-            aria-label="输入奇局题面码"
+            aria-label="输入奇局题面码或分享链接"
           />
           <button class="hud-btn mini-btn" type="button" data-action="custom-apply-code">解析载入</button>
         </div>

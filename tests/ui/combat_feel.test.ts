@@ -126,6 +126,7 @@ describe('M14-2: Combat feel helpers & procedural audio cues', () => {
       writable: true,
     });
     const audio = new ProceduralAudio();
+    audio.unlock();
     return { audio, ctx };
   }
 

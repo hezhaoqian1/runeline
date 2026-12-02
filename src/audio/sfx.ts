@@ -141,7 +141,7 @@ export class ProceduralAudio {
 
   playEvents(events: readonly SimEvent[]): void {
     if (this.muted || this.volume <= 0 || events.length === 0) return;
-    const ctx = this.ensureContext();
+    const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
 
     const now = ctx.currentTime;

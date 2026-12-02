@@ -103,6 +103,14 @@ import {
   sanitizeCustomSeed,
   type CustomChallengeConfig,
 } from './meta/customChallenge';
+import {
+  buildCustomShareUrl,
+  buildReplayShareUrl,
+  extractCustomCodeInput,
+  extractReplayShareInput,
+  parseShareDeepLink,
+  stripShareParamsFromUrl,
+} from './meta/shareLink';
 import { BattleScene } from './render/BattleScene';
 import { HudController } from './ui/hud';
 import type {
@@ -538,6 +546,7 @@ class RunelineApp {
         this.renderHudNow();
       },
       onCustomCopyCode: () => this.copyCustomChallengeCode(),
+      onCustomCopyLink: () => this.copyCustomChallengeShareLink(),
       onCustomApplyCode: (rawCode) => this.applyCustomChallengeCode(rawCode),
       onStartCustomChallenge: () => this.startCustomChallenge(),
       onExitCustomMode: () => this.exitCustomMode(),
@@ -692,7 +701,7 @@ class RunelineApp {
       onCopyRecordedRunCode: (runId) => this.copyRecordedRunShareCode(runId),
       onVerifyReplayJson: (rawJson) => {
         this.replayActionNotice = '';
-        this.replayVerifyResult = parseAndVerifyReplayJson(rawJson);
+        this.replayVerifyResult = parseAndVerifyReplayJson(extractReplayShareInput(rawJson));
         this.renderHudNow();
       },
       onWatchReplayInput: (rawInput) => this.watchReplayInput(rawInput),
@@ -703,6 +712,7 @@ class RunelineApp {
         this.importReplayFileContent(content, fileName, fromPng),
       onWatchCurrentReplay: () => this.watchCurrentReplay(),
       onCopyCurrentReplay: () => this.copyCurrentReplay(),
+      onCopyCurrentReplayLink: () => this.copyCurrentReplayShareLink(),
       onExportCurrentRunCard: () => this.exportCurrentRunCard(),
       onVerifyCurrentRun: () => {
         const hash = this.sim.getStateHash();
@@ -720,6 +730,7 @@ class RunelineApp {
       onReplayRestart: () => this.restartReplay(),
       onReplaySeekRatio: (ratio) => this.seekReplayRatio(ratio),
       onReplayCopyCode: () => this.copyActiveReplayShareCode(),
+      onReplayCopyLink: () => this.copyActiveReplayShareLink(),
       onReplayToggleAnalytics: () => {
         if (!this.replayPlayer) return;
         this.replayAnalyticsOpen = !this.replayAnalyticsOpen;
@@ -795,6 +806,7 @@ class RunelineApp {
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('pagehide', this.handlePageHide);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    this.applyInitialShareDeepLink();
     this.renderHudNow();
     const now = performance.now();
     this.lastFrameMs = now;
@@ -889,6 +901,74 @@ class RunelineApp {
     this.applyA11ySettings();
     this.hud.updateFps(this.lastMeasuredFps, this.lastMeasuredFrameMs, this.settingsStore.get().showFps);
     this.syncLowFpsBanner();
+  }
+
+  private applyInitialShareDeepLink(): void {
+    if (this.isBench400 || typeof window === 'undefined') return;
+    const target = parseShareDeepLink(window.location.search, window.location.hash);
+    if (!target) return;
+
+    const cleanedUrl = stripShareParamsFromUrl(window.location.href);
+    if (cleanedUrl) {
+      try {
+        window.history.replaceState(null, '', cleanedUrl);
+      } catch {
+        // Ignore history restrictions in sandboxed iframes/file URLs
+      }
+    }
+
+    if (target.kind === 'custom') {
+      const res = decodeCustomChallengeCode(target.code);
+      this.welcomeOpen = false;
+      this.metaModalOpen = false;
+      this.settingsModalOpen = false;
+      this.cheatsheetModalOpen = false;
+      this.puzzleModalOpen = false;
+      this.customModalOpen = true;
+      if (res.ok) {
+        this.customDraftConfig = res.config;
+        this.customModalStatus = `✓ 已从分享链接载入奇局 ${encodeCustomChallengeCode(res.config)}（${MAP_DEFS[res.config.mapId].name} · ${DIFFICULTY_DEFS[res.config.difficulty].tierLabel} · ${res.config.mutators.length} 条规则），点右上「▶ 启动自定奇局」即刻同题开打`;
+      } else {
+        this.customModalStatus = `✗ 分享链接中的奇局题面码无效：${res.error}`;
+      }
+      return;
+    }
+
+    const decoded = decodeReplayShareInput(target.code);
+    this.welcomeOpen = false;
+    if (!decoded.ok) {
+      this.metaModalOpen = true;
+      this.metaTab = 'replay';
+      this.replayActionNotice = '';
+      this.replayVerifyResult = {
+        ok: false,
+        stateHash: '',
+        phase: 'prep',
+        wave: 0,
+        totalWaves: 0,
+        baseHp: 0,
+        victory: false,
+        hashMatched: false,
+        isStandardRules: false,
+        error: `分享链接中的回放码无效：${decoded.error}`,
+      };
+      return;
+    }
+    const label = this.formatReplayLabel(decoded.bundle.replay, '分享链接回放');
+    this.startReplayPlayback(
+      decoded.bundle.replay,
+      decoded.bundle.stateHash,
+      label,
+      resolveBalanceVersion(decoded.bundle.balanceVersion),
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+    if (this.replayPlayer !== null) {
+      this.replayTheaterNotice = '✓ 已从分享链接载入 60Hz 回放（退出可返回本地进度）';
+      this.replayTheaterNoticeTimer = 5.0;
+    }
   }
 
   private toggleSpeed(): void {
@@ -1368,8 +1448,44 @@ class RunelineApp {
     );
   }
 
+  private copyCustomChallengeShareLink(): void {
+    const fromModal = this.customModalOpen;
+    const cfg = fromModal ? this.customDraftConfig : this.activeCustomConfig;
+    const code = encodeCustomChallengeCode(cfg);
+    const built = buildCustomShareUrl(window.location.href, code);
+    if (!built.ok) {
+      this.audio.playInvalid();
+      if (fromModal) {
+        this.customModalStatus = `✗ ${built.reason}（题面码：${code}）`;
+      }
+      this.renderHudNow();
+      return;
+    }
+    this.copyTextToClipboard(
+      built.url,
+      () => {
+        this.audio.playSwap();
+        if (fromModal) {
+          if (this.customModalOpen) {
+            this.customModalStatus = `✓ 已复制奇局直达链接（${code}），好友点开即可直接载入同题开打`;
+          }
+        } else {
+          this.resumeNotice = `✓ 已复制奇局分享链接（${code}）`;
+        }
+        this.renderHudNow();
+      },
+      () => {
+        this.audio.playInvalid();
+        if (fromModal && this.customModalOpen) {
+          this.customModalStatus = `剪贴板受限，请直接复制上方题面码：${code}`;
+        }
+        this.renderHudNow();
+      },
+    );
+  }
+
   private applyCustomChallengeCode(rawCode: string): void {
-    const res = decodeCustomChallengeCode(rawCode);
+    const res = decodeCustomChallengeCode(extractCustomCodeInput(rawCode));
     if (!res.ok) {
       this.audio.playInvalid();
       this.customModalStatus = `✗ 解析失败：${res.error}`;
@@ -1672,6 +1788,38 @@ class RunelineApp {
     );
   }
 
+  private copyCurrentReplayShareLink(): void {
+    const activeSim = this.sim;
+    const encoded = this.tryEncodeShareCode(activeSim.exportReplay(), activeSim.getStateHash());
+    if (!encoded.ok) {
+      this.audio.playInvalid();
+      this.endReplayStatus = `✗ 无法生成分享链接：${encoded.error}`;
+      this.renderHudNow();
+      return;
+    }
+    const built = buildReplayShareUrl(window.location.href, encoded.code);
+    if (!built.ok) {
+      this.audio.playInvalid();
+      this.endReplayStatus = `✗ ${built.reason}`;
+      this.renderHudNow();
+      return;
+    }
+    this.copyTextToClipboard(
+      built.url,
+      () => {
+        if (this.sim !== activeSim) return;
+        this.audio.playSwap();
+        this.endReplayStatus = `✓ 已复制直达回放链接（${built.url.length} 字），好友点开即自动播放 60Hz 回放`;
+        this.renderHudNow();
+      },
+      () => {
+        if (this.sim !== activeSim) return;
+        this.endReplayStatus = '剪贴板受限，请点击「复制分享码」或在战绩页导出 .runeline';
+        this.renderHudNow();
+      },
+    );
+  }
+
   private loadCurrentShareCode(): string {
     const encoded = this.tryEncodeShareCode(this.sim.exportReplay(), this.sim.getStateHash());
     this.replayVerifyResult = null;
@@ -1713,7 +1861,7 @@ class RunelineApp {
   private exportReplayFile(rawInput: string): void {
     let code: string;
     let seed: number;
-    const trimmed = rawInput.trim();
+    const trimmed = extractReplayShareInput(rawInput);
     if (trimmed) {
       const decoded = decodeReplayShareInput(trimmed);
       if (!decoded.ok) {
@@ -1930,7 +2078,7 @@ class RunelineApp {
     fileName: string,
     fromPng = false,
   ): string | null {
-    const trimmed = content.trim();
+    const trimmed = extractReplayShareInput(content);
     if (!trimmed) {
       this.audio.playInvalid();
       this.replayActionNotice = fromPng
@@ -2040,6 +2188,46 @@ class RunelineApp {
     );
   }
 
+  private copyActiveReplayShareLink(): void {
+    const activePlayer = this.replayPlayer;
+    if (!activePlayer) return;
+    const st = activePlayer.getState();
+    const hash = st.expectedHash ?? st.finalHash ?? activePlayer.getSim().getStateHash();
+    const encoded = this.tryEncodeShareCode(activePlayer.getReplay(), hash, st.balanceVersion);
+    if (!encoded.ok) {
+      this.audio.playInvalid();
+      this.replayTheaterNotice = `✗ 编码失败：${encoded.error}`;
+      this.replayTheaterNoticeTimer = 3.5;
+      this.renderHudNow();
+      return;
+    }
+    const built = buildReplayShareUrl(window.location.href, encoded.code);
+    if (!built.ok) {
+      this.audio.playInvalid();
+      this.replayTheaterNotice = `✗ ${built.reason}`;
+      this.replayTheaterNoticeTimer = 3.5;
+      this.renderHudNow();
+      return;
+    }
+    this.copyTextToClipboard(
+      built.url,
+      () => {
+        if (this.replayPlayer !== activePlayer) return;
+        this.audio.playSwap();
+        this.replayTheaterNotice = `✓ 已复制直达回放链接 (${built.url.length}字)`;
+        this.replayTheaterNoticeTimer = 3.5;
+        this.renderHudNow();
+      },
+      () => {
+        if (this.replayPlayer !== activePlayer) return;
+        this.audio.playInvalid();
+        this.replayTheaterNotice = '剪贴板受限，请点「📋 分享码」或导出 .runeline';
+        this.replayTheaterNoticeTimer = 3.5;
+        this.renderHudNow();
+      },
+    );
+  }
+
   private watchCurrentReplay(initialSeekTick?: number, initialWaveNumber?: number): void {
     const rep = this.sim.exportReplay();
     const hash = this.sim.getStateHash();
@@ -2083,7 +2271,7 @@ class RunelineApp {
   }
 
   private watchReplayInput(rawInput: string): void {
-    const decoded = decodeReplayShareInput(rawInput);
+    const decoded = decodeReplayShareInput(extractReplayShareInput(rawInput));
     if (!decoded.ok) {
       this.audio.playInvalid();
       this.replayActionNotice = '';
@@ -2119,9 +2307,12 @@ class RunelineApp {
     initialSeekTick?: number,
     initialWaveNumber?: number,
     precomputedTimeline?: ReplayTimelineSummary | null,
+    silent = false,
   ): void {
     this.blurActiveElement();
-    this.audio.unlock();
+    if (!silent) {
+      this.audio.unlock();
+    }
     try {
       const player = new ReplayPlayer(
         replay,
@@ -2151,7 +2342,9 @@ class RunelineApp {
       this.lastFrameMs = performance.now();
       this.scene.resetEffects();
       this.scene.setSelection(null, this.hoveredSlot, null);
-      this.audio.playSwap();
+      if (!silent) {
+        this.audio.playSwap();
+      }
       let initEvents: readonly SimEvent[];
       if (initialWaveNumber !== undefined && Number.isInteger(initialWaveNumber)) {
         const jump = player.jumpToWave(initialWaveNumber);
@@ -2167,10 +2360,15 @@ class RunelineApp {
       }
       this.syncReplayVisuals(initEvents, 0);
     } catch (err) {
-      this.audio.playInvalid();
+      if (!silent) {
+        this.audio.playInvalid();
+      }
       const msg = `✗ 无法启动回放：${err instanceof Error ? err.message : '数据格式异常'}`;
       this.replayActionNotice = msg;
-      if (this.puzzleModalOpen) {
+      if (silent) {
+        this.metaModalOpen = true;
+        this.metaTab = 'replay';
+      } else if (this.puzzleModalOpen) {
         this.puzzleModalStatus = msg;
       }
       this.renderHudNow();
