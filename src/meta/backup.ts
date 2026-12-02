@@ -335,7 +335,8 @@ function validateStrictSettings(raw: unknown): { ok: true; data: GameSettings } 
     typeof raw.muted !== 'boolean' ||
     typeof raw.bgmMuted !== 'boolean' ||
     typeof raw.screenShake !== 'boolean' ||
-    typeof raw.showFps !== 'boolean'
+    typeof raw.showFps !== 'boolean' ||
+    (raw.highContrastSymbols !== undefined && typeof raw.highContrastSymbols !== 'boolean')
   ) {
     return { ok: false, error: '设置开关字段类型无效' };
   }
@@ -362,7 +363,13 @@ function validateStrictSettings(raw: unknown): { ok: true; data: GameSettings } 
     }
   }
 
-  return { ok: true, data: raw as unknown as GameSettings };
+  return {
+    ok: true,
+    data: {
+      ...(raw as unknown as GameSettings),
+      highContrastSymbols: Boolean(raw.highContrastSymbols),
+    },
+  };
 }
 
 function createDryMemoryStorage(): StorageLike {

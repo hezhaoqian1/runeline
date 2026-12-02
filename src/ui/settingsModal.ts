@@ -131,6 +131,9 @@ export function renderSettingsModalBody(state: SettingsModalViewState): string {
           <button class="hud-btn mini-btn${settings.showFps ? ' primary' : ''}" type="button" data-action="settings-toggle-fps" aria-pressed="${settings.showFps ? 'true' : 'false'}">
             帧率显示 (FPS)：${settings.showFps ? '开' : '关'}
           </button>
+          <button class="hud-btn mini-btn${settings.highContrastSymbols ? ' primary' : ''}" type="button" data-action="settings-toggle-a11y" aria-pressed="${settings.highContrastSymbols ? 'true' : 'false'}" title="为玄青(◆)、流金(▲)、朱砂(●)与高台(△)/隘口(◇)/泉眼(○)叠加几何形状符号与高对比条纹，便于色弱或强光环境下快速辨识">
+            高对比符号 (◆▲●)：${settings.highContrastSymbols ? '开' : '关'}
+          </button>
         </div>
         ${renderPwaSectionHtml(state.pwa)}
       </section>

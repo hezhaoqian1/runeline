@@ -94,6 +94,10 @@ import {
   type SettingsModalViewState,
 } from './settingsModal';
 import {
+  renderHotkeyCheatsheetBody,
+  type HotkeyCheatsheetViewState,
+} from './hotkeyCheatsheet';
+import {
   renderCustomModalBody,
   type CustomModalViewState,
 } from './customModal';
@@ -146,6 +150,9 @@ export interface HudCallbacks {
   readonly onSetQuality: (quality: GraphicsQuality) => void;
   readonly onToggleScreenShake: () => void;
   readonly onToggleShowFps: () => void;
+  readonly onToggleHighContrastSymbols: () => void;
+  readonly onOpenCheatsheet: () => void;
+  readonly onCloseCheatsheet: () => void;
   readonly onStartRebind: (action: KeyAction) => void;
   readonly onResetKeybindings: () => void;
   readonly onResetAllSettings: () => void;
@@ -274,6 +281,7 @@ export interface HudViewOptions {
   readonly runTimeline: ReplayTimelineSummary | null;
   readonly metaModal: MetaModalViewState;
   readonly settingsModal: SettingsModalViewState;
+  readonly cheatsheetModal: HotkeyCheatsheetViewState;
   readonly keybindings: KeyBindings;
   readonly ultPreviews: readonly (UltPreview | null)[];
 }
@@ -400,6 +408,7 @@ export class HudController {
   private readonly startWaveBtn: HTMLButtonElement;
   private readonly speedBtn: HTMLButtonElement;
   private readonly settingsBtn: HTMLButtonElement;
+  private readonly cheatsheetBtn: HTMLButtonElement;
   private readonly guideBtn: HTMLButtonElement;
   private readonly dailyBtn: HTMLButtonElement;
   private readonly weeklyBtn: HTMLButtonElement;
@@ -489,6 +498,8 @@ export class HudController {
   private readonly puzzleBackdropEl: HTMLElement;
   private readonly puzzleBodyEl: HTMLElement;
   private readonly draftPuzzlesBtn: HTMLButtonElement;
+  private readonly cheatsheetBackdropEl: HTMLElement;
+  private readonly cheatsheetBodyEl: HTMLElement;
   private readonly replayBarEl: HTMLElement;
   private readonly replayLabelEl: HTMLElement;
   private readonly replayActionEl: HTMLElement;
@@ -537,6 +548,7 @@ export class HudController {
   private lastCustomKey = '';
   private lastCustomStructKey = '';
   private lastPuzzleKey = '';
+  private lastCheatsheetKey = '';
   private isSettingsCapturing = false;
 
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
@@ -558,6 +570,7 @@ export class HudController {
           <button class="hud-btn primary" type="button" data-action="start-wave">开始波次 [空格]</button>
           <button class="hud-btn" type="button" data-action="speed">1×</button>
           <button class="hud-btn" type="button" data-action="open-settings" title="音量、画质与快捷键设置">设置</button>
+          <button class="hud-btn cheatsheet-btn" type="button" data-action="open-cheatsheet" title="快捷键速查表与高对比符号图例 [?]" aria-label="快捷键速查表">?</button>
           <button class="hud-btn" type="button" data-action="guide" title="开启或关闭新手指引">指引</button>
           <button class="hud-btn" type="button" data-action="daily" title="每日固定种子挑战（全图鉴公平池）">每日</button>
           <button class="hud-btn" type="button" data-action="weekly" title="每周特殊规则挑战（固定周种子 + 双规则 + 回放复核最佳）">周赛</button>
@@ -578,7 +591,7 @@ export class HudController {
         <button class="hud-btn primary mini-btn" type="button" data-action="apply-low-quality">切流畅省电</button>
         <button class="hud-btn mini-btn" type="button" data-action="dismiss-low-fps" title="忽略提示">×</button>
       </div>
-      <div class="hud-font-prewarm" aria-hidden="true"><span>✦★⚡⚠✓⇄×0123456789连招破招绝机</span><b>✦★⚡⚠✓⇄×0123456789连招破招绝机</b></div>
+      <div class="hud-font-prewarm" aria-hidden="true"><span>✦★⚡⚠✓⇄×◆▲●△◇○0123456789连招破招绝机</span><b>✦★⚡⚠✓⇄×◆▲●△◇○0123456789连招破招绝机</b></div>
 
       <div class="guide-banner hud-panel hidden" data-role="guide-banner">
         <span class="guide-badge" data-role="guide-badge"></span>
@@ -832,6 +845,21 @@ export class HudController {
           <div class="puzzle-body" data-role="puzzle-body"></div>
         </div>
       </div>
+
+      <div class="modal-backdrop hidden" data-role="cheatsheet-modal">
+        <div class="choice-scroll cheatsheet-scroll" data-role="cheatsheet-scroll">
+          <div class="choice-header">
+            <div>
+              <h2>快捷键速查与三色符号图例</h2>
+              <div class="choice-sub">按 [?] 随时呼出或关闭 · 所有改键实时同步 · 支持一键开启高对比形状符号</div>
+            </div>
+            <div class="choice-actions-inline">
+              <button class="hud-btn primary" type="button" data-action="close-cheatsheet">关闭 [Esc / ?]</button>
+            </div>
+          </div>
+          <div class="cheatsheet-body" data-role="cheatsheet-body"></div>
+        </div>
+      </div>
     `;
 
     this.tierPillEl = root.querySelector('[data-role="tier-pill"]') as HTMLElement;
@@ -843,6 +871,7 @@ export class HudController {
     this.startWaveBtn = root.querySelector('[data-action="start-wave"]') as HTMLButtonElement;
     this.speedBtn = root.querySelector('[data-action="speed"]') as HTMLButtonElement;
     this.settingsBtn = root.querySelector('[data-action="open-settings"]') as HTMLButtonElement;
+    this.cheatsheetBtn = root.querySelector('[data-action="open-cheatsheet"]') as HTMLButtonElement;
     this.guideBtn = root.querySelector('[data-action="guide"]') as HTMLButtonElement;
     this.dailyBtn = root.querySelector('[data-action="daily"]') as HTMLButtonElement;
     this.weeklyBtn = root.querySelector('[data-action="weekly"]') as HTMLButtonElement;
@@ -933,6 +962,8 @@ export class HudController {
     this.puzzleBackdropEl = root.querySelector('[data-role="puzzle-modal"]') as HTMLElement;
     this.puzzleBodyEl = root.querySelector('[data-role="puzzle-body"]') as HTMLElement;
     this.draftPuzzlesBtn = root.querySelector('[data-role="draft-puzzles-btn"]') as HTMLButtonElement;
+    this.cheatsheetBackdropEl = root.querySelector('[data-role="cheatsheet-modal"]') as HTMLElement;
+    this.cheatsheetBodyEl = root.querySelector('[data-role="cheatsheet-body"]') as HTMLElement;
     this.replayBarEl = root.querySelector('[data-role="replay-theater-bar"]') as HTMLElement;
     this.replayLabelEl = root.querySelector('[data-role="replay-label"]') as HTMLElement;
     this.replayActionEl = root.querySelector('[data-role="replay-action"]') as HTMLElement;
@@ -1004,6 +1035,37 @@ export class HudController {
     this.startWaveBtn.addEventListener('click', callbacks.onStartWave, { signal });
     this.speedBtn.addEventListener('click', callbacks.onToggleSpeed, { signal });
     this.settingsBtn.addEventListener('click', callbacks.onOpenSettings, { signal });
+    this.cheatsheetBtn.addEventListener('click', callbacks.onOpenCheatsheet, { signal });
+    (root.querySelector('[data-action="close-cheatsheet"]') as HTMLButtonElement).addEventListener(
+      'click',
+      callbacks.onCloseCheatsheet,
+      { signal },
+    );
+    this.cheatsheetBackdropEl.addEventListener(
+      'click',
+      (e) => {
+        if (e.target === this.cheatsheetBackdropEl) {
+          callbacks.onCloseCheatsheet();
+        }
+      },
+      { signal },
+    );
+    this.cheatsheetBodyEl.addEventListener(
+      'click',
+      (e) => {
+        const actionBtn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-action]');
+        if (!actionBtn) return;
+        switch (actionBtn.dataset.action) {
+          case 'cheatsheet-toggle-a11y':
+            callbacks.onToggleHighContrastSymbols();
+            break;
+          case 'cheatsheet-open-settings':
+            callbacks.onOpenSettings();
+            break;
+        }
+      },
+      { signal },
+    );
     (root.querySelector('[data-action="draft-open-settings"]') as HTMLButtonElement).addEventListener(
       'click',
       callbacks.onOpenSettings,
@@ -1135,6 +1197,9 @@ export class HudController {
             break;
           case 'settings-toggle-fps':
             callbacks.onToggleShowFps();
+            break;
+          case 'settings-toggle-a11y':
+            callbacks.onToggleHighContrastSymbols();
             break;
           case 'settings-reset-keys':
             callbacks.onResetKeybindings();
@@ -1821,6 +1886,7 @@ export class HudController {
     this.renderSettingsModal(options.settingsModal);
     this.renderCustomModal(options.customModal);
     this.renderPuzzleModal(options.puzzleModal);
+    this.renderCheatsheetModal(options.cheatsheetModal);
   }
 
   private renderTopBar(
@@ -2901,7 +2967,7 @@ export class HudController {
       const prepMismatchCls = isPrepMismatch ? ' prep-mismatch' : '';
       const swapTargetCls = swapBadge ? ` swap-target-${swapBadge.tone}` : '';
 
-      refs.button.className = `slot-card${isSelected ? ' selected' : ''}${readyClass}${prepMismatchCls}${swapTargetCls}`;
+      refs.button.className = `slot-card hero-color-${def.color}${isSelected ? ' selected' : ''}${readyClass}${prepMismatchCls}${swapTargetCls}`;
       const starMark = hero.star > 1 ? ` ${'★'.repeat(hero.star)}` : '';
       refs.nameEl.textContent = `${def.name}${starMark}`;
       refs.tagsEl.textContent = def.tags.join('·');
@@ -3930,7 +3996,7 @@ export class HudController {
     const backupKey = state.backupSummary
       ? `${state.backupSummary.totalRuns}:${state.backupSummary.codexDiscovered}/${state.backupSummary.codexTotal}:${state.backupSummary.achievementsUnlocked}`
       : 'none';
-    const structKey = `${s.quality}|${s.screenShake ? 1 : 0}|${s.showFps ? 1 : 0}|${kbKey}|${state.capturingAction ?? ''}|${pwaKey}|${backupKey}`;
+    const structKey = `${s.quality}|${s.screenShake ? 1 : 0}|${s.showFps ? 1 : 0}|${s.highContrastSymbols ? 1 : 0}|${kbKey}|${state.capturingAction ?? ''}|${pwaKey}|${backupKey}`;
     const key = `${s.bgmVolume}|${s.bgmMuted ? 1 : 0}|${state.bgmMood ?? 'prep'}|${s.sfxVolume}|${s.muted ? 1 : 0}|${structKey}|${state.statusMessage}`;
     if (key === this.lastSettingsKey) return;
     this.lastSettingsKey = key;
@@ -4028,5 +4094,19 @@ export class HudController {
     if (key === this.lastPuzzleKey) return;
     this.lastPuzzleKey = key;
     this.puzzleBodyEl.innerHTML = renderPuzzleModalBody(state);
+  }
+
+  private renderCheatsheetModal(state: HotkeyCheatsheetViewState): void {
+    this.cheatsheetBtn.classList.toggle('primary', state.open);
+    this.cheatsheetBackdropEl.classList.toggle('hidden', !state.open);
+    if (!state.open) {
+      this.lastCheatsheetKey = '';
+      return;
+    }
+    const kbKey = Object.values(state.keybindings).join(',');
+    const key = `${kbKey}|${state.highContrastSymbols ? 1 : 0}|${state.inReplay ? 1 : 0}`;
+    if (key === this.lastCheatsheetKey) return;
+    this.lastCheatsheetKey = key;
+    this.cheatsheetBodyEl.innerHTML = renderHotkeyCheatsheetBody(state);
   }
 }

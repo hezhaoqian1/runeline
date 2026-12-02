@@ -31,6 +31,7 @@ export interface GameSettings {
   readonly quality: GraphicsQuality;
   readonly screenShake: boolean;
   readonly showFps: boolean;
+  readonly highContrastSymbols: boolean;
   readonly keybindings: KeyBindings;
 }
 
@@ -182,6 +183,7 @@ export function defaultSettings(): GameSettings {
     quality: 'high',
     screenShake: true,
     showFps: false,
+    highContrastSymbols: false,
     keybindings: { ...DEFAULT_KEYBINDINGS },
   };
 }
@@ -381,6 +383,15 @@ export class SettingsStore {
     return this.data;
   }
 
+  setHighContrastSymbols(enabled: boolean): GameSettings {
+    this.data = {
+      ...this.data,
+      highContrastSymbols: Boolean(enabled),
+    };
+    this.save();
+    return this.data;
+  }
+
   setKeybinding(action: KeyAction, code: string): { readonly ok: boolean; readonly swappedWith?: KeyAction } {
     if (!isValidKeyAction(action) || !isBindableKeyCode(code)) {
       return { ok: false };
@@ -448,6 +459,7 @@ export class SettingsStore {
         quality: isValidQuality(parsed.quality) ? parsed.quality : 'high',
         screenShake: parsed.screenShake == null ? true : Boolean(parsed.screenShake),
         showFps: Boolean(parsed.showFps),
+        highContrastSymbols: Boolean(parsed.highContrastSymbols),
         keybindings: sanitizeKeybindings(parsed.keybindings),
       };
     } catch {

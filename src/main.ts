@@ -214,7 +214,9 @@ class RunelineApp {
   private lastReplaySnap: SimSnapshot | null = null;
   private replayPausedSynced = false;
 
+  private readonly stageShellEl: HTMLElement;
   private settingsModalOpen = false;
+  private cheatsheetModalOpen = false;
   private capturingKeyAction: KeyAction | null = null;
   private settingsStatusMsg = '';
   private isCustomMode = false;
@@ -282,6 +284,7 @@ class RunelineApp {
       </div>
     `;
 
+    this.stageShellEl = mount.querySelector('.stage-shell') as HTMLElement;
     const canvasHost = mount.querySelector('.canvas-host') as HTMLElement;
     const hudHost = mount.querySelector('.hud-layer') as HTMLElement;
 
@@ -351,6 +354,7 @@ class RunelineApp {
         this.metaModalOpen = false;
         this.customModalOpen = false;
         this.puzzleModalOpen = false;
+        this.cheatsheetModalOpen = false;
         this.settingsModalOpen = true;
         this.capturingKeyAction = null;
         this.settingsStatusMsg = '';
@@ -396,6 +400,17 @@ class RunelineApp {
         this.settingsStatusMsg = next.showFps ? '✓ 已开启实时帧率显示 (FPS)' : '已隐藏帧率显示';
         this.renderHudNow();
       },
+      onToggleHighContrastSymbols: () => {
+        const cur = this.settingsStore.get();
+        const next = this.settingsStore.setHighContrastSymbols(!cur.highContrastSymbols);
+        this.applyA11ySettings();
+        this.settingsStatusMsg = next.highContrastSymbols
+          ? '✓ 已开启高对比形状符号模式（◆玄青 / ▲流金 / ●朱砂，△高台 / ◇隘口 / ○泉眼）'
+          : '已关闭高对比形状符号模式';
+        this.renderHudNow();
+      },
+      onOpenCheatsheet: () => this.openCheatsheetModal(),
+      onCloseCheatsheet: () => this.closeCheatsheetModal(),
       onStartRebind: (action) => {
         if (this.capturingKeyAction === action) {
           this.capturingKeyAction = null;
@@ -541,6 +556,7 @@ class RunelineApp {
         this.settingsModalOpen = false;
         this.customModalOpen = false;
         this.puzzleModalOpen = false;
+        this.cheatsheetModalOpen = false;
         this.capturingKeyAction = null;
         this.metaModalOpen = true;
         this.todayDailyDate = getDailyChallengeDateKey();
@@ -822,6 +838,7 @@ class RunelineApp {
       (typeof document !== 'undefined' && document.visibilityState === 'hidden');
     const ducked =
       this.settingsModalOpen ||
+      this.cheatsheetModalOpen ||
       this.metaModalOpen ||
       this.customModalOpen ||
       this.puzzleModalOpen ||
@@ -854,6 +871,7 @@ class RunelineApp {
     const modalBlocking =
       this.metaModalOpen ||
       this.settingsModalOpen ||
+      this.cheatsheetModalOpen ||
       this.customModalOpen ||
       this.puzzleModalOpen ||
       this.welcomeOpen ||
@@ -861,9 +879,14 @@ class RunelineApp {
     this.hud.updateLowFpsSuggestion(state.suggestLowQuality && !modalBlocking, state.measuredFps);
   }
 
+  private applyA11ySettings(): void {
+    this.stageShellEl.classList.toggle('a11y-symbols', this.settingsStore.get().highContrastSymbols);
+  }
+
   private applySettingsToRuntime(): void {
     this.applyAudioSettings();
     this.applySceneSettings();
+    this.applyA11ySettings();
     this.hud.updateFps(this.lastMeasuredFps, this.lastMeasuredFrameMs, this.settingsStore.get().showFps);
     this.syncLowFpsBanner();
   }
@@ -898,6 +921,28 @@ class RunelineApp {
     this.settingsModalOpen = false;
     this.capturingKeyAction = null;
     this.settingsStatusMsg = '';
+    this.lastFrameMs = performance.now();
+    this.renderHudNow();
+  }
+
+  private openCheatsheetModal(): void {
+    if (this.cheatsheetModalOpen) {
+      this.closeCheatsheetModal();
+      return;
+    }
+    this.blurActiveElement();
+    this.metaModalOpen = false;
+    this.settingsModalOpen = false;
+    this.customModalOpen = false;
+    this.puzzleModalOpen = false;
+    this.capturingKeyAction = null;
+    this.cheatsheetModalOpen = true;
+    this.renderHudNow();
+  }
+
+  private closeCheatsheetModal(): void {
+    this.blurActiveElement();
+    this.cheatsheetModalOpen = false;
     this.lastFrameMs = performance.now();
     this.renderHudNow();
   }
@@ -1098,6 +1143,7 @@ class RunelineApp {
     this.replayVerifyResult = null;
     this.metaModalOpen = false;
     this.settingsModalOpen = false;
+    this.cheatsheetModalOpen = false;
     this.customModalOpen = false;
     this.puzzleModalOpen = false;
     this.isCustomMode = false;
@@ -1273,6 +1319,7 @@ class RunelineApp {
     this.audio.unlock();
     this.metaModalOpen = false;
     this.settingsModalOpen = false;
+    this.cheatsheetModalOpen = false;
     this.puzzleModalOpen = false;
     this.welcomeOpen = false;
     this.capturingKeyAction = null;
@@ -1348,6 +1395,7 @@ class RunelineApp {
     this.puzzleModalOpen = false;
     this.metaModalOpen = false;
     this.settingsModalOpen = false;
+    this.cheatsheetModalOpen = false;
     this.welcomeOpen = false;
     this.customModalStatus = '';
     this.audio.playSwap();
@@ -1372,6 +1420,7 @@ class RunelineApp {
     this.audio.unlock();
     this.metaModalOpen = false;
     this.settingsModalOpen = false;
+    this.cheatsheetModalOpen = false;
     this.customModalOpen = false;
     this.welcomeOpen = false;
     this.capturingKeyAction = null;
@@ -1402,6 +1451,7 @@ class RunelineApp {
     this.customModalOpen = false;
     this.metaModalOpen = false;
     this.settingsModalOpen = false;
+    this.cheatsheetModalOpen = false;
     this.welcomeOpen = false;
     this.audio.playSwap();
     this.startFreshRun(def.seed, 'standard');
@@ -2089,6 +2139,7 @@ class RunelineApp {
       this.replayVerifyResult = null;
       this.metaModalOpen = false;
       this.settingsModalOpen = false;
+      this.cheatsheetModalOpen = false;
       this.customModalOpen = false;
       this.puzzleModalOpen = false;
       this.welcomeOpen = false;
@@ -2500,6 +2551,28 @@ class RunelineApp {
 
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
     if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+
+    const isTextEntry =
+      event.target instanceof HTMLTextAreaElement ||
+      event.target instanceof HTMLInputElement ||
+      event.target instanceof HTMLSelectElement ||
+      (event.target instanceof HTMLElement && event.target.isContentEditable);
+    const isCheatsheetKey =
+      !isTextEntry && (event.key === '?' || (event.code === 'Slash' && event.shiftKey));
+
+    if (this.cheatsheetModalOpen) {
+      if (event.code === 'Escape' || event.key === 'Escape' || isCheatsheetKey) {
+        event.preventDefault();
+        this.closeCheatsheetModal();
+      }
+      return;
+    }
+
+    if (isCheatsheetKey && !(this.settingsModalOpen && this.capturingKeyAction !== null)) {
+      event.preventDefault();
+      this.openCheatsheetModal();
+      return;
+    }
 
     if (this.puzzleModalOpen) {
       if (event.code === 'Escape' || event.key === 'Escape') {
@@ -3111,6 +3184,7 @@ class RunelineApp {
     const modalBlocking =
       this.metaModalOpen ||
       this.settingsModalOpen ||
+      this.cheatsheetModalOpen ||
       this.customModalOpen ||
       this.puzzleModalOpen ||
       this.welcomeOpen ||
@@ -3215,6 +3289,12 @@ class RunelineApp {
             })()
           : RunelineApp.CLOSED_BACKUP_SUMMARY,
       },
+      cheatsheetModal: {
+        open: this.cheatsheetModalOpen,
+        keybindings: settings.keybindings,
+        highContrastSymbols: settings.highContrastSymbols,
+        inReplay: isReplay,
+      },
       keybindings: settings.keybindings,
       ultPreviews,
     };
@@ -3242,6 +3322,7 @@ class RunelineApp {
           !(typeof document !== 'undefined' && document.hidden) &&
           !this.metaModalOpen &&
           !this.settingsModalOpen &&
+          !this.cheatsheetModalOpen &&
           !this.customModalOpen &&
           !this.puzzleModalOpen &&
           !this.welcomeOpen &&
@@ -3256,6 +3337,7 @@ class RunelineApp {
     if (
       this.metaModalOpen ||
       this.settingsModalOpen ||
+      this.cheatsheetModalOpen ||
       this.customModalOpen ||
       this.puzzleModalOpen ||
       this.welcomeOpen
