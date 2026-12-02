@@ -67,7 +67,7 @@ describe('M3: Meta persistence, progressive unlocks, daily challenge, and replay
     );
 
     expect(STARTER_UNLOCKED_RUNES).toHaveLength(24);
-    expect(unlockedByMilestonesR).toHaveLength(16);
+    expect(unlockedByMilestonesR).toHaveLength(ALL_RUNE_IDS.length - STARTER_UNLOCKED_RUNES.length);
     expect(new Set([...STARTER_UNLOCKED_RUNES, ...unlockedByMilestonesR]).size).toBe(
       ALL_RUNE_IDS.length,
     );
@@ -233,7 +233,7 @@ describe('M3: Meta persistence, progressive unlocks, daily challenge, and replay
     ]);
     expect(out1.newlyUnlockedHeroes).toEqual(['xingren', 'luodun', 'moyu', 'qingsuo']);
     expect(store.getUnlockedHeroes()).toHaveLength(14);
-    expect(store.getUnlockedRunes()).toHaveLength(33);
+    expect(store.getUnlockedRunes()).toHaveLength(35);
 
     // Run 2: Daily challenge victory on 2026-11-29 -> unlocks remaining 3 milestones & sets daily record
     const dailySim = new RunelineSim(dailySeedA, {
@@ -384,23 +384,25 @@ describe('M3: Meta persistence, progressive unlocks, daily challenge, and replay
     expect(isRuneCodexFilter('locked')).toBe(true);
     expect(isRuneCodexFilter('bogus')).toBe(false);
 
-    // Fresh save: 40 total, 24 unlocked, 16 locked
-    expect(extractRuneIds(renderMetaModalBody(buildState('all')))).toHaveLength(40);
+    // Fresh save: all runes total, 24 unlocked, remaining locked
+    expect(extractRuneIds(renderMetaModalBody(buildState('all')))).toHaveLength(ALL_RUNE_IDS.length);
     expect(extractRuneIds(renderMetaModalBody(buildState('unlocked')))).toHaveLength(24);
     const lockedIds = extractRuneIds(renderMetaModalBody(buildState('locked')));
-    expect(lockedIds).toHaveLength(16);
+    expect(lockedIds).toHaveLength(ALL_RUNE_IDS.length - 24);
     // Milestone 1 (reach_wave_5) runes appear before Milestone 6 (first_victory) runes!
     expect(lockedIds.slice(0, 3)).toEqual(META_MILESTONES[0]!.rewardRunes);
-    expect(lockedIds.slice(-2)).toEqual(META_MILESTONES[META_MILESTONES.length - 1]!.rewardRunes);
+    expect(lockedIds.slice(-META_MILESTONES[META_MILESTONES.length - 1]!.rewardRunes.length)).toEqual(
+      META_MILESTONES[META_MILESTONES.length - 1]!.rewardRunes,
+    );
 
     // Synergy category shows exactly the 6 synergy emblems
     expect(extractRuneIds(renderMetaModalBody(buildState('synergy')))).toHaveLength(6);
 
-    // When all 40 runes are unlocked (override or completion), 'locked' renders clean empty state
+    // When all runes are unlocked (override or completion), 'locked' renders clean empty state
     store.setUnlockAllOverride(true);
     const emptyLockedHtml = renderMetaModalBody(buildState('locked'));
     expect(extractRuneIds(emptyLockedHtml)).toHaveLength(0);
-    expect(emptyLockedHtml).toContain('全部 40 块符文均已解锁');
+    expect(emptyLockedHtml).toContain(`全部 ${ALL_RUNE_IDS.length} 块符文均已解锁`);
   });
 
   it('persists and sanitizes per-map difficulty clear medals and renders them in Records tab', () => {

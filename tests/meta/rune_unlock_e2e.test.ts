@@ -33,11 +33,13 @@ describe('M3 Rune Unlock Line & Full 30-Wave Victory Settlement E2E', () => {
     const starterHeroSet = new Set<HeroId>(STARTER_UNLOCKED_HEROES);
     const starterRuneSet = new Set<RuneId>(STARTER_UNLOCKED_RUNES);
 
-    // 1) Fresh save: 24/40 runes unlocked, 16 locked with 0 progress
+    // 1) Fresh save: 24 starter runes unlocked, remaining locked with 0 progress
     const runesBefore = getRuneCodexEntries(store.getData());
-    expect(runesBefore).toHaveLength(40);
-    expect(runesBefore.filter((r) => r.unlocked)).toHaveLength(24);
-    expect(runesBefore.filter((r) => !r.unlocked)).toHaveLength(16);
+    expect(runesBefore).toHaveLength(ALL_RUNE_IDS.length);
+    expect(runesBefore.filter((r) => r.unlocked)).toHaveLength(STARTER_UNLOCKED_RUNES.length);
+    expect(runesBefore.filter((r) => !r.unlocked)).toHaveLength(
+      ALL_RUNE_IDS.length - STARTER_UNLOCKED_RUNES.length,
+    );
     expect(runesBefore.find((r) => r.id === 'rune_highland_crown')?.unlocked).toBe(false);
     expect(runesBefore.find((r) => r.id === 'rune_star_resonance')?.unlocked).toBe(false);
 
@@ -114,7 +116,7 @@ describe('M3 Rune Unlock Line & Full 30-Wave Victory Settlement E2E', () => {
     const reloaded = new MetaProgressStore(storage);
     expect(getHeroCodexEntries(reloaded.getData()).every((h) => h.unlocked)).toBe(true);
     expect(getRuneCodexEntries(reloaded.getData()).every((r) => r.unlocked)).toBe(true);
-    expect(reloaded.getUnlockedRunes()).toHaveLength(40);
+    expect(reloaded.getUnlockedRunes()).toHaveLength(ALL_RUNE_IDS.length);
 
     // 3) Run 2: Previously locked runes now actually appear in real post-wave 3-choose-1 offers!
     const lockedRuneIds = new Set<RuneId>(

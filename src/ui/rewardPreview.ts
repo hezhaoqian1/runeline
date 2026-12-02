@@ -73,6 +73,21 @@ const KNOCKBACK_HERO_IDS: ReadonlySet<HeroId> = new Set([
   'moyu',
 ]);
 
+const DEBUFF_HERO_IDS: ReadonlySet<HeroId> = new Set([
+  'jinge',
+  'linyan',
+  'jinsha',
+  'hanfeng',
+  'shuangxing',
+  'yingfeng',
+  'xuanpan',
+  'moyu',
+  'yexing',
+  'chiwei',
+  'qingsuo',
+  'moxiao',
+]);
+
 const HERO_CARD_SUMMARY: Readonly<Record<HeroId, { readonly role: string; readonly ultShort: string }>> = {
   jinge: { role: '破甲先手', ultShort: '大招「裂石镇岳」· 170无视甲+击退+破甲4.5s（起手）' },
   chizhu: { role: '溅射灼烧', ultShort: '大招「焚径符阵」· 0.25s示警爆燃145+4s强灼烧' },
@@ -130,6 +145,15 @@ function getRuneCategoryLabel(runeId: RuneId): string {
     eff.ultDamageMult
   ) {
     return '大招连携';
+  }
+  if (
+    eff.vsFlyingDamageMult ||
+    eff.vsStealthDamageMult ||
+    eff.shieldDamageBonus ||
+    eff.vsDebuffedDamageMult ||
+    eff.vsBossEliteDamageMult
+  ) {
+    return '战术克制';
   }
   if (def.category === 'economy' || eff.healBaseHp || eff.grantRerolls || eff.waveStartShield || eff.maxGateShield) {
     return '续航经济';
@@ -749,6 +773,42 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       return curBest >= 28
         ? { text: '已拥有同档返能（上限 28%）', tone: 'warn' }
         : { text: `全队 ${teamCount} 名英雄大招 ≥3 敌返能保底 28%`, tone: 'good' };
+    }
+    if (eff.vsFlyingDamageMult || eff.vsStealthDamageMult) {
+      const nextWave = getUpcomingWaveDef(snapshot);
+      const hasAirOrStealth = Boolean(
+        nextWave?.groups.some(
+          (g) => ENEMY_DEFS[g.enemyId].isFlying || ENEMY_DEFS[g.enemyId].isStealth,
+        ),
+      );
+      return hasAirOrStealth
+        ? { text: '下波含飞行/潜行敌 · 射程+8% / 对空+28% / 反隐+18%', tone: 'good' }
+        : { text: `全队 ${teamCount} 名英雄射程+8% · 对空+28% / 反隐+18%`, tone: 'good' };
+    }
+    if (eff.shieldDamageBonus) {
+      const nextWave = getUpcomingWaveDef(snapshot);
+      const hasShieldNext =
+        Boolean(nextWave?.groups.some((g) => (ENEMY_DEFS[g.enemyId].shieldRatio ?? 0) > 0)) ||
+        snapshot.weeklyMutators.includes('mut_iron_vanguard') ||
+        snapshot.endlessAffixes.includes('shield_tide');
+      return hasShieldNext
+        ? { text: '下波含墨盾敌 · 全队碎盾 +45% · 护甲穿透 +12%', tone: 'good' }
+        : { text: `全队 ${teamCount} 名英雄对墨盾伤 +45% · 穿甲 +12%`, tone: 'good' };
+    }
+    if (eff.vsDebuffedDamageMult) {
+      const ids = snapshot.heroes.filter((h) => DEBUFF_HERO_IDS.has(h.id)).map((h) => h.id);
+      return ids.length > 0
+        ? { text: `当前破甲/易伤手：${ids.length} 名${formatHeroNameList(ids)}（追击+14%）`, tone: 'good' }
+        : { text: '当前无破甲/易伤英雄（需搭配起手破防将）', tone: 'warn' };
+    }
+    if (eff.vsBossEliteDamageMult) {
+      const nextWave = getUpcomingWaveDef(snapshot);
+      const hasBossOrElite = Boolean(
+        nextWave?.groups.some((g) => ENEMY_DEFS[g.enemyId].isBoss || ENEMY_DEFS[g.enemyId].isElite),
+      );
+      return hasBossOrElite
+        ? { text: '下波含首领/精英 · 全队攻坚伤害 +20%', tone: 'good' }
+        : { text: `全队 ${teamCount} 名英雄对精英与关底首领 +20%伤`, tone: 'good' };
     }
 
     return {

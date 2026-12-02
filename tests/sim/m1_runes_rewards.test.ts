@@ -8,11 +8,11 @@ import {
   type HeroId,
 } from '../../src/sim';
 
-describe('M1-3 & M1-6a: 40 original combo runes, 5-choose-3 draft, and 2s-readable 3-choose-1 rewards', () => {
-  it('defines 40 original combo runes across 4 categories and 3 rarities with concise 2-second readable effects', () => {
-    expect(ALL_RUNE_IDS).toHaveLength(40);
+describe('M1-3 & M1-6a: original combo runes, 5-choose-3 draft, and 2s-readable 3-choose-1 rewards', () => {
+  it('defines original combo runes (>=40) across 4 categories and 3 rarities with concise 2-second readable effects', () => {
+    expect(ALL_RUNE_IDS.length).toBeGreaterThanOrEqual(40);
     const names = new Set(ALL_RUNE_IDS.map((id) => RUNE_DEFS[id].name));
-    expect(names.size).toBe(40);
+    expect(names.size).toBe(ALL_RUNE_IDS.length);
     const rarities = new Set(ALL_RUNE_IDS.map((id) => RUNE_DEFS[id].rarity));
     expect(rarities).toEqual(new Set(['common', 'rare', 'epic']));
     const categories = new Set(ALL_RUNE_IDS.map((id) => RUNE_DEFS[id].category));

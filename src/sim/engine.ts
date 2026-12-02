@@ -5654,8 +5654,33 @@ export class RunelineSim {
       }
 
       // 裂石穿岩符 bonus damage vs naturally armored enemies
-      if (ENEMY_DEFS[enemy.type].armor > 0 && rBonus.vsArmoredDamageMult > 1) {
+      const enemyDef = ENEMY_DEFS[enemy.type];
+      if (enemyDef.armor > 0 && rBonus.vsArmoredDamageMult > 1) {
         dmg *= rBonus.vsArmoredDamageMult;
+      }
+
+      // 射雕御空符 bonus damage vs flying (+28%) and stealth/veiled/revealed (+18%) targets
+      if (enemy.isFlying && rBonus.vsFlyingDamageMult > 1) {
+        dmg *= rBonus.vsFlyingDamageMult;
+      }
+      if (
+        rBonus.vsStealthDamageMult > 1 &&
+        (enemy.stealthActive || enemy.veiledStealthTimer > 0 || enemy.revealedTimer > 0)
+      ) {
+        dmg *= rBonus.vsStealthDamageMult;
+      }
+
+      // 裂势追击符 bonus damage vs armor-broken, shredded, or vulnerable targets
+      if (
+        rBonus.vsDebuffedDamageMult > 1 &&
+        (enemy.armorBreakTimer > 0 || enemy.basicArmorShredTimer > 0 || enemy.vulnTimer > 0)
+      ) {
+        dmg *= rBonus.vsDebuffedDamageMult;
+      }
+
+      // 斩岳封山符 bonus damage vs elites & bosses
+      if (rBonus.vsBossEliteDamageMult > 1 && (enemy.isBoss || Boolean(enemyDef.isElite))) {
+        dmg *= rBonus.vsBossEliteDamageMult;
       }
 
       // 先声夺人符 (>=75% HP) & 斩草除根符 (<=45% HP)
@@ -5749,8 +5774,13 @@ export class RunelineSim {
     let dealt = 0;
     let remainingDmg = finalDamage;
     // Enemy barrier shield absorbs damage before HP; manual ults deal 1.5x shatter damage (2.0x on Ascension 破阵绝机, 1.0x on early/conflict!)
+    // 破墨镇盾符 (rune_ink_breaker) multiplicatively amplifies direct/splash/ult shield shatter (+45%)
     if (enemy.shield > 0 && remainingDmg > 0) {
-      const shieldFactor = isUltSource ? this.activeUltShieldShatterMult : extraShieldMult;
+      const baseShieldFactor = isUltSource ? this.activeUltShieldShatterMult : extraShieldMult;
+      const shieldFactor =
+        isDirectHit && rBonus.shieldDamageBonus > 0
+          ? baseShieldFactor * (1 + rBonus.shieldDamageBonus)
+          : baseShieldFactor;
       const effectiveShieldDmg = remainingDmg * shieldFactor;
       if (effectiveShieldDmg <= enemy.shield) {
         enemy.shield -= effectiveShieldDmg;

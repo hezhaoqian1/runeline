@@ -1,10 +1,11 @@
 import type { RuneBonuses, RuneDef, RuneId, Tag } from '../types';
 
 /**
- * Full 40 Original Runes across 4 categories (stat / mechanic / economy / synergy)
+ * Full 44 Original Runes across 4 categories (stat / mechanic / economy / synergy)
  * and 3 rarities (common 凡品 / rare 灵品 / epic 玄品).
  * Every rune wires directly into deterministic 60Hz combat, terrain mastery,
- * manual ult precision, or 2/4/6 synergy thresholds (including 6 Synergy Emblems).
+ * manual ult precision, tactical counterplay, or 2/4/6 synergy thresholds (including 6 Synergy Emblems).
+ * Indices 0..39 remain frozen for RL1/RL2-v2 wire compatibility; new runes append strictly at 40+.
  */
 export const RUNE_DEFS: Readonly<Record<RuneId, RuneDef>> = {
   // ===== Core 12 Combo Runes =====
@@ -423,6 +424,48 @@ export const RUNE_DEFS: Readonly<Record<RuneId, RuneDef>> = {
     desc: '山魅逼近阵眼时全队 +30% 伤害；立刻修复 3 点生命，且每波起始护盾 +1。',
     effects: { nearGateDamageMult: 0.3, healBaseHp: 3, waveStartShield: 1, maxGateShield: 1 },
   },
+
+  // ===== Block 4A: 4 Tactical Counter & Boss-Break Runes (indices 40..43) =====
+  rune_sky_hunter: {
+    id: 'rune_sky_hunter',
+    name: '射雕御空符',
+    category: 'mechanic',
+    rarity: 'rare',
+    color: 'cyan',
+    shortEffect: '射程+8% · 对空+28% · 反隐+18%',
+    desc: '全队攻击射程 +8%，对飞行目标伤害 +28%，对潜行、雾隐或已显形目标伤害 +18%（克制风纸蛾、隐雾魅与裂风墨鹏）。',
+    effects: { globalRangeMult: 0.08, vsFlyingDamageMult: 0.28, vsStealthDamageMult: 0.18 },
+  },
+  rune_ink_breaker: {
+    id: 'rune_ink_breaker',
+    name: '破墨镇盾符',
+    category: 'mechanic',
+    rarity: 'epic',
+    color: 'gold',
+    shortEffect: '对墨盾伤+45% · 护甲穿透+12%',
+    desc: '全队普攻、溅射与手动大招对敌方墨盾的碎盾伤害额外 +45%（与大招绝机碎盾乘算），且全队护甲穿透 +12%。',
+    effects: { shieldDamageBonus: 0.45, armorPenetration: 0.12 },
+  },
+  rune_debuff_surge: {
+    id: 'rune_debuff_surge',
+    name: '裂势追击符',
+    category: 'mechanic',
+    rarity: 'rare',
+    color: 'cyan',
+    shortEffect: '对破甲/削甲/易伤目标 +14%伤',
+    desc: '全队攻击处于破甲、削甲或易伤状态的目标时，伤害额外 +14%（放大起手连携与阵印收益）。',
+    effects: { vsDebuffedDamageMult: 0.14 },
+  },
+  rune_boss_slayer: {
+    id: 'rune_boss_slayer',
+    name: '斩岳封山符',
+    category: 'mechanic',
+    rarity: 'epic',
+    color: 'vermilion',
+    shortEffect: '对精英与关底首领 +20%伤',
+    desc: '全队对赤纹巡山魁等精英与所有关底首领伤害额外 +20%（专攻第 13 波后重甲精英与第 30 波终战首领）。',
+    effects: { vsBossEliteDamageMult: 0.2 },
+  },
 };
 
 export const ALL_RUNE_IDS: readonly RuneId[] = Object.keys(RUNE_DEFS) as RuneId[];
@@ -471,6 +514,11 @@ export function createEmptyRuneBonuses(): RuneBonuses {
     waveStartEnergy: 0,
     killEnergyBonus: 0,
     lowGateHpDamageMult: 1.0,
+    vsFlyingDamageMult: 1.0,
+    vsStealthDamageMult: 1.0,
+    shieldDamageBonus: 0,
+    vsDebuffedDamageMult: 1.0,
+    vsBossEliteDamageMult: 1.0,
   };
 }
 
@@ -513,6 +561,11 @@ export function computeRuneBonuses(ownedRunes: readonly RuneId[]): RuneBonuses {
   let waveStartEnergy = 0;
   let killEnergyBonus = 0;
   let lowGateHpDamageMult = 1.0;
+  let vsFlyingDamageMult = 1.0;
+  let vsStealthDamageMult = 1.0;
+  let shieldDamageBonus = 0;
+  let vsDebuffedDamageMult = 1.0;
+  let vsBossEliteDamageMult = 1.0;
 
   for (let i = 0; i < ownedRunes.length; i++) {
     const e = RUNE_DEFS[ownedRunes[i]!].effects;
@@ -556,6 +609,11 @@ export function computeRuneBonuses(ownedRunes: readonly RuneId[]): RuneBonuses {
     if (e.waveStartEnergy) waveStartEnergy += e.waveStartEnergy;
     if (e.killEnergyBonus) killEnergyBonus += e.killEnergyBonus;
     if (e.lowGateHpDamageMult) lowGateHpDamageMult += e.lowGateHpDamageMult;
+    if (e.vsFlyingDamageMult) vsFlyingDamageMult += e.vsFlyingDamageMult;
+    if (e.vsStealthDamageMult) vsStealthDamageMult += e.vsStealthDamageMult;
+    if (e.shieldDamageBonus) shieldDamageBonus += e.shieldDamageBonus;
+    if (e.vsDebuffedDamageMult) vsDebuffedDamageMult += e.vsDebuffedDamageMult;
+    if (e.vsBossEliteDamageMult) vsBossEliteDamageMult += e.vsBossEliteDamageMult;
   }
 
   return {
@@ -597,5 +655,10 @@ export function computeRuneBonuses(ownedRunes: readonly RuneId[]): RuneBonuses {
     waveStartEnergy,
     killEnergyBonus,
     lowGateHpDamageMult,
+    vsFlyingDamageMult,
+    vsStealthDamageMult,
+    shieldDamageBonus,
+    vsDebuffedDamageMult,
+    vsBossEliteDamageMult,
   };
 }

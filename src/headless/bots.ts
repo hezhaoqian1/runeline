@@ -50,6 +50,8 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
       'rune_ult_power',
       'rune_perfect_echo',
       'rune_ult_tri_refund',
+      'rune_boss_slayer',
+      'rune_ink_breaker',
       'rune_tri_terrain',
     ],
     preferredTerrainWeight: { choke: 1.35, spring: 1.05, highland: 0.95 },
@@ -68,6 +70,9 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
       'rune_spring_surge',
       'rune_overcharge_amp',
       'rune_ult_power',
+      'rune_debuff_surge',
+      'rune_ink_breaker',
+      'rune_boss_slayer',
       'rune_wave_charge',
       'rune_kill_siphon',
       'rune_tri_terrain',
@@ -88,6 +93,8 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
       'rune_combo_chain',
       'rune_perfect_echo',
       'rune_ult_tri_refund',
+      'rune_debuff_surge',
+      'rune_sky_hunter',
       'rune_keen_blade',
       'rune_wide_seal',
       'rune_execute_seal',
@@ -107,6 +114,9 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
       'rune_keen_blade',
       'rune_crit_edge',
       'rune_pierce_stone',
+      'rune_debuff_surge',
+      'rune_boss_slayer',
+      'rune_sky_hunter',
       'rune_execute_seal',
       'rune_long_sight',
       'rune_rapid_brush',
@@ -128,6 +138,9 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
       'rune_choke_knock',
       'rune_perfect_echo',
       'rune_ult_tri_refund',
+      'rune_ink_breaker',
+      'rune_boss_slayer',
+      'rune_debuff_surge',
       'rune_vanguard_oath',
       'rune_jade_repair',
       'rune_combo_chain',
@@ -258,6 +271,27 @@ export function scoreRuneForArchetype(
   if (runeId === 'rune_star_resonance' && snapshot.heroes.some((h) => h.star >= 2)) score += 14;
   if (runeId === 'rune_crit_edge' && (owned.has('rune_keen_blade') || snapshot.synergyBonuses.critChance > 0)) {
     score += 12;
+  }
+  if (runeId === 'rune_boss_slayer' && snapshot.wave >= 18) score += 5;
+  if (
+    runeId === 'rune_debuff_surge' &&
+    snapshot.heroes.filter(
+      (h) =>
+        h.id === 'jinge' ||
+        h.id === 'linyan' ||
+        h.id === 'jinsha' ||
+        h.id === 'hanfeng' ||
+        h.id === 'shuangxing' ||
+        h.id === 'yingfeng' ||
+        h.id === 'xuanpan' ||
+        h.id === 'moyu' ||
+        h.id === 'yexing' ||
+        h.id === 'chiwei' ||
+        h.id === 'qingsuo' ||
+        h.id === 'moxiao',
+    ).length >= 3
+  ) {
+    score += 4;
   }
 
   // Low HP makes healing / shield / clutch runes high priority

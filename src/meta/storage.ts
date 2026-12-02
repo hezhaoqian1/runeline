@@ -417,28 +417,28 @@ export const META_MILESTONES: readonly MilestoneDef[] = [
     title: '破石镇关',
     conditionDesc: '击败第 5 波首领（闯过第 5 波）',
     rewardHeroes: ['luodun'],
-    rewardRunes: ['rune_choke_knock', 'rune_ult_shield', 'rune_jade_repair'],
+    rewardRunes: ['rune_choke_knock', 'rune_ult_shield', 'rune_jade_repair', 'rune_ink_breaker'],
   },
   {
     id: 'perfect_ults_10',
     title: '绝机初成',
     conditionDesc: '累计触发 10 次「破阵绝机」',
     rewardHeroes: ['moyu', 'qingsuo'],
-    rewardRunes: ['rune_combo_chain', 'rune_overcharge_amp', 'rune_kill_siphon'],
+    rewardRunes: ['rune_combo_chain', 'rune_overcharge_amp', 'rune_kill_siphon', 'rune_debuff_surge'],
   },
   {
     id: 'reach_wave_15',
     title: '裂风御空',
     conditionDesc: '单局抵达第 15 波',
     rewardHeroes: ['shuangxing', 'xueya'],
-    rewardRunes: ['rune_ult_tri_refund', 'rune_deep_frost', 'rune_tri_terrain'],
+    rewardRunes: ['rune_ult_tri_refund', 'rune_deep_frost', 'rune_tri_terrain', 'rune_sky_hunter'],
   },
   {
     id: 'reach_wave_25',
     title: '焚山问鼎',
     conditionDesc: '单局抵达第 25 波',
     rewardHeroes: ['yexing', 'moxiao'],
-    rewardRunes: ['rune_execute_seal', 'rune_blood_pact'],
+    rewardRunes: ['rune_execute_seal', 'rune_blood_pact', 'rune_boss_slayer'],
   },
   {
     id: 'first_victory',
@@ -484,11 +484,15 @@ export const RUNE_UNLOCK_COSTS: Readonly<Partial<Record<RuneId, number>>> = {
   rune_combo_chain: 60,
   rune_overcharge_amp: 60,
   rune_kill_siphon: 60,
+  rune_sky_hunter: 70,
   rune_ult_tri_refund: 75,
   rune_deep_frost: 75,
   rune_tri_terrain: 75,
+  rune_debuff_surge: 75,
+  rune_ink_breaker: 85,
   rune_execute_seal: 90,
   rune_blood_pact: 90,
+  rune_boss_slayer: 95,
   rune_star_resonance: 110,
   rune_vanguard_oath: 110,
 };
@@ -540,7 +544,7 @@ export function estimateRunInkShards(snapshot: SimSnapshot): number {
 }
 
 /**
- * Returns the lowest Ink Shard cost among heroes not yet permanently unlocked, or null if all 16 are unlocked.
+ * Returns the lowest Ink Shard cost among heroes not yet permanently unlocked, or null if all heroes are unlocked.
  */
 export function getCheapestLockedHeroCost(data: MetaProgressData): number | null {
   const unlockedLockedHeroes = new Set<HeroId>();
@@ -564,7 +568,7 @@ export function getCheapestLockedHeroCost(data: MetaProgressData): number | null
 }
 
 /**
- * Returns the lowest Ink Shard cost among runes not yet permanently unlocked, or null if all 40 are unlocked.
+ * Returns the lowest Ink Shard cost among runes not yet permanently unlocked, or null if all runes are unlocked.
  */
 export function getCheapestLockedRuneCost(data: MetaProgressData): number | null {
   const unlockedLockedRunes = new Set<RuneId>();
