@@ -99,7 +99,12 @@ export type AchievementId =
   | 'ach_weekly_clear'
   | 'ach_endless_50'
   | 'ach_endless_twin_boss'
-  | 'ach_mirror_crossing_clear';
+  | 'ach_mirror_crossing_clear'
+  | 'ach_all_maps_ink'
+  | 'ach_all_maps_abyss'
+  | 'ach_endless_60'
+  | 'ach_boss_breaker_25'
+  | 'ach_codex_80';
 
 export interface AchievementDef {
   readonly id: AchievementId;
@@ -552,6 +557,47 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     shardReward: 50,
     icon: '镜',
   },
+  // Block 16: 5 Endgame Prestige Achievements (25 -> 30)
+  {
+    id: 'ach_all_maps_ink',
+    category: 'endless',
+    title: '五岭渡劫',
+    desc: `通关全部 ${ALL_MAP_IDS.length} 张山道的 2 层·墨劫第 30 波`,
+    shardReward: 80,
+    icon: '渡',
+  },
+  {
+    id: 'ach_all_maps_abyss',
+    category: 'endless',
+    title: '五岳绝顶',
+    desc: `通关全部 ${ALL_MAP_IDS.length} 张山道的 3 层·绝境第 30 波`,
+    shardReward: 120,
+    icon: '顶',
+  },
+  {
+    id: 'ach_endless_60',
+    category: 'endless',
+    title: '无尽六十',
+    desc: '无尽余潮模式抵达第 60 波墨渊绝潮',
+    shardReward: 90,
+    icon: '极',
+  },
+  {
+    id: 'ach_boss_breaker_25',
+    category: 'mastery',
+    title: '断锋二十五',
+    desc: '累计打断关底首领红警蓄力 25 次',
+    shardReward: 60,
+    icon: '断',
+  },
+  {
+    id: 'ach_codex_80',
+    category: 'collection',
+    title: '山海大成',
+    desc: '全图鉴（英雄/符文/山魅/奇策）累计点亮 80 项',
+    shardReward: 80,
+    icon: '典',
+  },
 ];
 
 export const ALL_ACHIEVEMENT_IDS: readonly AchievementId[] = ACHIEVEMENTS.map((a) => a.id);
@@ -663,6 +709,7 @@ export function evaluateAchievements(
   const existing = new Set<AchievementId>(data.unlockedAchievements);
   const summary = getCodexProgressSummary(data);
   const clearedMaps = getClearedMapSet(data);
+  const clearedDiffKeys = new Set<string>(data.clearedDifficulties);
   const hasDailyVictory = Object.values(data.dailyRecords).some((r) => r.victory);
   const hasWeeklyVictory = Object.values(data.weeklyRecords).some((r) => r.victory);
 
@@ -694,6 +741,11 @@ export function evaluateAchievements(
     ach_endless_50: Math.max(data.bestEndlessWave, ctx?.liveEndlessWave ?? 0) >= 50,
     ach_endless_twin_boss: Math.max(data.bestEndlessWave, ctx?.liveEndlessWave ?? 0) >= 51,
     ach_mirror_crossing_clear: clearedMaps.has('mirror_crossing'),
+    ach_all_maps_ink: ALL_MAP_IDS.every((m) => clearedDiffKeys.has(`${m}:ink_tribulation`)),
+    ach_all_maps_abyss: ALL_MAP_IDS.every((m) => clearedDiffKeys.has(`${m}:abyss_seal`)),
+    ach_endless_60: Math.max(data.bestEndlessWave, ctx?.liveEndlessWave ?? 0) >= 60,
+    ach_boss_breaker_25: data.totalBossInterrupts >= 25,
+    ach_codex_80: summary.totalDiscovered >= 80,
   };
 
   return ACHIEVEMENTS.filter((def) => !existing.has(def.id) && checks[def.id]);
@@ -815,6 +867,36 @@ function computeAchievementProgress(
     }
     case 'ach_mirror_crossing_clear':
       return { text: '在「镜湖双渡」通关第 30 波即可达成', ratio: 0 };
+    case 'ach_all_maps_ink': {
+      const keys = new Set(data.clearedDifficulties);
+      const count = ALL_MAP_IDS.filter((m) => keys.has(`${m}:ink_tribulation`)).length;
+      return {
+        text: `已渡墨劫 ${count} / ${ALL_MAP_IDS.length} 张山道`,
+        ratio: ALL_MAP_IDS.length > 0 ? count / ALL_MAP_IDS.length : 0,
+      };
+    }
+    case 'ach_all_maps_abyss': {
+      const keys = new Set(data.clearedDifficulties);
+      const count = ALL_MAP_IDS.filter((m) => keys.has(`${m}:abyss_seal`)).length;
+      return {
+        text: `已破绝境 ${count} / ${ALL_MAP_IDS.length} 张山道`,
+        ratio: ALL_MAP_IDS.length > 0 ? count / ALL_MAP_IDS.length : 0,
+      };
+    }
+    case 'ach_endless_60': {
+      const cur = data.bestEndlessWave >= 31 ? Math.min(60, data.bestEndlessWave) : 0;
+      return cur > 0
+        ? { text: `无尽最高第 ${cur} / 60 波`, ratio: Math.min(0.95, (cur - 30) / 30) }
+        : { text: '通关第 30 波后挑战无尽第 60 波', ratio: 0 };
+    }
+    case 'ach_boss_breaker_25': {
+      const cur = Math.min(25, data.totalBossInterrupts);
+      return { text: `累计破招 ${cur} / 25 次`, ratio: cur / 25 };
+    }
+    case 'ach_codex_80': {
+      const cur = Math.min(80, summary.totalDiscovered);
+      return { text: `全图鉴点亮 ${cur} / 80 项`, ratio: cur / 80 };
+    }
   }
 }
 
