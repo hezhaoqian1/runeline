@@ -1,7 +1,7 @@
 import type { PuzzleTrialDef, PuzzleTrialId } from '../types';
 
 /**
- * 24 Curated Tactical Puzzle Trials (「残局演武」) covering every flagship mechanic of Runeline:
+ * 28 Curated Tactical Puzzle Trials (「残局演武」) covering every flagship mechanic of Runeline:
  * 1. Highland anti-air swap (风纸蛾)
  * 2. Frost -> Flame combo chain (✦连招绝机)
  * 3. 1.2s Boss red-telegraph interrupt (镇崖石王 · 墨劫飞升)
@@ -26,6 +26,10 @@ import type { PuzzleTrialDef, PuzzleTrialId } from '../types';
  * 22. Block 18 `rune_mirror_harmony` 3× 4-tier synergy cap + Map #5 double Mirror Link cross-bank surge (镜湖双渡 · 墨劫)
  * 23. Block 18 `rune_pierce_afterburn` single-target crit 20% armor pen + 18% shield shatter vs `mut_iron_vanguard` (青崖山径 · 墨劫)
  * 24. Block 18 `rune_echo_reservoir` + `rune_overcharge_amp` Map #5 Abyss Seal 3-link finale vs 焚山炭尊 (镜湖双渡 · 绝境)
+ * 25. Block 20 `mut_overcharge_tide` × `leyline_spring_echo` 180-overcharge burst cascade (幽涧回廊 · 墨劫)
+ * 26. Block 20 `mut_ideal_resonance` × Map #5 Mirror Link cross-bank ideal terrain sharing & mismatch rescue (镜湖双渡 · 墨劫)
+ * 27. Block 20 `mut_overcharge_tide` × Map #5 `leyline_mirror_tide` + `rune_interrupt_surge` Twin-Boss battery engine (镜湖双渡 · 墨劫)
+ * 28. Block 20 Abyss Seal dual-mutator (`mut_overcharge_tide` + `mut_ideal_resonance`) Map #5 3-link finale vs 青崖墨主 (镜湖双渡 · 绝境)
  *
  * Every trial is deterministically verified to:
  * - FAIL if played passively (no swaps / no manual ults)
@@ -868,6 +872,155 @@ export const PUZZLE_TRIAL_DEFS: Readonly<Record<PuzzleTrialId, PuzzleTrialDef>> 
     tacticalHint: '开局零镜映且四核错位！备战仅需三步：#4→#1（星刃登高台配对 #8 青梭激活星镜映）、#3↔#6（凛砚归泉眼）、#2↔#6（赤烛入北隘配对 #7 赤罡激活焰镜映，璇枢落南隘配对 #3 凛砚激活霜镜映），一步到位 6 人全理想地形 + 全 3 组镜映！战中善用「余韵蓄灵符」+15 蓄势上限过载蓄力，由凛砚/青梭起手接璇枢/赤烛（0.25s 延迟引爆同样触发余韵）/星刃连环破阵绝机，务必留大招打断焚山炭尊 0.78 秒「炭火夺灵」红警！',
     rewardShards: 55,
   },
+
+  pz_25_overcharge_tide_spring: {
+    id: 'pz_25_overcharge_tide_spring',
+    index: 25,
+    title: '百八蓄势',
+    subtitle: '蓄势潮涌 × 幽泉回潮脉 × 蓄势待发符：180 蓄势上限叠加每 10 点 +14% 大招爆发，忍满过载一举清潮',
+    tagLabel: '过载爆发',
+    seed: 132525,
+    mapId: 'youjian_ravine',
+    difficulty: 'ink_tribulation',
+    baseHp: 5,
+    enableMapLeyline: true,
+    weeklyMutators: ['mut_overcharge_tide'],
+    placements: [
+      { slotIndex: 1, heroId: 'yexing', star: 1, initialEnergy: 145 },
+      { slotIndex: 3, heroId: 'linyan', star: 1, initialEnergy: 145 },
+      { slotIndex: 5, heroId: 'xingren', star: 1, initialEnergy: 135 },
+      { slotIndex: 6, heroId: 'chizhu', star: 1, initialEnergy: 135 },
+    ],
+    starterRunes: ['rune_overcharge_amp', 'rune_echo_reservoir'],
+    waves: [
+      {
+        wave: 1,
+        name: '幽涧蓄潮',
+        groups: [
+          { enemyId: 'ward_turtle', count: 8, startTime: 0.6, interval: 1.2, hpScale: 7.0 },
+          { enemyId: 'stone_brute', count: 7, startTime: 1.4, interval: 1.25, hpScale: 7.2 },
+          { enemyId: 'banner_spirit', count: 4, startTime: 2.0, interval: 2.5, hpScale: 6.8 },
+          { enemyId: 'gale_moth', count: 10, startTime: 2.8, interval: 0.9, hpScale: 6.4 },
+        ],
+      },
+    ],
+    objectiveText: '在幽涧回廊「幽泉回潮脉」与「蓄势潮涌」下归位双泉眼与高隘核心，借 180 蓄势上限 + 每 10 蓄势 +14% 大招爆发全歼重甲盾潮',
+    tacticalHint: '开局全员错位！备战依序 #2→#1（夜星入泉眼）、#4→#5（凛砚入泉眼）、#7→#3（赤烛入隘口）、#6→#4（星刃登高台），吃满幽泉回潮脉 +24% 泉眼回能抵消「蓄势潮涌」普攻回能 -15%！全队蓄势上限高达 180 且每 10 点蓄势叠加 +14% 大招伤害，先由高蓄势凛砚/夜星起手冰封易伤，再放赤烛/星刃过载破阵绝机并续余韵！',
+    rewardShards: 45,
+  },
+
+  pz_26_mirror_ideal_rescue: {
+    id: 'pz_26_mirror_ideal_rescue',
+    index: 26,
+    title: '跨岸救阵',
+    subtitle: '地脉同调 × 镜湖双映脉：四步换位救出隘口错配核心，借跨岸镜映令 3 名高台核同享地脉同调暴击穿甲',
+    tagLabel: '跨岸同调',
+    seed: 132626,
+    mapId: 'mirror_crossing',
+    difficulty: 'ink_tribulation',
+    baseHp: 5,
+    enableMapLeyline: true,
+    enableBridgeRapids: true,
+    weeklyMutators: ['mut_ideal_resonance'],
+    placements: [
+      { slotIndex: 1, heroId: 'jinge', star: 1, initialEnergy: 85 },
+      { slotIndex: 2, heroId: 'xingren', star: 1, initialEnergy: 85 },
+      { slotIndex: 3, heroId: 'moxiao', star: 1, initialEnergy: 85 },
+      { slotIndex: 5, heroId: 'linyan', star: 1, initialEnergy: 95 },
+    ],
+    starterRunes: ['rune_pierce_afterburn', 'rune_combo_chain'],
+    waves: [
+      {
+        wave: 1,
+        name: '镜岸同调',
+        groups: [
+          { enemyId: 'elite_warden', count: 4, startTime: 0.8, interval: 2.6, hpScale: 4.8 },
+          { enemyId: 'ward_turtle', count: 8, startTime: 1.0, interval: 1.25, hpScale: 5.2 },
+          { enemyId: 'stone_brute', count: 7, startTime: 2.0, interval: 1.3, hpScale: 5.4 },
+          { enemyId: 'gale_moth', count: 10, startTime: 2.8, interval: 0.9, hpScale: 4.8 },
+        ],
+      },
+    ],
+    objectiveText: '在镜湖双渡「地脉同调」下解救隘口错配的金戈与凛砚，激活 1↔8 锋镜映令星刃跨岸共享高台同调（+12%暴击/+15%穿甲/+10%回能）零损破阵',
+    tacticalHint: '开局零镜映且金戈(#2)、凛砚(#6)均陷隘口触发「地脉同调」错配 -15% 减伤！备战依序 #2→#1（金戈登北高台）、#3→#8（星刃入北泉眼，激活 1↔8 锋镜映并跨岸继承高台触发绝配同调！）、#4→#5（墨箫登南高台）、#6→#4（凛砚脱险入南泉眼并激活 4↔5 影镜映），全队 4 人齐享地脉同调与裂甲追星破盾！',
+    rewardShards: 50,
+  },
+
+  pz_27_mirror_overcharge_twin: {
+    id: 'pz_27_mirror_overcharge_twin',
+    index: 27,
+    title: '双渡过载',
+    subtitle: '蓄势潮涌 × 镜湖双映脉 × 断势回澜符：跨岸充能 + 首领破招回能双引擎强冲过载槽，击溃石王与墨鹏双王',
+    tagLabel: '镜映蓄势',
+    seed: 132727,
+    mapId: 'mirror_crossing',
+    difficulty: 'ink_tribulation',
+    baseHp: 6,
+    enableMapLeyline: true,
+    enableBridgeRapids: true,
+    weeklyMutators: ['mut_overcharge_tide'],
+    placements: [
+      { slotIndex: 1, heroId: 'xueya', star: 1, initialEnergy: 120 },
+      { slotIndex: 2, heroId: 'chizhu', star: 1, initialEnergy: 120 },
+      { slotIndex: 4, heroId: 'qingsuo', star: 1, initialEnergy: 130 },
+      { slotIndex: 5, heroId: 'linyan', star: 1, initialEnergy: 130 },
+    ],
+    starterRunes: ['rune_interrupt_surge', 'rune_overcharge_amp'],
+    waves: [
+      {
+        wave: 1,
+        name: '双渡双王',
+        groups: [
+          { enemyId: 'boss_w5_rocklord', count: 1, startTime: 0.7, interval: 1.0, hpScale: 2.55 },
+          { enemyId: 'boss_w15_frostgale', count: 1, startTime: 7.0, interval: 1.0, hpScale: 1.75 },
+          { enemyId: 'ward_turtle', count: 7, startTime: 1.6, interval: 1.45, hpScale: 9.2 },
+          { enemyId: 'gale_moth', count: 10, startTime: 2.4, interval: 0.95, hpScale: 9.0 },
+        ],
+      },
+    ],
+    objectiveText: '激活镜湖双渡 2 组理想镜映，借「镜映对岸 +10 能」与「断势回澜符 +15 团队能」驱动 165 蓄势过载大招双断斩杀镇崖石王与裂风墨鹏',
+    tacticalHint: '开局零镜映且四人全错位！备战依序 #2→#1（雪鸦登北高台防空）、#6→#8（凛砚入北泉眼激活 1↔8 霜镜映）、#3→#2（赤烛入北隘口）、#5→#7（青梭入北泉眼激活 2↔7 星镜映）！战中留满能大招紧盯双王 0.96 秒红警——打断立刻触发「断势回澜符」+15 全队能并叠加镜映 +10 跨岸充能，把队友能量推入高蓄势区轰出超额过载大招！',
+    rewardShards: 50,
+  },
+
+  pz_28_mirror_dual_resonance_finale: {
+    id: 'pz_28_mirror_dual_resonance_finale',
+    index: 28,
+    title: '镜渊双律',
+    subtitle: '3层·绝境镜湖收官终试：蓄势潮涌 + 地脉同调双奇局叠加三镜映与 180 蓄势槽，绝境斩杀青崖墨主',
+    tagLabel: '双律镜渊',
+    seed: 132828,
+    mapId: 'mirror_crossing',
+    difficulty: 'abyss_seal',
+    baseHp: 6,
+    enableMapLeyline: true,
+    enableBridgeRapids: true,
+    weeklyMutators: ['mut_overcharge_tide', 'mut_ideal_resonance'],
+    placements: [
+      { slotIndex: 1, heroId: 'xuanshu', star: 1, initialEnergy: 135 },
+      { slotIndex: 2, heroId: 'chizhu', star: 1, initialEnergy: 135 },
+      { slotIndex: 3, heroId: 'jinge', star: 1, initialEnergy: 135 },
+      { slotIndex: 5, heroId: 'linyan', star: 1, initialEnergy: 145 },
+      { slotIndex: 6, heroId: 'chigang', star: 1, initialEnergy: 135 },
+      { slotIndex: 7, heroId: 'qingsuo', star: 1, initialEnergy: 145 },
+    ],
+    starterRunes: ['rune_echo_reservoir', 'rune_overcharge_amp'],
+    waves: [
+      {
+        wave: 1,
+        name: '双律墨主',
+        groups: [
+          { enemyId: 'boss_w30_ink_sovereign', count: 1, startTime: 0.9, interval: 1.0, hpScale: 1.25 },
+          { enemyId: 'ward_turtle', count: 8, startTime: 0.7, interval: 1.25, hpScale: 10.6 },
+          { enemyId: 'banner_spirit', count: 4, startTime: 1.8, interval: 2.6, hpScale: 10.2 },
+          { enemyId: 'stone_brute', count: 7, startTime: 2.4, interval: 1.35, hpScale: 10.8 },
+        ],
+      },
+    ],
+    objectiveText: '3层·绝境镜湖双渡叠加「蓄势潮涌 + 地脉同调」双奇局，三步换位点亮全 3 组理想镜映并驾驭 180 蓄势过载打断斩杀青崖墨主',
+    tacticalHint: '开局零镜映且凛砚(#6)陷隘口吃地脉错配减伤！备战仅需三步：#4→#1（金戈登高台配对 #8 青梭激活 1↔8 盾镜映）、#3↔#6（凛砚脱险归 #3 泉眼）、#2↔#6（赤烛入北隘配对 #7 赤罡激活 2↔7 焰镜映，璇枢落南隘配对 #3 凛砚激活 3↔6 霜镜映），6 人全享地脉同调与三镜映！战中善用 180 蓄势上限蓄力过载，务必留招打断青崖墨主 0.78 秒「墨潮覆岳」红警，凛砚/青梭起手接璇枢/赤烛/金戈连爆过载绝机！',
+    rewardShards: 55,
+  },
 };
 
 export const ALL_PUZZLE_IDS: readonly PuzzleTrialId[] = [
@@ -895,6 +1048,10 @@ export const ALL_PUZZLE_IDS: readonly PuzzleTrialId[] = [
   'pz_22_mirror_harmony_tri',
   'pz_23_pierce_afterburn_shatter',
   'pz_24_echo_reservoir_crescendo',
+  'pz_25_overcharge_tide_spring',
+  'pz_26_mirror_ideal_rescue',
+  'pz_27_mirror_overcharge_twin',
+  'pz_28_mirror_dual_resonance_finale',
 ];
 
 export function isValidPuzzleId(val: unknown): val is PuzzleTrialId {
