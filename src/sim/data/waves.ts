@@ -316,7 +316,7 @@ function buildFull30Waves(): readonly WaveDef[] {
         { enemyId: 'ember_mite', count: 12, startTime: 6.8, interval: 0.32, hpScale: hp, ...speedOpt },
       );
     } else {
-      // Non-boss waves 6..29 progressively blend all 10 enemy archetypes
+      // Non-boss waves 6..29 progressively blend all 12 regular enemy archetypes
       const isLate = w >= 21;
       const swarmCount = Math.min(28, 8 + Math.floor(w * 0.75));
       const heavyCount = isLate ? Math.min(8, 3 + Math.floor(w * 0.24)) : Math.min(12, 3 + Math.floor(w * 0.32));
@@ -354,19 +354,44 @@ function buildFull30Waves(): readonly WaveDef[] {
         'ward_turtle',
         'ink_slime',
       ] as const;
+      const lateSecondaryPool = [
+        'lotus_mender',
+        'ember_mite',
+        'scroll_summoner',
+        'ward_turtle',
+        'ink_slime',
+        'banner_spirit',
+        'horn_charger',
+      ] as const;
+      const useLateNewSpirits = w >= 16 && w !== 28;
       let secondarySpec: EnemyId =
         w < 11
           ? w % 2 === 0
             ? 'gale_moth'
             : 'mist_shade'
-          : secondaryPool[(w + 2) % secondaryPool.length]!;
+          : w === 12
+            ? 'horn_charger'
+            : w === 14
+              ? 'banner_spirit'
+              : useLateNewSpirits
+                ? lateSecondaryPool[(w + 2) % lateSecondaryPool.length]!
+                : secondaryPool[(w + 2) % secondaryPool.length]!;
       // Guarantee distinct special archetypes per wave (prevents duplicate healer/splitter stacks)
       if (secondarySpec === primarySpec) {
-        secondarySpec = secondaryPool[(w + 3) % secondaryPool.length]!;
+        const activePool = useLateNewSpirits ? lateSecondaryPool : secondaryPool;
+        secondarySpec = activePool[(w + 3) % activePool.length]!;
       }
 
       const capSpecCount = (id: EnemyId, raw: number): number =>
-        id === 'lotus_mender' ? Math.min(4, raw) : id === 'scroll_summoner' ? Math.min(5, raw) : raw;
+        id === 'lotus_mender'
+          ? Math.min(4, raw)
+          : id === 'scroll_summoner'
+            ? Math.min(5, raw)
+            : id === 'banner_spirit'
+              ? Math.min(3, raw)
+              : id === 'horn_charger'
+                ? Math.min(5, raw)
+                : raw;
 
       const heavyId: EnemyId = w >= 13 && w % 2 === 1 ? 'elite_warden' : 'stone_brute';
       const effectiveHeavyCount =
@@ -413,8 +438,11 @@ function buildFull30Waves(): readonly WaveDef[] {
         },
       );
       if (w >= 14) {
-        const tertiaryCandidates: readonly EnemyId[] = ['elite_warden', 'mist_shade', 'gale_moth', 'ember_mite'];
-        const startIdx = w % 3;
+        const useLateTertiary = w >= 17 && w !== 28;
+        const tertiaryCandidates: readonly EnemyId[] = useLateTertiary
+          ? ['elite_warden', 'mist_shade', 'gale_moth', 'ember_mite', 'horn_charger']
+          : ['elite_warden', 'mist_shade', 'gale_moth', 'ember_mite'];
+        const startIdx = useLateTertiary ? w % 5 : w % 3;
         let tertiarySpec: EnemyId = tertiaryCandidates[startIdx]!;
         for (let k = 0; k < tertiaryCandidates.length; k++) {
           const cand = tertiaryCandidates[(startIdx + k) % tertiaryCandidates.length]!;
@@ -426,9 +454,11 @@ function buildFull30Waves(): readonly WaveDef[] {
         const tertiaryCount =
           tertiarySpec === 'elite_warden'
             ? Math.min(3, 1 + Math.floor((w - 14) / 6))
-            : isLate
-              ? Math.min(8, 3 + Math.floor((w - 12) * 0.3))
-              : Math.min(10, 3 + Math.floor((w - 12) * 0.4));
+            : tertiarySpec === 'horn_charger'
+              ? Math.min(4, 2 + Math.floor((w - 16) / 4))
+              : isLate
+                ? Math.min(8, 3 + Math.floor((w - 12) * 0.3))
+                : Math.min(10, 3 + Math.floor((w - 12) * 0.4));
         const tertiaryHpScale =
           tertiarySpec === 'elite_warden'
             ? Number((hp * 0.76).toFixed(2))
@@ -477,6 +507,8 @@ const ENDLESS_SPEC_POOL: readonly EnemyId[] = [
   'ember_mite',
   'lotus_mender',
   'scroll_summoner',
+  'banner_spirit',
+  'horn_charger',
 ];
 
 const WAVE30_BASE_HP_SCALE = computeFullWaveHpScale(30);
@@ -513,7 +545,15 @@ export function generateEndlessWave(wave: number): WaveDef {
     const escortA = ENDLESS_SPEC_POOL[safeWave % ENDLESS_SPEC_POOL.length]!;
     const escortB = ENDLESS_SPEC_POOL[(safeWave + 3) % ENDLESS_SPEC_POOL.length]!;
     const capBossSpec = (id: EnemyId, raw: number): number =>
-      id === 'lotus_mender' ? Math.min(5, raw) : id === 'scroll_summoner' ? Math.min(5, raw) : raw;
+      id === 'lotus_mender'
+        ? Math.min(5, raw)
+        : id === 'scroll_summoner'
+          ? Math.min(5, raw)
+          : id === 'banner_spirit'
+            ? Math.min(4, raw)
+            : id === 'horn_charger'
+              ? Math.min(6, raw)
+              : raw;
 
     groups.push(
       {
@@ -568,7 +608,15 @@ export function generateEndlessWave(wave: number): WaveDef {
   const specB = ENDLESS_SPEC_POOL[(safeWave + 2) % ENDLESS_SPEC_POOL.length]!;
   const specC = ENDLESS_SPEC_POOL[(safeWave + 4) % ENDLESS_SPEC_POOL.length]!;
   const capSpec = (id: EnemyId, raw: number): number =>
-    id === 'lotus_mender' ? Math.min(5, raw) : id === 'scroll_summoner' ? Math.min(6, raw) : raw;
+    id === 'lotus_mender'
+      ? Math.min(5, raw)
+      : id === 'scroll_summoner'
+        ? Math.min(6, raw)
+        : id === 'banner_spirit'
+          ? Math.min(4, raw)
+          : id === 'horn_charger'
+            ? Math.min(6, raw)
+            : raw;
 
   groups.push(
     {

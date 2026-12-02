@@ -265,6 +265,8 @@ interface EnemyInternal {
   summonTimer: number;
   summonedCount: number;
   healTimer: number;
+  bannerTimer: number;
+  chargeTimer: number;
   bossSkillTimer: number;
   bossTelegraphTimer: number;
   bossSkillPhase: number;
@@ -1565,6 +1567,14 @@ export class RunelineSim {
       h = mixFnvFloat(h, e.summonTimer);
       h = mixFnvInt(h, e.summonedCount);
       h = mixFnvFloat(h, e.healTimer);
+      if (e.bannerTimer > 0) {
+        h = mixFnvInt(h, 0x424e5254);
+        h = mixFnvFloat(h, e.bannerTimer);
+      }
+      if (e.chargeTimer > 0) {
+        h = mixFnvInt(h, 0x43485247);
+        h = mixFnvFloat(h, e.chargeTimer);
+      }
       h = mixFnvFloat(h, e.bossSkillTimer);
       h = mixFnvFloat(h, e.bossTelegraphTimer);
       h = mixFnvInt(h, e.bossSkillPhase);
@@ -3736,6 +3746,7 @@ export class RunelineSim {
       if (isUltSetup) {
         enemy.ultSetupTimer = Math.max(enemy.ultSetupTimer, eff);
       }
+      this.breakHornChargeIfActive(enemy);
     }
   }
 
@@ -3767,6 +3778,7 @@ export class RunelineSim {
     if (factor <= EPS) return;
     enemy.knockbackStacks = Math.min(KNOCKBACK_DECAY_FACTORS.length - 1, enemy.knockbackStacks + 1);
     enemy.knockbackResistTimer = KNOCKBACK_DECAY_WINDOW_SEC;
+    this.breakHornChargeIfActive(enemy);
 
     // Bound cumulative retreat behind the enemy's high-water mark so repeated 5s-cycle knockbacks
     // cannot shove armored tanks back into the spawn corner out of mid-lane range (anti-stall).
@@ -3777,6 +3789,14 @@ export class RunelineSim {
     enemy.progress = Math.max(retreatFloor, enemy.progress - distance * factor);
     sampleMapPathInto(this.mapDef.id, enemy.progress, enemy);
     enemy.dangerRatio = this.mapDef.totalLength > 0 ? enemy.progress / this.mapDef.totalLength : 0;
+  }
+
+  private breakHornChargeIfActive(enemy: EnemyInternal): void {
+    if (enemy.type !== 'horn_charger' || enemy.hasteTimer <= 0) return;
+    enemy.hasteTimer = 0;
+    enemy.chargeTimer = ENEMY_DEFS.horn_charger.chargeInterval ?? 4.8;
+    // Shattering a live charge exposes the charger to 2.5s of 25% vulnerability (non-setup debuff)
+    this.applyAuraVuln(enemy, 0.25, 2.5, false);
   }
 
   private syncEnemyEffectiveArmor(enemy: EnemyInternal): void {
@@ -4001,6 +4021,8 @@ export class RunelineSim {
       summonTimer: def.summonInterval ? def.summonInterval * 0.65 : 0,
       summonedCount: 0,
       healTimer: def.healInterval ? def.healInterval * 0.65 : 0,
+      bannerTimer: def.bannerInterval ? def.bannerInterval * 0.65 : 0,
+      chargeTimer: def.chargeInterval ? def.chargeInterval * 0.65 : 0,
       bossSkillTimer: def.bossSkillInterval
         ? def.bossSkillInterval * 0.65 * (this.hasWeeklyMutator('mut_overclock_boss') ? 0.8 : 1)
         : 0,
@@ -4646,6 +4668,28 @@ export class RunelineSim {
           }
         }
 
+        if (def.bannerInterval && def.bannerRadius && def.bannerShieldRatio) {
+          enemy.bannerTimer -= DT;
+          if (enemy.bannerTimer <= EPS) {
+            enemy.bannerTimer = def.bannerInterval;
+            this.performBannerPulse(
+              enemy,
+              def.bannerRadius,
+              def.bannerShieldRatio,
+              def.bannerHasteSec ?? 1.4,
+              4,
+            );
+          }
+        }
+
+        if (def.chargeInterval && def.chargeDuration && enemy.hasteTimer <= 0) {
+          enemy.chargeTimer -= DT;
+          if (enemy.chargeTimer <= EPS) {
+            enemy.chargeTimer = def.chargeInterval;
+            enemy.hasteTimer = Math.max(enemy.hasteTimer, def.chargeDuration);
+          }
+        }
+
         if (enemy.isBoss && def.bossSkillInterval) {
           if (enemy.bossTelegraphTimer > 0) {
             enemy.bossTelegraphTimer -= DT;
@@ -4699,6 +4743,30 @@ export class RunelineSim {
         }
         healed += 1;
       }
+    }
+  }
+
+  private performBannerPulse(
+    caster: EnemyInternal,
+    radius: number,
+    shieldRatio: number,
+    hasteSec: number,
+    maxTargets: number,
+  ): void {
+    const rSq = radius * radius;
+    let buffed = 0;
+    for (let i = 0; i < this.enemies.length && buffed < maxTargets; i++) {
+      const ally = this.enemies[i]!;
+      if (ally.hp <= 0 || ally.leaked) continue;
+      // Never buff self, other banner spirits, or Bosses (prevents infinite banner loops & Boss shield bloat)
+      if (ally.id === caster.id || ally.type === 'banner_spirit' || ally.isBoss) continue;
+      if (distSq(caster.x, caster.y, ally.x, ally.y) > rSq) continue;
+      const addSh = Math.round(ally.maxHp * shieldRatio);
+      const maxShieldCap = Math.max(ally.maxShield, Math.round(ally.maxHp * 0.3));
+      ally.shield = Math.min(maxShieldCap, ally.shield + addSh);
+      ally.maxShield = Math.max(ally.maxShield, ally.shield);
+      ally.hasteTimer = Math.max(ally.hasteTimer, hasteSec);
+      buffed += 1;
     }
   }
 
@@ -5679,7 +5747,7 @@ export class RunelineSim {
       }
 
       // 斩岳封山符 bonus damage vs elites & bosses
-      if (rBonus.vsBossEliteDamageMult > 1 && (enemy.isBoss || Boolean(enemyDef.isElite))) {
+      if (rBonus.vsBossEliteDamageMult > 1 && (enemy.isBoss || enemy.isElite)) {
         dmg *= rBonus.vsBossEliteDamageMult;
       }
 

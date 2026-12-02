@@ -9,12 +9,12 @@ import {
   TICK_RATE,
 } from '../../src/sim';
 
-describe('M1-6b-1: 10 enemy archetypes, 6 interruptible bosses, and 30-wave campaign', () => {
-  it('defines 10 regular enemy archetypes, 6 unique bosses on waves 5/10/15/20/25/30, and 30 full waves', () => {
-    expect(REGULAR_ENEMY_IDS).toHaveLength(10);
+describe('M1-6b-1: enemy archetypes, 6 interruptible bosses, and 30-wave campaign', () => {
+  it('defines >=12 regular enemy archetypes, 6 unique bosses on waves 5/10/15/20/25/30, and 30 full waves', () => {
+    expect(REGULAR_ENEMY_IDS.length).toBeGreaterThanOrEqual(12);
     expect(BOSS_ENEMY_IDS).toHaveLength(6);
-    expect(ALL_ENEMY_IDS).toHaveLength(16);
-    expect(new Set(ALL_ENEMY_IDS.map((id) => ENEMY_DEFS[id].name)).size).toBe(16);
+    expect(ALL_ENEMY_IDS).toHaveLength(REGULAR_ENEMY_IDS.length + BOSS_ENEMY_IDS.length);
+    expect(new Set(ALL_ENEMY_IDS.map((id) => ENEMY_DEFS[id].name)).size).toBe(ALL_ENEMY_IDS.length);
     expect(M1_FULL_WAVES).toHaveLength(30);
 
     const bossWaves = [5, 10, 15, 20, 25, 30];
@@ -27,7 +27,7 @@ describe('M1-6b-1: 10 enemy archetypes, 6 interruptible bosses, and 30-wave camp
     }
     expect(seenBosses.size).toBe(6);
 
-    // Every single one of the 10 regular archetypes appears in the 30-wave campaign
+    // Every single one of the 12 regular archetypes appears in the 30-wave campaign
     const seenRegulars = new Set<string>();
     for (const waveDef of M1_FULL_WAVES) {
       for (const g of waveDef.groups) {
@@ -39,7 +39,7 @@ describe('M1-6b-1: 10 enemy archetypes, 6 interruptible bosses, and 30-wave camp
         expect(new Set(ids).size).toBe(ids.length);
       }
     }
-    expect(seenRegulars.size).toBe(10);
+    expect(seenRegulars.size).toBe(REGULAR_ENEMY_IDS.length);
   });
 
   it('enforces flying anti-air (+25% highland dmg, knockback immunity) and stealth detection / ult reveal', () => {

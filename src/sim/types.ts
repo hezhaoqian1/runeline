@@ -70,7 +70,9 @@ export type EnemyId =
   | 'boss_w15_frostgale'
   | 'boss_w20_healer_king'
   | 'boss_w25_ember_titan'
-  | 'boss_w30_ink_sovereign';
+  | 'boss_w30_ink_sovereign'
+  | 'banner_spirit'
+  | 'horn_charger';
 export type GamePhase = 'draft' | 'prep' | 'wave' | 'reward' | 'victory' | 'defeat';
 export type DamageSource = 'basic' | 'splash' | 'burn' | 'ult' | 'synergy';
 export type ZoneKind = 'gold_slash_flash' | 'ult_telegraph_fire' | 'frost_seal' | 'shadow_seal';
@@ -409,6 +411,12 @@ export interface EnemyDef {
   readonly healRadius?: number;
   readonly healRatio?: number;
   readonly explodeRadius?: number;
+  readonly bannerInterval?: number;
+  readonly bannerRadius?: number;
+  readonly bannerShieldRatio?: number;
+  readonly bannerHasteSec?: number;
+  readonly chargeInterval?: number;
+  readonly chargeDuration?: number;
   readonly bossSkillInterval?: number;
   readonly bossSkillName?: string;
 }

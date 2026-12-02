@@ -363,7 +363,10 @@ export function formatRewardContextPills(
       if (nextWave.groups.some((g) => g.enemyId === 'mist_shade')) traits.push('隐身');
       if (nextWave.groups.some((g) => g.enemyId === 'gale_moth')) traits.push('飞行');
       if (nextWave.groups.some((g) => g.enemyId === 'lotus_mender')) traits.push('治疗');
-      if (nextWave.groups.some((g) => g.enemyId === 'ward_turtle')) traits.push('护盾');
+      if (nextWave.groups.some((g) => g.enemyId === 'ward_turtle' || g.enemyId === 'banner_spirit')) {
+        traits.push('护盾');
+      }
+      if (nextWave.groups.some((g) => g.enemyId === 'horn_charger')) traits.push('冲阵');
       if (traits.length > 0) {
         pills.push({ text: `下波第${snapshot.wave}波 · 含${traits.slice(0, 2).join('/')}`, tone: 'normal' });
       }
@@ -776,11 +779,12 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
     }
     if (eff.vsFlyingDamageMult || eff.vsStealthDamageMult) {
       const nextWave = getUpcomingWaveDef(snapshot);
-      const hasAirOrStealth = Boolean(
-        nextWave?.groups.some(
-          (g) => ENEMY_DEFS[g.enemyId].isFlying || ENEMY_DEFS[g.enemyId].isStealth,
-        ),
-      );
+      const hasAirOrStealth =
+        Boolean(
+          nextWave?.groups.some(
+            (g) => ENEMY_DEFS[g.enemyId].isFlying || ENEMY_DEFS[g.enemyId].isStealth,
+          ),
+        ) || (snapshot.endlessMode && snapshot.endlessAffixes.includes('shroud_mist'));
       return hasAirOrStealth
         ? { text: '下波含飞行/潜行敌 · 射程+8% / 对空+28% / 反隐+18%', tone: 'good' }
         : { text: `全队 ${teamCount} 名英雄射程+8% · 对空+28% / 反隐+18%`, tone: 'good' };
@@ -788,7 +792,11 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
     if (eff.shieldDamageBonus) {
       const nextWave = getUpcomingWaveDef(snapshot);
       const hasShieldNext =
-        Boolean(nextWave?.groups.some((g) => (ENEMY_DEFS[g.enemyId].shieldRatio ?? 0) > 0)) ||
+        Boolean(
+          nextWave?.groups.some(
+            (g) => (ENEMY_DEFS[g.enemyId].shieldRatio ?? 0) > 0 || (ENEMY_DEFS[g.enemyId].bannerShieldRatio ?? 0) > 0,
+          ),
+        ) ||
         snapshot.weeklyMutators.includes('mut_iron_vanguard') ||
         snapshot.endlessAffixes.includes('shield_tide');
       return hasShieldNext

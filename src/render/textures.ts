@@ -1274,6 +1274,102 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
     ctx.fillRect(cx + 14, cy + 5, 7, 4);
   });
 
+  // 11. 墨幡魅 (banner_spirit): 68x68 ceremonial ink standard-bearer with vermilion-gold battle banner & aura ring
+  createCanvasTexture(scene, enemyTextureKey('banner_spirit'), 68, 68, (ctx, w, h) => {
+    const cx = w / 2;
+    const cy = h / 2;
+    // Golden aura ring signaling ally-buff radius
+    ctx.strokeStyle = 'rgba(240, 199, 98, 0.55)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 27, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Cloaked ink spirit silhouette
+    ctx.fillStyle = '#1b1d24';
+    ctx.strokeStyle = '#f0c762';
+    ctx.lineWidth = 1.9;
+    ctx.beginPath();
+    ctx.moveTo(cx + 17, cy);
+    ctx.quadraticCurveTo(cx + 8, cy - 17, cx - 14, cy - 13);
+    ctx.lineTo(cx - 21, cy);
+    ctx.lineTo(cx - 14, cy + 13);
+    ctx.quadraticCurveTo(cx + 8, cy + 17, cx + 17, cy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Upright ceremonial pole + vermilion-gold war-banner pennant
+    ctx.strokeStyle = '#f6d475';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(cx - 2, cy - 23);
+    ctx.lineTo(cx - 2, cy + 20);
+    ctx.stroke();
+
+    ctx.fillStyle = '#c5422c';
+    ctx.strokeStyle = '#fff1c1';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 21);
+    ctx.lineTo(cx + 21, cy - 13);
+    ctx.lineTo(cx + 15, cy - 5);
+    ctx.lineTo(cx + 21, cy + 3);
+    ctx.lineTo(cx, cy + 5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  });
+
+  // 12. 冲阵角魅 (horn_charger): 70x70 forward-lunging armored ink ram with curved ivory-gold horns
+  createCanvasTexture(scene, enemyTextureKey('horn_charger'), 70, 70, (ctx, w, h) => {
+    const cx = w / 2;
+    const cy = h / 2;
+    // Ground shadow
+    ctx.fillStyle = 'rgba(18, 20, 24, 0.3)';
+    ctx.beginPath();
+    ctx.ellipse(cx - 2, cy + 3, 24, 19, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Sweeping forward curved charge horns (ivory-gold)
+    ctx.fillStyle = '#f5dfb0';
+    ctx.strokeStyle = '#b98324';
+    ctx.lineWidth = 1.6;
+    for (const sign of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + 6, cy + sign * 8);
+      ctx.quadraticCurveTo(cx + 22, cy + sign * 22, cx + 31, cy + sign * 9);
+      ctx.quadraticCurveTo(cx + 19, cy + sign * 14, cx + 11, cy + sign * 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Compact horned charging body
+    ctx.fillStyle = '#1b191d';
+    ctx.strokeStyle = '#e06444';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(cx + 21, cy);
+    ctx.lineTo(cx + 10, cy - 15);
+    ctx.lineTo(cx - 13, cy - 16);
+    ctx.lineTo(cx - 24, cy - 8);
+    ctx.lineTo(cx - 20, cy);
+    ctx.lineTo(cx - 24, cy + 8);
+    ctx.lineTo(cx - 13, cy + 16);
+    ctx.lineTo(cx + 10, cy + 15);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Vermilion shoulder ridge + glowing amber eyes
+    ctx.fillStyle = '#c5422c';
+    ctx.fillRect(cx - 9, cy - 9, 13, 18);
+    ctx.fillStyle = '#fff0b3';
+    ctx.fillRect(cx + 10, cy - 6, 5, 3);
+    ctx.fillRect(cx + 10, cy + 3, 5, 3);
+  });
+
   // ===== 6 Oversized Towering Boss Silhouettes (104x104) =====
   const bossSpecs: readonly {
     id: EnemyId;

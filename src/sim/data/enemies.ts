@@ -1,16 +1,18 @@
 import type { EnemyDef, EnemyId } from '../types';
 
 /**
- * 10 Original Mountain-Spirit Enemy Archetypes + 6 Original Bosses (Waves 5/10/15/20/25/30).
+ * 12 Original Mountain-Spirit Enemy Archetypes + 6 Original Bosses (Waves 5/10/15/20/25/30).
  * Every archetype enforces a distinct tactical counter:
  * - Highland anti-air (风纸蛾)
  * - Stealth detection / reveal ults (隐雾魅)
- * - Priority snipe / burst (招魂符师, 青莲医魅)
+ * - Priority snipe / burst (招魂符师, 青莲医魅, 墨幡魅)
  * - AoE / splash (裂墨魁)
- * - Shield shatter with ults (玄盾龟魅)
+ * - Shield shatter with ults (玄盾龟魅, 墨幡魅)
  * - Freeze-before-kill (爆炭魅)
+ * - Knockback / freeze charge-interrupt into vuln window (冲阵角魅)
  * - High-armor & CC-resistant elites (石甲魅, 赤纹巡山魁)
  * - 6 Bosses with 1.2s red-telegraphed skills interruptible by manual ults!
+ * Indices 0..15 remain frozen; new regular spirits append strictly at 16+.
  */
 export const ENEMY_DEFS: Readonly<Record<EnemyId, EnemyDef>> = {
   // ===== 10 Enemy Archetypes =====
@@ -211,6 +213,33 @@ export const ENEMY_DEFS: Readonly<Record<EnemyId, EnemyDef>> = {
     kbResist: 0.85,
     bossSkillInterval: 6.0,
     bossSkillName: '墨潮覆岳',
+  },
+
+  // ===== Block 5: 2 Additional Original Mountain-Spirit Archetypes (indices 16..17) =====
+  banner_spirit: {
+    id: 'banner_spirit',
+    name: '墨幡魅',
+    maxHp: 175,
+    speed: 52,
+    armor: 14,
+    leakDamage: 2,
+    radius: 15,
+    bannerInterval: 4.4,
+    bannerRadius: 145,
+    bannerShieldRatio: 0.18,
+    bannerHasteSec: 1.4,
+  },
+  horn_charger: {
+    id: 'horn_charger',
+    name: '冲阵角魅',
+    maxHp: 245,
+    speed: 50,
+    armor: 26,
+    leakDamage: 3,
+    radius: 16,
+    kbResist: 0.2,
+    chargeInterval: 4.8,
+    chargeDuration: 2.2,
   },
 };
 
