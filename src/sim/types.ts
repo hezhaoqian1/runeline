@@ -538,7 +538,11 @@ export type PuzzleTrialId =
   | 'pz_05_spiral_choke'
   | 'pz_06_resonance_exempt'
   | 'pz_07_shield_shatter'
-  | 'pz_08_ember_freeze';
+  | 'pz_08_ember_freeze'
+  | 'pz_09_charge_breaker'
+  | 'pz_10_banner_snipe'
+  | 'pz_11_moxiao_crescendo'
+  | 'pz_12_dual_spirits_finale';
 
 export interface PuzzleHeroPlacement {
   readonly slotIndex: number;

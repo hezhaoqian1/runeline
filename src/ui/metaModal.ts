@@ -363,7 +363,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
           <div class="meta-daily-main">
             <div class="meta-daily-head">
               <span class="meta-puzzle-title">⚔ 残局演武 · 战术破阵印章（${doneCount} / ${ALL_PUZZLE_IDS.length}）</span>
-              <span class="meta-puzzle-sub">${doneCount === ALL_PUZZLE_IDS.length ? '🏆 八关圆满破阵！' : '1–2 波精调残局 · 首通赠墨晶并归档最佳复播'}</span>
+              <span class="meta-puzzle-sub">${doneCount === ALL_PUZZLE_IDS.length ? `🏆 全 ${ALL_PUZZLE_IDS.length} 关圆满破阵！` : '1–2 波精调残局 · 首通赠墨晶并归档最佳复播'}</span>
             </div>
             <div class="meta-puzzle-seals">${sealsHtml}</div>
           </div>

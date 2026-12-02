@@ -119,7 +119,7 @@ export function renderPuzzleModalBody(state: PuzzleModalViewState): string {
     </div>
     ${noticeHtml}
     <div class="puzzle-isolation-note">
-      ⚔ 每关均为 60Hz 确定性精调残局：固定阵容、地形与波次，检验换位防空、连招绝机、红警破招与碎盾消爆。每关首通即盖印并获赠一次性局外墨晶（不污染正式榜/图鉴/断点续打），最佳破阵回放自动归档可随时复播或复制 RL2 分享码晒解。
+      ⚔ 每关均为 60Hz 确定性精调残局：固定阵容、地形与波次，检验换位防空、连招绝机、红警破招、碎盾消爆与断冲斩幡。每关首通即盖印并获赠一次性局外墨晶（不污染正式榜/图鉴/断点续打），最佳破阵回放自动归档可随时复播或复制 RL2 分享码晒解。
     </div>
     <div class="puzzle-grid">${cardsHtml}</div>
   `;

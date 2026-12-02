@@ -1,7 +1,7 @@
 import type { PuzzleTrialDef, PuzzleTrialId } from '../types';
 
 /**
- * 8 Curated Tactical Puzzle Trials (「残局演武」) covering every flagship mechanic of Runeline:
+ * 12 Curated Tactical Puzzle Trials (「残局演武」) covering every flagship mechanic of Runeline:
  * 1. Highland anti-air swap (风纸蛾)
  * 2. Frost -> Flame combo chain (✦连招绝机)
  * 3. 1.2s Boss red-telegraph interrupt (镇崖石王 · 墨劫飞升)
@@ -10,6 +10,10 @@ import type { PuzzleTrialDef, PuzzleTrialId } from '../types';
  * 6. Ascension 3 (3层·绝境) 3s resonance-shock exemption via combo chain (望星雪岭)
  * 7. 2.0x 破阵绝机 shield shatter vs healer escort (玄盾龟魅 + 青莲医魅)
  * 8. 2-wave finale: freeze-to-cancel 爆炭魅 death-haste + flying Boss 裂风墨鹏 interrupt
+ * 9. Horn Charger sprint-break into 25% vuln + shield-bulwark burn payoff (冲阵角魅 · 青崖山径)
+ * 10. Banner Spirit freeze-pause + highland anti-air/stealth & ink-breaker shatter (墨幡魅 · 幽涧回廊 · 墨劫)
+ * 11. Moxiao armor-ignore crescendo chained behind setup debuffs + combo tempo (墨箫连携 · 望星雪岭 · 墨劫)
+ * 12. 2-wave 3-terrain Abyss Seal grand finale uniting all 4 new heroes vs both new spirits & 枯莲法相 (太极墨涡 · 绝境)
  *
  * Every trial is deterministically verified to:
  * - FAIL if played passively (no swaps / no manual ults)
@@ -281,6 +285,146 @@ export const PUZZLE_TRIAL_DEFS: Readonly<Record<PuzzleTrialId, PuzzleTrialDef>> 
     tacticalHint: '第 1 波用凛砚/冰嶂先冻结爆炭魅再收割阻止自爆加速；第 2 波盯紧裂风墨鹏「疾风掠径」红警破招，靠双高台星刃+金戈集火斩首。',
     rewardShards: 40,
   },
+
+  pz_09_charge_breaker: {
+    id: 'pz_09_charge_breaker',
+    index: 9,
+    title: '断冲伏击',
+    subtitle: '重排隘口与泉眼，趁冲阵角魅加速冲锋瞬间冰退断冲打 25% 易伤',
+    tagLabel: '断冲易伤',
+    seed: 130909,
+    mapId: 'qingya_trail',
+    difficulty: 'normal',
+    baseHp: 3,
+    placements: [
+      { slotIndex: 0, heroId: 'chigang', star: 1, initialEnergy: 75 },
+      { slotIndex: 3, heroId: 'luodun', star: 1, initialEnergy: 80 },
+      { slotIndex: 6, heroId: 'bingzhang', star: 1, initialEnergy: 80 },
+    ],
+    starterRunes: ['rune_shield_bulwark', 'rune_burn_catalyst'],
+    waves: [
+      {
+        wave: 1,
+        name: '角魅冲阵',
+        groups: [
+          { enemyId: 'horn_charger', count: 8, startTime: 0.4, interval: 1.25, hpScale: 8.0 },
+          { enemyId: 'ink_runner', count: 14, startTime: 0.9, interval: 0.55, hpScale: 4.8 },
+        ],
+      },
+    ],
+    objectiveText: '守住 3 点阵眼，在冲阵角魅冲锋期击退/冰封断冲并借护盾反打全歼',
+    tacticalHint: '备战把赤罡/冰嶂换上 #3/#6 泉眼，熔壁换入 #2 隘口；等角魅冲锋加速时用冰嶂或熔壁断冲挂 25% 易伤并筑盾，再接赤罡焚群吃满玄垣反震与烬墨引燃。',
+    rewardShards: 35,
+  },
+
+  pz_10_banner_snipe: {
+    id: 'pz_10_banner_snipe',
+    index: 10,
+    title: '斩幡破盾',
+    subtitle: '2层·墨劫下换上双高台速斩墨幡魅，冰封断旗并借破墨镇盾清场',
+    tagLabel: '断旗破盾',
+    seed: 131010,
+    mapId: 'youjian_ravine',
+    difficulty: 'ink_tribulation',
+    baseHp: 5,
+    placements: [
+      { slotIndex: 1, heroId: 'xueya', star: 1, initialEnergy: 90 },
+      { slotIndex: 2, heroId: 'xingren', star: 1, initialEnergy: 90 },
+      { slotIndex: 3, heroId: 'linyan', star: 1, initialEnergy: 95 },
+      { slotIndex: 7, heroId: 'qingsuo', star: 1, initialEnergy: 95 },
+    ],
+    starterRunes: ['rune_ink_breaker', 'rune_sky_hunter'],
+    waves: [
+      {
+        wave: 1,
+        name: '墨幡护阵',
+        groups: [
+          { enemyId: 'banner_spirit', count: 6, startTime: 0.5, interval: 1.4, hpScale: 12.0 },
+          { enemyId: 'gale_moth', count: 15, startTime: 0.9, interval: 0.6, hpScale: 10.0 },
+          { enemyId: 'mist_shade', count: 8, startTime: 1.8, interval: 1.0, hpScale: 9.5 },
+        ],
+      },
+    ],
+    objectiveText: '在 2层·墨劫下消除地形错配惩罚，遏制墨幡魅叠盾并歼灭飞蛾与潜影',
+    tacticalHint: '备战必把雪鸦/星刃换上 #4/#8 高台，凛砚/青梭换去 #5/#1 泉眼；用凛砚冰封暂停墨幡计时，青梭起手后接星刃/雪鸦吃破墨镇盾与御空收割。',
+    rewardShards: 35,
+  },
+
+  pz_11_moxiao_crescendo: {
+    id: 'pz_11_moxiao_crescendo',
+    index: 11,
+    title: '墨箫绝响',
+    subtitle: '先手挂破甲易伤印记，再以墨箫无视甲连携引爆连珠御气收割重甲',
+    tagLabel: '断音连携',
+    seed: 131111,
+    mapId: 'star_summit',
+    difficulty: 'ink_tribulation',
+    baseHp: 5,
+    placements: [
+      { slotIndex: 3, heroId: 'moxiao', star: 1, initialEnergy: 95 },
+      { slotIndex: 4, heroId: 'jinge', star: 1, initialEnergy: 90 },
+      { slotIndex: 2, heroId: 'moyu', star: 1, initialEnergy: 95 },
+      { slotIndex: 5, heroId: 'yexing', star: 1, initialEnergy: 95 },
+    ],
+    starterRunes: ['rune_combo_tempo', 'rune_debuff_surge'],
+    waves: [
+      {
+        wave: 1,
+        name: '铁甲断音',
+        groups: [
+          { enemyId: 'elite_warden', count: 3, startTime: 0.6, interval: 2.9, hpScale: 6.2 },
+          { enemyId: 'stone_brute', count: 7, startTime: 1.0, interval: 1.05, hpScale: 8.1 },
+          { enemyId: 'ward_turtle', count: 5, startTime: 2.4, interval: 1.35, hpScale: 7.6 },
+        ],
+      },
+    ],
+    objectiveText: '在 2层·墨劫下归位高台并严格先起手后收割，击穿巡山魁与铁甲龟阵',
+    tacticalHint: '备战把墨箫/金戈换上 #3/#6 高台，墨御落 #4 隘口、夜星回 #7 泉眼；先按夜星/墨御/金戈挂破甲易伤起手印记，立刻接墨箫「裂甲断音」吃满连珠御气与裂势追击。',
+    rewardShards: 40,
+  },
+
+  pz_12_dual_spirits_finale: {
+    id: 'pz_12_dual_spirits_finale',
+    index: 12,
+    title: '双魅合围',
+    subtitle: '3层·绝境终极双波：四位新将三地形归位，破盾断冲并斩杀枯莲法相',
+    tagLabel: '双魅终试',
+    seed: 131212,
+    mapId: 'ink_spiral',
+    difficulty: 'abyss_seal',
+    baseHp: 6,
+    placements: [
+      { slotIndex: 1, heroId: 'moxiao', star: 2, initialEnergy: 95 },
+      { slotIndex: 2, heroId: 'xueya', star: 2, initialEnergy: 90 },
+      { slotIndex: 3, heroId: 'chigang', star: 2, initialEnergy: 90 },
+      { slotIndex: 4, heroId: 'luodun', star: 2, initialEnergy: 95 },
+      { slotIndex: 6, heroId: 'qingsuo', star: 2, initialEnergy: 95 },
+    ],
+    starterRunes: ['rune_ink_breaker', 'rune_combo_tempo', 'rune_shield_bulwark'],
+    waves: [
+      {
+        wave: 1,
+        name: '旗角交锋',
+        groups: [
+          { enemyId: 'horn_charger', count: 5, startTime: 0.6, interval: 1.55, hpScale: 2.25 },
+          { enemyId: 'banner_spirit', count: 3, startTime: 1.1, interval: 2.35, hpScale: 2.15 },
+          { enemyId: 'ward_turtle', count: 4, startTime: 2.2, interval: 1.6, hpScale: 2.1 },
+        ],
+      },
+      {
+        wave: 2,
+        name: '枯莲双魅',
+        groups: [
+          { enemyId: 'boss_w20_healer_king', count: 1, startTime: 0.6, interval: 1.0, hpScale: 0.95 },
+          { enemyId: 'horn_charger', count: 3, startTime: 2.4, interval: 2.4, hpScale: 1.95 },
+          { enemyId: 'banner_spirit', count: 2, startTime: 3.4, interval: 3.0, hpScale: 1.95 },
+        ],
+      },
+    ],
+    objectiveText: '3层·绝境连过两波！归位三地形、断冲破盾，并红警打断斩杀枯莲法相',
+    tacticalHint: '备战把墨箫/雪鸦换上 #7/#5 高台、赤罡/青梭去 #6/#1 泉眼、熔壁守 #3 内圈隘口；第 1 波熔壁击退断冲再接赤罡焚盾，第 2 波留大招破枯莲红警并用青梭→墨箫连招豁免收割。',
+    rewardShards: 50,
+  },
 };
 
 export const ALL_PUZZLE_IDS: readonly PuzzleTrialId[] = [
@@ -292,6 +436,10 @@ export const ALL_PUZZLE_IDS: readonly PuzzleTrialId[] = [
   'pz_06_resonance_exempt',
   'pz_07_shield_shatter',
   'pz_08_ember_freeze',
+  'pz_09_charge_breaker',
+  'pz_10_banner_snipe',
+  'pz_11_moxiao_crescendo',
+  'pz_12_dual_spirits_finale',
 ];
 
 export function isValidPuzzleId(val: unknown): val is PuzzleTrialId {

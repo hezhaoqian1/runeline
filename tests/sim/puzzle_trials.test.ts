@@ -262,6 +262,148 @@ const PUZZLE_SOLUTIONS: Readonly<Record<PuzzleTrialId, PuzzleSolutionPolicy>> = 
       return null;
     },
   },
+
+  // #9 断冲伏击: swap chigang (#0->#2 spring), luodun (#3->#1 choke), bingzhang (#6->#5 spring);
+  // break charging horn_chargers with bingzhang/luodun into 25% vuln, then sweep burning packs with chigang
+  pz_09_charge_breaker: {
+    prepSwaps: [
+      [0, 2],
+      [3, 1],
+      [6, 5],
+    ],
+    decideUltSlot: (sim) => {
+      const snap = sim.getSnapshot();
+      const hasChargingHorn = snap.enemies.some(
+        (e) => e.type === 'horn_charger' && e.hasteTimer > 0 && e.freezeTimer <= 0,
+      );
+      // Immediately cancel active horn_charger sprint with bingzhang (#5) or luodun (#1)
+      if (hasChargingHorn) {
+        for (const slot of [5, 1]) {
+          const h = snap.slots[slot];
+          if (!h || h.energy < h.maxEnergy) continue;
+          const p = sim.previewUlt(slot);
+          if (p && p.grade !== 'early' && p.hitCount >= 2) return slot;
+        }
+      }
+      // Open with bingzhang (#5) / luodun (#1) to build shield & burn, then sweep with chigang (#2)
+      for (const slot of [5, 1, 2]) {
+        const h = snap.slots[slot];
+        if (!h || h.energy < h.maxEnergy) continue;
+        const p = sim.previewUlt(slot);
+        if (!p) continue;
+        if (p.grade === 'perfect' || p.comboCount >= 2 || p.maxDangerRatio >= 0.72) {
+          return slot;
+        }
+      }
+      return null;
+    },
+  },
+
+  // #10 斩幡破盾: swap xueya (#1->#3 highland), xingren (#2->#7 highland), linyan (#3->#4 spring), qingsuo (#7->#0 spring)
+  // Note: swaps execute sequentially — [3, 4] moves linyan to #4, [7, 0] moves qingsuo to #0, [1, 3] xueya to #3, [2, 7] xingren to #7
+  pz_10_banner_snipe: {
+    prepSwaps: [
+      [3, 4],
+      [7, 0],
+      [1, 3],
+      [2, 7],
+    ],
+    decideUltSlot: (sim) => {
+      const snap = sim.getSnapshot();
+      // Lead with linyan (#4) freeze to pause banner_spirit timer, or qingsuo (#0) setup, then xingren (#7) / xueya (#3) shatter
+      for (const slot of [4, 0, 7, 3]) {
+        const h = snap.slots[slot];
+        if (!h || h.energy < h.maxEnergy) continue;
+        const p = sim.previewUlt(slot);
+        if (!p) continue;
+        if (p.ultConflict && p.maxDangerRatio < 0.85) continue;
+        if (p.grade === 'perfect' || p.comboCount >= 2 || p.maxDangerRatio >= 0.74) {
+          return slot;
+        }
+      }
+      return null;
+    },
+  },
+
+  // #11 墨箫绝响: swap yexing (#5->#6 spring), jinge (#4->#5 highland), moyu (#2->#3 choke, swaps moxiao to #2 highland!)
+  pz_11_moxiao_crescendo: {
+    prepSwaps: [
+      [5, 6],
+      [4, 5],
+      [2, 3],
+    ],
+    decideUltSlot: (sim) => {
+      const snap = sim.getSnapshot();
+      // Setup debuffs first (yexing #6 / moyu #3 / jinge #5), then cash in moxiao (#2) on combo-marked targets
+      const moxiao = snap.slots[2];
+      if (moxiao && moxiao.energy >= moxiao.maxEnergy) {
+        const p = sim.previewUlt(2);
+        if (p && !p.ultConflict && (p.comboCount >= 2 || p.maxDangerRatio >= 0.78)) {
+          return 2;
+        }
+      }
+      for (const slot of [6, 3, 5, 2]) {
+        const h = snap.slots[slot];
+        if (!h || h.energy < h.maxEnergy) continue;
+        const p = sim.previewUlt(slot);
+        if (!p) continue;
+        if (p.ultConflict && p.maxDangerRatio < 0.85) continue;
+        if (p.grade === 'perfect' || p.comboCount >= 2 || p.maxDangerRatio >= 0.75) {
+          return slot;
+        }
+      }
+      return null;
+    },
+  },
+
+  // #12 双魅合围: swap qingsuo (#6->#0 spring), moxiao (#1->#6 highland), chigang (#3->#5 spring), luodun (#4->#2 choke, swaps xueya to #4 highland!)
+  pz_12_dual_spirits_finale: {
+    prepSwaps: [
+      [6, 0],
+      [1, 6],
+      [3, 5],
+      [4, 2],
+    ],
+    decideUltSlot: (sim) => {
+      const snap = sim.getSnapshot();
+      if (snap.anyBossTelegraph) {
+        for (const slot of [0, 2, 6, 5, 4]) {
+          const h = snap.slots[slot];
+          if (!h || h.energy < h.maxEnergy) continue;
+          const p = sim.previewUlt(slot);
+          if (p?.willInterruptBoss) return slot;
+        }
+      }
+      const bossAlive = snap.activeBoss !== null && snap.activeBoss !== undefined;
+      const readyCount = snap.heroes.filter((h) => h.energy >= h.maxEnergy).length;
+      if (bossAlive && readyCount <= 1) return null;
+
+      // Break charging horn_charger with luodun (#2) knockback
+      const hasChargingHorn = snap.enemies.some(
+        (e) => e.type === 'horn_charger' && e.hasteTimer > 0 && e.freezeTimer <= 0,
+      );
+      if (hasChargingHorn) {
+        const luodun = snap.slots[2];
+        if (luodun && luodun.energy >= luodun.maxEnergy) {
+          const p = sim.previewUlt(2);
+          if (p && !p.ultConflict && p.grade !== 'early' && p.hitCount >= 2) return 2;
+        }
+      }
+
+      // Setup with qingsuo (#0), then combo-exempt payoff with moxiao (#6) / chigang (#5) / xueya (#4) / luodun (#2)
+      for (const slot of [0, 6, 5, 2, 4]) {
+        const h = snap.slots[slot];
+        if (!h || h.energy < h.maxEnergy) continue;
+        const p = sim.previewUlt(slot);
+        if (!p) continue;
+        if (p.ultConflict && p.maxDangerRatio < 0.86) continue;
+        if (p.grade === 'perfect' || p.comboCount >= 2 || p.maxDangerRatio >= 0.76) {
+          return slot;
+        }
+      }
+      return null;
+    },
+  },
 };
 
 function solvePuzzle(puzzleId: PuzzleTrialId, prepWaitTicks = 0) {
@@ -312,9 +454,9 @@ function solvePuzzle(puzzleId: PuzzleTrialId, prepWaitTicks = 0) {
   };
 }
 
-describe('M13-3a: Curated Tactical Puzzle Trials (残局演武)', () => {
-  it('defines 8 valid, well-structured trials covering all 4 maps and 240 total ink shards', () => {
-    expect(ALL_PUZZLE_IDS).toHaveLength(8);
+describe('M13-3a / Block 6: Curated Tactical Puzzle Trials (残局演武 · 12关)', () => {
+  it('defines 12 valid, well-structured trials covering all 4 maps and 400 total ink shards', () => {
+    expect(ALL_PUZZLE_IDS).toHaveLength(12);
     const seenMaps = new Set<string>();
     const seenDiffs = new Set<string>();
     let totalShards = 0;
@@ -350,7 +492,7 @@ describe('M13-3a: Curated Tactical Puzzle Trials (残局演武)', () => {
 
     expect(seenMaps.size).toBe(4);
     expect(seenDiffs.size).toBe(3);
-    expect(totalShards).toBe(240);
+    expect(totalShards).toBe(400);
     expect(isValidPuzzleId('bogus_id')).toBe(false);
     expect(isValidPuzzleId('toString')).toBe(false);
   });
@@ -383,7 +525,11 @@ describe('M13-3a: Curated Tactical Puzzle Trials (残局演武)', () => {
         `${puzzleId} tactical solution should win (wave=${solved.snapshot.wave}, hp=${solved.snapshot.baseHp})`,
       ).toBe('victory');
       expect(solved.snapshot.baseHp).toBeGreaterThan(0);
-      if (puzzleId === 'pz_03_boss_interrupt' || puzzleId === 'pz_08_ember_freeze') {
+      if (
+        puzzleId === 'pz_03_boss_interrupt' ||
+        puzzleId === 'pz_08_ember_freeze' ||
+        puzzleId === 'pz_12_dual_spirits_finale'
+      ) {
         expect(solved.bossInterrupts).toBeGreaterThanOrEqual(1);
       }
 
@@ -407,6 +553,48 @@ describe('M13-3a: Curated Tactical Puzzle Trials (残局演武)', () => {
       expect(verified.isStandardRules).toBe(false);
     });
   }
+
+  it('Block 6 (#9-#12): enforces real positioning & ult-timing choices (swapped no-ult & no-swap spam lose on all 4; swapped spam also loses on #11-#12)', () => {
+    const runPolicyMode = (puzzleId: PuzzleTrialId, doSwap: boolean, castUlts: boolean) => {
+      const def = getPuzzleDef(puzzleId)!;
+      const sim = new RunelineSim(def.seed, { puzzleId });
+      if (doSwap) {
+        const policy = PUZZLE_SOLUTIONS[puzzleId];
+        for (const [fromSlot, toSlot] of policy.prepSwaps ?? []) {
+          sim.issueCommand({ type: 'swap_slot', fromSlot, toSlot });
+        }
+      }
+      for (let guard = 0; guard < 10; guard++) {
+        const phase = sim.getPhase();
+        if (phase === 'victory' || phase === 'defeat') break;
+        if (phase === 'prep') sim.issueCommand({ type: 'start_wave' });
+        for (let t = 0; t < TICK_RATE * 150 && sim.getPhase() === 'wave'; t++) {
+          if (castUlts && t % 6 === 0) {
+            for (const h of sim.getSnapshot().heroes) {
+              if (h.energy >= h.maxEnergy) {
+                sim.issueCommand({ type: 'cast_ult', slotIndex: h.slotIndex });
+              }
+            }
+          }
+          sim.step(1);
+        }
+      }
+      return sim.getSnapshot().phase;
+    };
+
+    const block6Ids: readonly PuzzleTrialId[] = [
+      'pz_09_charge_breaker',
+      'pz_10_banner_snipe',
+      'pz_11_moxiao_crescendo',
+      'pz_12_dual_spirits_finale',
+    ];
+    for (const id of block6Ids) {
+      expect(runPolicyMode(id, true, false), `${id} swapped no-ult should fail`).toBe('defeat');
+      expect(runPolicyMode(id, false, true), `${id} no-swap spam should fail`).toBe('defeat');
+    }
+    expect(runPolicyMode('pz_11_moxiao_crescendo', true, true), 'pz_11 swapped spam should fail').toBe('defeat');
+    expect(runPolicyMode('pz_12_dual_spirits_finale', true, true), 'pz_12 swapped spam should fail').toBe('defeat');
+  });
 
   it('blocks puzzle anti-cheat exploits (recruit_hero, enter_endless, hybrid override options)', () => {
     const def = getPuzzleDef('pz_01_highland_antiair')!;
