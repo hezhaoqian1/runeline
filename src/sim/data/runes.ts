@@ -484,9 +484,9 @@ export const RUNE_DEFS: Readonly<Record<RuneId, RuneDef>> = {
     category: 'mechanic',
     rarity: 'rare',
     color: 'vermilion',
-    shortEffect: '对灼烧目标全队直伤+12%',
-    desc: '全队普攻与大招命中已灼烧目标时直接伤害额外 +12%（专注直伤追击，不与持续灼烧叠乘）。',
-    effects: { vsBurningDamageMult: 0.12 },
+    shortEffect: '对灼烧目标全队直伤+9%',
+    desc: '全队普攻与大招命中已灼烧目标时直接伤害额外 +9%（专注直伤追击，不与持续灼烧叠乘）。',
+    effects: { vsBurningDamageMult: 0.09 },
   },
   rune_combo_tempo: {
     id: 'rune_combo_tempo',

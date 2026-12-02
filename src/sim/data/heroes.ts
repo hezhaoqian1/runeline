@@ -18,8 +18,8 @@ export const STAR_MULTIPLIERS: Readonly<
 };
 
 /**
- * 16 Original Heroes covering all 15 unique unordered tag pairs of [焰, 霜, 锋, 盾, 星, 影]
- * plus a 16th flagship AoE bruiser (赤威: 焰/锋).
+ * 20 Original Heroes covering all 15 unique unordered tag pairs of [焰, 霜, 锋, 盾, 星, 影]
+ * plus 5 specialized synergy/counter archetypes (赤威/雪鸦/墨箫/赤罡/青梭).
  * Energy rates are tuned for ~2-4 decisive manual ults per wave across a deployed squad.
  */
 export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {

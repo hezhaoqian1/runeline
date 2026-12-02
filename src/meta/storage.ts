@@ -293,8 +293,10 @@ export interface PuzzleClearOutcome {
   readonly firstClear: boolean;
   readonly isNewBest: boolean;
   readonly shardsEarned: number;
+  readonly achievementShardsEarned?: number;
   readonly completedCount: number;
   readonly totalPuzzles: number;
+  readonly newlyUnlockedAchievements?: readonly AchievementDef[];
   readonly record?: PuzzleBestRecord;
   readonly error?: string;
 }
@@ -1246,8 +1248,8 @@ export function verifyWeeklyRunSubmission(
   replay: SimReplay,
   stateHash: string,
 ): WeeklyVerifyResult {
-  // Enforce current week's official 8-mutator ruleset while allowing runs started prior to a
-  // purely additive hero/rune catalog expansion (e.g. 40->44 runes) to finish and certify cleanly.
+  // Enforce current week's official 10-mutator ruleset while allowing runs started prior to a
+  // purely additive hero/rune catalog expansion (e.g. 40->44->48 runes) to finish and certify cleanly.
   const cfgCheck = validateWeeklyReplayConfig(weekKey, replay, { allowLegacyCatalogPool: true });
   if (!cfgCheck.ok) {
     return { ok: false, error: cfgCheck.error };
@@ -2641,7 +2643,8 @@ export class MetaProgressStore {
 
   /**
    * Verifies a 60Hz deterministic puzzle victory replay before stamping the trial seal
-   * and granting its one-time Ink-Shard reward. Never pollutes standard run/codex/achievement stats.
+   * and granting its one-time Ink-Shard reward. Never pollutes standard run/codex stats;
+   * evaluates mastery achievements (e.g. ach_puzzle_master) upon verified clear.
    */
   recordPuzzleClear(
     puzzleId: PuzzleTrialId,
@@ -2733,14 +2736,37 @@ export class MetaProgressStore {
     const prevRecord = this.data.puzzleRecords[puzzleId];
     const isNewBest = isBetterPuzzleScore(candidate, prevRecord);
     if (alreadyCleared && !isNewBest) {
+      const backfillAchievements = evaluateAchievements(this.data);
+      if (backfillAchievements.length === 0) {
+        return {
+          ok: true,
+          puzzleId,
+          firstClear: false,
+          isNewBest: false,
+          shardsEarned: 0,
+          completedCount,
+          totalPuzzles,
+          ...(prevRecord ? { record: prevRecord } : {}),
+        };
+      }
+      const backfillShards = backfillAchievements.reduce((sum, a) => sum + a.shardReward, 0);
+      for (const a of backfillAchievements) this.unlockedAchievementSet.add(a.id);
+      this.data = {
+        ...this.data,
+        inkShards: this.data.inkShards + backfillShards,
+        unlockedAchievements: ALL_ACHIEVEMENT_IDS.filter((id) => this.unlockedAchievementSet.has(id)),
+      };
+      this.save();
       return {
         ok: true,
         puzzleId,
         firstClear: false,
         isNewBest: false,
         shardsEarned: 0,
+        achievementShardsEarned: backfillShards,
         completedCount,
         totalPuzzles,
+        newlyUnlockedAchievements: backfillAchievements,
         ...(prevRecord ? { record: prevRecord } : {}),
       };
     }
@@ -2752,11 +2778,22 @@ export class MetaProgressStore {
       ...(isNewBest ? { [puzzleId]: candidate } : {}),
     };
     const shardsEarned = alreadyCleared ? 0 : def.rewardShards;
-    this.data = {
+    const candidateMeta: MetaProgressData = {
       ...this.data,
       inkShards: this.data.inkShards + shardsEarned,
       completedPuzzles: nextCompleted,
       puzzleRecords: nextRecords,
+    };
+    const newlyUnlockedAchievements = evaluateAchievements(candidateMeta);
+    const achievementShardsEarned = newlyUnlockedAchievements.reduce(
+      (sum, a) => sum + a.shardReward,
+      0,
+    );
+    for (const a of newlyUnlockedAchievements) this.unlockedAchievementSet.add(a.id);
+    this.data = {
+      ...candidateMeta,
+      inkShards: candidateMeta.inkShards + achievementShardsEarned,
+      unlockedAchievements: ALL_ACHIEVEMENT_IDS.filter((id) => this.unlockedAchievementSet.has(id)),
     };
     this.save();
     return {
@@ -2765,8 +2802,10 @@ export class MetaProgressStore {
       firstClear: !alreadyCleared,
       isNewBest,
       shardsEarned,
+      ...(achievementShardsEarned > 0 ? { achievementShardsEarned } : {}),
       completedCount: nextCompleted.length,
       totalPuzzles,
+      ...(newlyUnlockedAchievements.length > 0 ? { newlyUnlockedAchievements } : {}),
       record: isNewBest ? candidate : prevRecord,
     };
   }

@@ -115,10 +115,12 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
       'rune_emblem_blade',
       'rune_emblem_shadow',
       'rune_highland_crown',
+      'rune_ink_breaker',
       'rune_keen_blade',
       'rune_crit_edge',
       'rune_pierce_stone',
       'rune_debuff_surge',
+      'rune_combo_tempo',
       'rune_boss_slayer',
       'rune_sky_hunter',
       'rune_execute_seal',
@@ -160,6 +162,7 @@ export const ALL_ARCHETYPE_IDS: readonly BuildArchetypeId[] = Object.keys(
   BUILD_ARCHETYPES,
 ) as BuildArchetypeId[];
 
+// Pure non-consuming setup/control openers (matches engine.ts: heroes NOT in consumesSetupCombo that plant ultSetupTimer)
 const SETUP_ULT_HEROES: ReadonlySet<HeroId> = new Set([
   'jinge',
   'linyan',
@@ -170,6 +173,7 @@ const SETUP_ULT_HEROES: ReadonlySet<HeroId> = new Set([
   'moyu',
   'yexing',
   'qingsuo',
+  'jinsha',
 ]);
 
 const SHIELD_ULT_HEROES: ReadonlySet<HeroId> = new Set([
@@ -224,16 +228,22 @@ export function scoreHeroForArchetype(
   const ownedCopies1 =
     snapshot.heroes.filter((h) => h.id === heroId && h.star === 1).length +
     snapshot.bench.filter((b) => b.id === heroId && b.star === 1).length;
+  const hasAscendantStars = snapshot.weeklyMutators.includes('mut_ascendant_stars');
   if (ownedCopies1 >= 2) {
-    score += 36; // immediate 2★ or 3★ merge!
-  } else if (ownedCopies1 === 1 && snapshot.heroes.length >= 4) {
-    score += 11;
+    score += hasAscendantStars ? 50 : 36; // immediate 2★ or 3★ merge!
+  } else if (ownedCopies1 === 1 && (snapshot.heroes.length >= 4 || hasAscendantStars)) {
+    score += hasAscendantStars ? 19 : 11;
   }
 
   // Reward having at least one control/setup hero for reliable 破阵绝机 combos
   const hasSetup = snapshot.heroes.some((h) => SETUP_ULT_HEROES.has(h.id));
   if (!hasSetup && SETUP_ULT_HEROES.has(heroId)) {
     score += 12;
+  }
+  if (snapshot.weeklyMutators.includes('mut_status_amplify')) {
+    if (SETUP_ULT_HEROES.has(heroId) || BURN_BOT_HEROES.has(heroId)) {
+      score += 5;
+    }
   }
 
   // Reward AoE wave-clear early
@@ -330,6 +340,20 @@ export function scoreRuneForArchetype(
   if (runeId === 'rune_craft_ledger') {
     if (snapshot.runes.length >= 5) score += 3;
     else if (snapshot.runes.length >= 3) score += 1;
+  }
+  if (snapshot.weeklyMutators.includes('mut_status_amplify')) {
+    if (
+      runeId === 'rune_debuff_surge' ||
+      runeId === 'rune_combo_tempo' ||
+      runeId === 'rune_cinder_oil' ||
+      runeId === 'rune_burn_catalyst' ||
+      runeId === 'rune_burn_spread'
+    ) {
+      score += 6;
+    }
+  }
+  if (snapshot.weeklyMutators.includes('mut_ascendant_stars') && runeId === 'rune_star_resonance') {
+    score += 8;
   }
 
   // Low HP makes healing / shield / clutch runes high priority

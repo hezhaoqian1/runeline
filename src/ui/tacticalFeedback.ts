@@ -600,7 +600,7 @@ const ENEMY_INTEL_META: Readonly<Record<EnemyId, EnemyIntelMeta>> = {
     shortTrait: '幡',
     tone: 'gold',
     priority: 4,
-    counterHint: '每 4.4s 为 145px 周围敌军赋 18% 墨盾与加速，高台速斩或冰封断旗，破阵绝机集中碎盾',
+    counterHint: '每 4.4s 为 145px 周围敌军赋 14% 墨盾与加速，高台速斩或冰封断旗，破阵绝机集中碎盾',
   },
   ward_turtle: {
     shortTrait: '盾',

@@ -1054,7 +1054,7 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
     if (eff.burnDamageMult || eff.extraBurnExplodeRatio || eff.vsBurningDamageMult) {
       const ids = snapshot.heroes.filter((h) => BURN_HERO_IDS.has(h.id)).map((h) => h.id);
       const suffix = eff.vsBurningDamageMult
-        ? '（对灼烧直伤+12%）'
+        ? `（对灼烧直伤+${Math.round(eff.vsBurningDamageMult * 100)}%）`
         : eff.armorPenetration
           ? ` · 穿甲+${Math.round(eff.armorPenetration * 100)}%`
           : '';
