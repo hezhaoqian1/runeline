@@ -72,6 +72,7 @@ const FROST_CONTROL_HERO_IDS: ReadonlySet<HeroId> = new Set([
   'shuangxing',
   'shuangzhu',
   'xueya',
+  'xuanshu',
 ]);
 
 const KNOCKBACK_HERO_IDS: ReadonlySet<HeroId> = new Set([
@@ -161,6 +162,7 @@ const HERO_CARD_SUMMARY: Readonly<Record<HeroId, { readonly role: string; readon
   xueya: { role: '对空反隐', ultShort: '大招「霜羽掠影」· 155领跑群伤(对空/隐+30%)+2.5s轻减速' },
   moxiao: { role: '破甲暴击', ultShort: '大招「裂甲断音」· 145无视甲(破甲/易伤+25%)+3.5s破甲（先手可起手）' },
   chigang: { role: '守关双盾', ultShort: '大招「赤鼎焚疆」· 120群伤(已灼烧+25%)+4s灼烧，焚群筑2盾' },
+  xuanshu: { role: '霜星收割', ultShort: '大招「璇玑落寒」· 145群伤(非散阵碎盾+0.25，受控+35%无视甲)，中≥3受控返18能+友回5能' },
 };
 
 const HERO_CONCISE_PASSIVE: Readonly<Record<HeroId, string>> = {
@@ -184,6 +186,7 @@ const HERO_CONCISE_PASSIVE: Readonly<Record<HeroId, string>> = {
   xueya: '被动：可反隐；对空/受控 +30%伤，对空附20%减速',
   moxiao: '被动：可反隐；普攻穿甲30%，打破防敌+20%暴击',
   chigang: '被动：普攻附灼烧；对近阵眼(≥55%)敌 +35%伤',
+  xuanshu: '被动：溅射减速；受控/带盾敌+28%伤穿35%甲',
 };
 
 const CONCISE_SYNERGY_TIER_BONUS: Readonly<Record<Tag, Readonly<Record<2 | 4 | 6, string>>>> = {

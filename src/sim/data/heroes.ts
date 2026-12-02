@@ -18,8 +18,9 @@ export const STAR_MULTIPLIERS: Readonly<
 };
 
 /**
- * 20 Original Heroes covering all 15 unique unordered tag pairs of [焰, 霜, 锋, 盾, 星, 影]
- * plus 5 specialized synergy/counter archetypes (赤威/雪鸦/墨箫/赤罡/青梭).
+ * 21 Original Heroes covering all 15 unique unordered tag pairs of [焰, 霜, 锋, 盾, 星, 影]
+ * plus 6 specialized synergy/counter archetypes (赤威/雪鸦/墨箫/赤罡/青梭/璇枢),
+ * achieving exact 7-7-7-7-7-7 tag symmetry and exact 7-7-7 ideal terrain symmetry.
  * Energy rates are tuned for ~2-4 decisive manual ults per wave across a deployed squad.
  */
 export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
@@ -463,6 +464,28 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     ultDesc: '在最密敌群镇落赤铜重鼎，造成120点范围伤（非散阵对已灼烧目标+25%）并附4秒强灼烧；命中≥3名灼烧敌或灼烧首领筑2盾，否则筑1盾',
     ultRadius: 130,
   },
+  xuanshu: {
+    id: 'xuanshu',
+    name: '璇枢',
+    title: '凝星冰枢',
+    tags: ['霜', '星'],
+    color: 'cyan',
+    silhouette: 'astrolabe',
+    range: 210,
+    damage: 20,
+    attackInterval: 1.0,
+    splashRadius: 58,
+    projectileSpeed: 540,
+    maxEnergy: 100,
+    energyPerAttack: 4.6,
+    passiveEnergyPerSec: 1.2,
+    canDetectStealth: false,
+    passiveName: '霜星折射',
+    passiveDesc: '宽幅溅射施加22%减速（1.6秒）；攻击已受控或带墨盾目标伤害 +28% 且穿透 35% 护甲',
+    ultName: '璇玑落寒',
+    ultDesc: '140范围璇玑星阵造成145点范围伤（非散阵碎盾倍率+0.25，对已受控目标+35%且无视护甲）并附35%减速2.5秒；非散阵命中≥3名受控敌或受控首领返18能并令友军回5能',
+    ultRadius: 140,
+  },
 };
 
 export const ALL_HERO_IDS: readonly HeroId[] = Object.keys(HERO_DEFS) as HeroId[];
@@ -511,6 +534,7 @@ const CHOKE_IDEAL_HEROES: ReadonlySet<HeroId> = new Set([
   'jinsha',
   'shuangzhu',
   'moyu',
+  'xuanshu',
 ]);
 const SPRING_IDEAL_HEROES: ReadonlySet<HeroId> = new Set([
   'linyan',

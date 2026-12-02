@@ -907,6 +907,33 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
             ctx.closePath();
             ctx.fill();
             break;
+          case 'astrolabe':
+            // Xuanji jade-frost astrolabe rings ("璇玑冰枢") with 4-point star compass needle
+            ctx.lineWidth = 2.4;
+            ctx.beginPath();
+            ctx.arc(cx + 22, cy - 12, 13, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.ellipse(cx + 22, cy - 12, 13, 5.5, Math.PI / 5, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.ellipse(cx + 22, cy - 12, 13, 5.5, -Math.PI / 5, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.fillStyle = pal.soft;
+            ctx.beginPath();
+            ctx.moveTo(cx + 22, cy - 23);
+            ctx.lineTo(cx + 25.5, cy - 15.5);
+            ctx.lineTo(cx + 33, cy - 12);
+            ctx.lineTo(cx + 25.5, cy - 8.5);
+            ctx.lineTo(cx + 22, cy - 1);
+            ctx.lineTo(cx + 18.5, cy - 8.5);
+            ctx.lineTo(cx + 11, cy - 12);
+            ctx.lineTo(cx + 18.5, cy - 15.5);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+            break;
         }
       }
     });
