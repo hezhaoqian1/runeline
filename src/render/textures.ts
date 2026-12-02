@@ -789,6 +789,22 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
             ctx.quadraticCurveTo(cx + 20, cy - 16, cx + 30, cy - 34);
             ctx.stroke();
             break;
+          case 'flute':
+            ctx.fillRect(cx + 20, cy - 38, 6, 48);
+            ctx.strokeRect(cx + 20, cy - 38, 6, 48);
+            ctx.fillStyle = pal.soft;
+            for (const dy of [-28, -20, -12, -4]) {
+              ctx.beginPath();
+              ctx.arc(cx + 23, cy + dy, 1.4, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.strokeStyle = pal.soft;
+            ctx.lineWidth = 1.8;
+            ctx.beginPath();
+            ctx.moveTo(cx + 26, cy - 30);
+            ctx.quadraticCurveTo(cx + 34, cy - 22, cx + 31, cy - 10);
+            ctx.stroke();
+            break;
         }
       }
     });
