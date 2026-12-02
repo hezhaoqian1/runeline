@@ -111,23 +111,47 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
       unlockRequiresTier: 'ink_tribulation',
       unlockShortHint: '通2层解锁',
       affixes: ['shielded_vanguard', 'frost_resilience', 'veiled_raiders', 'deathward_pulse'],
-      enemyHpMult: 1.14,
-      enemyArmorBonus: 6,
+      enemyHpMult: 1.09,
+      enemyArmorBonus: 5,
       bossTelegraphMult: 0.65,
       bossSkillGateShock: 2,
       ultResonanceWindowSec: 3.0,
       ultConflictDamageMult: 0.45,
       mismatchedTerrainDamageMult: 0.8,
-      perfectUltBonusMult: 0.15,
+      perfectUltBonusMult: 0.45,
       earlyUltDamageMult: 0.55,
       baseHp: 14,
-      vanguardShieldRatio: 0.2,
-      ccResistFloor: 0.24,
+      vanguardShieldRatio: 0.19,
+      vanguardShieldCap: 0.52,
+      ccResistFloor: 0.2,
+      ccResistExtraForResistant: 0.05,
       repeatFreezeWindowSec: 6.0,
-      veiledStealthSec: 3.2,
+      veiledStealthSec: 1.8,
       bossSkillVeilSec: 2.5,
-      deathwardShieldRatio: 0.1,
+      deathwardShieldRatio: 0.05,
+      deathwardRadius: 95,
+      deathwardMaxTargets: 2,
     });
+
+    // Tier monotonicity guard: abyss_seal stays strictly harsher than ink_tribulation on every pressure axis,
+    // while rewarding skilled 破阵绝机 casts more generously.
+    const ink = DIFFICULTY_DEFS.ink_tribulation;
+    const abyss = DIFFICULTY_DEFS.abyss_seal;
+    expect(abyss.enemyHpMult).toBeGreaterThan(ink.enemyHpMult);
+    expect(abyss.enemyArmorBonus).toBeGreaterThan(ink.enemyArmorBonus);
+    expect(abyss.baseHp).toBeLessThan(ink.baseHp);
+    expect(abyss.bossTelegraphMult).toBeLessThan(ink.bossTelegraphMult);
+    expect(abyss.bossSkillGateShock).toBeGreaterThan(ink.bossSkillGateShock);
+    expect(abyss.ultResonanceWindowSec).toBeGreaterThan(ink.ultResonanceWindowSec);
+    expect(abyss.ultConflictDamageMult).toBeLessThan(ink.ultConflictDamageMult);
+    expect(abyss.earlyUltDamageMult).toBeLessThan(ink.earlyUltDamageMult);
+    expect(abyss.mismatchedTerrainDamageMult).toBeLessThan(ink.mismatchedTerrainDamageMult);
+    expect(abyss.vanguardShieldRatio).toBeGreaterThan(ink.vanguardShieldRatio);
+    expect(abyss.vanguardShieldCap).toBeGreaterThan(ink.vanguardShieldCap);
+    expect(abyss.ccResistFloor).toBeGreaterThan(ink.ccResistFloor);
+    expect(abyss.veiledStealthSec).toBeGreaterThan(ink.veiledStealthSec);
+    expect(abyss.deathwardShieldRatio).toBeGreaterThan(ink.deathwardShieldRatio);
+    expect(abyss.perfectUltBonusMult).toBeGreaterThan(ink.perfectUltBonusMult);
 
     for (const id of ALL_DIFFICULTY_IDS) {
       expect(isValidDifficultyId(id)).toBe(true);
@@ -486,7 +510,7 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
     for (const [diff, expectedEarlyMult, expectedPerfectMult] of [
       ['normal', 0.45, 1.5],
       ['ink_tribulation', 0.45 * 0.78, 1.6],
-      ['abyss_seal', 0.45 * 0.55, 1.65],
+      ['abyss_seal', 0.45 * 0.55, 1.95],
     ] as const) {
       const unarmoredSim = new RunelineSim(5202, {
         difficulty: diff,
@@ -630,14 +654,14 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
 
     expect(perfNorm.previewMult).toBeCloseTo(1.5, 6);
     expect(perfInk.previewMult).toBeCloseTo(1.6, 6);
-    expect(perfAbyss.previewMult).toBeCloseTo(1.65, 6);
+    expect(perfAbyss.previewMult).toBeCloseTo(1.95, 6);
     expect(perfInk.firstDealt / perfNorm.firstDealt).toBeCloseTo(1.6 / 1.5, 4);
-    expect(perfAbyss.firstDealt / perfNorm.firstDealt).toBeCloseTo(1.65 / 1.5, 4);
+    expect(perfAbyss.firstDealt / perfNorm.firstDealt).toBeCloseTo(1.95 / 1.5, 4);
 
     // Verify perfectUltBonusMult stacks additively with rune_perfect_echo
     const echoBonus = RUNE_DEFS.rune_perfect_echo.effects.perfectUltExtraMult ?? 0;
     const perfAbyssEcho = measurePerfectUlt('abyss_seal', true);
-    expect(perfAbyssEcho.previewMult).toBeCloseTo(1.5 + echoBonus + 0.15, 6);
+    expect(perfAbyssEcho.previewMult).toBeCloseTo(1.5 + echoBonus + 0.45, 6);
 
     // Premature early-ult self-refund suppression: 三曜回潮符 grants 0 refund on early casts across all difficulties
     const checkTriRefundOnEarly = (difficulty: DifficultyId) => {
@@ -741,7 +765,7 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
     const chizhuPerfAbyss = measureChizhuPerfectRaw('abyss_seal');
     expect(chizhuPerfNorm).toBeGreaterThan(0);
     expect(chizhuPerfInk / chizhuPerfNorm).toBeCloseTo(1.6 / 1.5, 4);
-    expect(chizhuPerfAbyss / chizhuPerfNorm).toBeCloseTo(1.65 / 1.5, 4);
+    expect(chizhuPerfAbyss / chizhuPerfNorm).toBeCloseTo(1.95 / 1.5, 4);
   });
 
   it('enforces 灵脉震荡 ult conflict (with combo & telegraph exemptions, non-self-conflict delayed fire) and 地形失位反噬', () => {
@@ -858,7 +882,7 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
     const comboSim = new RunelineSim(5402, {
       difficulty: 'abyss_seal',
       waveSet: 'm1_full',
-      startWave: 4,
+      startWave: 6,
       starterHeroes: ['linyan', 'chizhu'],
       starterRunes: ['rune_wave_charge', 'rune_spring_surge'],
     });
@@ -1112,7 +1136,7 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
               enableDraft: false,
               enableRewards: false,
             });
-            const waveGoal = difficulty === 'ink_tribulation' ? 7 : 5;
+            const waveGoal = 7;
             for (let w = 0; w < waveGoal; w++) {
               if (sim.getSnapshot().phase !== 'prep') break;
               expect(sim.issueCommand({ type: 'start_wave' })).toBe(true);
@@ -1169,14 +1193,14 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
     const r3 = s3.getSnapshot().enemies.find((e) => e.type === 'ink_runner')!;
     expect(r1.ccResist).toBe(0);
     expect(r2.ccResist).toBeCloseTo(0.18, 4);
-    expect(r3.ccResist).toBeCloseTo(0.24, 4);
+    expect(r3.ccResist).toBeCloseTo(0.2, 4);
 
     const b1 = s1.getSnapshot().enemies.find((e) => e.type === 'stone_brute')!;
     const b2 = s2.getSnapshot().enemies.find((e) => e.type === 'stone_brute')!;
     const b3 = s3.getSnapshot().enemies.find((e) => e.type === 'stone_brute')!;
     expect(b1.maxShield).toBe(0);
     expect(b2.maxShield).toBe(Math.round(b2.maxHp * 0.18));
-    expect(b3.maxShield).toBe(Math.round(b3.maxHp * 0.2));
+    expect(b3.maxShield).toBe(Math.round(b3.maxHp * 0.19));
     expect(b3.hasDeathward).toBe(true);
     expect(b2.hasDeathward).toBe(false);
 

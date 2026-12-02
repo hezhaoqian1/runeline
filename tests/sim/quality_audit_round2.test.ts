@@ -9,6 +9,7 @@ describe('4-Axis Strict Quality Audit Round 2 — Regression Repro Suite', () =>
     const earlySetupSim = new RunelineSim(9201, {
       difficulty: 'abyss_seal',
       waveSet: 'm0',
+      startWave: 2,
       starterHeroes: ['jinge', 'xingren'],
       starterRunes: ['rune_wave_charge', 'rune_spring_surge'],
     });
@@ -423,7 +424,7 @@ describe('M5-9a: Deep Audit Round-2 Core & Bot Fixes', () => {
     const simValid = new RunelineSim(9501, {
       difficulty: 'abyss_seal',
       waveSet: 'm1_full',
-      startWave: 4,
+      startWave: 6,
       starterHeroes: ['linyan', 'chizhu', 'xingren'],
       starterRunes: ['rune_wave_charge', 'rune_spring_surge'],
     });
