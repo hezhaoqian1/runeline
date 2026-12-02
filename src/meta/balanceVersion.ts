@@ -7,8 +7,10 @@
  * - v2: Block 1 balance tuning (9520347 / 14dd5e4 — Flame/Shield/Frost synergies, Boss ult timing, W13-30 tuning).
  * - v3: Block 2B balance tuning (084ab60 — Ascension frost control-chain resonance fix,
  *   Shield/Flame/Blade/Star retuning & setup-gated shield melt).
- * - v4 (CURRENT_BALANCE_VERSION): 20-hero post-roster tuning (8a6e9be — qingsuo/chigang/xueya/moxiao
+ * - v4: 20-hero post-roster tuning (8a6e9be — qingsuo/chigang/xueya/moxiao
  *   numbers & canSetup pre-burning ult payoff; 16 original heroes untouched).
+ * - v5 (CURRENT_BALANCE_VERSION): Block 5 two new mountain-spirit enemies (21ad7b0 — banner_spirit &
+ *   horn_charger integrated into W12-29 campaign waves & endless wave pool).
  *
  * Bumping policy:
  * - DO increment (+1) when changes alter existing deterministic replays: existing hero/rune/synergy/enemy/boss
@@ -19,7 +21,7 @@
  *   and `weeklyMutators` in `replay.options` / `RL2-v3` bitmasks), or UI/render/audio/meta changes.
  */
 export const LEGACY_BALANCE_VERSION = 1;
-export const CURRENT_BALANCE_VERSION = 4;
+export const CURRENT_BALANCE_VERSION = 5;
 export const MAX_BALANCE_VERSION = 65535;
 
 export type BalanceVersionRelation = 'match' | 'older' | 'newer';
