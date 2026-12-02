@@ -6,6 +6,7 @@ import {
   PUZZLE_TRIAL_DEFS,
   RUNE_DEFS,
   TICK_RATE,
+  WEEKLY_MUTATOR_DEFS,
   type PuzzleTrialId,
 } from '../sim';
 import type { PuzzleBestRecord } from '../meta/storage';
@@ -64,6 +65,12 @@ export function renderPuzzleModalBody(state: PuzzleModalViewState): string {
     const runeChips = def.starterRunes
       .map((rid) => `<span class="puzzle-mini-chip rune">${escapeHtml(RUNE_DEFS[rid].name)}</span>`)
       .join('');
+    const mutatorChips = (def.weeklyMutators ?? [])
+      .map((mid) => {
+        const m = WEEKLY_MUTATOR_DEFS[mid];
+        return `<span class="puzzle-mini-chip color-${m.color}" title="${escapeHtml(`${m.name}：${m.desc}\n对策：${m.counterHint}`)}">✦ ${escapeHtml(m.name)}</span>`;
+      })
+      .join('');
 
     const statusBadge = done
       ? '<span class="puzzle-seal-badge cleared">✓ 已破阵</span>'
@@ -95,6 +102,7 @@ export function renderPuzzleModalBody(state: PuzzleModalViewState): string {
         <span class="puzzle-meta-chip">${escapeHtml(mapName)}</span>
         <span class="puzzle-meta-chip tier-${def.difficulty}">${escapeHtml(diffLabel)}</span>
         <span class="puzzle-meta-chip">${def.waves.length} 波 · ${def.baseHp} 命</span>
+        ${mutatorChips}
       </div>
       <div class="puzzle-card-roster">${heroChips}${runeChips}</div>
       <div class="puzzle-card-objective"><b>目标：</b>${escapeHtml(def.objectiveText)}</div>
@@ -119,7 +127,7 @@ export function renderPuzzleModalBody(state: PuzzleModalViewState): string {
     </div>
     ${noticeHtml}
     <div class="puzzle-isolation-note">
-      ⚔ 每关均为 60Hz 确定性精调残局：固定阵容、地形与波次，检验换位防空、连招绝机、红警破招、碎盾消爆、断冲斩幡、跨岸镜映、山道地脉与双王压境。每关首通即盖印并获赠一次性局外墨晶（不污染正式榜/图鉴/断点续打），最佳破阵回放自动归档可随时复播或复制 RL2 分享码晒解。
+      ⚔ 每关均为 60Hz 确定性精调残局：固定阵容、地形与波次，检验换位防空、连招绝机、红警破招、碎盾消爆、断冲斩幡、跨岸镜映、山道地脉、双王压境与奇局规则。每关首通即盖印并获赠一次性局外墨晶（不污染正式榜/图鉴/断点续打），最佳破阵回放自动归档可随时复播或复制 RL2 分享码晒解。
     </div>
     <div class="puzzle-grid">${cardsHtml}</div>
   `;

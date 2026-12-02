@@ -1,7 +1,7 @@
 import type { PuzzleTrialDef, PuzzleTrialId } from '../types';
 
 /**
- * 16 Curated Tactical Puzzle Trials (「残局演武」) covering every flagship mechanic of Runeline:
+ * 20 Curated Tactical Puzzle Trials (「残局演武」) covering every flagship mechanic of Runeline:
  * 1. Highland anti-air swap (风纸蛾)
  * 2. Frost -> Flame combo chain (✦连招绝机)
  * 3. 1.2s Boss red-telegraph interrupt (镇崖石王 · 墨劫飞升)
@@ -18,6 +18,10 @@ import type { PuzzleTrialDef, PuzzleTrialId } from '../types';
  * 14. Ascension Map Leyline `leyline_tri_balance` activation + shielded bastion tempo (三才镇岳阵 · 青崖山径 · 墨劫)
  * 15. Ascension Map Leyline `leyline_highland_pierce` 3-highland armor-shred siege (孤峰裂甲势 · 望星雪岭 · 墨劫)
  * 16. Abyss Seal Twin-Boss staggered double-interrupt under `leyline_mirror_tide` + Bridge Rapids (双渡双王 · 镜湖双渡 · 绝境)
+ * 17. Hero #21 `xuanshu` control-refund choke centerpiece under `leyline_spring_echo` (璇枢回潮 · 幽涧回廊 · 墨劫)
+ * 18. `mut_aftershock_pulse` >=3-target shatter aftershock under `leyline_spiral_vortex` (墨涡震波 · 太极墨涡 · 墨劫)
+ * 19. `mut_bastion_fervor` 8-stack gate-shield AS/crit payoff under `leyline_tri_balance` (玄盾激锋 · 青崖山径 · 墨劫)
+ * 20. Abyss Seal finale uniting Map #5 `leyline_mirror_tide` + Bridge Rapids + dual mutators + `xuanshu` vs 青崖墨主 (镜枢绝震 · 镜湖双渡 · 绝境)
  *
  * Every trial is deterministically verified to:
  * - FAIL if played passively (no swaps / no manual ults)

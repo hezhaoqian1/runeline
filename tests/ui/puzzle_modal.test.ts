@@ -3,6 +3,7 @@ import { ALL_PUZZLE_IDS, PUZZLE_TRIAL_DEFS } from '../../src/sim';
 import { MetaProgressStore } from '../../src/meta/storage';
 import { renderMetaModalBody } from '../../src/ui/metaModal';
 import { renderPuzzleModalBody } from '../../src/ui/puzzleModal';
+import { resolveTopModeStripKind, shouldRenderPuzzleStripTag } from '../../src/ui/hud';
 
 describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15: Puzzle Trials Gallery & MetaModal Integration (残局演武)', () => {
   it('renders all 20 trials with remaining ink-shard summary and start buttons', () => {
@@ -150,5 +151,77 @@ describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15: Puzzle Trials Gallery 
     expect(unlocksHtml).toContain('当前为残局演武预设阵容');
     expect(unlocksHtml).not.toContain('沙盒奇局公平池');
     expect(unlocksHtml).not.toContain('data-action="apply-pool-restart"');
+  });
+
+  it('Block 15 UI: prioritizes puzzle strip over weekly strip on mutator puzzles (#18-#20) and renders mutator badges on puzzle cards', () => {
+    // 1) Puzzles with weeklyMutators (#18/#19/#20) must show 'puzzle' strip (with inline mutator chips), never hide behind 'weekly'
+    expect(
+      resolveTopModeStripKind({
+        endlessMode: false,
+        hasEndlessAffixes: false,
+        hasPuzzle: true,
+        hasWeeklyMutators: true,
+        skyGuideActive: false,
+      }),
+    ).toBe('puzzle');
+    expect(
+      resolveTopModeStripKind({
+        endlessMode: false,
+        hasEndlessAffixes: false,
+        hasPuzzle: false,
+        hasWeeklyMutators: true,
+        skyGuideActive: false,
+      }),
+    ).toBe('weekly');
+    expect(
+      resolveTopModeStripKind({
+        endlessMode: true,
+        hasEndlessAffixes: true,
+        hasPuzzle: false,
+        hasWeeklyMutators: true,
+        skyGuideActive: false,
+      }),
+    ).toBe('endless');
+    expect(
+      resolveTopModeStripKind({
+        endlessMode: false,
+        hasEndlessAffixes: false,
+        hasPuzzle: true,
+        hasWeeklyMutators: true,
+        skyGuideActive: true,
+      }),
+    ).toBe('none');
+    expect(
+      resolveTopModeStripKind({
+        endlessMode: false,
+        hasEndlessAffixes: false,
+        hasPuzzle: false,
+        hasWeeklyMutators: false,
+        skyGuideActive: false,
+      }),
+    ).toBe('none');
+
+    // 2) Tag deduplication & boss-compact trimming on mutator puzzles (#17-#20)
+    expect(shouldRenderPuzzleStripTag('璇枢回潮', [], false)).toBe(true);
+    expect(shouldRenderPuzzleStripTag('璇枢回潮', [], true)).toBe(true);
+    expect(shouldRenderPuzzleStripTag('绝机震波', ['绝机震波'], false)).toBe(false);
+    expect(shouldRenderPuzzleStripTag('玄盾激锋', ['玄盾激锋'], false)).toBe(false);
+    expect(shouldRenderPuzzleStripTag('双规终试', ['绝机震波', '玄盾激锋'], false)).toBe(true);
+    expect(shouldRenderPuzzleStripTag('双规终试', ['绝机震波', '玄盾激锋'], true)).toBe(false);
+
+    // 3) Puzzle modal gallery renders mutator badges strictly on #18/#19/#20 cards (not #17)
+    const html = renderPuzzleModalBody({
+      open: true,
+      activePuzzleId: null,
+      completedPuzzles: [],
+      puzzleRecords: {},
+      inkShards: 0,
+    });
+    const card17 = html.slice(html.indexOf('#17'), html.indexOf('#18'));
+    const card20 = html.slice(html.indexOf('#20'));
+    expect(card17).not.toContain('✦ 绝机震波');
+    expect(card17).not.toContain('✦ 玄盾激锋');
+    expect(card20).toContain('✦ 绝机震波');
+    expect(card20).toContain('✦ 玄盾激锋');
   });
 });

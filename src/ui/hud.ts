@@ -2211,11 +2211,17 @@ export class HudController {
         : '同种子重开本局';
 
     const validActiveEndless = snapshot.endlessAffixes.filter((id) => isValidEndlessAffixId(id));
-    const showEndlessStrip =
-      snapshot.endlessMode && validActiveEndless.length > 0 && !skyGuideActive;
     const validWeeklyMutators = snapshot.weeklyMutators.filter((id) => isValidWeeklyMutatorId(id));
-    const showWeeklyStrip = !showEndlessStrip && validWeeklyMutators.length > 0 && !skyGuideActive;
-    const showPuzzleStrip = !showEndlessStrip && !showWeeklyStrip && puzzleDef !== undefined && !skyGuideActive;
+    const activeStripKind = resolveTopModeStripKind({
+      endlessMode: snapshot.endlessMode,
+      hasEndlessAffixes: validActiveEndless.length > 0,
+      hasPuzzle: puzzleDef !== undefined,
+      hasWeeklyMutators: validWeeklyMutators.length > 0,
+      skyGuideActive,
+    });
+    const showEndlessStrip = activeStripKind === 'endless';
+    const showPuzzleStrip = activeStripKind === 'puzzle';
+    const showWeeklyStrip = activeStripKind === 'weekly';
     this.endlessStripEl.classList.toggle('hidden', !showEndlessStrip);
     this.endlessStripEl.classList.toggle('boss-compact', showEndlessStrip && hasActiveBoss);
     this.weeklyStripEl.classList.toggle('hidden', !showWeeklyStrip);
@@ -2233,12 +2239,26 @@ export class HudController {
       const twinBossBadge = snapshot.isTwinBossWave
         ? '<span class="endless-twin-boss-badge" data-role="puzzle-twin-boss-badge" title="本关为双王错峰压境：保留满能大招连续打断两位首领红警">👑 双王压境</span>'
         : '';
+      const activeMutatorNames = validWeeklyMutators.map((id) => WEEKLY_MUTATOR_DEFS[id].name);
+      const puzzleMutHtml = validWeeklyMutators
+        .map((id) => {
+          const m = WEEKLY_MUTATOR_DEFS[id];
+          return `<span class="weekly-rule-chip color-${m.color}" data-puzzle-mutator="${escapeHtml(id)}" title="${escapeHtml(`${m.name}：${m.desc}\n对策：${m.counterHint}`)}">✦ ${escapeHtml(m.name)}</span>`;
+        })
+        .join('');
+      const puzzleTagHtml = shouldRenderPuzzleStripTag(
+        puzzleDef.tagLabel,
+        activeMutatorNames,
+        hasActiveBoss,
+      )
+        ? `<span class="puzzle-strip-tag">${escapeHtml(puzzleDef.tagLabel)}</span>`
+        : '';
       const actionBtns = isReplay
         ? ''
         : '<button class="hud-btn mini-btn" type="button" data-action="puzzle-strip-open">选关</button><button class="hud-btn mini-btn" type="button" data-action="puzzle-strip-exit">标准</button>';
       this.puzzleStripEl.innerHTML = hasActiveBoss
-        ? `<span class="puzzle-strip-seal">⚔ 残局#${puzzleDef.index}</span>${twinBossBadge}<span class="puzzle-strip-tag">${escapeHtml(puzzleDef.tagLabel)}</span>${actionBtns}`
-        : `<span class="puzzle-strip-seal">⚔ 残局 #${puzzleDef.index}「${escapeHtml(puzzleDef.title)}」</span>${twinBossBadge}<span class="puzzle-strip-tag">${escapeHtml(puzzleDef.tagLabel)}</span>${rewardChip}<span class="puzzle-strip-goal" title="${escapeHtml(`${puzzleDef.objectiveText}\n提示：${puzzleDef.tacticalHint}`)}">${escapeHtml(puzzleDef.objectiveText)}</span><span class="puzzle-strip-hint" title="${escapeHtml(puzzleDef.tacticalHint)}">💡 ${escapeHtml(puzzleDef.tacticalHint)}</span>${actionBtns}`;
+        ? `<span class="puzzle-strip-seal">⚔ 残局#${puzzleDef.index}</span>${twinBossBadge}${puzzleMutHtml}${puzzleTagHtml}${actionBtns}`
+        : `<span class="puzzle-strip-seal">⚔ 残局 #${puzzleDef.index}「${escapeHtml(puzzleDef.title)}」</span>${twinBossBadge}${puzzleMutHtml}${puzzleTagHtml}${rewardChip}<span class="puzzle-strip-goal" title="${escapeHtml(`${puzzleDef.objectiveText}\n提示：${puzzleDef.tacticalHint}`)}">${escapeHtml(puzzleDef.objectiveText)}</span><span class="puzzle-strip-hint" title="${escapeHtml(puzzleDef.tacticalHint)}">💡 ${escapeHtml(puzzleDef.tacticalHint)}</span>${actionBtns}`;
     }
     if (showWeeklyStrip) {
       const weekLabel = resolveWeeklyRuleStripLabel({
@@ -4518,4 +4538,42 @@ export function resolveWeeklyRuleStripLabel(params: {
     return `周赛 ${params.activeRunWeeklyKey.slice(5)}`;
   }
   return '周赛规则';
+}
+
+export type TopModeStripKind = 'endless' | 'puzzle' | 'weekly' | 'none';
+
+/**
+ * Selects which top mode strip renders below the HUD topbar.
+ * Puzzle Trials (including Block 15 #18-#20 with `weeklyMutators`) take strict precedence over
+ * the standalone weekly/custom rules strip so objective/hint/buttons stay visible while mutator
+ * badges render inline inside `puzzleStripEl`.
+ */
+export function resolveTopModeStripKind(params: {
+  endlessMode: boolean;
+  hasEndlessAffixes: boolean;
+  hasPuzzle: boolean;
+  hasWeeklyMutators: boolean;
+  skyGuideActive: boolean;
+}): TopModeStripKind {
+  if (params.skyGuideActive) return 'none';
+  if (params.endlessMode && params.hasEndlessAffixes) return 'endless';
+  if (params.hasPuzzle) return 'puzzle';
+  if (params.hasWeeklyMutators) return 'weekly';
+  return 'none';
+}
+
+/**
+ * Decides whether `.puzzle-strip-tag` should render alongside inline puzzle mutator badges:
+ * - Suppresses duplicate labels when `tagLabel` already matches an active mutator name (#18/#19).
+ * - Suppresses `tagLabel` in `boss-compact` mode whenever mutator badges are shown (#20) so the
+ *   compact strip fits beside the boss bar at narrow desktop widths.
+ */
+export function shouldRenderPuzzleStripTag(
+  tagLabel: string,
+  activeMutatorNames: readonly string[],
+  hasActiveBoss: boolean,
+): boolean {
+  if (activeMutatorNames.includes(tagLabel)) return false;
+  if (hasActiveBoss && activeMutatorNames.length > 0) return false;
+  return true;
 }
