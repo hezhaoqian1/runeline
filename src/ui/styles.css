@@ -147,6 +147,11 @@ body {
 }
 
 .stat-pill.tier-pill {
+  display: block;
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 0.9em;
   letter-spacing: 0.4px;
   cursor: help;
@@ -175,6 +180,7 @@ body {
   display: flex;
   align-items: center;
   gap: 5px;
+  flex-shrink: 0;
 }
 
 .hud-btn {

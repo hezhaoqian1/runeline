@@ -2142,7 +2142,7 @@ export class HudController {
         : ` · ${activeLeyline.name}`
       : '';
     this.tierPillEl.textContent = puzzleDef
-      ? `演武 #${puzzleDef.index} · ${mapName} · ${diffDef.tierLabel}`
+      ? `演武 #${puzzleDef.index} · ${mapName} · ${diffDef.name}${leylineSuffix}`
       : options.isCustomMode && !isReplay
         ? `奇局 · ${mapName} · ${diffDef.tierLabel}${leylineSuffix}`
         : `${mapName} · ${diffDef.tierLabel}${leylineSuffix}`;
@@ -2171,7 +2171,7 @@ export class HudController {
     const showDailySeed = !showPuzzleSeed && !showCustomSeed && options.runMode === 'daily' && !isReplay;
     const showWeeklySeed = !showPuzzleSeed && !showCustomSeed && options.runMode === 'weekly' && !isReplay;
     this.seedEl.textContent = showPuzzleSeed
-      ? `残局 #${puzzleDef.index}「${puzzleDef.title}」`
+      ? `「${puzzleDef.title}」`
       : showCustomSeed
         ? `奇局 ${encodeCustomChallengeCode(options.activeCustomConfig)}`
         : showWeeklySeed
@@ -2226,12 +2226,15 @@ export class HudController {
       const rewardChip = puzzleIsCompleted
         ? '<span class="puzzle-strip-badge cleared">✓ 已破阵</span>'
         : `<span class="puzzle-strip-badge reward">首通 +${puzzleDef.rewardShards} 墨晶</span>`;
+      const twinBossBadge = snapshot.isTwinBossWave
+        ? '<span class="endless-twin-boss-badge" data-role="puzzle-twin-boss-badge" title="本关为双王错峰压境：保留满能大招连续打断两位首领红警">👑 双王压境</span>'
+        : '';
       const actionBtns = isReplay
         ? ''
         : '<button class="hud-btn mini-btn" type="button" data-action="puzzle-strip-open">选关</button><button class="hud-btn mini-btn" type="button" data-action="puzzle-strip-exit">标准</button>';
       this.puzzleStripEl.innerHTML = hasActiveBoss
-        ? `<span class="puzzle-strip-seal">⚔ 残局#${puzzleDef.index}</span><span class="puzzle-strip-tag">${escapeHtml(puzzleDef.tagLabel)}</span>${actionBtns}`
-        : `<span class="puzzle-strip-seal">⚔ 残局 #${puzzleDef.index}「${escapeHtml(puzzleDef.title)}」</span><span class="puzzle-strip-tag">${escapeHtml(puzzleDef.tagLabel)}</span>${rewardChip}<span class="puzzle-strip-goal" title="${escapeHtml(`${puzzleDef.objectiveText}\n提示：${puzzleDef.tacticalHint}`)}">${escapeHtml(puzzleDef.objectiveText)}</span><span class="puzzle-strip-hint" title="${escapeHtml(puzzleDef.tacticalHint)}">💡 ${escapeHtml(puzzleDef.tacticalHint)}</span>${actionBtns}`;
+        ? `<span class="puzzle-strip-seal">⚔ 残局#${puzzleDef.index}</span>${twinBossBadge}<span class="puzzle-strip-tag">${escapeHtml(puzzleDef.tagLabel)}</span>${actionBtns}`
+        : `<span class="puzzle-strip-seal">⚔ 残局 #${puzzleDef.index}「${escapeHtml(puzzleDef.title)}」</span>${twinBossBadge}<span class="puzzle-strip-tag">${escapeHtml(puzzleDef.tagLabel)}</span>${rewardChip}<span class="puzzle-strip-goal" title="${escapeHtml(`${puzzleDef.objectiveText}\n提示：${puzzleDef.tacticalHint}`)}">${escapeHtml(puzzleDef.objectiveText)}</span><span class="puzzle-strip-hint" title="${escapeHtml(puzzleDef.tacticalHint)}">💡 ${escapeHtml(puzzleDef.tacticalHint)}</span>${actionBtns}`;
     }
     if (showWeeklyStrip) {
       const weekLabel = resolveWeeklyRuleStripLabel({

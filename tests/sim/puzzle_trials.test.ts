@@ -519,7 +519,7 @@ const PUZZLE_SOLUTIONS: Readonly<Record<PuzzleTrialId, PuzzleSolutionPolicy>> = 
       const readyCount = snap.heroes.filter((h) => h.energy >= h.maxEnergy).length;
       if (bossAlive && readyCount <= 1) return null;
 
-      // Setup debuffs (yexing #7 / bingzhang #3 / luodun #1) -> combo-exempt payoff (xueya #4 / xingren #0 / chigang #6)
+      // Setup debuffs (yexing #7 / bingzhang #3) -> combo-exempt payoff (luodun #1 / xueya #4 / xingren #0 / chigang #6)
       for (const slot of [7, 3, 1, 4, 0, 6]) {
         const h = snap.slots[slot];
         if (!h || h.energy < h.maxEnergy) continue;
@@ -861,12 +861,23 @@ describe('M13-3a / Block 6 / Block 12: Curated Tactical Puzzle Trials (残局演
     expect(brute11).toBeDefined();
     expect(brute15!.armor - brute11!.armor).toBe(4);
 
-    // 5) #16 双渡双王: leyline_mirror_tide + isTwinBossWave + 0 -> 6 mirror-linked slots after 3 swaps
+    // 5) #16 双渡双王: leyline_mirror_tide + isTwinBossWave + 0 -> 6 mirror-linked slots after 3 swaps + mirrorBridgeShield intel even without ward_turtle
     const pz16 = new RunelineSim(PUZZLE_TRIAL_DEFS.pz_16_mirror_twin_boss_finale.seed, {
       puzzleId: 'pz_16_mirror_twin_boss_finale',
     });
     expect(pz16.getSnapshot().activeMapLeyline?.id).toBe('leyline_mirror_tide');
     expect(pz16.getSnapshot().isTwinBossWave).toBe(true);
+    // Verify non-BridgeRapids puzzle (pz_01, no shield enemies) does NOT get mirrorBridgeShield even on mirror_crossing,
+    // while #16 Twin-Boss prep intel exposes both bosses' skills in readinessHint!
+    const pz01 = new RunelineSim(PUZZLE_TRIAL_DEFS.pz_01_highland_antiair.seed, {
+      puzzleId: 'pz_01_highland_antiair',
+    });
+    expect(
+      buildPrepWaveIntel({ ...pz01.getSnapshot(), mapId: 'mirror_crossing' })?.traits.some(
+        (t) => t.key === 'shield',
+      ),
+    ).toBe(false);
+    expect(buildPrepWaveIntel(pz16.getSnapshot())?.readinessHint).toContain('双王压境');
     expect(pz16.getSnapshot().mirrorLinkedSlots).toEqual([]);
     pz16.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 1 });
     pz16.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 3 });
