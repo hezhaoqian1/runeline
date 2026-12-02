@@ -6,6 +6,7 @@ import {
   getDifficultyDef,
   getHeroTerrainFit,
   getMapDef,
+  getMapMirrorPartnerSlot,
   getPuzzleDef,
   getTerrainBonus,
   getWaveDef,
@@ -406,6 +407,36 @@ function formatDestTerrainBonus(
  * Builds a concise 1-line tactical preview for the prep strip when a hero is selected
  * and the player hovers a candidate swap/deploy target slot.
  */
+function computeMirrorLinkPreview(
+  snapshot: SimSnapshot,
+  heroId: HeroId,
+  destSlot: number,
+  vacatedSlot: number | null,
+  displacedHeroId: HeroId | null,
+): { readonly linkedPartnerName: string | null; readonly sharedHighland: boolean } {
+  const partnerSlot = getMapMirrorPartnerSlot(snapshot.mapId, destSlot);
+  if (partnerSlot === null) {
+    return { linkedPartnerName: null, sharedHighland: false };
+  }
+  const partnerId =
+    partnerSlot === vacatedSlot ? displacedHeroId : (snapshot.slots[partnerSlot]?.id ?? null);
+  if (!partnerId || partnerId === heroId) {
+    return { linkedPartnerName: null, sharedHighland: false };
+  }
+  const tagsA = HERO_DEFS[heroId].tags;
+  const tagsB = HERO_DEFS[partnerId].tags;
+  const sharesTag =
+    tagsA[0] === tagsB[0] || tagsA[0] === tagsB[1] || tagsA[1] === tagsB[0] || tagsA[1] === tagsB[1];
+  if (!sharesTag) {
+    return { linkedPartnerName: null, sharedHighland: false };
+  }
+  const partnerTerrain = getMapDef(snapshot.mapId).slots[partnerSlot]!.terrain;
+  return {
+    linkedPartnerName: HERO_DEFS[partnerId].name,
+    sharedHighland: partnerTerrain === 'highland',
+  };
+}
+
 export function formatPrepSwapHint(
   snapshot: SimSnapshot,
   selectedSlot: number | null,
@@ -427,6 +458,7 @@ export function formatPrepSwapHint(
     if (!benchHero) return null;
     const def = HERO_DEFS[benchHero.id];
     const badge = describeSwapFitBadge(benchHero.id, targetSlot.terrain, snapshot.difficulty, true);
+    const mirrorInfo = computeMirrorLinkPreview(snapshot, benchHero.id, hoveredSlot, null, null);
     const projRange = Math.round(
       computeProjectedHeroRange(
         benchHero.id,
@@ -434,10 +466,14 @@ export function formatPrepSwapHint(
         snapshot.runeBonuses,
         snapshot.weeklyMutators,
         terrainResExtra,
+        mirrorInfo.sharedHighland,
       ),
     );
+    const mirrorSuffix = mirrorInfo.linkedPartnerName
+      ? ` · ✦镜映连结(${mirrorInfo.linkedPartnerName})`
+      : '';
     const replaceSuffix = targetHero ? `（替换 ${HERO_DEFS[targetHero.id].name} 入备战）` : '';
-    return `点击部署至 #${hoveredSlot + 1} ${targetSlot.label}：${def.name}「${badge.shortLabel}」· 射程 ${projRange}px${bonusPart}${replaceSuffix}`;
+    return `点击部署至 #${hoveredSlot + 1} ${targetSlot.label}：${def.name}「${badge.shortLabel}」· 射程 ${projRange}px${bonusPart}${mirrorSuffix}${replaceSuffix}`;
   }
 
   if (selectedSlot !== null && selectedSlot !== hoveredSlot && selectedSlot >= 0 && selectedSlot < mapSlots.length) {
@@ -446,6 +482,13 @@ export function formatPrepSwapHint(
     if (!srcHero) return null;
     const srcDef = HERO_DEFS[srcHero.id];
     const srcBadge = describeSwapFitBadge(srcHero.id, targetSlot.terrain, snapshot.difficulty, false);
+    const mirrorInfo = computeMirrorLinkPreview(
+      snapshot,
+      srcHero.id,
+      hoveredSlot,
+      selectedSlot,
+      targetHero?.id ?? null,
+    );
     const curRange = Math.round(srcHero.effectiveRange);
     const nextRange = Math.round(
       computeProjectedHeroRange(
@@ -454,6 +497,7 @@ export function formatPrepSwapHint(
         snapshot.runeBonuses,
         snapshot.weeklyMutators,
         terrainResExtra,
+        mirrorInfo.sharedHighland,
       ),
     );
     const rangeDiff = nextRange - curRange;
@@ -461,6 +505,9 @@ export function formatPrepSwapHint(
       Math.abs(rangeDiff) >= 2
         ? ` · 射程 ${curRange}→${nextRange}px (${rangeDiff > 0 ? `+${rangeDiff}` : rangeDiff})`
         : ` · 射程 ${nextRange}px`;
+    const mirrorSuffix = mirrorInfo.linkedPartnerName
+      ? ` · ✦镜映(${mirrorInfo.linkedPartnerName})`
+      : '';
     if (targetHero) {
       const partnerDef = HERO_DEFS[targetHero.id];
       const partnerBadge = describeSwapFitBadge(
@@ -469,9 +516,9 @@ export function formatPrepSwapHint(
         snapshot.difficulty,
         false,
       );
-      return `点击互换：${srcDef.name}→#${hoveredSlot + 1}${targetSlot.label}(${srcBadge.shortLabel}${rangePart}${bonusPart}) ⇄ ${partnerDef.name}→#${selectedSlot + 1}${srcSlot.label}(${partnerBadge.shortLabel})`;
+      return `点击互换：${srcDef.name}→#${hoveredSlot + 1}${targetSlot.label}(${srcBadge.shortLabel}${rangePart}${bonusPart}${mirrorSuffix}) ⇄ ${partnerDef.name}→#${selectedSlot + 1}${srcSlot.label}(${partnerBadge.shortLabel})`;
     }
-    return `点击移至 #${hoveredSlot + 1} ${targetSlot.label}：${srcDef.name}「${srcBadge.shortLabel}」${rangePart}${bonusPart}`;
+    return `点击移至 #${hoveredSlot + 1} ${targetSlot.label}：${srcDef.name}「${srcBadge.shortLabel}」${rangePart}${bonusPart}${mirrorSuffix}`;
   }
 
   return null;
@@ -820,12 +867,23 @@ export function buildPrepWaveIntel(snapshot: SimSnapshot): PrepWaveIntel | null 
   const weeklyBossShield = boss !== null && snapshot.weeklyMutators.includes('mut_overclock_boss');
   const weeklyIronVanguardShield =
     snapshot.weeklyMutators.includes('mut_iron_vanguard') && totalQueued > 0;
+  const mirrorBridgeShield =
+    snapshot.mapId === 'mirror_crossing' && snapshot.puzzleId === undefined && totalQueued > 0;
   const endlessHeal =
     snapshot.endlessMode &&
     snapshot.endlessAffixes.includes('lotus_symbiosis') &&
     (hasHealer || boss !== null);
   if (ascensionStealth || endlessStealth) hasStealth = true;
-  if (ascensionShield || endlessShield || endlessBannerVanguard || weeklyBossShield || weeklyIronVanguardShield) hasShield = true;
+  if (
+    ascensionShield ||
+    endlessShield ||
+    endlessBannerVanguard ||
+    weeklyBossShield ||
+    weeklyIronVanguardShield ||
+    mirrorBridgeShield
+  ) {
+    hasShield = true;
+  }
   if (endlessHeal) hasHealer = true;
   if (endlessBannerVanguard) {
     hasBanner = true;

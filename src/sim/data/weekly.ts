@@ -147,17 +147,22 @@ export function getWeeklyChallengeSeed(weekKey: string): number {
   return hashWeeklyString(`runeline-weekly-${weekKey}`);
 }
 
-export function getWeeklyChallengeMapId(weekKey: string): MapId {
+export function getWeeklyChallengeMapIdForPoolSize(weekKey: string, poolSize: number): MapId {
+  const len = Math.max(1, Math.min(ALL_MAP_IDS.length, poolSize));
   const match = /^(\d{4})-W(\d{2})$/.exec(weekKey);
   if (match) {
     const year = Number(match[1]);
     const week = Number(match[2]);
     // Sequential rotation guarantees consecutive weeks never repeat the same map
-    const idx = ((year * 53 + week) % ALL_MAP_IDS.length + ALL_MAP_IDS.length) % ALL_MAP_IDS.length;
+    const idx = ((year * 53 + week) % len + len) % len;
     return ALL_MAP_IDS[idx]!;
   }
-  const idx = getWeeklyChallengeSeed(weekKey) % ALL_MAP_IDS.length;
+  const idx = getWeeklyChallengeSeed(weekKey) % len;
   return ALL_MAP_IDS[idx]!;
+}
+
+export function getWeeklyChallengeMapId(weekKey: string): MapId {
+  return getWeeklyChallengeMapIdForPoolSize(weekKey, ALL_MAP_IDS.length);
 }
 
 export function getWeeklyChallengeMutators(

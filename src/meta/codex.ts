@@ -1,4 +1,5 @@
 import {
+  ALL_DIFFICULTY_IDS,
   ALL_ENDLESS_PACT_IDS,
   ALL_ENEMY_IDS,
   ALL_HERO_IDS,
@@ -7,11 +8,14 @@ import {
   ALL_RUNE_IDS,
   ENDLESS_PACT_DEFS,
   ENEMY_DEFS,
+  MAP_DEFS,
   isValidMapId,
+  type DifficultyId,
   type EndlessPactDef,
   type EndlessPactId,
   type EnemyDef,
   type EnemyId,
+  type MapDef,
   type MapId,
 } from '../sim';
 import type { MetaProgressData } from './storage';
@@ -44,6 +48,21 @@ export interface PactCodexEntry {
   readonly meta: PactCodexMeta;
   readonly discovered: boolean;
   readonly discoverHint: string;
+}
+
+export interface MapCodexMeta {
+  readonly layoutStyle: string;
+  readonly terrainFeature: string;
+  readonly recommendedPlaystyle: string;
+}
+
+export interface MapCodexEntry {
+  readonly id: MapId;
+  readonly def: MapDef;
+  readonly meta: MapCodexMeta;
+  readonly cleared: boolean;
+  readonly clearedTiers: readonly DifficultyId[];
+  readonly bestEndlessWave: number;
 }
 
 export type AchievementCategory = 'campaign' | 'collection' | 'mastery' | 'endless';
@@ -79,7 +98,8 @@ export type AchievementId =
   | 'ach_puzzle_master'
   | 'ach_weekly_clear'
   | 'ach_endless_50'
-  | 'ach_endless_twin_boss';
+  | 'ach_endless_twin_boss'
+  | 'ach_mirror_crossing_clear';
 
 export interface AchievementDef {
   readonly id: AchievementId;
@@ -117,6 +137,7 @@ export interface CodexProgressSummary {
   readonly runes: CodexBucketCount;
   readonly enemies: CodexBucketCount;
   readonly pacts: CodexBucketCount;
+  readonly maps: CodexBucketCount;
   readonly totalDiscovered: number;
   readonly totalItems: number;
   readonly achievementsUnlocked: number;
@@ -292,6 +313,34 @@ export const PACT_CODEX_META: Readonly<Record<EndlessPactId, PactCodexMeta>> = {
   pact_blood_forge: {
     unlockHint: '无尽第 35/40/45+ 波首领战后三选一点亮',
     bestFor: '冲刺第 50 波双王压境与高层首领海首选，对精英/首领 +28% 伤且破招全队回能修阵。',
+  },
+};
+
+export const MAP_CODEX_META: Readonly<Record<MapId, MapCodexMeta>> = {
+  qingya_trail: {
+    layoutStyle: '横向三折古道 · 经典均衡阵',
+    terrainFeature: '高台/隘口/泉眼均衡分布（3/3/2），飞升激活「三才镇岳阵」鼓励三地形全覆与绝机叠盾守关。',
+    recommendedPlaystyle: '新手入门与镇岳守关、均衡混搭阵容最佳试炼场。',
+  },
+  youjian_ravine: {
+    layoutStyle: '四岛竖峡回廊 · 多泉快转阵',
+    terrainFeature: '三处泉眼贯通双廊回折（2/3/3），飞升「幽泉回潮脉」强化泉眼回能、控场时长与受控增伤。',
+    recommendedPlaystyle: '玄霜控杀、绝机连环与高频双大招循环阵容表现极佳。',
+  },
+  star_summit: {
+    layoutStyle: '双峰星脊雪岭 · 制高狙击阵',
+    terrainFeature: '全游最多四座高台俯瞰双峰折道（4/2/2），飞升「孤峰裂甲势」赐予高台穿甲、直伤、攻速与碎盾加成。',
+    recommendedPlaystyle: '利锋高台、影系远程暴击与防空破盾点杀体系主场。',
+  },
+  ink_spiral: {
+    layoutStyle: '向心太极墨涡 · 双线交叉阵',
+    terrainFeature: '自东北顺时针盘旋入中心阵眼，坐拥四处内圈隘口（2/4/2），飞升「墨涡聚势流」强化隘口群伤、范围与击退。',
+    recommendedPlaystyle: '焰系爆燃、重盾溅射与强击退聚怪体系火力全开。',
+  },
+  mirror_crossing: {
+    layoutStyle: '八字双环渡桥 · 跨岸镜映阵',
+    terrainFeature: '敌军两次正交穿越中心双渡桥，首张 4 泉眼山道（2/2/4）；全难阶常驻「镜映连结」（两岸对称槽 1↔8、2↔7、3↔6、4↔5 放同羁绊不同名英雄共享 50% 地形加成，破阵绝机为对岸回 6 能）与「双渡急澜」（敌军过双渡桥加速 28% 且初过凝 14% 墨盾，飞升地脉赐镜映直伤/暴击/碎盾与 +10 能）。',
+    recommendedPlaystyle: '任意流派围绕同系双核成对布局皆可跨岸共享地形加成，配合控场阻滞急澜并用破阵绝机碎盾连发。',
   },
 };
 
@@ -495,6 +544,14 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     shardReward: 60,
     icon: '王',
   },
+  {
+    id: 'ach_mirror_crossing_clear',
+    category: 'campaign',
+    title: '双渡映月',
+    desc: '通关第 5 山道「镜湖双渡」第 30 波完整战役',
+    shardReward: 50,
+    icon: '镜',
+  },
 ];
 
 export const ALL_ACHIEVEMENT_IDS: readonly AchievementId[] = ACHIEVEMENTS.map((a) => a.id);
@@ -529,17 +586,35 @@ export function getCodexProgressSummary(data: MetaProgressData): CodexProgressSu
   const runesTotal = ALL_RUNE_IDS.length;
   const enemiesTotal = ALL_ENEMY_IDS.length;
   const pactsTotal = ALL_ENDLESS_PACT_IDS.length;
+  const clearedMaps = getClearedMapSet(data);
 
   return {
     heroes: { discovered: heroesDiscovered, total: heroesTotal },
     runes: { discovered: runesDiscovered, total: runesTotal },
     enemies: { discovered: enemiesDiscovered, total: enemiesTotal },
     pacts: { discovered: pactsDiscovered, total: pactsTotal },
+    maps: { discovered: clearedMaps.size, total: ALL_MAP_IDS.length },
     totalDiscovered: heroesDiscovered + runesDiscovered + enemiesDiscovered + pactsDiscovered,
     totalItems: heroesTotal + runesTotal + enemiesTotal + pactsTotal,
     achievementsUnlocked: data.unlockedAchievements.length,
     achievementsTotal: ACHIEVEMENTS.length,
   };
+}
+
+export function getMapCodexEntries(data: MetaProgressData): MapCodexEntry[] {
+  const clearedKeys = new Set<string>(data.clearedDifficulties);
+  const byMapEndless = data.bestEndlessByMap ?? {};
+  return ALL_MAP_IDS.map((id) => {
+    const clearedTiers = ALL_DIFFICULTY_IDS.filter((d) => clearedKeys.has(`${id}:${d}`));
+    return {
+      id,
+      def: MAP_DEFS[id],
+      meta: MAP_CODEX_META[id],
+      cleared: clearedTiers.length > 0,
+      clearedTiers,
+      bestEndlessWave: byMapEndless[id] ?? 0,
+    };
+  });
 }
 
 export function getEnemyCodexEntries(data: MetaProgressData): EnemyCodexEntry[] {
@@ -618,6 +693,7 @@ export function evaluateAchievements(
     ach_weekly_clear: hasWeeklyVictory,
     ach_endless_50: Math.max(data.bestEndlessWave, ctx?.liveEndlessWave ?? 0) >= 50,
     ach_endless_twin_boss: Math.max(data.bestEndlessWave, ctx?.liveEndlessWave ?? 0) >= 51,
+    ach_mirror_crossing_clear: clearedMaps.has('mirror_crossing'),
   };
 
   return ACHIEVEMENTS.filter((def) => !existing.has(def.id) && checks[def.id]);
@@ -737,6 +813,8 @@ function computeAchievementProgress(
         ? { text: `无尽最高第 ${cur} 波（待破第 50 波双王）`, ratio: Math.min(0.95, (cur - 30) / 21) }
         : { text: '击破无尽第 50 波双王压境即可达成', ratio: 0 };
     }
+    case 'ach_mirror_crossing_clear':
+      return { text: '在「镜湖双渡」通关第 30 波即可达成', ratio: 0 };
   }
 }
 

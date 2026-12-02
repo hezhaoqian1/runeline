@@ -476,13 +476,19 @@ export interface SimReplay {
 
 export type WaveSetId = 'm0' | 'm1_trial' | 'm1_full' | 'stress_400';
 
-export type MapId = 'qingya_trail' | 'youjian_ravine' | 'star_summit' | 'ink_spiral';
+export type MapId =
+  | 'qingya_trail'
+  | 'youjian_ravine'
+  | 'star_summit'
+  | 'ink_spiral'
+  | 'mirror_crossing';
 
 export type MapLeylineId =
   | 'leyline_tri_balance'
   | 'leyline_spring_echo'
   | 'leyline_highland_pierce'
-  | 'leyline_spiral_vortex';
+  | 'leyline_spiral_vortex'
+  | 'leyline_mirror_tide';
 
 export interface MapLeylineDef {
   readonly id: MapLeylineId;
@@ -894,6 +900,7 @@ export interface SimSnapshot {
   readonly difficulty: DifficultyId;
   readonly activeMapLeyline?: MapLeylineDef;
   readonly triBalanceLeylineActive?: boolean;
+  readonly mirrorLinkedSlots?: readonly number[];
   readonly puzzleId?: PuzzleTrialId;
   readonly phase: GamePhase;
   readonly wave: number;

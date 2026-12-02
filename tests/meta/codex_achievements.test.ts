@@ -13,6 +13,7 @@ import {
   getHeroCodexEntries,
   getPactCodexEntries,
   getRuneCodexEntries,
+  getDailyChallengeConfig,
   getDailyChallengeSeed,
 } from '../../src/meta/storage';
 import {
@@ -83,8 +84,8 @@ describe('M10-1: Full discovery codex & achievements data layer', () => {
     expect(REGULAR_ENEMY_IDS.length).toBe(12);
     expect(BOSS_ENEMY_IDS.length).toBe(6);
     expect(ALL_ENDLESS_PACT_IDS.length).toBe(10);
-    expect(ACHIEVEMENTS.length).toBe(24);
-    expect(new Set(ALL_ACHIEVEMENT_IDS).size).toBe(24);
+    expect(ACHIEVEMENTS.length).toBe(25);
+    expect(new Set(ALL_ACHIEVEMENT_IDS).size).toBe(25);
 
     for (const enemyId of ALL_ENEMY_IDS) {
       const meta = ENEMY_CODEX_META[enemyId];
@@ -110,7 +111,8 @@ describe('M10-1: Full discovery codex & achievements data layer', () => {
     const summary = getCodexProgressSummary(store.getData());
     expect(summary.totalItems).toBe(96);
     expect(summary.totalDiscovered).toBe(0);
-    expect(summary.achievementsTotal).toBe(24);
+    expect(summary.maps).toEqual({ discovered: 0, total: 5 });
+    expect(summary.achievementsTotal).toBe(25);
     expect(summary.achievementsUnlocked).toBe(0);
   });
 
@@ -372,7 +374,11 @@ describe('M10-1: Full discovery codex & achievements data layer', () => {
 
     // Daily challenge victory unlocks ach_daily_clear
     const dailyDate = '2026-12-01';
-    const dailySim = new RunelineSim(getDailyChallengeSeed(dailyDate), { waveSet: 'm1_full' });
+    const dailyMapId = getDailyChallengeConfig(dailyDate).mapId;
+    const dailySim = new RunelineSim(getDailyChallengeSeed(dailyDate), {
+      waveSet: 'm1_full',
+      mapId: dailyMapId,
+    });
     const dailyWin: SimSnapshot = {
       ...dailySim.getSnapshot(),
       phase: 'victory',
@@ -571,10 +577,17 @@ describe('M10-1: Full discovery codex & achievements data layer', () => {
     expect(pactsHtml).toContain('适用时机：');
     expect(pactsHtml).toContain('需先通关第 30 波');
 
+    // Maps subtab: lists all 5 mountain trails including Map 5 镜湖双渡 & its mirror terrain mechanic
+    const mapsHtml = renderMetaModalBody(buildView('maps'));
+    expect(mapsHtml).toContain('data-codex-map="mirror_crossing"');
+    expect(mapsHtml).toContain('镜湖双渡');
+    expect(mapsHtml).toContain('镜映连结');
+    expect(mapsHtml).toContain('镜湖双映脉');
+
     // Achievements subtab: unlocked + locked filters + ink shard summary + progress bars
     const achAllHtml = renderMetaModalBody(buildView('achievements', { achievementFilter: 'all' }));
-    expect(achAllHtml).toContain('成就殿堂：已达成 1 / 24 项');
-    expect(achAllHtml).toContain('已领成就墨晶 25 / 1240');
+    expect(achAllHtml).toContain('成就殿堂：已达成 1 / 25 项');
+    expect(achAllHtml).toContain('已领成就墨晶 25 / 1290');
     expect(achAllHtml).toContain('初试锋芒');
     expect(achAllHtml).toContain('累计破招 1 / 5 次');
 

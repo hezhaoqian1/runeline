@@ -12,12 +12,13 @@ import { renderCustomModalBody } from '../../src/ui/customModal';
 describe('Block 8: 4 Ascension Map-Signature Leylines (飞升山径地脉 · 一图一策)', () => {
   it('defines 4 distinct Ascension leylines, stays strictly inert on Normal & Puzzles, and surfaces in customModal', () => {
     const ids = ALL_MAP_IDS.map((m) => MAP_DEFS[m].ascensionLeyline.id);
-    expect(new Set(ids).size).toBe(4);
+    expect(new Set(ids).size).toBe(5);
     expect(ids).toEqual([
       'leyline_tri_balance',
       'leyline_spring_echo',
       'leyline_highland_pierce',
       'leyline_spiral_vortex',
+      'leyline_mirror_tide',
     ]);
 
     for (const m of ALL_MAP_IDS) {
@@ -67,6 +68,7 @@ describe('Block 8: 4 Ascension Map-Signature Leylines (飞升山径地脉 · 一
     expect(ascHtml).toContain('地脉「幽泉回潮脉」');
     expect(ascHtml).toContain('地脉「孤峰裂甲势」');
     expect(ascHtml).toContain('地脉「墨涡聚势流」');
+    expect(ascHtml).toContain('地脉「镜湖双映脉」');
   });
 
   it('Map 1 qingya_trail (leyline_tri_balance): rewards non-neutral tri-terrain with +12% perfect ult (synced with previewUlt), +1 perfect-ult shield, and +8%/+16% shielded dmg', () => {

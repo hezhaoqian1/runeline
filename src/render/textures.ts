@@ -1,6 +1,8 @@
 import Phaser from 'phaser';
 import {
   HERO_DEFS,
+  MIRROR_CROSSING_BRIDGE_CENTER,
+  MIRROR_CROSSING_PAIRS,
   WORLD_HEIGHT,
   WORLD_WIDTH,
   getMapDef,
@@ -137,18 +139,61 @@ export function ensureStaticMapTexture(scene: Phaser.Scene, mapId: MapId): strin
       ctx.restore();
     }
 
+    if (mapId === 'mirror_crossing') {
+      // Mirrored lake ambiance: vertical mirror-axis water reflection, concentric lake ripples, and 4 dashed mirror-pair links
+      ctx.save();
+      const bx = MIRROR_CROSSING_BRIDGE_CENTER.x;
+      const by = MIRROR_CROSSING_BRIDGE_CENTER.y;
+      const grad = ctx.createRadialGradient(bx, by, 30, bx, by, 380);
+      grad.addColorStop(0, 'rgba(31, 138, 140, 0.13)');
+      grad.addColorStop(0.55, 'rgba(72, 138, 146, 0.07)');
+      grad.addColorStop(1, 'rgba(72, 138, 146, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(100, 110, 860, 440);
+
+      // Subtle vertical mirror axis across the lake
+      ctx.strokeStyle = 'rgba(31, 138, 140, 0.22)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.moveTo(bx, 110);
+      ctx.lineTo(bx, 550);
+      ctx.stroke();
+
+      // Subtle mirror-pair reflection cords linking West<->East paired slots (0<->7, 1<->6, 2<->5, 3<->4)
+      ctx.strokeStyle = 'rgba(31, 138, 140, 0.28)';
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([4, 5]);
+      for (let i = 0; i < MIRROR_CROSSING_PAIRS.length; i++) {
+        const [aIdx, bIdx] = MIRROR_CROSSING_PAIRS[i]!;
+        const sa = mapDef.slots[aIdx]!;
+        const sb = mapDef.slots[bIdx]!;
+        const arcOffset = i === 0 ? -24 : i === 3 ? 24 : 0;
+        ctx.beginPath();
+        ctx.moveTo(sa.x, sa.y);
+        ctx.quadraticCurveTo((sa.x + sb.x) / 2, (sa.y + sb.y) / 2 + arcOffset, sb.x, sb.y);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
     ctx.fillStyle =
-      mapId === 'ink_spiral'
-        ? 'rgba(222, 230, 224, 0.92)'
-        : mapId === 'star_summit'
-          ? 'rgba(235, 229, 214, 0.92)'
-          : 'rgba(231, 221, 201, 0.9)';
+      mapId === 'mirror_crossing'
+        ? 'rgba(220, 232, 232, 0.92)'
+        : mapId === 'ink_spiral'
+          ? 'rgba(222, 230, 224, 0.92)'
+          : mapId === 'star_summit'
+            ? 'rgba(235, 229, 214, 0.92)'
+            : 'rgba(231, 221, 201, 0.9)';
     ctx.strokeStyle =
-      mapId === 'ink_spiral'
-        ? 'rgba(96, 128, 124, 0.56)'
-        : mapId === 'star_summit'
-          ? 'rgba(128, 146, 152, 0.55)'
-          : 'rgba(155, 143, 122, 0.45)';
+      mapId === 'mirror_crossing'
+        ? 'rgba(74, 128, 138, 0.54)'
+        : mapId === 'ink_spiral'
+          ? 'rgba(96, 128, 124, 0.56)'
+          : mapId === 'star_summit'
+            ? 'rgba(128, 146, 152, 0.55)'
+            : 'rgba(155, 143, 122, 0.45)';
     ctx.lineWidth = 1.4;
     for (let i = 0; i < mapDef.terraceRects.length; i++) {
       const r = mapDef.terraceRects[i]!;
@@ -191,6 +236,38 @@ export function ensureStaticMapTexture(scene: Phaser.Scene, mapId: MapId): strin
     strokePolyline(54, 'rgba(123, 112, 94, 0.85)');
     strokePolyline(48, '#cfc3ab');
     strokePolyline(34, 'rgba(218, 208, 188, 0.72)');
+
+    // 5.5 Map 5 (镜湖双渡): Elevated stone arch overpass bridge at the central figure-8 intersection
+    if (mapId === 'mirror_crossing') {
+      const bx = MIRROR_CROSSING_BRIDGE_CENTER.x;
+      const by = MIRROR_CROSSING_BRIDGE_CENTER.y;
+      ctx.save();
+      // Subtle underpass shadow cast onto the horizontal road
+      ctx.fillStyle = 'rgba(46, 54, 52, 0.22)';
+      ctx.fillRect(bx - 33, by - 36, 66, 72);
+      // Elevated vertical bridge deck
+      ctx.fillStyle = '#ddd0b6';
+      ctx.fillRect(bx - 25, by - 40, 50, 80);
+      // Stone bridge parapets flanking left & right edges
+      ctx.fillStyle = '#7c705c';
+      ctx.fillRect(bx - 29, by - 42, 6, 84);
+      ctx.fillRect(bx + 23, by - 42, 6, 84);
+      // Corner bridge stone finials (4 warm amber lantern posts)
+      const posts = [
+        [bx - 26, by - 40],
+        [bx + 26, by - 40],
+        [bx - 26, by + 40],
+        [bx + 26, by + 40],
+      ] as const;
+      for (let i = 0; i < posts.length; i++) {
+        const [px, py] = posts[i]!;
+        ctx.fillStyle = '#c88a1c';
+        ctx.beginPath();
+        ctx.arc(px, py, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
 
     // 6. Road sleepers & directional chevrons
     const step = 76;
