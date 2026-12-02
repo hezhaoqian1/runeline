@@ -939,6 +939,8 @@ class RunelineApp {
         enableDraft: true,
         enableRewards: true,
         waveSet: 'm1_full',
+        unlockedHeroes: [...ALL_HERO_IDS],
+        unlockedRunes: [...ALL_RUNE_IDS],
         ...(cfg.mapId !== DEFAULT_MAP_ID ? { mapId: cfg.mapId } : {}),
         ...(cfg.difficulty !== DEFAULT_DIFFICULTY_ID ? { difficulty: cfg.difficulty } : {}),
         ...(cfg.mutators.length > 0 ? { weeklyMutators: cfg.mutators } : {}),
@@ -953,6 +955,8 @@ class RunelineApp {
         enableDraft: true,
         enableRewards: true,
         waveSet: 'm1_full',
+        unlockedHeroes: [...ALL_HERO_IDS],
+        unlockedRunes: [...ALL_RUNE_IDS],
         ...(dailyCfg.mapId !== DEFAULT_MAP_ID ? { mapId: dailyCfg.mapId } : {}),
       });
     }
@@ -965,6 +969,8 @@ class RunelineApp {
         enableDraft: true,
         enableRewards: true,
         waveSet: 'm1_full',
+        unlockedHeroes: [...ALL_HERO_IDS],
+        unlockedRunes: [...ALL_RUNE_IDS],
         ...(weeklyCfg.mapId !== DEFAULT_MAP_ID ? { mapId: weeklyCfg.mapId } : {}),
         weeklyMutators: weeklyCfg.mutators,
       });

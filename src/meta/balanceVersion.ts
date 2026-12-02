@@ -2,21 +2,22 @@
  * Deterministic combat balance version stamped into replay share codes (`RL2-`),
  * replay JSON bundles, and saved local run records.
  *
- * History:
+ * History (ONLY incremented when existing replays can actually diverge!):
  * - v1 (LEGACY_BALANCE_VERSION): M0–M14-3 pre-Block-1 baseline (any legacy code/record without an explicit tag).
  * - v2: Block 1 balance tuning (9520347 / 14dd5e4 — Flame/Shield/Frost synergies, Boss ult timing, W13-30 tuning).
- * - v3: Block 2B balance tuning (084ab60 — Ascension frost control-chain resonance fix,
+ * - v3 (CURRENT_BALANCE_VERSION): Block 2B balance tuning (084ab60 — Ascension frost control-chain resonance fix,
  *   Shield/Flame/Blade/Star retuning & setup-gated shield melt).
- * - v4: Block 3 Hero #17 `qingsuo` (617c86e — 17-hero roster expansion).
- * - v5: Block 3 Hero #18 `xueya` (34f0b6b — 18-hero roster expansion & `applyUltSlow`).
- * - v6 (CURRENT_BALANCE_VERSION): Block 3 Hero #19 `moxiao` (8afcf23 — 19-hero roster expansion).
  *
- * IMPORTANT: Whenever `src/sim/` combat balance or mechanics change in a way that alters deterministic replay
- * outcomes, increment `CURRENT_BALANCE_VERSION` by +1 so older shared replays automatically display the
- * version-mismatch notice instead of looking like a verification bug.
+ * Bumping policy:
+ * - DO increment (+1) when changes alter existing deterministic replays: existing hero/rune/synergy/enemy/boss
+ *   numbers or combat formulas, existing wave spawn tables (e.g. inserting new enemies into W1-30), or appending
+ *   new endless pacts (endless W36+ shuffles `ALL_ENDLESS_PACT_IDS` directly without a pinned pact pool).
+ * - DO NOT increment for purely additive content that preserves all prior replays bit-identically: appending new
+ *   heroes, new runes, or new weekly mutators (all game modes explicitly pin `unlockedHeroes`, `unlockedRunes`,
+ *   and `weeklyMutators` in `replay.options` / `RL2-v3` bitmasks), or UI/render/audio/meta changes.
  */
 export const LEGACY_BALANCE_VERSION = 1;
-export const CURRENT_BALANCE_VERSION = 6;
+export const CURRENT_BALANCE_VERSION = 3;
 export const MAX_BALANCE_VERSION = 65535;
 
 export type BalanceVersionRelation = 'match' | 'older' | 'newer';

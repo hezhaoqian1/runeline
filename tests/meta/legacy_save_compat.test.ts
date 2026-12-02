@@ -477,5 +477,42 @@ describe('Legacy save & backup backward compatibility across M3 -> M15-1B', () =
       legacyWeekly.stateHash,
     );
     expect(liveVerify.ok).toBe(false);
+
+    // Persisted weekly records from intermediate hero-pool sizes (16, 17, 18, ... up to current) remain valid
+    // so adding new heroes NEVER invalidates older players' pinned weekly records or backups!
+    for (let heroPoolSize = 16; heroPoolSize <= ALL_HERO_IDS.length; heroPoolSize++) {
+      const cfg = getWeeklyChallengeConfig(weekKey);
+      const pinnedSim = new RunelineSim(cfg.seed, {
+        mapId: cfg.mapId,
+        difficulty: 'normal',
+        waveSet: 'm1_full',
+        enableDraft: true,
+        enableRewards: true,
+        unlockedHeroes: ALL_HERO_IDS.slice(0, heroPoolSize),
+        unlockedRunes: ALL_RUNE_IDS.slice(0, 40),
+        weeklyMutators: cfg.mutators,
+      });
+      for (const h of pinnedSim.getSnapshot().draft!.candidates.slice(0, 3)) {
+        pinnedSim.issueCommand({ type: 'pick_draft_hero', heroId: h });
+      }
+      pinnedSim.issueCommand({ type: 'start_wave' });
+      pinnedSim.step(30);
+      const rec = {
+        weekKey,
+        seed: cfg.seed,
+        mapId: cfg.mapId,
+        mutators: [cfg.mutators[0], cfg.mutators[1]],
+        victory: true,
+        waveReached: 30,
+        totalWaves: 30,
+        baseHp: 15,
+        perfectUlts: 8,
+        stateHash: pinnedSim.getStateHash(),
+        replay: pinnedSim.exportReplay(),
+        verified: true,
+        updatedAt: 1795900000000,
+      };
+      expect(isValidWeeklyRecord(weekKey, rec)).toBe(true);
+    }
   });
 });

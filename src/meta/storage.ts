@@ -971,14 +971,16 @@ function isCanonicalFullList<T>(list: unknown, canonical: readonly T[]): boolean
 function isCanonicalFullOrLegacyPool<T>(
   list: unknown,
   canonical: readonly T[],
-  legacyLen: number,
+  minLegacyLen: number,
   allowLegacy: boolean,
 ): boolean {
   if (isCanonicalFullList(list, canonical)) return true;
-  if (allowLegacy && canonical.length > legacyLen) {
-    return isCanonicalFullList(list, canonical.slice(0, legacyLen));
+  if (!allowLegacy || !Array.isArray(list)) return false;
+  if (list.length < minLegacyLen || list.length > canonical.length) return false;
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] !== canonical[i]) return false;
   }
-  return false;
+  return true;
 }
 
 /**
