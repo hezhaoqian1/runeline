@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   ALL_WEEKLY_MUTATOR_IDS,
+  RunelineSim,
   WEEKLY_MUTATOR_DEFS,
 } from '../../src/sim';
 import {
+  BUILD_ARCHETYPES,
+  arrangeBoardPlacement,
   formatMutatorMatrixMarkdown,
   runMutatorMatrix,
 } from '../../src/headless';
@@ -125,4 +128,39 @@ describe('Block 21: Weekly/Custom Mutator Balance Matrix Telemetry (runMutatorMa
     },
     15_000,
   );
+
+  it('Block 23 AI: breaks Map #5 1-swap Mirror Link deadlocks (both standard & mut_ideal_resonance) and rescues heroes from neutral choke traps', () => {
+    // 1) Standard Map #5 (no mutators): 1-swap deadlock (0:moxiao, 7:xingren, 4:jinge, 2:linyan -> only 1 Mirror Link [0, 7])
+    //    2-swap local-optimum breaker cleanly unlocks BOTH Mirror Links ([0, 3, 4, 7])!
+    const simStd = new RunelineSim(20262300, {
+      mapId: 'mirror_crossing',
+      waveSet: 'm1_full',
+      startWave: 5,
+      starterHeroes: ['moxiao', 'xingren', 'jinge', 'linyan'],
+    });
+    // Arrange exact 1-swap deadlock: slot 0=moxiao, slot 7=xingren, slot 4=jinge, slot 2=linyan
+    simStd.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 7 });
+    simStd.issueCommand({ type: 'swap_slot', fromSlot: 2, toSlot: 4 });
+    simStd.issueCommand({ type: 'swap_slot', fromSlot: 3, toSlot: 2 });
+    expect(simStd.getSnapshot().mirrorLinkedSlots).toEqual([0, 7]);
+    arrangeBoardPlacement(simStd, BUILD_ARCHETYPES.blade_highland, 'optimal');
+    expect(simStd.getSnapshot().mirrorLinkedSlots).toEqual([0, 3, 4, 7]);
+
+    // 2) Map #5 with mut_ideal_resonance: 3 highland-ideal heroes (jinge, xingren, moxiao) + 1 spring-ideal (linyan)
+    //    cannot all fit on 2 highlands (0, 4) — arrangeBoardPlacement links the 3rd highland carry across Mirror Link AND clears neutral chokes (1, 5)!
+    const simMirror = new RunelineSim(20262301, {
+      mapId: 'mirror_crossing',
+      waveSet: 'm1_full',
+      startWave: 5,
+      starterHeroes: ['jinge', 'xingren', 'moxiao', 'linyan'],
+      weeklyMutators: ['mut_ideal_resonance'],
+    });
+    simMirror.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 1 });
+    simMirror.issueCommand({ type: 'swap_slot', fromSlot: 3, toSlot: 5 });
+    arrangeBoardPlacement(simMirror, BUILD_ARCHETYPES.blade_highland, 'optimal');
+    const afterSnap = simMirror.getSnapshot();
+    expect(afterSnap.mirrorLinkedSlots?.length ?? 0).toBeGreaterThanOrEqual(4);
+    expect(afterSnap.slots[1]).toBeNull();
+    expect(afterSnap.slots[5]).toBeNull();
+  });
 });
