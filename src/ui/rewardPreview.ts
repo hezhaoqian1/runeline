@@ -162,7 +162,7 @@ const HERO_CARD_SUMMARY: Readonly<Record<HeroId, { readonly role: string; readon
   xueya: { role: '对空反隐', ultShort: '大招「霜羽掠影」· 155领跑群伤(对空/隐+30%)+2.5s轻减速' },
   moxiao: { role: '破甲暴击', ultShort: '大招「裂甲断音」· 145无视甲(破甲/易伤+25%)+3.5s破甲（先手可起手）' },
   chigang: { role: '守关双盾', ultShort: '大招「赤鼎焚疆」· 120群伤(已灼烧+25%)+4s灼烧，焚群筑2盾' },
-  xuanshu: { role: '霜星收割', ultShort: '大招「璇玑落寒」· 145群伤(非散阵碎盾+0.25，受控+35%无视甲)，中≥3受控返18能+友回5能' },
+  xuanshu: { role: '霜星收割', ultShort: '大招「璇玑落寒」· 145群伤(受控+35%无视甲/碎盾+0.25)+减速，控群返18+友5能' },
 };
 
 const HERO_CONCISE_PASSIVE: Readonly<Record<HeroId, string>> = {

@@ -6700,6 +6700,42 @@ body {
   content: '○ ';
 }
 
+@media (max-width: 820px), (max-width: 1024px) and (max-height: 480px) {
+  .stage-shell.a11y-symbols .slot-head {
+    gap: 1px;
+  }
+
+  .stage-shell.a11y-symbols .slot-head .hotkey-chip {
+    min-width: 14px;
+    height: 14px;
+    font-size: 0.72em;
+  }
+
+  .stage-shell.a11y-symbols .slot-head .slot-mirror-chip {
+    padding: 0 2px;
+    font-size: 0.68em;
+    flex-shrink: 0;
+    letter-spacing: -0.3px;
+  }
+
+  .stage-shell.a11y-symbols .slot-head .terrain-chip {
+    padding: 0 2px;
+    font-size: 0.68em;
+  }
+
+  .stage-shell.a11y-symbols .slot-head .terrain-chip.terrain-highland::before {
+    content: '△';
+  }
+
+  .stage-shell.a11y-symbols .slot-head .terrain-chip.terrain-choke::before {
+    content: '◇';
+  }
+
+  .stage-shell.a11y-symbols .slot-head .terrain-chip.terrain-spring::before {
+    content: '○';
+  }
+}
+
 .stage-shell.a11y-symbols .slot-card.hero-color-cyan {
   border-left: 4px solid #137275;
 }

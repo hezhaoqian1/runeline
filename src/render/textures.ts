@@ -908,12 +908,17 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
             ctx.fill();
             break;
           case 'astrolabe':
-            // Xuanji jade-frost astrolabe rings ("璇玑冰枢") with 4-point star compass needle
-            ctx.lineWidth = 2.4;
+            // Xuanji jade-frost astrolabe rings ("璇玑冰枢") with high-contrast ink-jade rims & 4-point star needle
+            ctx.fillStyle = 'rgba(31, 138, 140, 0.22)';
+            ctx.beginPath();
+            ctx.arc(cx + 22, cy - 12, 13, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = pal.css;
+            ctx.lineWidth = 2.8;
             ctx.beginPath();
             ctx.arc(cx + 22, cy - 12, 13, 0, Math.PI * 2);
             ctx.stroke();
-            ctx.lineWidth = 1.6;
+            ctx.lineWidth = 1.9;
             ctx.beginPath();
             ctx.ellipse(cx + 22, cy - 12, 13, 5.5, Math.PI / 5, 0, Math.PI * 2);
             ctx.stroke();
@@ -921,6 +926,8 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
             ctx.ellipse(cx + 22, cy - 12, 13, 5.5, -Math.PI / 5, 0, Math.PI * 2);
             ctx.stroke();
             ctx.fillStyle = pal.soft;
+            ctx.strokeStyle = '#fff7e6';
+            ctx.lineWidth = 1.4;
             ctx.beginPath();
             ctx.moveTo(cx + 22, cy - 23);
             ctx.lineTo(cx + 25.5, cy - 15.5);
@@ -933,6 +940,10 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
             ctx.closePath();
             ctx.fill();
             ctx.stroke();
+            ctx.fillStyle = '#fff7e6';
+            ctx.beginPath();
+            ctx.arc(cx + 22, cy - 12, 2.2, 0, Math.PI * 2);
+            ctx.fill();
             break;
         }
       }
