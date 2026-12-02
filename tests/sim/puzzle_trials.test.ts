@@ -914,6 +914,67 @@ const PUZZLE_SOLUTIONS: Readonly<Record<PuzzleTrialId, PuzzleSolutionPolicy>> = 
       return null;
     },
   },
+
+  // #29 蚀爆双渡: 4 swaps ([0, 1], [4, 6], [5, 2], [3, 5]) align all 4 heroes onto ideal Twin-Bridge slots ([1, 2, 5, 6])
+  // with 2 Mirror Links (2↔7 星 + 3↔6 霜) and trigger cascading mut_chain_detonation true-damage shatter!
+  pz_29_mirror_chain_detonation: {
+    prepSwaps: [
+      [0, 1],
+      [4, 6],
+      [5, 2],
+      [3, 5],
+    ],
+    decideUltSlot: (sim) => {
+      const snap = sim.getSnapshot();
+      // Setup linyan (#2) / qingsuo (#6), payoff shuangzhu (#5) / chizhu (#1)
+      for (const slot of [2, 6, 5, 1]) {
+        const h = snap.slots[slot];
+        if (!h || h.energy < h.maxEnergy) continue;
+        const p = sim.previewUlt(slot);
+        if (!p) continue;
+        if (p.ultConflict && p.maxDangerRatio < 0.85) continue;
+        if (p.grade === 'perfect' || p.comboCount >= 2 || p.maxDangerRatio >= 0.74) {
+          return slot;
+        }
+      }
+      return null;
+    },
+  },
+
+  // #30 破壳封山: 3 swaps ([3, 0], [2, 5], [1, 5]) light up all 3 Mirror Links ([0, 1, 2, 5, 6, 7]) + 6/6 ideal terrains;
+  // burn cracks the >=70% shell under Abyss Seal dual Block 25 vermilion mutators and executes boss_w30_ink_sovereign!
+  pz_30_mirror_execution_grand_finale: {
+    prepSwaps: [
+      [3, 0],
+      [2, 5],
+      [1, 5],
+    ],
+    decideUltSlot: (sim) => {
+      const snap = sim.getSnapshot();
+      if (snap.anyBossTelegraph) {
+        for (const slot of [2, 7, 6, 5, 1, 0]) {
+          const h = snap.slots[slot];
+          if (!h || h.energy < h.maxEnergy) continue;
+          const p = sim.previewUlt(slot);
+          if (p?.willInterruptBoss) return slot;
+        }
+      }
+      const bossAlive = snap.activeBoss !== null && snap.activeBoss !== undefined;
+      const readyCount = snap.heroes.filter((h) => h.energy >= h.maxEnergy).length;
+      if (bossAlive && readyCount <= 1) return null;
+      for (const slot of [2, 7, 6, 5, 1, 0]) {
+        const h = snap.slots[slot];
+        if (!h || h.energy < h.maxEnergy) continue;
+        const p = sim.previewUlt(slot);
+        if (!p) continue;
+        if (p.ultConflict && p.maxDangerRatio < 0.85) continue;
+        if (p.grade === 'perfect' || p.comboCount >= 2 || p.maxDangerRatio >= 0.74) {
+          return slot;
+        }
+      }
+      return null;
+    },
+  },
 };
 
 function solvePuzzle(puzzleId: PuzzleTrialId, prepWaitTicks = 0) {
@@ -978,9 +1039,9 @@ function solvePuzzle(puzzleId: PuzzleTrialId, prepWaitTicks = 0) {
   };
 }
 
-describe('M13-3a / Block 6 / Block 12 / Block 15 / Block 19 / Block 22: Curated Tactical Puzzle Trials (残局演武 · 28关)', () => {
-  it('defines 28 valid, well-structured trials covering all 5 maps, all 6 bosses, and 1160 total ink shards', () => {
-    expect(ALL_PUZZLE_IDS).toHaveLength(28);
+describe('M13-3a / Block 6 / Block 12 / Block 15 / Block 19 / Block 22 / Block 26: Curated Tactical Puzzle Trials (残局演武 · 30关)', () => {
+  it('defines 30 valid, well-structured trials covering all 5 maps, all 6 bosses, and 1280 total ink shards', () => {
+    expect(ALL_PUZZLE_IDS).toHaveLength(30);
     const seenMaps = new Set<string>();
     const seenDiffs = new Set<string>();
     let totalShards = 0;
@@ -1016,7 +1077,7 @@ describe('M13-3a / Block 6 / Block 12 / Block 15 / Block 19 / Block 22: Curated 
 
     expect(seenMaps.size).toBe(5);
     expect(seenDiffs.size).toBe(3);
-    expect(totalShards).toBe(1160);
+    expect(totalShards).toBe(1280);
     expect(isValidPuzzleId('bogus_id')).toBe(false);
     expect(isValidPuzzleId('toString')).toBe(false);
   });
@@ -1059,7 +1120,8 @@ describe('M13-3a / Block 6 / Block 12 / Block 15 / Block 19 / Block 22: Curated 
         puzzleId === 'pz_23_pierce_afterburn_shatter' ||
         puzzleId === 'pz_24_echo_reservoir_crescendo' ||
         puzzleId === 'pz_27_mirror_overcharge_twin' ||
-        puzzleId === 'pz_28_mirror_dual_resonance_finale'
+        puzzleId === 'pz_28_mirror_dual_resonance_finale' ||
+        puzzleId === 'pz_30_mirror_execution_grand_finale'
       ) {
         expect(solved.bossInterrupts).toBeGreaterThanOrEqual(
           puzzleId === 'pz_16_mirror_twin_boss_finale' ||
@@ -1072,7 +1134,11 @@ describe('M13-3a / Block 6 / Block 12 / Block 15 / Block 19 / Block 22: Curated 
           expect(solved.interruptedBossTypes.has('boss_w5_rocklord')).toBe(true);
           expect(solved.interruptedBossTypes.has('boss_w15_frostgale')).toBe(true);
         }
-        if (puzzleId === 'pz_20_xuanshu_abyss_finale' || puzzleId === 'pz_28_mirror_dual_resonance_finale') {
+        if (
+          puzzleId === 'pz_20_xuanshu_abyss_finale' ||
+          puzzleId === 'pz_28_mirror_dual_resonance_finale' ||
+          puzzleId === 'pz_30_mirror_execution_grand_finale'
+        ) {
           expect(solved.interruptedBossTypes.has('boss_w30_ink_sovereign')).toBe(true);
         }
         if (puzzleId === 'pz_21_interrupt_surge_twin') {
@@ -1090,8 +1156,13 @@ describe('M13-3a / Block 6 / Block 12 / Block 15 / Block 19 / Block 22: Curated 
         // Proves leyline_tri_balance (+2 gateShield cap above normal cap 6) was genuinely active in combat!
         expect(solved.maxGateShield).toBeGreaterThan(6);
       }
-      if (puzzleId === 'pz_18_vortex_aftershock' || puzzleId === 'pz_20_xuanshu_abyss_finale') {
-        // Proves mut_aftershock_pulse 30% true-damage aftershock genuinely fired during tactical play
+      if (
+        puzzleId === 'pz_18_vortex_aftershock' ||
+        puzzleId === 'pz_20_xuanshu_abyss_finale' ||
+        puzzleId === 'pz_29_mirror_chain_detonation' ||
+        puzzleId === 'pz_30_mirror_execution_grand_finale'
+      ) {
+        // Proves mut_aftershock_pulse / mut_chain_detonation true-damage synergy blasts genuinely fired during tactical play
         expect(solved.synergyDamageEvents).toBeGreaterThan(0);
       }
       if (puzzleId === 'pz_19_bastion_fervor_hold' || puzzleId === 'pz_20_xuanshu_abyss_finale') {
@@ -1110,7 +1181,9 @@ describe('M13-3a / Block 6 / Block 12 / Block 15 / Block 19 / Block 22: Curated 
         puzzleId === 'pz_25_overcharge_tide_spring' ||
         puzzleId === 'pz_26_mirror_ideal_rescue' ||
         puzzleId === 'pz_27_mirror_overcharge_twin' ||
-        puzzleId === 'pz_28_mirror_dual_resonance_finale'
+        puzzleId === 'pz_28_mirror_dual_resonance_finale' ||
+        puzzleId === 'pz_29_mirror_chain_detonation' ||
+        puzzleId === 'pz_30_mirror_execution_grand_finale'
       ) {
         expect(solved.snapshot.baseHp).toBe(def.baseHp);
       }
@@ -1136,7 +1209,7 @@ describe('M13-3a / Block 6 / Block 12 / Block 15 / Block 19 / Block 22: Curated 
     });
   }
 
-  it('Block 6 (#9-#12), Block 12 (#13-#16), Block 15 (#17-#20), Block 19 (#21-#24) & Block 22 (#25-#28): enforces real positioning & ult-timing choices across all curated trials', () => {
+  it('Block 6 (#9-#12), Block 12 (#13-#16), Block 15 (#17-#20), Block 19 (#21-#24), Block 22 (#25-#28) & Block 26 (#29-#30): enforces real positioning & ult-timing choices across all curated trials', () => {
     const runPolicyMode = (puzzleId: PuzzleTrialId, doSwap: boolean, castUlts: boolean) => {
       const def = getPuzzleDef(puzzleId)!;
       const sim = new RunelineSim(def.seed, { puzzleId });
@@ -1218,7 +1291,7 @@ describe('M13-3a / Block 6 / Block 12 / Block 15 / Block 19 / Block 22: Curated 
       return sim.getSnapshot().phase;
     };
 
-    const block12To22Ids: readonly PuzzleTrialId[] = [
+    const block12To26Ids: readonly PuzzleTrialId[] = [
       'pz_13_mirror_crossing_link',
       'pz_14_tri_balance_bastion',
       'pz_15_highland_pierce_siege',
@@ -1235,8 +1308,10 @@ describe('M13-3a / Block 6 / Block 12 / Block 15 / Block 19 / Block 22: Curated 
       'pz_26_mirror_ideal_rescue',
       'pz_27_mirror_overcharge_twin',
       'pz_28_mirror_dual_resonance_finale',
+      'pz_29_mirror_chain_detonation',
+      'pz_30_mirror_execution_grand_finale',
     ];
-    for (const id of block12To22Ids) {
+    for (const id of block12To26Ids) {
       expect(runPolicyMode(id, true, false), `${id} swapped no-ult should fail`).toBe('defeat');
       expect(runPolicyMode(id, false, true), `${id} no-swap spam should fail`).toBe('defeat');
       expect(runNoSwapTactical(id), `${id} no-swap tactical should fail`).toBe('defeat');
@@ -1504,6 +1579,36 @@ describe('M13-3a / Block 6 / Block 12 / Block 15 / Block 19 / Block 22: Curated 
     expect(pz28.getSnapshot().mirrorLinkedSlots).toEqual([0, 1, 2, 5, 6, 7]);
   });
 
+  it('Block 26 (#29-#30): completes the 30-trial milestone on Map #5 showcasing Block 25 vermilion mutators (mut_chain_detonation & mut_execution_window)', () => {
+    // #29 蚀爆双渡: Map 5 mut_chain_detonation + 0 -> 4 inner Twin-Bridge Mirror Links ([1, 2, 5, 6]) after 4 swaps
+    const pz29 = new RunelineSim(PUZZLE_TRIAL_DEFS.pz_29_mirror_chain_detonation.seed, {
+      puzzleId: 'pz_29_mirror_chain_detonation',
+    });
+    expect(pz29.getSnapshot().activeMapLeyline?.id).toBe('leyline_mirror_tide');
+    expect(pz29.getSnapshot().weeklyMutators).toEqual(['mut_chain_detonation']);
+    expect(pz29.getSnapshot().mirrorLinkedSlots).toEqual([]);
+    pz29.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 1 });
+    pz29.issueCommand({ type: 'swap_slot', fromSlot: 4, toSlot: 6 });
+    pz29.issueCommand({ type: 'swap_slot', fromSlot: 5, toSlot: 2 });
+    pz29.issueCommand({ type: 'swap_slot', fromSlot: 3, toSlot: 5 });
+    expect(pz29.getSnapshot().mirrorLinkedSlots).toEqual([1, 2, 5, 6]);
+
+    // #30 破壳封山: 30-trial Abyss Seal grand finale with both Block 25 vermilion mutators + 0 -> 6 Mirror Links in 3 swaps
+    const pz30 = new RunelineSim(PUZZLE_TRIAL_DEFS.pz_30_mirror_execution_grand_finale.seed, {
+      puzzleId: 'pz_30_mirror_execution_grand_finale',
+    });
+    expect(pz30.getSnapshot().activeMapLeyline?.id).toBe('leyline_mirror_tide');
+    expect(pz30.getSnapshot().weeklyMutators).toEqual([
+      'mut_chain_detonation',
+      'mut_execution_window',
+    ]);
+    expect(pz30.getSnapshot().mirrorLinkedSlots).toEqual([]);
+    pz30.issueCommand({ type: 'swap_slot', fromSlot: 3, toSlot: 0 });
+    pz30.issueCommand({ type: 'swap_slot', fromSlot: 2, toSlot: 5 });
+    pz30.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 5 });
+    expect(pz30.getSnapshot().mirrorLinkedSlots).toEqual([0, 1, 2, 5, 6, 7]);
+  });
+
   it('blocks puzzle anti-cheat exploits (recruit_hero, enter_endless, hybrid override options)', () => {
     const def = getPuzzleDef('pz_01_highland_antiair')!;
     const sim = new RunelineSim(def.seed, { puzzleId: def.id });
@@ -1684,7 +1789,7 @@ describe('M13-3a / Block 6 / Block 12 / Block 15 / Block 19 / Block 22: Curated 
     expect(badParsed.ok).toBe(false);
 
     // Block 12 backward-compatibility: legacy 12/12 backup with unlocked ach_puzzle_master preserves unlock without revocation,
-    // while a 12/28 save without ach_puzzle_master does NOT prematurely unlock it before clearing #13-#28.
+    // while a 12/30 save without ach_puzzle_master does NOT prematurely unlock it before clearing #13-#30.
     const legacy12Ids = ALL_PUZZLE_IDS.slice(0, 12);
     const unlocked12Meta = {
       ...meta.getData(),
@@ -1722,14 +1827,14 @@ describe('M13-3a / Block 6 / Block 12 / Block 15 / Block 19 / Block 22: Curated 
     expect(importSaveBackupAtomic(unmastered12Json, metaUnmastered12, settingsUnmastered12).ok).toBe(
       true,
     );
-    // Re-clearing pz_01 on a 12/28 save must NOT prematurely unlock ach_puzzle_master (needs 28/28)
+    // Re-clearing pz_01 on a 12/30 save must NOT prematurely unlock ach_puzzle_master (needs 30/30)
     const reClear12 = metaUnmastered12.recordPuzzleClear(def.id, solved.replay, solved.stateHash);
     expect(reClear12.ok).toBe(true);
     expect(reClear12.newlyUnlockedAchievements ?? []).toHaveLength(0);
     expect(metaUnmastered12.getData().unlockedAchievements).not.toContain('ach_puzzle_master');
 
     // Block 15 backward-compatibility: legacy 16/16 backup with unlocked ach_puzzle_master preserves unlock without revocation,
-    // while a 16/28 save without ach_puzzle_master does NOT prematurely unlock it before clearing #17-#28.
+    // while a 16/30 save without ach_puzzle_master does NOT prematurely unlock it before clearing #17-#30.
     const legacy16Ids = ALL_PUZZLE_IDS.slice(0, 16);
     const unlocked16Json = exportSaveBackupJson(
       {
@@ -1770,7 +1875,7 @@ describe('M13-3a / Block 6 / Block 12 / Block 15 / Block 19 / Block 22: Curated 
     expect(metaUnmastered16.getData().unlockedAchievements).not.toContain('ach_puzzle_master');
 
     // Block 19 backward-compatibility: legacy 20/20 backup with unlocked ach_puzzle_master preserves unlock,
-    // while a 20/28 save without ach_puzzle_master does NOT prematurely unlock it before clearing #21-#28.
+    // while a 20/30 save without ach_puzzle_master does NOT prematurely unlock it before clearing #21-#30.
     const legacy20Ids = ALL_PUZZLE_IDS.slice(0, 20);
     const unlocked20Json = exportSaveBackupJson(
       {
@@ -1811,7 +1916,7 @@ describe('M13-3a / Block 6 / Block 12 / Block 15 / Block 19 / Block 22: Curated 
     expect(metaUnmastered20.getData().unlockedAchievements).not.toContain('ach_puzzle_master');
 
     // Block 22 backward-compatibility: legacy 24/24 backup with unlocked ach_puzzle_master preserves unlock,
-    // while a 24/28 save without ach_puzzle_master does NOT prematurely unlock it before clearing #25-#28.
+    // while a 24/30 save without ach_puzzle_master does NOT prematurely unlock it before clearing #25-#30.
     const legacy24Ids = ALL_PUZZLE_IDS.slice(0, 24);
     const unlocked24Json = exportSaveBackupJson(
       {
@@ -1850,5 +1955,46 @@ describe('M13-3a / Block 6 / Block 12 / Block 15 / Block 19 / Block 22: Curated 
     expect(reClear24.ok).toBe(true);
     expect(reClear24.newlyUnlockedAchievements ?? []).toHaveLength(0);
     expect(metaUnmastered24.getData().unlockedAchievements).not.toContain('ach_puzzle_master');
+
+    // Block 26 backward-compatibility: legacy 28/28 backup with unlocked ach_puzzle_master preserves unlock,
+    // while a 28/30 save without ach_puzzle_master does NOT prematurely unlock it before clearing #29-#30.
+    const legacy28Ids = ALL_PUZZLE_IDS.slice(0, 28);
+    const unlocked28Json = exportSaveBackupJson(
+      {
+        ...meta.getData(),
+        completedPuzzles: [...legacy28Ids],
+        puzzleRecords: {},
+        unlockedAchievements: ['ach_puzzle_master'] as const,
+      },
+      settings.get(),
+      1_760_000_000_013,
+    );
+    const storageLegacy28 = createMemoryStorage();
+    const metaLegacy28 = new MetaProgressStore(storageLegacy28);
+    const settingsLegacy28 = new SettingsStore(storageLegacy28);
+    expect(importSaveBackupAtomic(unlocked28Json, metaLegacy28, settingsLegacy28).ok).toBe(true);
+    expect(metaLegacy28.getData().completedPuzzles).toEqual(legacy28Ids);
+    expect(metaLegacy28.getData().unlockedAchievements).toContain('ach_puzzle_master');
+
+    const unmastered28Json = exportSaveBackupJson(
+      {
+        ...meta.getData(),
+        completedPuzzles: [...legacy28Ids],
+        puzzleRecords: {},
+        unlockedAchievements: [] as const,
+      },
+      settings.get(),
+      1_760_000_000_014,
+    );
+    const storageUnmastered28 = createMemoryStorage();
+    const metaUnmastered28 = new MetaProgressStore(storageUnmastered28);
+    const settingsUnmastered28 = new SettingsStore(storageUnmastered28);
+    expect(importSaveBackupAtomic(unmastered28Json, metaUnmastered28, settingsUnmastered28).ok).toBe(
+      true,
+    );
+    const reClear28 = metaUnmastered28.recordPuzzleClear(def.id, solved.replay, solved.stateHash);
+    expect(reClear28.ok).toBe(true);
+    expect(reClear28.newlyUnlockedAchievements ?? []).toHaveLength(0);
+    expect(metaUnmastered28.getData().unlockedAchievements).not.toContain('ach_puzzle_master');
   });
 });

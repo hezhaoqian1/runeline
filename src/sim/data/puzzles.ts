@@ -1,7 +1,7 @@
 import type { PuzzleTrialDef, PuzzleTrialId } from '../types';
 
 /**
- * 28 Curated Tactical Puzzle Trials (「残局演武」) covering every flagship mechanic of Runeline:
+ * 30 Curated Tactical Puzzle Trials (「残局演武」) covering every flagship mechanic of Runeline:
  * 1. Highland anti-air swap (风纸蛾)
  * 2. Frost -> Flame combo chain (✦连招绝机)
  * 3. 1.2s Boss red-telegraph interrupt (镇崖石王 · 墨劫飞升)
@@ -30,6 +30,8 @@ import type { PuzzleTrialDef, PuzzleTrialId } from '../types';
  * 26. Block 20 `mut_ideal_resonance` × Map #5 Mirror Link cross-bank ideal terrain sharing & mismatch rescue (镜湖双渡 · 墨劫)
  * 27. Block 20 `mut_overcharge_tide` × Map #5 `leyline_mirror_tide` + `rune_interrupt_surge` Twin-Boss battery engine (镜湖双渡 · 墨劫)
  * 28. Block 20 Abyss Seal dual-mutator (`mut_overcharge_tide` + `mut_ideal_resonance`) Map #5 3-link finale vs 青崖墨主 (镜湖双渡 · 绝境)
+ * 29. Block 25 `mut_chain_detonation` × Map #5 Twin-Bridge inner 2-link burn/frost cascade & 1.35× true shatter (镜湖双渡 · 墨劫)
+ * 30. 30-trial Abyss Seal grand finale: dual Block 25 vermilion mutators (`mut_chain_detonation` + `mut_execution_window`) × Map #5 3-link burn-crack & <=45% crit execute vs 青崖墨主 (镜湖双渡 · 绝境)
  *
  * Every trial is deterministically verified to:
  * - FAIL if played passively (no swaps / no manual ults)
@@ -1021,6 +1023,84 @@ export const PUZZLE_TRIAL_DEFS: Readonly<Record<PuzzleTrialId, PuzzleTrialDef>> 
     tacticalHint: '开局零镜映且凛砚(#6)陷隘口吃地脉错配减伤！备战仅需三步：#4→#1（金戈登高台配对 #8 青梭激活 1↔8 盾镜映）、#3↔#6（凛砚脱险归 #3 泉眼）、#2↔#6（赤烛入北隘配对 #7 赤罡激活 2↔7 焰镜映，璇枢落南隘配对 #3 凛砚激活 3↔6 霜镜映），6 人全享地脉同调与三镜映！战中善用 180 蓄势上限蓄力过载，务必留招打断青崖墨主 0.78 秒「墨潮覆岳」红警，凛砚/青梭起手接璇枢/赤烛/金戈连爆过载绝机！',
     rewardShards: 55,
   },
+
+  pz_29_mirror_chain_detonation: {
+    id: 'pz_29_mirror_chain_detonation',
+    index: 29,
+    title: '蚀爆双渡',
+    subtitle: '蚀痕殉爆 × 镜湖双映脉：四步归位双渡桥内圈双镜映，借灼烧与霜缓引爆 16% 真伤 1.35× 碎盾连环殉潮',
+    tagLabel: '双渡殉爆',
+    seed: 132929,
+    mapId: 'mirror_crossing',
+    difficulty: 'ink_tribulation',
+    baseHp: 5,
+    enableMapLeyline: true,
+    enableBridgeRapids: true,
+    weeklyMutators: ['mut_chain_detonation'],
+    placements: [
+      { slotIndex: 0, heroId: 'chizhu', star: 1, initialEnergy: 90 },
+      { slotIndex: 3, heroId: 'shuangzhu', star: 1, initialEnergy: 90 },
+      { slotIndex: 4, heroId: 'qingsuo', star: 1, initialEnergy: 95 },
+      { slotIndex: 5, heroId: 'linyan', star: 1, initialEnergy: 95 },
+    ],
+    starterRunes: ['rune_shatter_chill', 'rune_combo_chain'],
+    waves: [
+      {
+        wave: 1,
+        name: '双渡殉潮',
+        groups: [
+          { enemyId: 'elite_warden', count: 3, startTime: 1.0, interval: 3.2, hpScale: 8.2 },
+          { enemyId: 'ward_turtle', count: 8, startTime: 0.6, interval: 1.15, hpScale: 10.2 },
+          { enemyId: 'banner_spirit', count: 4, startTime: 1.4, interval: 2.3, hpScale: 9.8 },
+          { enemyId: 'stone_brute', count: 6, startTime: 1.8, interval: 1.3, hpScale: 10.4 },
+          { enemyId: 'ink_runner', count: 16, startTime: 0.9, interval: 0.55, hpScale: 9.2 },
+        ],
+      },
+    ],
+    objectiveText: '在镜湖双渡「蚀痕殉爆」下四步归位双渡桥双镜映（2↔7 星 + 3↔6 霜），靠灼烧/霜缓引爆 16% 无视甲 1.35× 碎盾连环殉爆满血破潮',
+    tacticalHint: '开局零镜映且四人全错位！备战依序 #1→#2（赤烛入北隘）、#5→#7（青梭入北泉激活 2↔7 星镜映）、#6→#3（凛砚入南泉）、#4→#6（霜烛入南隘激活 3↔6 霜镜映），4 人全占绝配并合围双渡桥！先放凛砚/青梭起手冰封护阵，待急澜敌群聚于双渡桥再接霜烛/赤烛绝机，靠挂满灼烧与霜缓的脆皮殉爆瞬间撕碎玄盾龟群！',
+    rewardShards: 55,
+  },
+
+  pz_30_mirror_execution_grand_finale: {
+    id: 'pz_30_mirror_execution_grand_finale',
+    index: 30,
+    title: '破壳封山',
+    subtitle: '30 关大结局 · 绝境双朱红终试：破壳斩势 + 蚀痕殉爆 × 镜湖三镜映，灼烧破壳 + 45% 斩杀暴击封山青崖墨主',
+    tagLabel: '终章破壳',
+    seed: 133030,
+    mapId: 'mirror_crossing',
+    difficulty: 'abyss_seal',
+    baseHp: 6,
+    enableMapLeyline: true,
+    enableBridgeRapids: true,
+    weeklyMutators: ['mut_chain_detonation', 'mut_execution_window'],
+    placements: [
+      { slotIndex: 1, heroId: 'shuangzhu', star: 1, initialEnergy: 100 },
+      { slotIndex: 2, heroId: 'chizhu', star: 1, initialEnergy: 100 },
+      { slotIndex: 3, heroId: 'jinge', star: 1, initialEnergy: 100 },
+      { slotIndex: 5, heroId: 'linyan', star: 1, initialEnergy: 105 },
+      { slotIndex: 6, heroId: 'yexing', star: 1, initialEnergy: 105 },
+      { slotIndex: 7, heroId: 'qingsuo', star: 1, initialEnergy: 105 },
+    ],
+    starterRunes: ['rune_mercy_cut', 'rune_crit_edge'],
+    waves: [
+      {
+        wave: 1,
+        name: '破壳墨主',
+        groups: [
+          { enemyId: 'boss_w30_ink_sovereign', count: 1, startTime: 0.9, interval: 1.0, hpScale: 0.86 },
+          { enemyId: 'ward_turtle', count: 8, startTime: 0.7, interval: 1.2, hpScale: 8.0 },
+          { enemyId: 'banner_spirit', count: 4, startTime: 1.7, interval: 2.5, hpScale: 7.6 },
+          { enemyId: 'stone_brute', count: 7, startTime: 2.2, interval: 1.3, hpScale: 8.2 },
+          { enemyId: 'ink_runner', count: 14, startTime: 1.2, interval: 0.6, hpScale: 7.4 },
+        ],
+      },
+    ],
+    objectiveText: '30 关绝境收官：在镜湖双渡叠加「蚀痕殉爆 + 破壳斩势」双朱红奇局，三步点亮全 3 组理想镜映，灼烧压穿 70% 护壳后借 45% 斩杀暴击打断斩杀青崖墨主',
+    tacticalHint: '开局零镜映且金戈(#4)、赤烛(#3)、凛砚(#6)均错位！备战三步即圆阵：#4→#1（金戈登高台配 #8 青梭激活 1↔8 盾镜映）、#3↔#6（凛砚归南泉）、#2↔#6（赤烛入北隘配 #7 夜星激活 2↔7 星镜映，霜烛落南隘配 #3 凛砚激活 3↔6 霜镜映）！前段靠赤烛/霜烛灼烧无视 70% 减伤压血并引爆杂兵「蚀痕殉爆」清盾，务必留招打断青崖墨主 0.78 秒红警，血线压入 45% 后由斩草除根符 + 破壳斩势高爆一举封山！',
+    rewardShards: 65,
+  },
 };
 
 export const ALL_PUZZLE_IDS: readonly PuzzleTrialId[] = [
@@ -1052,6 +1132,8 @@ export const ALL_PUZZLE_IDS: readonly PuzzleTrialId[] = [
   'pz_26_mirror_ideal_rescue',
   'pz_27_mirror_overcharge_twin',
   'pz_28_mirror_dual_resonance_finale',
+  'pz_29_mirror_chain_detonation',
+  'pz_30_mirror_execution_grand_finale',
 ];
 
 export function isValidPuzzleId(val: unknown): val is PuzzleTrialId {
