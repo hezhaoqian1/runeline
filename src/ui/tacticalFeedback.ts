@@ -730,6 +730,7 @@ export function buildPrepWaveIntel(snapshot: SimSnapshot): PrepWaveIntel | null 
   }
 
   let boss: PrepWaveBossInfo | null = null;
+  const bossSkills: string[] = [];
   const entries: PrepWaveEnemyEntry[] = [];
   let hasFlying = false;
   let hasStealth = false;
@@ -746,13 +747,19 @@ export function buildPrepWaveIntel(snapshot: SimSnapshot): PrepWaveIntel | null 
   for (const [id, count] of counts.entries()) {
     const def = ENEMY_DEFS[id];
     const meta = ENEMY_INTEL_META[id];
-    if (def.isBoss && boss === null) {
-      boss = {
-        id,
-        name: def.name,
-        skillName: def.bossSkillName ?? '首领秘技',
-        counterHint: meta.counterHint,
-      };
+    if (def.isBoss) {
+      const skillName = def.bossSkillName ?? '首领秘技';
+      if (!bossSkills.includes(skillName)) {
+        bossSkills.push(skillName);
+      }
+      if (boss === null) {
+        boss = {
+          id,
+          name: def.name,
+          skillName,
+          counterHint: meta.counterHint,
+        };
+      }
     }
     if (def.isFlying) hasFlying = true;
     if (def.isStealth) hasStealth = true;
@@ -934,7 +941,10 @@ export function buildPrepWaveIntel(snapshot: SimSnapshot): PrepWaveIntel | null 
     const fluxTelegraphMult =
       snapshot.endlessMode && snapshot.endlessAffixes.includes('resonance_flux') ? 0.85 : 1;
     const telegraphSec = Number((1.2 * diffDef.bossTelegraphMult * fluxTelegraphMult).toFixed(2));
-    readinessHint = `💡 留满能盯紧「${boss.skillName}」${telegraphSec}s 红警，按大招键立刻破招强晕`;
+    readinessHint =
+      bossSkills.length >= 2
+        ? `💡 双王压境！留满能紧盯「${bossSkills.join(' / ')}」${telegraphSec}s 红警，轮流破招强晕`
+        : `💡 留满能盯紧「${boss.skillName}」${telegraphSec}s 红警，按大招键立刻破招强晕`;
   }
 
   const countBoostedLabel =

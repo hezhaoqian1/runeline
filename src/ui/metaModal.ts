@@ -1,6 +1,7 @@
 import {
   ALL_DIFFICULTY_IDS,
   ALL_HERO_IDS,
+  ALL_MAP_IDS,
   ALL_PUZZLE_IDS,
   ALL_RUNE_IDS,
   DIFFICULTY_DEFS,
@@ -18,6 +19,7 @@ import {
 import {
   ACHIEVEMENTS,
   ACHIEVEMENT_CATEGORY_LABELS,
+  ENDLESS_MILESTONES,
   META_MILESTONES,
   formatTimeUntilNextDailyReset,
   formatTimeUntilNextWeeklyReset,
@@ -309,6 +311,39 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
             .join('')}</div>`
         : '';
 
+    const claimedEndlessSet = new Set(metaData.claimedEndlessMilestones ?? []);
+    const claimedEndlessCount = ENDLESS_MILESTONES.filter((m) => claimedEndlessSet.has(m.id)).length;
+    const showEndlessCard =
+      metaData.victories > 0 || metaData.bestEndlessWave > 30 || claimedEndlessCount > 0;
+    const endlessCardHtml = showEndlessCard
+      ? (() => {
+          const totalEndlessMilestoneShards = ENDLESS_MILESTONES.reduce((s, m) => s + m.shardReward, 0);
+          const claimedEndlessShards = ENDLESS_MILESTONES.reduce(
+            (s, m) => s + (claimedEndlessSet.has(m.id) ? m.shardReward : 0),
+            0,
+          );
+          const mapRecordChips = ALL_MAP_IDS.map((mId) => {
+            const best = metaData.bestEndlessByMap?.[mId] ?? 0;
+            const mapName = MAP_DEFS[mId].name;
+            const reached = best > 30;
+            return `<span class="meta-endless-map-chip${reached ? ' reached' : ''}" title="${escapeHtml(`${mapName}无尽最高纪录：${reached ? `第 ${best} 波` : '尚未进入无尽余潮'}`)}">${escapeHtml(mapName.slice(0, 2))} · ${reached ? `W${best}` : '未入'}</span>`;
+          }).join('');
+          const milestoneChips = ENDLESS_MILESTONES.map((m) => {
+            const claimed = claimedEndlessSet.has(m.id);
+            const tip = `${m.title}（W${m.targetWave}）：${m.desc} · 一次性奖励 +${m.shardReward} 墨晶${claimed ? '（已领取 ✓）' : ''}`;
+            return `<span class="meta-endless-milestone-chip${claimed ? ' claimed' : ''}" title="${escapeHtml(tip)}">${claimed ? '✓ ' : ''}W${m.targetWave} ${escapeHtml(m.title)} +${m.shardReward}晶</span>`;
+          }).join('');
+          return `<div class="meta-endless-card" data-role="meta-endless-card">
+            <div class="meta-daily-head">
+              <span class="meta-endless-title">♾ 无尽余潮 · 分图纪录与阶段奖励</span>
+              <span class="daily-reset-pill">里程碑 ${claimedEndlessCount} / ${ENDLESS_MILESTONES.length}（+${claimedEndlessShards}/${totalEndlessMilestoneShards} 墨晶）</span>
+            </div>
+            <div class="meta-endless-row"><span class="draft-map-label">分图最高：</span>${mapRecordChips}</div>
+            <div class="meta-endless-row"><span class="draft-map-label">阶段墨晶：</span>${milestoneChips}</div>
+          </div>`;
+        })()
+      : '';
+
     return `
       <div class="meta-summary-grid">
         <div class="meta-stat-card"><span>最高波次</span><b>${bestWaveDisplay}</b></div>
@@ -318,6 +353,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
       </div>
       ${ascensionLadderHtml}
       ${medalsHtml}
+      ${endlessCardHtml}
 
       <div class="meta-weekly-card" data-role="meta-weekly-card">
         <div class="meta-daily-main">

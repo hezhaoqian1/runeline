@@ -349,13 +349,20 @@ function analyzeUpcomingWaveThreats(snapshot: SimSnapshot): UpcomingWaveThreats 
     hasStealth = true;
   }
 
+  const endlessBannerVanguard =
+    snapshot.endlessMode && snapshot.endlessAffixes.includes('banner_vanguard');
   if (
     (diffDef.vanguardShieldRatio > 0 && hasVanguardShieldCandidate) ||
     snapshot.weeklyMutators.includes('mut_iron_vanguard') ||
     (hasBoss && snapshot.weeklyMutators.includes('mut_overclock_boss')) ||
-    snapshot.endlessAffixes.includes('shield_tide')
+    snapshot.endlessAffixes.includes('shield_tide') ||
+    endlessBannerVanguard
   ) {
     hasShield = true;
+  }
+  if (endlessBannerVanguard) {
+    hasBanner = true;
+    hasCharger = true;
   }
 
   return {

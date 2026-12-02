@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ALL_MAP_IDS,
   HERO_DEFS,
   RunelineSim,
   computeProjectedHeroRange,
   type EnemyState,
   type UltPreview,
 } from '../../src/sim';
+import { MetaProgressStore } from '../../src/meta/storage';
+import { renderMetaModalBody } from '../../src/ui/metaModal';
 import {
   BANNER_FREEZE_HERO_IDS,
   CHARGE_SHATTER_ULT_HERO_IDS,
@@ -822,5 +825,90 @@ describe('M17-1: Battlefield Positioning & Manual Ult Timing Tactical Evaluators
     expect(computeModalGuideOffsetPx(40)).toBe(64);
     expect(computeModalGuideOffsetPx(58)).toBe(72);
     expect(computeModalGuideOffsetPx(82.3)).toBe(97);
+  });
+
+  it('M18-4 / Block 10 UI: displays dual-boss readiness hint on W50 Twin-Boss and renders per-map Endless records & milestones in MetaModal', () => {
+    // 1) Twin-Boss Wave 50 prep intel lists BOTH bosses' skill names in readinessHint
+    const sim = new RunelineSim(202611, {
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['jinge', 'linyan', 'chizhu', 'xingren'],
+    });
+    sim.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 3 }); // put hero on highland so boss hint isn't preempted by flying hint
+    const baseSnap = sim.getSnapshot();
+    const twinSnap = {
+      ...baseSnap,
+      phase: 'prep' as const,
+      endlessMode: true,
+      wave: 50,
+      isTwinBossWave: true,
+      endlessAffixes: ['resonance_flux' as const, 'swift_ink' as const],
+    };
+    const twinIntel = buildPrepWaveIntel(twinSnap);
+    expect(twinIntel).not.toBeNull();
+    expect(twinIntel!.readinessHint).toContain('双王压境');
+    expect(twinIntel!.readinessHint).toContain(' / ');
+    expect(twinIntel!.readinessHint).toContain('1.02s');
+
+    // 2) MetaModal hides Endless card on fresh 0-victory save, and renders all maps + 5 milestones once unlocked
+    const freshStore = new MetaProgressStore(null);
+    const freshHtml = renderMetaModalBody({
+      open: true,
+      activeTab: 'records',
+      codexSubTab: 'heroes',
+      runeFilter: 'all',
+      achievementFilter: 'all',
+      todayDailyDate: '2026-12-02',
+      dailySeed: 20261202,
+      metaData: freshStore.getData(),
+      runMode: 'standard',
+      isCustomMode: false,
+      isPuzzleMode: false,
+      unlockedHeroCount: 10,
+      unlockedRuneCount: 24,
+      activeHeroPoolCount: 10,
+      activeRunePoolCount: 24,
+      replayActionNotice: '',
+      unlockFeedback: '',
+      verifiedRunStatuses: {},
+      replayVerifyResult: null,
+    });
+    expect(freshHtml).not.toContain('data-role="meta-endless-card"');
+
+    const endlessHtml = renderMetaModalBody({
+      open: true,
+      activeTab: 'records',
+      codexSubTab: 'heroes',
+      runeFilter: 'all',
+      achievementFilter: 'all',
+      todayDailyDate: '2026-12-02',
+      dailySeed: 20261202,
+      metaData: {
+        ...freshStore.getData(),
+        victories: 2,
+        bestWave: 30,
+        bestEndlessWave: 52,
+        bestEndlessByMap: { qingya_trail: 52, ink_spiral: 41 },
+        claimedEndlessMilestones: ['endless_w35', 'endless_w40', 'endless_w45', 'endless_w50'],
+      },
+      runMode: 'standard',
+      isCustomMode: false,
+      isPuzzleMode: false,
+      unlockedHeroCount: 20,
+      unlockedRuneCount: 48,
+      activeHeroPoolCount: 20,
+      activeRunePoolCount: 48,
+      replayActionNotice: '',
+      unlockFeedback: '',
+      verifiedRunStatuses: {},
+      replayVerifyResult: null,
+    });
+    expect(endlessHtml).toContain('data-role="meta-endless-card"');
+    expect(endlessHtml).toContain('里程碑 4 / 5（+300/460 墨晶）');
+    expect(endlessHtml).toContain('青崖 · W52');
+    expect(endlessHtml).toContain('太极 · W41');
+    expect(endlessHtml).toContain('✓ W50 双王压境 +120晶');
+    expect(endlessHtml).toContain('W60 墨渊六十 +160晶');
+    expect(ALL_MAP_IDS.length).toBeGreaterThanOrEqual(4);
   });
 });

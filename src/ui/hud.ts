@@ -19,6 +19,7 @@ import {
   WEEKLY_MUTATOR_DEFS,
   getDifficultyDef,
   getEndlessCycleRange,
+  getEndlessPhaseInfo,
   getHeroTerrainFit,
   getMapDef,
   getPuzzleDef,
@@ -449,6 +450,7 @@ export class HudController {
   private readonly resonancePillEl: HTMLElement;
   private readonly resonanceTimeEl: HTMLElement;
   private readonly resonanceFillEl: HTMLElement;
+  private readonly hudRightEl: HTMLElement;
   private readonly synergyListEl: HTMLElement;
   private readonly runeCountEl: HTMLElement;
   private readonly runeTrayEl: HTMLElement;
@@ -918,6 +920,7 @@ export class HudController {
     this.resonancePillEl = root.querySelector('[data-role="resonance-pill"]') as HTMLElement;
     this.resonanceTimeEl = root.querySelector('[data-role="resonance-time"]') as HTMLElement;
     this.resonanceFillEl = root.querySelector('[data-role="resonance-fill"]') as HTMLElement;
+    this.hudRightEl = root.querySelector('.hud-right') as HTMLElement;
     this.synergyListEl = root.querySelector('[data-role="synergies"]') as HTMLElement;
     this.runeCountEl = root.querySelector('[data-role="rune-count"]') as HTMLElement;
     this.runeTrayEl = root.querySelector('[data-role="runes"]') as HTMLElement;
@@ -1928,7 +1931,7 @@ export class HudController {
         effectiveGuideTip = {
           ...effectiveGuideTip,
           title: `已选 #${options.selectedSlot + 1} ${selHero ? HERO_DEFS[selHero.id].name : '符位'}`,
-          message: '悬停另一符位预览射程与地形收益，点击标金「✦ 换此绝配」换位（右键/Esc 取消）',
+          message: '点另一符位换位（优先标金「✦ 换此绝配」），再点原位取消',
           tone: 'perfect',
         };
       } else {
@@ -1959,7 +1962,12 @@ export class HudController {
     this.renderResonancePill(snapshot, isReplay);
     this.renderSynergies(snapshot);
     this.renderRunes(snapshot);
-    this.renderInspector(snapshot, options.selectedSlot ?? options.hoveredSlot, isReplay);
+    this.renderInspector(
+      snapshot,
+      options.selectedSlot ?? options.hoveredSlot,
+      isReplay,
+      options.selectedSlot !== null,
+    );
     this.renderBench(snapshot, options.selectedBench, isReplay);
     this.renderReplayTheaterBar(snapshot, options);
     this.renderSlots(
@@ -2084,7 +2092,7 @@ export class HudController {
     const puzzleIsCompleted =
       snapshot.puzzleId !== undefined && metaData.completedPuzzles.includes(snapshot.puzzleId);
     const leylineKey = `${snapshot.activeMapLeyline?.id ?? ''}:${snapshot.triBalanceLeylineActive ? 1 : 0}`;
-    const topKey = `${isReplay ? 1 : 0}|${snapshot.phase}|${snapshot.mapId}|${leylineKey}|${snapshot.puzzleId ?? ''}:${puzzleIsCompleted ? 1 : 0}:${puzzleCompletedCount}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}|${endlessAffixKey}|${weeklyMutKey}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.welcomeOpen ? 1 : 0}|${options.runMode}|${customTopKey}|${options.activeRunDailyDate}|${options.activeRunWeeklyKey}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${startKeyLabel}|${speedKeyLabel}|${slotKeysSig}|${options.selectedSlot}|${options.selectedBench}|${prepHoverKey}|${prepMismatchCount}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
+    const topKey = `${isReplay ? 1 : 0}|${snapshot.phase}|${snapshot.mapId}|${leylineKey}|${snapshot.puzzleId ?? ''}:${puzzleIsCompleted ? 1 : 0}:${puzzleCompletedCount}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}:${snapshot.isTwinBossWave ? 1 : 0}|${endlessAffixKey}|${weeklyMutKey}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.welcomeOpen ? 1 : 0}|${options.runMode}|${customTopKey}|${options.activeRunDailyDate}|${options.activeRunWeeklyKey}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${startKeyLabel}|${speedKeyLabel}|${slotKeysSig}|${options.selectedSlot}|${options.selectedBench}|${prepHoverKey}|${prepMismatchCount}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
     if (topKey === this.lastTopKey) return;
     this.lastTopKey = topKey;
 
@@ -2279,10 +2287,15 @@ export class HudController {
           .join('\n')}`;
         nextForecastHtml = `<span class="endless-affix-chip ${isImminent ? 'next-urgent' : 'next-preview'}" data-role="endless-next-forecast" title="${escapeHtml(nextTip)}">${escapeHtml(nextLabel)}</span>`;
       }
+      const phaseInfo = getEndlessPhaseInfo(snapshot.wave);
+      const twinBossHtml = snapshot.isTwinBossWave
+        ? `<span class="endless-twin-boss-badge" data-role="endless-twin-boss-badge" title="${escapeHtml(`${phaseInfo.label}：${phaseInfo.desc}`)}">${hasActiveBoss ? '👑 双王压境' : '👑 双王压境 · 破局+1重随+1命'}</span>`
+        : '';
       const cycleBadge = hasActiveBoss
         ? `W${cycleRange.startWave}-${cycleRange.endWave}`
-        : `W${cycleRange.startWave}-${cycleRange.endWave}${isDual ? '双天象' : '天象'}`;
-      this.endlessStripEl.innerHTML = `<span class="endless-cycle-label">${cycleBadge}</span>${activeChipsHtml}${nextForecastHtml}`;
+        : `${phaseInfo.label} · W${cycleRange.startWave}-${cycleRange.endWave}`;
+      const cycleTip = `${phaseInfo.label}（无尽第 ${phaseInfo.tier} 阶）· ${phaseInfo.desc}`;
+      this.endlessStripEl.innerHTML = `<span class="endless-cycle-label" title="${escapeHtml(cycleTip)}">${escapeHtml(cycleBadge)}</span>${twinBossHtml}${activeChipsHtml}${nextForecastHtml}`;
     }
 
     this.speedBtn.disabled = isReplay;
@@ -2692,6 +2705,7 @@ export class HudController {
     snapshot: SimSnapshot,
     focusSlot: number | null,
     isReplay: boolean,
+    explicitSelect = false,
   ): void {
     const mapSlots = getMapDef(snapshot.mapId).slots;
     const slotIndex =
@@ -2704,11 +2718,12 @@ export class HudController {
     const hero = snapshot.slots[slotIndex];
     const canMoveBench =
       !isReplay && snapshot.phase === 'prep' && snapshot.heroes.length > 1 && snapshot.bench.length < 6;
+    const mobileActive = Boolean(explicitSelect && hero && !isReplay);
     const doubleTerrainBit = snapshot.weeklyMutators.includes('mut_choke_mastery') ? 1 : 0;
 
     const key = hero
-      ? `${snapshot.mapId}:${snapshot.difficulty}:${doubleTerrainBit}:${terrainResExtra}:${slotIndex}:${hero.id}:${hero.star}:${Math.round(hero.effectiveRange)}:${canMoveBench ? 1 : 0}`
-      : `${snapshot.mapId}:${snapshot.difficulty}:${doubleTerrainBit}:${terrainResExtra}:${slotIndex}:empty:${snapshot.phase}`;
+      ? `${snapshot.mapId}:${snapshot.difficulty}:${doubleTerrainBit}:${terrainResExtra}:${slotIndex}:${hero.id}:${hero.star}:${Math.round(hero.effectiveRange)}:${canMoveBench ? 1 : 0}:${mobileActive ? 1 : 0}`
+      : `${snapshot.mapId}:${snapshot.difficulty}:${doubleTerrainBit}:${terrainResExtra}:${slotIndex}:empty:${snapshot.phase}:0`;
     const statsText = hero
       ? `伤 ${Math.round(hero.totalDamage)} · 杀 ${hero.kills} · 招 ${hero.ultCasts}`
       : '';
@@ -2720,6 +2735,8 @@ export class HudController {
       return;
     }
     this.lastInspectorKey = key;
+    this.inspectorEl.classList.toggle('mobile-active', mobileActive);
+    this.hudRightEl.classList.toggle('has-mobile-inspector', mobileActive);
 
     if (!hero) {
       this.inspectorStatsEl = null;
@@ -4027,7 +4044,7 @@ export class HudController {
             .map((id) => DIFFICULTY_DEFS[id].tierLabel)
         : [];
     const unlockKey = outcome
-      ? `${outcome.isNewBestWave ? 1 : 0}:${outcome.isNewBestEndlessWave ? 1 : 0}:${outcome.isNewDailyBest ? 1 : 0}:${outcome.isNewWeeklyBest ? 1 : 0}:${outcome.weeklyVerified ?? ''}:${outcome.weeklyVerifyError ?? ''}:${outcome.newlyUnlockedDifficulty ?? ''}:${outcome.inkShardsEarned}:${outcome.achievementShardsEarned}:${outcome.newlyUnlockedMilestones.map((m) => m.id).join(',')}:${outcome.newlyUnlockedAchievements.map((a) => a.id).join(',')}`
+      ? `${outcome.isNewBestWave ? 1 : 0}:${outcome.isNewBestEndlessWave ? 1 : 0}:${outcome.isNewBestEndlessMapWave ? 1 : 0}:${outcome.isNewDailyBest ? 1 : 0}:${outcome.isNewWeeklyBest ? 1 : 0}:${outcome.weeklyVerified ?? ''}:${outcome.weeklyVerifyError ?? ''}:${outcome.newlyUnlockedDifficulty ?? ''}:${outcome.inkShardsEarned}:${outcome.endlessMilestoneShardsEarned ?? 0}:${outcome.achievementShardsEarned}:${outcome.newlyUnlockedMilestones.map((m) => m.id).join(',')}:${(outcome.newlyClaimedEndlessMilestones ?? []).map((m) => m.id).join(',')}:${outcome.newlyUnlockedAchievements.map((a) => a.id).join(',')}`
       : 'none';
     const puzzleOutcomeKey = puzzleOutcome
       ? `${puzzleOutcome.ok ? 1 : 0}:${puzzleOutcome.firstClear ? 1 : 0}:${puzzleOutcome.isNewBest ? 1 : 0}:${puzzleOutcome.shardsEarned}:${puzzleOutcome.achievementShardsEarned ?? 0}:${(puzzleOutcome.newlyUnlockedAchievements ?? []).map((a) => a.id).join(',')}:${puzzleOutcome.completedCount}:${puzzleOutcome.error ?? ''}`
@@ -4150,7 +4167,21 @@ export class HudController {
       badges.push(`🔓 已解锁下一层飞升：「${unlockedDiff.tierLabel}」（${unlockedDiff.shortDesc}）`);
     }
     if (outcome?.isNewBestWave) badges.push(`新纪录：最高抵达第 ${Math.min(snapshot.totalWaves, outcome.record.waveReached)} 波!`);
-    if (outcome?.isNewBestEndlessWave) badges.push(`新纪录：无尽余潮最高抵达第 ${outcome.record.waveReached} 波!`);
+    if (outcome?.isNewBestEndlessWave) {
+      badges.push(`新纪录：无尽余潮最高抵达第 ${outcome.record.waveReached} 波!`);
+    } else if (outcome?.isNewBestEndlessMapWave) {
+      badges.push(
+        `分图新纪录：${MAP_DEFS[snapshot.mapId].name}无尽最高抵达第 ${outcome.record.waveReached} 波!`,
+      );
+    }
+    if (outcome?.newlyClaimedEndlessMilestones && outcome.newlyClaimedEndlessMilestones.length > 0) {
+      const emTitles = outcome.newlyClaimedEndlessMilestones
+        .map((m) => `「${m.title} W${m.targetWave}」`)
+        .join(' ');
+      badges.push(
+        `♾ 达成无尽里程碑 ${emTitles}：额外获赠 +${outcome.endlessMilestoneShardsEarned ?? 0} 墨晶（当前余额 ${endMeta.inkShards}）`,
+      );
+    }
     if (outcome?.isNewDailyBest) badges.push('刷新今日挑战最佳战绩!');
     if (outcome?.isNewWeeklyBest) {
       badges.push('🏆 刷新本周挑战最佳战绩（已通过 60Hz 确定性回放复核并存档）!');
@@ -4247,8 +4278,10 @@ export class HudController {
     const curWeekRec = state.metaData.weeklyRecords?.[curWeekKey];
     const weeklyRecKey = `${curWeekKey}:${Object.keys(state.metaData.weeklyRecords ?? {}).length}:${curWeekRec?.victory ? 1 : 0}:${curWeekRec?.waveReached ?? -1}:${curWeekRec?.baseHp ?? -1}:${curWeekRec?.perfectUlts ?? -1}:${formatTimeUntilNextWeeklyReset()}`;
     const tierEndlessKey = ALL_DIFFICULTY_IDS.map((d) => `${d}:${state.metaData.bestEndlessByDifficulty?.[d] ?? 0}`).join(',');
+    const mapEndlessKey = ALL_MAP_IDS.map((m) => `${m}:${state.metaData.bestEndlessByMap?.[m] ?? 0}`).join(',');
+    const endlessMileKey = (state.metaData.claimedEndlessMilestones ?? []).join(',');
     const codexKey = `${state.metaData.discoveredHeroes.join(',')}|${state.metaData.discoveredRunes.join(',')}|${state.metaData.discoveredEnemies.join(',')}|${state.metaData.discoveredPacts.join(',')}|${state.metaData.unlockedAchievements.join(',')}:${state.metaData.bestVictoryHp}:${state.metaData.totalBossInterrupts}:${state.metaData.bestRunPerfectUlts}:${state.metaData.bestRunPacts}`;
-    const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.bestEndlessWave}:${tierEndlessKey}:${state.metaData.totalPerfectUlts}:${state.metaData.inkShards}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.activeHeroPoolCount}/${state.activeRunePoolCount}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.manualUnlockedHeroes.join(',')}:${state.metaData.pendingSpotlightHeroes.join(',')}:${state.metaData.manualUnlockedRunes.join(',')}:${state.metaData.pendingSpotlightRunes.join(',')}:${state.metaData.clearedDifficulties.join(',')}:${state.metaData.completedPuzzles.join(',')}:${codexKey}:${state.metaData.recentRuns.length}:${state.metaData.recentRuns[0]?.id ?? ''}:${dailyRecKey}:${weeklyRecKey}:${state.unlockFeedback ?? ''}:${state.replayActionNotice ?? ''}`;
+    const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.bestEndlessWave}:${tierEndlessKey}:${mapEndlessKey}:${endlessMileKey}:${state.metaData.totalPerfectUlts}:${state.metaData.inkShards}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.activeHeroPoolCount}/${state.activeRunePoolCount}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.manualUnlockedHeroes.join(',')}:${state.metaData.pendingSpotlightHeroes.join(',')}:${state.metaData.manualUnlockedRunes.join(',')}:${state.metaData.pendingSpotlightRunes.join(',')}:${state.metaData.clearedDifficulties.join(',')}:${state.metaData.completedPuzzles.join(',')}:${codexKey}:${state.metaData.recentRuns.length}:${state.metaData.recentRuns[0]?.id ?? ''}:${dailyRecKey}:${weeklyRecKey}:${state.unlockFeedback ?? ''}:${state.replayActionNotice ?? ''}`;
     const key = `${state.activeTab}|${state.codexSubTab}|${state.runeFilter}|${state.achievementFilter ?? 'all'}|${state.runMode}|${state.isCustomMode ? 1 : 0}|${state.isPuzzleMode ? 1 : 0}|${state.todayDailyDate}|${dKey}|${vKey}|${rKey}`;
     if (key === this.lastMetaKey) return;
     this.lastMetaKey = key;
