@@ -1,13 +1,16 @@
 import {
+  ALL_ENDLESS_PACT_IDS,
   ALL_MAP_IDS,
   ALL_RUNE_IDS,
   DIFFICULTY_DEFS,
+  ENDLESS_PACT_DEFS,
   HERO_DEFS,
   MAP_DEFS,
   RUNE_DEFS,
   RunelineSim,
   TICK_RATE,
   type DifficultyId,
+  type EndlessPactId,
   type HeroId,
   type HeroStar,
   type MapId,
@@ -39,6 +42,8 @@ export interface SimRunConfig {
   readonly ultPolicy: UltPolicy;
   readonly placementPolicy: PlacementPolicy;
   readonly simOptions?: RunelineSimOptions;
+  /** Optional Endless wave cap (e.g. 60): upon Wave 30 victory, enters Endless and plays through this wave inclusive. */
+  readonly maxEndlessWave?: number;
 }
 
 export interface SimRunResult {
@@ -63,6 +68,8 @@ export interface SimRunResult {
   readonly finalHeroes: readonly { readonly id: HeroId; readonly star: HeroStar }[];
   readonly finalRunes: readonly RuneId[];
   readonly activeSynergies: readonly { readonly tag: Tag; readonly tier: 2 | 4 | 6 }[];
+  readonly enteredEndless?: boolean;
+  readonly endlessPacts?: readonly EndlessPactId[];
 }
 
 export interface StatBucket {
@@ -138,11 +145,26 @@ export function runSingleSimulation(config: SimRunConfig): SimRunResult {
   let goodUlts = 0;
   let earlyUlts = 0;
 
-  const maxPhaseSteps = sim.getSnapshot().totalWaves * 4 + 8;
+  const baseTotalWaves = sim.getSnapshot().totalWaves;
+  const targetEndlessWave =
+    config.maxEndlessWave !== undefined && Number.isFinite(config.maxEndlessWave)
+      ? Math.max(baseTotalWaves + 1, Math.min(200, Math.floor(config.maxEndlessWave)))
+      : undefined;
+  const maxPhaseSteps = (targetEndlessWave ?? baseTotalWaves) * 4 + 16;
   let guard = 0;
   while (guard++ < maxPhaseSteps) {
     const snap = sim.getSnapshot();
-    if (snap.phase === 'victory' || snap.phase === 'defeat') break;
+    if (snap.phase === 'defeat') break;
+    if (snap.phase === 'victory') {
+      if (targetEndlessWave !== undefined && !snap.endlessMode) {
+        if (!sim.issueCommand({ type: 'enter_endless' })) break;
+        continue;
+      }
+      break;
+    }
+    if (targetEndlessWave !== undefined && snap.endlessMode && snap.wave > targetEndlessWave) {
+      break;
+    }
 
     if (snap.phase === 'draft') {
       performDraft(sim, archetype);
@@ -210,7 +232,16 @@ export function runSingleSimulation(config: SimRunConfig): SimRunResult {
     if (st > maxStar) maxStar = st;
   }
 
-  const wavesPlayed = Math.max(1, end.phase === 'victory' ? end.totalWaves : end.wave);
+  const wavesPlayed = Math.max(
+    1,
+    end.endlessMode
+      ? end.phase === 'defeat'
+        ? end.wave
+        : Math.max(end.totalWaves, end.wave - 1)
+      : end.phase === 'victory'
+        ? end.totalWaves
+        : end.wave,
+  );
   const activeSynergies: { tag: Tag; tier: 2 | 4 | 6 }[] = [];
   for (let i = 0; i < end.synergies.length; i++) {
     const s = end.synergies[i]!;
@@ -224,7 +255,7 @@ export function runSingleSimulation(config: SimRunConfig): SimRunResult {
     archetype: config.archetype,
     ultPolicy: config.ultPolicy,
     placementPolicy: config.placementPolicy,
-    victory: end.phase === 'victory',
+    victory: end.phase === 'victory' || end.endlessMode,
     finalWave: end.wave,
     totalWaves: end.totalWaves,
     baseHp: end.baseHp,
@@ -241,6 +272,12 @@ export function runSingleSimulation(config: SimRunConfig): SimRunResult {
     finalHeroes: end.heroes.map((h) => ({ id: h.id, star: h.star })),
     finalRunes: [...end.runes],
     activeSynergies,
+    ...(targetEndlessWave !== undefined
+      ? {
+          enteredEndless: end.endlessMode,
+          endlessPacts: [...end.endlessPacts],
+        }
+      : {}),
   };
 }
 
@@ -962,6 +999,315 @@ export function formatBalanceMatrixMarkdown(report: BalanceMatrixReport): string
     for (const r of shown) {
       lines.push(`| ${r.name} | ${r.picks} | ${pct(r.pickRate)} | ${pct(r.winRate)} |`);
     }
+  }
+
+  return lines.join('\n');
+}
+
+export interface EndlessMatrixOptions {
+  readonly baseSeed?: number;
+  readonly runsPerCell?: number;
+  readonly difficulty?: DifficultyId;
+  readonly ultPolicy?: UltPolicy;
+  readonly placementPolicy?: PlacementPolicy;
+  /** Maximum Endless wave played inclusive (clamped 31..120, default 60). */
+  readonly maxEndlessWave?: number;
+  readonly maps?: readonly MapId[];
+  readonly archetypes?: readonly BuildArchetypeId[];
+}
+
+export interface EndlessMatrixSummaryRow {
+  readonly id: string;
+  readonly name: string;
+  readonly runs: number;
+  readonly campaignClears: number;
+  readonly campaignClearRate: number;
+  readonly avgFinalWave: number;
+  readonly avgEndlessWave: number;
+  readonly maxWave: number;
+  readonly reachW40Rate: number;
+  readonly reachW50Rate: number;
+  readonly clearTwinBossW50Rate: number;
+  readonly reachW60Rate: number;
+}
+
+export interface EndlessMatrixCell extends EndlessMatrixSummaryRow {
+  readonly mapId: MapId;
+  readonly mapName: string;
+  readonly archetype: BuildArchetypeId;
+  readonly archetypeName: string;
+}
+
+export interface EndlessPactStatBucket {
+  readonly id: EndlessPactId;
+  readonly name: string;
+  readonly picks: number;
+  readonly pickRate: number;
+  readonly avgFinalWave: number;
+  readonly clearTwinBossRate: number;
+}
+
+export interface EndlessMatrixReport {
+  readonly baseSeed: number;
+  readonly runsPerCell: number;
+  readonly difficulty: DifficultyId;
+  readonly ultPolicy: UltPolicy;
+  readonly placementPolicy: PlacementPolicy;
+  readonly maxEndlessWave: number;
+  readonly maps: readonly MapId[];
+  readonly archetypes: readonly BuildArchetypeId[];
+  readonly overall: EndlessMatrixSummaryRow;
+  readonly cells: readonly EndlessMatrixCell[];
+  readonly byMap: readonly EndlessMatrixSummaryRow[];
+  readonly byArchetype: readonly EndlessMatrixSummaryRow[];
+  readonly pactStats: readonly EndlessPactStatBucket[];
+  readonly heroStats: readonly StatBucket[];
+}
+
+function summarizeEndlessRuns(
+  id: string,
+  name: string,
+  results: readonly SimRunResult[],
+): EndlessMatrixSummaryRow {
+  const runs = results.length;
+  let campaignClears = 0;
+  let sumAllWave = 0;
+  let sumEndlessWave = 0;
+  let maxWave = 0;
+  let reachW40 = 0;
+  let reachW50 = 0;
+  let clearW50 = 0;
+  let reachW60 = 0;
+
+  for (let i = 0; i < runs; i++) {
+    const r = results[i]!;
+    sumAllWave += r.finalWave;
+    if (r.finalWave > maxWave) maxWave = r.finalWave;
+    if (r.enteredEndless) {
+      campaignClears += 1;
+      sumEndlessWave += r.finalWave;
+    }
+    if (r.finalWave >= 40) reachW40 += 1;
+    if (r.finalWave >= 50) reachW50 += 1;
+    if (r.finalWave >= 51) clearW50 += 1;
+    if (r.finalWave >= 60) reachW60 += 1;
+  }
+
+  return {
+    id,
+    name,
+    runs,
+    campaignClears,
+    campaignClearRate: runs > 0 ? campaignClears / runs : 0,
+    avgFinalWave: runs > 0 ? sumAllWave / runs : 0,
+    avgEndlessWave: campaignClears > 0 ? sumEndlessWave / campaignClears : 0,
+    maxWave,
+    reachW40Rate: runs > 0 ? reachW40 / runs : 0,
+    reachW50Rate: runs > 0 ? reachW50 / runs : 0,
+    clearTwinBossW50Rate: runs > 0 ? clearW50 / runs : 0,
+    reachW60Rate: runs > 0 ? reachW60 / runs : 0,
+  };
+}
+
+/**
+ * Runs a deterministic cross-map × archetype Endless Mode (W31..maxEndlessWave) telemetry matrix,
+ * reporting campaign clear rate, Endless depth, W50 Twin-Boss clear rate, and Endless Pact impact.
+ */
+export function runEndlessMatrix(opts: EndlessMatrixOptions = {}): EndlessMatrixReport {
+  const baseSeed = opts.baseSeed ?? 202617;
+  const rawRuns = opts.runsPerCell ?? 4;
+  const runsPerCell = Number.isFinite(rawRuns) ? Math.max(1, Math.floor(rawRuns)) : 4;
+  const difficulty: DifficultyId = opts.difficulty ?? 'normal';
+  const ultPolicy: UltPolicy = opts.ultPolicy ?? 'smart_ult';
+  const placementPolicy: PlacementPolicy = opts.placementPolicy ?? 'optimal';
+  const rawMaxWave = opts.maxEndlessWave ?? 60;
+  const maxEndlessWave = Number.isFinite(rawMaxWave)
+    ? Math.max(31, Math.min(120, Math.floor(rawMaxWave)))
+    : 60;
+  const maps: readonly MapId[] =
+    opts.maps && opts.maps.length > 0 ? Array.from(new Set(opts.maps)) : [...ALL_MAP_IDS];
+  const archetypes: readonly BuildArchetypeId[] =
+    opts.archetypes && opts.archetypes.length > 0
+      ? Array.from(new Set(opts.archetypes))
+      : [...ALL_ARCHETYPE_IDS];
+  const seeds = makeSeedList(baseSeed, runsPerCell);
+
+  const cells: EndlessMatrixCell[] = [];
+  const allResults: SimRunResult[] = [];
+  const resultsByMap = new Map<MapId, SimRunResult[]>();
+  const resultsByArch = new Map<BuildArchetypeId, SimRunResult[]>();
+
+  for (const mapId of maps) resultsByMap.set(mapId, []);
+  for (const arch of archetypes) resultsByArch.set(arch, []);
+
+  for (const mapId of maps) {
+    for (const arch of archetypes) {
+      const cellResults: SimRunResult[] = [];
+      for (let i = 0; i < seeds.length; i++) {
+        cellResults.push(
+          runSingleSimulation({
+            seed: seeds[i]!,
+            archetype: arch,
+            ultPolicy,
+            placementPolicy,
+            maxEndlessWave,
+            simOptions: {
+              enableDraft: true,
+              enableRewards: true,
+              waveSet: 'm1_full',
+              mapId,
+              difficulty,
+            },
+          }),
+        );
+      }
+      const summary = summarizeEndlessRuns(
+        `${mapId}::${arch}`,
+        `${MAP_DEFS[mapId].name} × ${BUILD_ARCHETYPES[arch].name}`,
+        cellResults,
+      );
+      cells.push({
+        ...summary,
+        mapId,
+        mapName: MAP_DEFS[mapId].name,
+        archetype: arch,
+        archetypeName: BUILD_ARCHETYPES[arch].name,
+      });
+      allResults.push(...cellResults);
+      resultsByMap.get(mapId)!.push(...cellResults);
+      resultsByArch.get(arch)!.push(...cellResults);
+    }
+  }
+
+  const overall = summarizeEndlessRuns('overall', '总计', allResults);
+  const byMap = maps.map((mapId) =>
+    summarizeEndlessRuns(mapId, MAP_DEFS[mapId].name, resultsByMap.get(mapId)!),
+  );
+  const byArchetype = archetypes.map((arch) =>
+    summarizeEndlessRuns(arch, BUILD_ARCHETYPES[arch].name, resultsByArch.get(arch)!),
+  );
+
+  // Aggregate Endless Pact pick frequency & average depth across runs that entered Endless
+  const pactCounts = new Map<
+    EndlessPactId,
+    { picks: number; sumWave: number; clearTwinBoss: number }
+  >();
+  for (const pid of ALL_ENDLESS_PACT_IDS) {
+    pactCounts.set(pid, { picks: 0, sumWave: 0, clearTwinBoss: 0 });
+  }
+  for (let i = 0; i < allResults.length; i++) {
+    const r = allResults[i]!;
+    if (!r.enteredEndless || !r.endlessPacts || r.endlessPacts.length === 0) continue;
+    const seen = new Set<EndlessPactId>(r.endlessPacts);
+    for (const pid of seen) {
+      const bucket = pactCounts.get(pid);
+      if (!bucket) continue;
+      bucket.picks += 1;
+      bucket.sumWave += r.finalWave;
+      if (r.finalWave >= 51) bucket.clearTwinBoss += 1;
+    }
+  }
+  const endlessEntries = overall.campaignClears;
+  const pactStats: EndlessPactStatBucket[] = ALL_ENDLESS_PACT_IDS.map((pid) => {
+    const b = pactCounts.get(pid)!;
+    return {
+      id: pid,
+      name: ENDLESS_PACT_DEFS[pid].name,
+      picks: b.picks,
+      pickRate: endlessEntries > 0 ? b.picks / endlessEntries : 0,
+      avgFinalWave: b.picks > 0 ? b.sumWave / b.picks : 0,
+      clearTwinBossRate: b.picks > 0 ? b.clearTwinBoss / b.picks : 0,
+    };
+  }).sort(
+    (a, b) =>
+      (b.picks > 0 ? 1 : 0) - (a.picks > 0 ? 1 : 0) ||
+      b.avgFinalWave - a.avgFinalWave ||
+      b.picks - a.picks ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
+
+  const agg = aggregateTelemetry(allResults);
+  return {
+    baseSeed,
+    runsPerCell,
+    difficulty,
+    ultPolicy,
+    placementPolicy,
+    maxEndlessWave,
+    maps,
+    archetypes,
+    overall,
+    cells,
+    byMap,
+    byArchetype,
+    pactStats,
+    heroStats: agg.heroStats,
+  };
+}
+
+export function formatEndlessMatrixMarkdown(report: EndlessMatrixReport): string {
+  const diffLabel = DIFFICULTY_DEFS[report.difficulty].name;
+  const o = report.overall;
+  const lines: string[] = [];
+  lines.push(
+    `# Runeline Endless Matrix (${diffLabel} / ${report.difficulty} · ${report.ultPolicy} · maxW=${report.maxEndlessWave} · n=${report.runsPerCell}/cell · total=${o.runs})`,
+  );
+  lines.push('');
+  lines.push(
+    `Campaign WR: **${pct(o.campaignClearRate)}** (${o.campaignClears}/${o.runs}) | AvgEndlessW: **W${o.avgEndlessWave.toFixed(1)}** | MaxW: **W${o.maxWave}** | W40+: ${pct(o.reachW40Rate)} | W50+: ${pct(o.reachW50Rate)} | 双王破关(W51+): ${pct(o.clearTwinBossW50Rate)} | W60+: ${pct(o.reachW60Rate)}`,
+  );
+  lines.push('');
+
+  const cellMap = new Map<string, EndlessMatrixCell>();
+  for (let i = 0; i < report.cells.length; i++) {
+    const c = report.cells[i]!;
+    cellMap.set(`${c.mapId}::${c.archetype}`, c);
+  }
+
+  const header = ['山道 \\ 流派', ...report.archetypes.map((a) => BUILD_ARCHETYPES[a].name), '山道无尽'];
+  lines.push(`| ${header.join(' | ')} |`);
+  lines.push(`|${header.map((_, idx) => (idx === 0 ? '---' : '---:')).join('|')}|`);
+  for (let m = 0; m < report.maps.length; m++) {
+    const mapId = report.maps[m]!;
+    const mapRow = report.byMap[m]!;
+    const vals = report.archetypes.map((arch) => {
+      const c = cellMap.get(`${mapId}::${arch}`);
+      if (!c) return '-';
+      const endTag =
+        c.campaignClears > 0
+          ? `W${c.avgEndlessWave.toFixed(1)}/max${c.maxWave}`
+          : `W${c.avgFinalWave.toFixed(1)}`;
+      return `${pct(c.campaignClearRate)} (${endTag})`;
+    });
+    const mapEndTag =
+      mapRow.campaignClears > 0
+        ? `W${mapRow.avgEndlessWave.toFixed(1)}/max${mapRow.maxWave}`
+        : `W${mapRow.avgFinalWave.toFixed(1)}`;
+    lines.push(
+      `| ${mapRow.name} | ${vals.join(' | ')} | ${pct(mapRow.campaignClearRate)} (${mapEndTag}) |`,
+    );
+  }
+  const archVals = report.byArchetype.map((a) => {
+    const endTag =
+      a.campaignClears > 0
+        ? `W${a.avgEndlessWave.toFixed(1)}/max${a.maxWave}`
+        : `W${a.avgFinalWave.toFixed(1)}`;
+    return `${pct(a.campaignClearRate)} (${endTag})`;
+  });
+  const overallTag =
+    o.campaignClears > 0
+      ? `W${o.avgEndlessWave.toFixed(1)} / max${o.maxWave}`
+      : `W${o.avgFinalWave.toFixed(1)} / max${o.maxWave}`;
+  lines.push(`| **流派均值** | ${archVals.join(' | ')} | **${overallTag}** |`);
+
+  lines.push('');
+  lines.push('## 无尽奇策深度表现');
+  lines.push('| 无尽奇策 | 选用 | 选用率 | 均波次 | 双王破关(W51+) |');
+  lines.push('|---|---:|---:|---:|---:|');
+  for (const p of report.pactStats) {
+    const waveStr = p.picks > 0 ? `W${p.avgFinalWave.toFixed(1)}` : '-';
+    const twinStr = p.picks > 0 ? pct(p.clearTwinBossRate) : '-';
+    lines.push(`| ${p.name} | ${p.picks} | ${pct(p.pickRate)} | ${waveStr} | ${twinStr} |`);
   }
 
   return lines.join('\n');
