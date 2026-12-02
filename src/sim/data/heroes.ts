@@ -441,6 +441,28 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     ultDesc: '锁敌领跑集群吹奏断音，造成155点无视甲范围伤（对破甲或易伤目标额外 +25%）并附3.5秒破甲',
     ultRadius: 115,
   },
+  chigang: {
+    id: 'chigang',
+    name: '赤罡',
+    title: '镇炉重鼎',
+    tags: ['焰', '盾'],
+    color: 'vermilion',
+    silhouette: 'brazier',
+    range: 205,
+    damage: 27,
+    attackInterval: 1.04,
+    splashRadius: 0,
+    projectileSpeed: 520,
+    maxEnergy: 100,
+    energyPerAttack: 5.0,
+    passiveEnergyPerSec: 1.25,
+    canDetectStealth: false,
+    passiveName: '烈炉守关',
+    passiveDesc: '普攻附加灼烧；对逼近阵眼（进度≥55%）的敌军伤害 +35%',
+    ultName: '赤鼎焚疆',
+    ultDesc: '在最密敌群镇落赤铜重鼎，造成115点范围伤并附4秒强灼烧；命中≥3名灼烧敌或灼烧首领时为阵眼筑2盾，否则筑1盾',
+    ultRadius: 130,
+  },
 };
 
 export const ALL_HERO_IDS: readonly HeroId[] = Object.keys(HERO_DEFS) as HeroId[];
@@ -491,6 +513,7 @@ const SPRING_IDEAL_HEROES: ReadonlySet<HeroId> = new Set([
   'bingzhang',
   'yexing',
   'qingsuo',
+  'chigang',
 ]);
 const HIGHLAND_IDEAL_HEROES: ReadonlySet<HeroId> = new Set([
   'jinge',

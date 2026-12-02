@@ -805,6 +805,31 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
             ctx.quadraticCurveTo(cx + 34, cy - 22, cx + 31, cy - 10);
             ctx.stroke();
             break;
+          case 'brazier':
+            // Carved bronze tripod furnace ("赤铜重鼎") with twin ears & ember glow
+            ctx.beginPath();
+            ctx.moveTo(cx - 30, cy - 12);
+            ctx.lineTo(cx - 10, cy - 12);
+            ctx.lineTo(cx - 13, cy + 4);
+            ctx.lineTo(cx - 27, cy + 4);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(cx - 26, cy + 4);
+            ctx.lineTo(cx - 28, cy + 12);
+            ctx.moveTo(cx - 20, cy + 4);
+            ctx.lineTo(cx - 20, cy + 12);
+            ctx.moveTo(cx - 14, cy + 4);
+            ctx.lineTo(cx - 12, cy + 12);
+            ctx.stroke();
+            ctx.fillStyle = pal.soft;
+            ctx.beginPath();
+            ctx.moveTo(cx - 25, cy - 13);
+            ctx.quadraticCurveTo(cx - 20, cy - 29, cx - 15, cy - 13);
+            ctx.closePath();
+            ctx.fill();
+            break;
         }
       }
     });
