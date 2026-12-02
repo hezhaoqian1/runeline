@@ -2,6 +2,7 @@ import {
   ALL_ENDLESS_PACT_IDS,
   ALL_MAP_IDS,
   ALL_RUNE_IDS,
+  ALL_WEEKLY_MUTATOR_IDS,
   DIFFICULTY_DEFS,
   ENDLESS_PACT_DEFS,
   HERO_DEFS,
@@ -9,6 +10,7 @@ import {
   RUNE_DEFS,
   RunelineSim,
   TICK_RATE,
+  WEEKLY_MUTATOR_DEFS,
   type DifficultyId,
   type EndlessPactId,
   type HeroId,
@@ -18,6 +20,7 @@ import {
   type RunelineSimOptions,
   type Tag,
   type WaveSetId,
+  type WeeklyMutatorId,
 } from '../sim';
 import {
   ALL_ARCHETYPE_IDS,
@@ -1308,6 +1311,257 @@ export function formatEndlessMatrixMarkdown(report: EndlessMatrixReport): string
     const waveStr = p.picks > 0 ? `W${p.avgFinalWave.toFixed(1)}` : '-';
     const twinStr = p.picks > 0 ? pct(p.clearTwinBossRate) : '-';
     lines.push(`| ${p.name} | ${p.picks} | ${pct(p.pickRate)} | ${waveStr} | ${twinStr} |`);
+  }
+
+  return lines.join('\n');
+}
+
+// ===== Block 21: Weekly/Custom Mutator Balance Matrix (all 14 mutators × Map #5 / any map) =====
+
+export interface MutatorArchetypeBreakdown {
+  readonly archetype: BuildArchetypeId;
+  readonly name: string;
+  readonly runs: number;
+  readonly victories: number;
+  readonly winRate: number;
+  readonly avgFinalWave: number;
+}
+
+export interface MutatorBalanceRow {
+  readonly mutatorId: WeeklyMutatorId | null;
+  readonly name: string;
+  readonly runs: number;
+  readonly victories: number;
+  readonly winRate: number;
+  readonly avgFinalWave: number;
+  readonly avgRemainingHp: number;
+  readonly avgPerfectUlts: number;
+  readonly avgTotalUlts: number;
+  readonly winRateDelta: number | null;
+  readonly avgWaveDelta: number | null;
+  readonly byArchetype: readonly MutatorArchetypeBreakdown[];
+}
+
+export interface MutatorMatrixOptions {
+  readonly baseSeed?: number;
+  readonly runsPerArchetype?: number;
+  readonly mapId?: MapId;
+  readonly difficulty?: DifficultyId;
+  readonly ultPolicy?: UltPolicy;
+  readonly placementPolicy?: PlacementPolicy;
+  readonly mutators?: readonly WeeklyMutatorId[];
+  readonly archetypes?: readonly BuildArchetypeId[];
+  readonly includeBaseline?: boolean;
+}
+
+export interface MutatorMatrixReport {
+  readonly baseSeed: number;
+  readonly runsPerArchetype: number;
+  readonly mapId: MapId;
+  readonly mapName: string;
+  readonly difficulty: DifficultyId;
+  readonly ultPolicy: UltPolicy;
+  readonly placementPolicy: PlacementPolicy;
+  readonly archetypes: readonly BuildArchetypeId[];
+  readonly mutators: readonly WeeklyMutatorId[];
+  readonly baseline: MutatorBalanceRow | null;
+  readonly rows: readonly MutatorBalanceRow[];
+}
+
+function summarizeMutatorRow(
+  mutatorId: WeeklyMutatorId | null,
+  name: string,
+  archetypes: readonly BuildArchetypeId[],
+  resultsByArch: ReadonlyMap<BuildArchetypeId, readonly SimRunResult[]>,
+  baseline: MutatorBalanceRow | null,
+): MutatorBalanceRow {
+  let runs = 0;
+  let victories = 0;
+  let sumWave = 0;
+  let sumHp = 0;
+  let sumPerfect = 0;
+  let sumUlts = 0;
+  const byArchetype: MutatorArchetypeBreakdown[] = [];
+
+  for (let a = 0; a < archetypes.length; a++) {
+    const arch = archetypes[a]!;
+    const list = resultsByArch.get(arch) ?? [];
+    let aVic = 0;
+    let aWave = 0;
+    for (let i = 0; i < list.length; i++) {
+      const r = list[i]!;
+      runs += 1;
+      if (r.victory) {
+        victories += 1;
+        aVic += 1;
+      }
+      sumWave += r.finalWave;
+      aWave += r.finalWave;
+      sumHp += r.baseHp;
+      sumPerfect += r.perfectUlts;
+      sumUlts += r.totalUltsCast;
+    }
+    byArchetype.push({
+      archetype: arch,
+      name: BUILD_ARCHETYPES[arch].name,
+      runs: list.length,
+      victories: aVic,
+      winRate: list.length > 0 ? aVic / list.length : 0,
+      avgFinalWave: list.length > 0 ? aWave / list.length : 0,
+    });
+  }
+
+  const winRate = runs > 0 ? victories / runs : 0;
+  const avgFinalWave = runs > 0 ? sumWave / runs : 0;
+  return {
+    mutatorId,
+    name,
+    runs,
+    victories,
+    winRate,
+    avgFinalWave,
+    avgRemainingHp: runs > 0 ? sumHp / runs : 0,
+    avgPerfectUlts: runs > 0 ? sumPerfect / runs : 0,
+    avgTotalUlts: runs > 0 ? sumUlts / runs : 0,
+    winRateDelta: baseline ? winRate - baseline.winRate : null,
+    avgWaveDelta: baseline ? avgFinalWave - baseline.avgFinalWave : null,
+    byArchetype,
+  };
+}
+
+/**
+ * Benchmarks Weekly/Custom Mutators (default: all 14 mutators on Map #5 mirror_crossing)
+ * against a paired no-mutator baseline across identical seeds and archetypes, measuring
+ * win-rate delta, wave delta, perfect-ult tempo, and per-archetype synergy spread.
+ */
+export function runMutatorMatrix(opts: MutatorMatrixOptions = {}): MutatorMatrixReport {
+  const baseSeed = opts.baseSeed ?? 202621;
+  const rawRuns = opts.runsPerArchetype ?? 2;
+  const runsPerArchetype = Number.isFinite(rawRuns) ? Math.max(1, Math.floor(rawRuns)) : 2;
+  const mapId: MapId = opts.mapId ?? 'mirror_crossing';
+  const difficulty: DifficultyId = opts.difficulty ?? 'normal';
+  const ultPolicy: UltPolicy = opts.ultPolicy ?? 'smart_ult';
+  const placementPolicy: PlacementPolicy = opts.placementPolicy ?? 'optimal';
+  const includeBaseline = opts.includeBaseline ?? true;
+  const archetypes: readonly BuildArchetypeId[] =
+    opts.archetypes && opts.archetypes.length > 0
+      ? Array.from(new Set(opts.archetypes))
+      : [...ALL_ARCHETYPE_IDS];
+  const mutators: readonly WeeklyMutatorId[] =
+    opts.mutators && opts.mutators.length > 0
+      ? Array.from(new Set(opts.mutators))
+      : [...ALL_WEEKLY_MUTATOR_IDS];
+  const seeds = makeSeedList(baseSeed, runsPerArchetype);
+
+  const runBatchForMutator = (
+    mutId: WeeklyMutatorId | null,
+    baseline: MutatorBalanceRow | null,
+  ): MutatorBalanceRow => {
+    const byArch = new Map<BuildArchetypeId, SimRunResult[]>();
+    for (const arch of archetypes) {
+      const list: SimRunResult[] = [];
+      for (let i = 0; i < seeds.length; i++) {
+        list.push(
+          runSingleSimulation({
+            seed: seeds[i]!,
+            archetype: arch,
+            ultPolicy,
+            placementPolicy,
+            simOptions: {
+              enableDraft: true,
+              enableRewards: true,
+              waveSet: 'm1_full',
+              mapId,
+              difficulty,
+              ...(mutId ? { weeklyMutators: [mutId] } : {}),
+            },
+          }),
+        );
+      }
+      byArch.set(arch, list);
+    }
+    return summarizeMutatorRow(
+      mutId,
+      mutId ? WEEKLY_MUTATOR_DEFS[mutId].name : '基准（无奇局）',
+      archetypes,
+      byArch,
+      baseline,
+    );
+  };
+
+  const baseline = includeBaseline ? runBatchForMutator(null, null) : null;
+  const rows = mutators
+    .map((mutId) => runBatchForMutator(mutId, baseline))
+    .sort(
+      (a, b) =>
+        b.winRate - a.winRate ||
+        b.avgFinalWave - a.avgFinalWave ||
+        ((a.mutatorId ?? '') < (b.mutatorId ?? '') ? -1 : (a.mutatorId ?? '') > (b.mutatorId ?? '') ? 1 : 0),
+    );
+
+  return {
+    baseSeed,
+    runsPerArchetype,
+    mapId,
+    mapName: MAP_DEFS[mapId].name,
+    difficulty,
+    ultPolicy,
+    placementPolicy,
+    archetypes,
+    mutators,
+    baseline,
+    rows,
+  };
+}
+
+function fmtSignedPp(delta: number | null): string {
+  if (delta === null) return '-';
+  const pp = Number((delta * 100).toFixed(1)) || 0;
+  return `${pp >= 0 ? '+' : ''}${pp.toFixed(1)}pp`;
+}
+
+function fmtSignedWave(delta: number | null): string {
+  if (delta === null) return '-';
+  const w = Number(delta.toFixed(2)) || 0;
+  return `${w >= 0 ? '+' : ''}${w.toFixed(2)}W`;
+}
+
+export function formatMutatorMatrixMarkdown(report: MutatorMatrixReport): string {
+  const diffLabel = DIFFICULTY_DEFS[report.difficulty].name;
+  const totalRuns =
+    (report.baseline ? report.baseline.runs : 0) +
+    report.rows.reduce((sum, r) => sum + r.runs, 0);
+  const lines: string[] = [];
+  lines.push(
+    `# Runeline Mutator Matrix (${report.mapName} · ${diffLabel} / ${report.difficulty} · ${report.ultPolicy} · n=${report.runsPerArchetype}/arch · total=${totalRuns})`,
+  );
+  lines.push('');
+  if (report.baseline) {
+    const b = report.baseline;
+    lines.push(
+      `Baseline (无奇局): **${pct(b.winRate)}** (${b.victories}/${b.runs}) | AvgW: **${b.avgFinalWave.toFixed(2)}** | AvgHP: ${b.avgRemainingHp.toFixed(1)} | AvgPerfUlt: ${b.avgPerfectUlts.toFixed(1)}`,
+    );
+    lines.push('');
+  }
+
+  const header = [
+    '奇局规则',
+    '胜率',
+    '胜率差',
+    '均波',
+    '均波差',
+    '均绝机',
+    ...report.archetypes.map((a) => BUILD_ARCHETYPES[a].name),
+  ];
+  lines.push(`| ${header.join(' | ')} |`);
+  lines.push(`|${header.map((_, idx) => (idx === 0 ? '---' : '---:')).join('|')}|`);
+
+  for (let i = 0; i < report.rows.length; i++) {
+    const r = report.rows[i]!;
+    const archCols = r.byArchetype.map((a) => `${pct(a.winRate)} (W${a.avgFinalWave.toFixed(1)})`);
+    lines.push(
+      `| ${r.name} | ${pct(r.winRate)} | ${fmtSignedPp(r.winRateDelta)} | ${r.avgFinalWave.toFixed(2)} | ${fmtSignedWave(r.avgWaveDelta)} | ${r.avgPerfectUlts.toFixed(1)} | ${archCols.join(' | ')} |`,
+    );
   }
 
   return lines.join('\n');
