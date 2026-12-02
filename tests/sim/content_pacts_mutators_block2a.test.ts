@@ -146,7 +146,8 @@ describe('Block 2A: 3 New Endless Pacts + 2 New Weekly Mutators + Full Codex/UI/
       'pact_frost_shatter',
       'pact_terrain_resonance',
     ]);
-    expect(ALL_WEEKLY_MUTATOR_IDS).toEqual([
+    expect(ALL_WEEKLY_MUTATOR_IDS.length).toBeGreaterThanOrEqual(8);
+    expect(ALL_WEEKLY_MUTATOR_IDS.slice(0, 8)).toEqual([
       'mut_turbo_energy',
       'mut_glass_cannon',
       'mut_choke_mastery',

@@ -992,12 +992,15 @@ function isCanonicalFullOrLegacyPool<T>(
   return true;
 }
 
+const HISTORICAL_WEEKLY_MUTATOR_POOL_SIZES = [LEGACY_WEEKLY_MUTATOR_POOL_SIZE, 8] as const;
+
 /**
- * Reproduces the exact M11-3..M14-3 6-mutator weekly pair for historical persisted
- * records & backups created before Block 2A expanded ALL_WEEKLY_MUTATOR_IDS (6 -> 8).
+ * Reproduces the exact historical weekly mutator pair for a prior pool size (6 or 8)
+ * so persisted weekly records & backups remain valid across additive mutator expansions.
  */
-export function getLegacy6WeeklyMutators(
+export function getLegacyWeeklyMutatorsForPoolSize(
   weekKey: string,
+  poolSize: number,
 ): readonly [WeeklyMutatorId, WeeklyMutatorId] {
   let h = 0x811c9dc5;
   const input = `runeline-weekly-mut-${weekKey}`;
@@ -1007,11 +1010,19 @@ export function getLegacy6WeeklyMutators(
   }
   const seed = (h >>> 0) || 1;
   const rng = new SeededRng(seed);
-  const picked = rng
-    .shuffle(ALL_WEEKLY_MUTATOR_IDS.slice(0, LEGACY_WEEKLY_MUTATOR_POOL_SIZE))
-    .slice(0, 2);
+  const picked = rng.shuffle(ALL_WEEKLY_MUTATOR_IDS.slice(0, poolSize)).slice(0, 2);
   const canonical = normalizeWeeklyMutators(picked);
   return [canonical[0]!, canonical[1]!];
+}
+
+/**
+ * Reproduces the exact M11-3..M14-3 6-mutator weekly pair for historical persisted
+ * records & backups created before Block 2A expanded ALL_WEEKLY_MUTATOR_IDS (6 -> 8).
+ */
+export function getLegacy6WeeklyMutators(
+  weekKey: string,
+): readonly [WeeklyMutatorId, WeeklyMutatorId] {
+  return getLegacyWeeklyMutatorsForPoolSize(weekKey, LEGACY_WEEKLY_MUTATOR_POOL_SIZE);
 }
 
 function matchesMutatorPair(
@@ -1033,12 +1044,16 @@ function isValidWeeklyMutatorPairForWeek(
 ): pair is readonly [WeeklyMutatorId, WeeklyMutatorId] {
   const current = getWeeklyChallengeConfig(weekKey).mutators;
   if (matchesMutatorPair(pair, current)) return true;
-  if (
-    allowLegacyRuleset &&
-    ALL_WEEKLY_MUTATOR_IDS.length > LEGACY_WEEKLY_MUTATOR_POOL_SIZE &&
-    matchesMutatorPair(pair, getLegacy6WeeklyMutators(weekKey))
-  ) {
-    return true;
+  if (allowLegacyRuleset) {
+    for (let i = 0; i < HISTORICAL_WEEKLY_MUTATOR_POOL_SIZES.length; i++) {
+      const poolSize = HISTORICAL_WEEKLY_MUTATOR_POOL_SIZES[i]!;
+      if (
+        ALL_WEEKLY_MUTATOR_IDS.length > poolSize &&
+        matchesMutatorPair(pair, getLegacyWeeklyMutatorsForPoolSize(weekKey, poolSize))
+      ) {
+        return true;
+      }
+    }
   }
   return false;
 }

@@ -3340,9 +3340,14 @@ export class RunelineSim {
           const detonateBurn = enemy.burnTimer > 0 ? enemy.burnDps * enemy.burnTimer * 0.9 : 0;
           this.applyDamage(enemy, 125 * ultScale, hero.id, hero.instanceId, 'ult', false);
           if (detonateBurn > 0 && enemy.hp > 0) {
+            const statusBurnMult = this.hasWeeklyMutator('mut_status_amplify') ? 1.4 : 1.0;
             this.applyDamage(
               enemy,
-              detonateBurn * this.cachedBonuses.burnDamageMult * rBonus.burnDamageMult * evalRes.damageMult,
+              detonateBurn *
+                this.cachedBonuses.burnDamageMult *
+                rBonus.burnDamageMult *
+                statusBurnMult *
+                evalRes.damageMult,
               hero.id,
               hero.instanceId,
               'ult',
@@ -3829,9 +3834,10 @@ export class RunelineSim {
   }
 
   private applyArmorBreak(enemy: EnemyInternal, duration: number, isUltSetup = false): void {
-    enemy.armorBreakTimer = Math.max(enemy.armorBreakTimer, duration);
+    const effDuration = this.hasWeeklyMutator('mut_status_amplify') ? duration * 1.4 : duration;
+    enemy.armorBreakTimer = Math.max(enemy.armorBreakTimer, effDuration);
     if (isUltSetup) {
-      enemy.ultSetupTimer = Math.max(enemy.ultSetupTimer, duration);
+      enemy.ultSetupTimer = Math.max(enemy.ultSetupTimer, effDuration);
     }
     this.syncEnemyEffectiveArmor(enemy);
   }
@@ -3922,6 +3928,9 @@ export class RunelineSim {
     if (!def.isBoss && this.hasWeeklyMutator('mut_horde_surge')) {
       rawHp *= 0.9;
     }
+    if (this.hasWeeklyMutator('mut_ascendant_stars')) {
+      rawHp *= 1.22;
+    }
     if (this.endlessMode && this.endlessTerrainResonanceStacks > 0) {
       rawHp *= 1 + 0.1 * this.endlessTerrainResonanceStacks;
     }
@@ -3974,6 +3983,9 @@ export class RunelineSim {
       ccResist = Math.min(MAX_EFFECTIVE_CC_RESIST, ccResist + 0.35);
       kbResist = Math.min(1.0, kbResist + 0.4);
     }
+    if (this.hasWeeklyMutator('mut_status_amplify')) {
+      ccResist = Math.min(MAX_EFFECTIVE_CC_RESIST, ccResist + 0.25);
+    }
     let veiledStealthTimer = 0;
     if (!isSummon && !def.isBoss && this.difficultyDef.veiledStealthSec > 0) {
       if (def.isElite) {
@@ -3992,7 +4004,9 @@ export class RunelineSim {
       veiledStealthTimer = Math.max(veiledStealthTimer, 3.5);
     }
     const swiftMult = this.hasEndlessAffix('swift_ink') ? 1.22 : 1;
-    const weeklySpeedMult = this.hasWeeklyMutator('mut_turbo_energy') ? 1.15 : 1;
+    const weeklySpeedMult =
+      (this.hasWeeklyMutator('mut_turbo_energy') ? 1.15 : 1) *
+      (this.hasWeeklyMutator('mut_ascendant_stars') ? 1.08 : 1);
     const totalSpeedMult = speedScale * swiftMult * weeklySpeedMult * this.endlessEnemySpeedMult;
     const enemy: EnemyInternal = {
       id: this.nextEnemyId++,
@@ -4370,6 +4384,9 @@ export class RunelineSim {
           tickDur *
           this.cachedBonuses.burnDamageMult *
           this.cachedRuneBonuses.burnDamageMult;
+        if (this.hasWeeklyMutator('mut_status_amplify')) {
+          burnRaw *= 1.4;
+        }
         if (this.cachedBonuses.burnMaxHpDpsRatio > 0) {
           const effectiveScale = enemy.isBoss
             ? Math.max(enemy.hpScale, enemy.maxHp / 250)
@@ -5342,10 +5359,13 @@ export class RunelineSim {
     duration: number,
     isUltSetup = false,
   ): void {
-    const effDuration =
+    let effDuration =
       this.endlessEmberFrenzyStacks > 0
         ? duration * (1 + this.endlessEmberFrenzyStacks * 0.35)
         : duration;
+    if (this.hasWeeklyMutator('mut_status_amplify')) {
+      effDuration *= 1.4;
+    }
     if (enemy.basicVulnTimer <= 0) {
       enemy.basicVulnRatio = ratio;
       enemy.basicVulnTimer = effDuration;
@@ -5380,10 +5400,13 @@ export class RunelineSim {
     duration: number,
     isUltSetup = false,
   ): void {
-    const effDuration =
+    let effDuration =
       this.endlessEmberFrenzyStacks > 0
         ? duration * (1 + this.endlessEmberFrenzyStacks * 0.35)
         : duration;
+    if (this.hasWeeklyMutator('mut_status_amplify')) {
+      effDuration *= 1.4;
+    }
     if (enemy.auraVulnTimer <= 0 || ratio > enemy.auraVulnRatio + EPS) {
       enemy.auraVulnRatio = ratio;
       enemy.auraVulnTimer = effDuration;
@@ -5447,7 +5470,11 @@ export class RunelineSim {
       if (hero.attackCooldown === 0) {
         const target = this.selectBasicAttackTarget(hero);
         if (target) {
-          const effectiveInterval = def.attackInterval / (starMult.attackSpeed * teamAtkSpeedMult);
+          const starAtkSpeed =
+            hero.star >= 2 && this.hasWeeklyMutator('mut_ascendant_stars')
+              ? starMult.attackSpeed * 1.12
+              : starMult.attackSpeed;
+          const effectiveInterval = def.attackInterval / (starAtkSpeed * teamAtkSpeedMult);
           hero.attackCooldown = effectiveInterval;
           hero.attackCount += 1;
           hero.facingAngle = Math.atan2(target.y - hero.y, target.x - hero.x);
@@ -5732,9 +5759,12 @@ export class RunelineSim {
         dmg *= 1.2;
       }
 
-      // 聚星升华符 2★/3★ bonus damage
+      // 聚星升华符 + 星芒齐辉周赛 2★/3★ bonus damage
       if (hero && hero.star >= 2 && rBonus.highStarDamageMult > 1) {
         dmg *= rBonus.highStarDamageMult;
+      }
+      if (hero && hero.star >= 2 && this.hasWeeklyMutator('mut_ascendant_stars')) {
+        dmg *= 1.25;
       }
 
       // 裂石穿岩符 bonus damage vs naturally armored enemies

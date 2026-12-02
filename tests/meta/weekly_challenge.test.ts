@@ -461,11 +461,12 @@ describe('M11-3: Weekly Fixed-Seed Special-Rules Challenge & Replay-Verified Bes
     const zeroWm = new Uint8Array(rawPayload);
     zeroWm[zeroWm.length - 2] = 0x00;
     expect(decodeReplayShareCode(`RL2-${bytesToB64Url(zeroWm)}`).ok).toBe(false);
-    // Encode invalid high bit 0x100 (bit 8) as 2-byte LEB128 varint [0x80, 0x02]
+    // Encode invalid high bit (1 << ALL_WEEKLY_MUTATOR_IDS.length) as 2-byte LEB128 varint
+    const invalidBit = 1 << ALL_WEEKLY_MUTATOR_IDS.length;
     const unknownBitWm = new Uint8Array(rawPayload.length + 1);
     unknownBitWm.set(rawPayload.subarray(0, rawPayload.length - 2), 0);
-    unknownBitWm[rawPayload.length - 2] = 0x80;
-    unknownBitWm[rawPayload.length - 1] = 0x02;
+    unknownBitWm[rawPayload.length - 2] = (invalidBit & 0x7f) | 0x80;
+    unknownBitWm[rawPayload.length - 1] = invalidBit >>> 7;
     unknownBitWm[rawPayload.length] = rawPayload[rawPayload.length - 1]!;
     expect(decodeReplayShareCode(`RL2-${bytesToB64Url(unknownBitWm)}`).ok).toBe(false);
   });

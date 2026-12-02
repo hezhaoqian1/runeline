@@ -528,7 +528,9 @@ export type WeeklyMutatorId =
   | 'mut_rich_reroll'
   | 'mut_horde_surge'
   | 'mut_resonance_surge'
-  | 'mut_iron_vanguard';
+  | 'mut_iron_vanguard'
+  | 'mut_status_amplify'
+  | 'mut_ascendant_stars';
 
 export type PuzzleTrialId =
   | 'pz_01_highland_antiair'

@@ -29,6 +29,8 @@ export const ALL_WEEKLY_MUTATOR_IDS: readonly WeeklyMutatorId[] = [
   'mut_horde_surge',
   'mut_resonance_surge',
   'mut_iron_vanguard',
+  'mut_status_amplify',
+  'mut_ascendant_stars',
 ];
 
 export const WEEKLY_MUTATOR_DEFS: Readonly<Record<WeeklyMutatorId, WeeklyMutatorDef>> = {
@@ -95,6 +97,22 @@ export const WEEKLY_MUTATOR_DEFS: Readonly<Record<WeeklyMutatorId, WeeklyMutator
     color: 'gold',
     desc: '开局附赠 +3 阵眼护盾，每波起始护盾与护盾上限翻倍，但全部非召唤敌入场附带 25% 最大生命墨盾',
     counterHint: '护盾容错拉满但敌群变厚，优先靠破阵绝机碎盾与盾(4/6)持盾增伤推进',
+  },
+  mut_status_amplify: {
+    id: 'mut_status_amplify',
+    name: '蚀墨烈痕',
+    shortTag: '灼烧/破防+40% · 敌抗控+25%',
+    color: 'vermilion',
+    desc: '所有灼烧持续伤害与破甲/易伤持续时长 +40%，但全敌军控制抗性额外 +25%（上限 85%）',
+    counterHint: '冰封减速收益降低，优先走焰脉灼烧、破甲易伤连携与裂势追击收割',
+  },
+  mut_ascendant_stars: {
+    id: 'mut_ascendant_stars',
+    name: '星芒齐辉',
+    shortTag: '2★+伤+25%攻速+12% · 敌血+22%速+8%',
+    color: 'gold',
+    desc: '所有 2★/3★ 英雄伤害额外 +25% 且攻速 +12%，但敌军全员血量 +22% 且移速 +8%',
+    counterHint: '三选一与重随优先追主力升星，高星核心成形后输出远超常规对局',
   },
 };
 
