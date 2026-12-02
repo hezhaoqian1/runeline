@@ -133,6 +133,7 @@ import {
   CHARGE_SHATTER_ULT_HERO_IDS,
   SHIELD_ULT_HERO_IDS,
   buildPrepWaveIntel,
+  computeModalGuideOffsetPx,
   describeSwapFitBadge,
   evaluateLiveUltTactics,
   formatBossTelegraphBanner,
@@ -1087,6 +1088,15 @@ export class HudController {
       callbacks.onOpenSettings,
       { signal },
     );
+    if (typeof window !== 'undefined') {
+      window.addEventListener(
+        'resize',
+        () => {
+          this.syncModalGuideOffset();
+        },
+        { signal },
+      );
+    }
     (root.querySelector('[data-action="close-custom"]') as HTMLButtonElement).addEventListener(
       'click',
       callbacks.onCloseCustomModal,
@@ -2460,6 +2470,15 @@ export class HudController {
     `;
   }
 
+  private syncModalGuideOffset(): void {
+    if (!this.root.classList.contains('modal-guide-active')) {
+      this.root.style.removeProperty('--modal-guide-offset');
+      return;
+    }
+    const offsetPx = computeModalGuideOffsetPx(this.guideBannerEl.offsetHeight);
+    this.root.style.setProperty('--modal-guide-offset', `${offsetPx}px`);
+  }
+
   private renderGuideBanner(tip: GuideTip | null): void {
     const actionLabel = tip?.primaryAction?.label ?? '';
     const key = tip
@@ -2470,6 +2489,8 @@ export class HudController {
 
     if (!tip) {
       this.guideBannerEl.classList.add('hidden');
+      this.root.classList.remove('modal-guide-active');
+      this.root.style.removeProperty('--modal-guide-offset');
       return;
     }
 
@@ -2481,6 +2502,9 @@ export class HudController {
     if (actionLabel.length > 0) {
       this.guideActionBtn.textContent = actionLabel;
     }
+    const isModalGuide = tip.placement === 'modal';
+    this.root.classList.toggle('modal-guide-active', isModalGuide);
+    this.syncModalGuideOffset();
   }
 
   private renderLiveUnlockToast(
@@ -3467,6 +3491,10 @@ export class HudController {
               })
               .join('')}</div>`
           : '';
+      const customLeyline = diff.tier >= 2 ? m.ascensionLeyline : null;
+      const customLeylineHtml = customLeyline
+        ? `<span class="affix-chip leyline-chip color-${customLeyline.color}" data-leyline-id="${customLeyline.id}" title="${escapeHtml(`山道专属地脉「${customLeyline.name}」\n${customLeyline.desc}\n策略：${customLeyline.counterHint}`)}">地脉 · ${escapeHtml(customLeyline.name)}（${escapeHtml(customLeyline.shortTag)}）</span>`
+        : '';
       this.draftTitleEl.innerHTML = `自定义奇局 <span class="weekly-title-seal">${escapeHtml(customCode)}</span>`;
       this.draftMapBarEl.innerHTML = `
         <div class="draft-weekly-brief" data-role="draft-custom-brief">
@@ -3476,6 +3504,7 @@ export class HudController {
             <button class="rune-filter-pill" type="button" data-action="draft-copy-custom-code">📋 复制题面码</button>
             <span class="daily-rule-chip seed">种子 #${snapshot.seed}</span>
             <span class="daily-rule-chip map">${escapeHtml(m.name)} · ${escapeHtml(compactTerrain)} · ${escapeHtml(diff.tierLabel)}</span>
+            ${customLeylineHtml}
           </div>
           ${mutBadgesHtml}
           <div class="draft-daily-status-strip">
@@ -3619,10 +3648,12 @@ export class HudController {
         hpBonusPct > 0
           ? `敌血+${hpBonusPct}%/甲+${curDiff.enemyArmorBonus}`
           : `不堆血/甲+${curDiff.enemyArmorBonus}`;
+      const perfBonusPct = Math.round(curDiff.perfectUltBonusMult * 100);
+      const perfBonusPart = perfBonusPct > 0 ? ` · 绝机+${perfBonusPct}%` : '';
       const curDiffCompactSummary =
         curDiff.tier === 1
           ? curDiff.shortDesc
-          : `${statHead} · ${curDiff.baseHp}命 · ${curDiff.ultResonanceWindowSec}s震荡 · 未断震盾${curDiff.bossSkillGateShock}/伤1命 · 失位-${Math.round((1 - curDiff.mismatchedTerrainDamageMult) * 100)}%`;
+          : `${statHead} · ${curDiff.baseHp}命${perfBonusPart} · ${curDiff.ultResonanceWindowSec}s震荡 · 未断震盾${curDiff.bossSkillGateShock}/伤1命 · 失位-${Math.round((1 - curDiff.mismatchedTerrainDamageMult) * 100)}%`;
       const activeMapLeyline = curDiff.tier >= 2 ? MAP_DEFS[snapshot.mapId].ascensionLeyline : null;
       const leylineChipHtml = activeMapLeyline
         ? `<span class="affix-chip leyline-chip color-${activeMapLeyline.color}" data-leyline-id="${activeMapLeyline.id}" title="${escapeHtml(`山道专属地脉「${activeMapLeyline.name}」\n${activeMapLeyline.desc}\n策略：${activeMapLeyline.counterHint}`)}">地脉 · ${escapeHtml(activeMapLeyline.name)}（${escapeHtml(activeMapLeyline.shortTag)}）</span>`

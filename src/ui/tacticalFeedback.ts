@@ -997,3 +997,29 @@ export function isCanvasPointerBlocked(params: {
     params.phase === 'defeat'
   );
 }
+
+/**
+ * Computes canvas banner center coordinates so transient wave/ult/boss banners
+ * clear active top HTML mode strips (puzzle objective, weekly/custom rules, endless affixes)
+ * as well as the Boss HP bar.
+ */
+export function resolveCanvasBannerPosition(
+  hasBoss: boolean,
+  hasTopModeStrip: boolean,
+): { readonly x: number; readonly y: number } {
+  return {
+    x: hasBoss ? 830 : 785,
+    y: hasTopModeStrip ? 114 : hasBoss ? 92 : 78,
+  };
+}
+
+/**
+ * Computes the safe top padding offset (in px) for fullscreen Draft/Reward modals on
+ * compact viewports when `.guide-banner.placement-modal` is pinned to the top edge.
+ */
+export function computeModalGuideOffsetPx(guideBannerHeightPx: number): number {
+  if (!Number.isFinite(guideBannerHeightPx) || guideBannerHeightPx <= 0) {
+    return 88;
+  }
+  return Math.max(64, Math.ceil(guideBannerHeightPx) + 14);
+}

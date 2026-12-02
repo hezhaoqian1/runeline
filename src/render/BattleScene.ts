@@ -20,6 +20,7 @@ import {
   getTerrainResonanceExtraRatio,
   getUpcomingWaveTerrainMask,
   pickSpotlightUltSlot,
+  resolveCanvasBannerPosition,
 } from '../ui/tacticalFeedback';
 import type { GraphicsQuality } from '../meta/settings';
 import {
@@ -605,8 +606,11 @@ export class BattleScene extends Phaser.Scene {
           (snapshot.activeBoss !== undefined
             ? snapshot.activeBoss !== null
             : snapshot.enemies.some((e) => e.isBoss));
-        const targetX = hasBoss ? 830 : 785;
-        const targetY = hasBoss ? 92 : 78;
+        const hasTopModeStrip =
+          snapshot.puzzleId !== undefined ||
+          snapshot.weeklyMutators.length > 0 ||
+          snapshot.endlessMode;
+        const { x: targetX, y: targetY } = resolveCanvasBannerPosition(hasBoss, hasTopModeStrip);
         if (this.bannerText.x !== targetX || this.bannerText.y !== targetY) {
           this.bannerText.setPosition(targetX, targetY);
         }

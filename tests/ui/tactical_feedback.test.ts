@@ -12,6 +12,7 @@ import {
   SETUP_ULT_HERO_IDS,
   SHIELD_ULT_HERO_IDS,
   buildPrepWaveIntel,
+  computeModalGuideOffsetPx,
   describeSwapFitBadge,
   evaluateLiveUltTactics,
   formatBossTelegraphBanner,
@@ -20,6 +21,7 @@ import {
   getUpcomingWaveTerrainMask,
   isCanvasPointerBlocked,
   pickSpotlightUltSlot,
+  resolveCanvasBannerPosition,
   resolveLiveUnlockToastPlacement,
   ultPreviewWillPrimeSetup,
   ultPreviewWillShatterCharge,
@@ -804,5 +806,21 @@ describe('M17-1: Battlefield Positioning & Manual Ult Timing Tactical Evaluators
     expect(isCanvasPointerBlocked({ ...clearFlags, phase: 'reward' })).toBe(true);
     expect(isCanvasPointerBlocked({ ...clearFlags, phase: 'victory' })).toBe(true);
     expect(isCanvasPointerBlocked({ ...clearFlags, phase: 'defeat' })).toBe(true);
+  });
+
+  it('M18-3: offsets canvas banner below active mode strips and computes safe modal guide clearance', () => {
+    // Canvas banner avoids top puzzle/weekly/endless mode strips and shifts right for Boss HP bar
+    expect(resolveCanvasBannerPosition(false, false)).toEqual({ x: 785, y: 78 });
+    expect(resolveCanvasBannerPosition(true, false)).toEqual({ x: 830, y: 92 });
+    expect(resolveCanvasBannerPosition(false, true)).toEqual({ x: 785, y: 114 });
+    expect(resolveCanvasBannerPosition(true, true)).toEqual({ x: 830, y: 114 });
+
+    // Modal guide clearance falls back to 88px on zero/invalid measurements and adds 14px breathing room
+    expect(computeModalGuideOffsetPx(0)).toBe(88);
+    expect(computeModalGuideOffsetPx(-10)).toBe(88);
+    expect(computeModalGuideOffsetPx(Number.NaN)).toBe(88);
+    expect(computeModalGuideOffsetPx(40)).toBe(64);
+    expect(computeModalGuideOffsetPx(58)).toBe(72);
+    expect(computeModalGuideOffsetPx(82.3)).toBe(97);
   });
 });
