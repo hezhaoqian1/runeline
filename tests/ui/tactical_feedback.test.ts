@@ -1022,4 +1022,18 @@ describe('M17-1: Battlefield Positioning & Manual Ult Timing Tactical Evaluators
     expect(getMirrorCordControlOffset(2)).toBe(0);
     expect(getMirrorCordControlOffset(3)).toBeGreaterThan(80);
   });
+
+  it('M18-7 / Block 14 UI: flags periodic enemy shields in buildPrepWaveIntel when mut_aftershock_pulse is active', () => {
+    const baseSnap = new RunelineSim(18701, {
+      mapId: 'qingya_trail',
+      waveSet: 'm1_full',
+      startWave: 1,
+      enableDraft: false,
+      starterHeroes: ['jinge'],
+    }).getSnapshot();
+    expect(buildPrepWaveIntel(baseSnap)?.traits.some((t) => t.key === 'shield')).toBe(false);
+
+    const pulseSnap = { ...baseSnap, weeklyMutators: ['mut_aftershock_pulse' as const] };
+    expect(buildPrepWaveIntel(pulseSnap)?.traits.some((t) => t.key === 'shield')).toBe(true);
+  });
 });

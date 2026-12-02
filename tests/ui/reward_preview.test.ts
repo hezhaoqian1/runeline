@@ -1009,4 +1009,76 @@ describe('M5-2: Post-wave 3-choose-1 2-second readability preview & live impact 
     );
     expect(shuangxingDisp.caveatLine).not.toContain('回能4');
   });
+
+  it('M18-7 / Block 14 UI: reflects mut_aftershock_pulse & Map 5 bridge shields in threat analysis and mut_bastion_fervor gate-shield AS/crit in live previews', () => {
+    const mkRune = (runeId: RuneId): RewardChoice => ({
+      index: 0,
+      kind: 'rune',
+      runeId,
+      title: RUNE_DEFS[runeId].name,
+      badge: '灵品符文',
+      color: RUNE_DEFS[runeId].color,
+      headline: RUNE_DEFS[runeId].shortEffect,
+      subline: RUNE_DEFS[runeId].desc,
+      willStarUp: null,
+      synergyDeltas: [],
+    });
+
+    const w1Qingya = new RunelineSim(18702, {
+      mapId: 'qingya_trail',
+      waveSet: 'm1_full',
+      startWave: 1,
+      enableDraft: false,
+      starterHeroes: ['jinge', 'linyan'],
+    }).getSnapshot();
+    // Baseline W1 on qingya_trail has no shields
+    expect(computeRewardImpact(mkRune('rune_ink_breaker'), w1Qingya).text).not.toContain('下波含墨盾敌');
+
+    // 1) mut_aftershock_pulse flags upcoming enemy shields for rune_ink_breaker & reward context pills
+    const w1Pulse: SimSnapshot = { ...w1Qingya, weeklyMutators: ['mut_aftershock_pulse'] };
+    expect(computeRewardImpact(mkRune('rune_ink_breaker'), w1Pulse).text).toContain('下波含墨盾敌');
+    expect(formatRewardContextPills(w1Pulse).some((p) => p.text.includes('护盾'))).toBe(true);
+
+    // 2) Map 5 mirror_crossing (non-puzzle) flags bridge shields for rune_ink_breaker
+    const w1Mirror = new RunelineSim(18703, {
+      mapId: 'mirror_crossing',
+      waveSet: 'm1_full',
+      startWave: 1,
+      enableDraft: false,
+      starterHeroes: ['jinge', 'linyan'],
+    }).getSnapshot();
+    expect(computeRewardImpact(mkRune('rune_ink_breaker'), w1Mirror).text).toContain('下波含墨盾敌');
+
+    // 3) mut_bastion_fervor scales live team attack speed (+3.5%/shield, cap 8 = +28%) & crit (+4%/shield, cap 8 = +32%)
+    const fervor4: SimSnapshot = {
+      ...w1Qingya,
+      weeklyMutators: ['mut_bastion_fervor'],
+      gateShield: 4,
+    };
+    // 4 shields -> +14% atkSpd; rune_rapid_brush (+0.18) -> 1.18 * 1.14 = 1.3452 (+35%)
+    expect(computeRewardImpact(mkRune('rune_rapid_brush'), fervor4).text).toContain('+14%→+35%');
+    // 4 shields -> 16% crit; rune_crit_edge (+18%) -> 16%→34%
+    expect(computeRewardImpact(mkRune('rune_crit_edge'), fervor4).text).toContain('16%→34%');
+
+    // Capped strictly at 8 stacks even if gateShield === 10 (+28% atkSpd, +32% crit)
+    const fervor10: SimSnapshot = { ...fervor4, gateShield: 10 };
+    expect(computeRewardImpact(mkRune('rune_rapid_brush'), fervor10).text).toContain('+28%→+51%');
+    expect(computeRewardImpact(mkRune('rune_crit_edge'), fervor10).text).toContain('32%→50%');
+
+    // Near 95% crit cap warning triggers accurately when mut_bastion_fervor pushes raw crit over 95%
+    const highCritBase = new RunelineSim(18704, {
+      waveSet: 'm1_full',
+      startWave: 2,
+      starterHeroes: ['yingfeng', 'moxiao'],
+      bonusTagCounts: { 锋: 6, 影: 6 }, // 70% crit
+    }).getSnapshot();
+    const highCritFervor: SimSnapshot = {
+      ...highCritBase,
+      weeklyMutators: ['mut_bastion_fervor'],
+      gateShield: 4, // +16% -> 86% crit; +18% rune_crit_edge -> capped at 95%!
+    };
+    const critCapWarn = computeRewardImpact(mkRune('rune_crit_edge'), highCritFervor);
+    expect(critCapWarn.tone).toBe('warn');
+    expect(critCapWarn.text).toContain('86%→95%');
+  });
 });

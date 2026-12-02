@@ -997,6 +997,8 @@ export function buildPrepWaveIntel(snapshot: SimSnapshot): PrepWaveIntel | null 
   const weeklyBossShield = boss !== null && snapshot.weeklyMutators.includes('mut_overclock_boss');
   const weeklyIronVanguardShield =
     snapshot.weeklyMutators.includes('mut_iron_vanguard') && totalQueued > 0;
+  const weeklyAftershockShield =
+    snapshot.weeklyMutators.includes('mut_aftershock_pulse') && totalQueued > 0;
   const mirrorBridgeShield =
     snapshot.mapId === 'mirror_crossing' &&
     (snapshot.puzzleId === undefined || getPuzzleDef(snapshot.puzzleId)?.enableBridgeRapids === true) &&
@@ -1012,6 +1014,7 @@ export function buildPrepWaveIntel(snapshot: SimSnapshot): PrepWaveIntel | null 
     endlessBannerVanguard ||
     weeklyBossShield ||
     weeklyIronVanguardShield ||
+    weeklyAftershockShield ||
     mirrorBridgeShield
   ) {
     hasShield = true;

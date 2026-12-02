@@ -2250,10 +2250,11 @@ export class HudController {
         mutatorCount: validWeeklyMutators.length,
         replayLabel: options.replayState?.label ?? null,
       });
+      const compactMut = hasActiveBoss || validWeeklyMutators.length >= 3;
       const mutHtml = validWeeklyMutators
         .map((id) => {
           const m = WEEKLY_MUTATOR_DEFS[id];
-          const text = hasActiveBoss ? m.name : `${m.name} · ${m.shortTag}`;
+          const text = compactMut ? m.name : `${m.name} · ${m.shortTag}`;
           return `<span class="weekly-rule-chip color-${m.color}" title="${escapeHtml(`${m.name}：${m.desc}\n对策：${m.counterHint}`)}">${escapeHtml(text)}</span>`;
         })
         .join('');

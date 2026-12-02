@@ -354,9 +354,14 @@ function analyzeUpcomingWaveThreats(snapshot: SimSnapshot): UpcomingWaveThreats 
 
   const endlessBannerVanguard =
     snapshot.endlessMode && snapshot.endlessAffixes.includes('banner_vanguard');
+  const mirrorBridgeShield =
+    snapshot.mapId === 'mirror_crossing' &&
+    (snapshot.puzzleId === undefined || getPuzzleDef(snapshot.puzzleId)?.enableBridgeRapids === true);
   if (
     (diffDef.vanguardShieldRatio > 0 && hasVanguardShieldCandidate) ||
     snapshot.weeklyMutators.includes('mut_iron_vanguard') ||
+    snapshot.weeklyMutators.includes('mut_aftershock_pulse') ||
+    mirrorBridgeShield ||
     (hasBoss && snapshot.weeklyMutators.includes('mut_overclock_boss')) ||
     snapshot.endlessAffixes.includes('shield_tide') ||
     endlessBannerVanguard
@@ -386,10 +391,15 @@ function computeTeamAttackSpeedMult(snapshot: SimSnapshot, extraRuneAtkSpd = 0):
     if (snapshot.endlessPacts[i] === 'pact_terrain_resonance') terrainResStacks += 1;
   }
   const terrainResAtkSpd = terrainResStacks > 0 ? 1 + terrainResStacks * 0.15 : 1;
+  const bastionFervorAtkSpd =
+    snapshot.weeklyMutators.includes('mut_bastion_fervor') && snapshot.gateShield > 0
+      ? 1 + Math.min(8, snapshot.gateShield) * 0.035
+      : 1;
   return (
     snapshot.synergyBonuses.attackSpeedMult *
     (snapshot.runeBonuses.attackSpeedMult + extraRuneAtkSpd) *
-    terrainResAtkSpd
+    terrainResAtkSpd *
+    bastionFervorAtkSpd
   );
 }
 
@@ -405,10 +415,15 @@ function computeTeamCritChanceRaw(snapshot: SimSnapshot, extraCrit = 0): number 
   for (let i = 0; i < snapshot.endlessPacts.length; i++) {
     if (snapshot.endlessPacts[i] === 'pact_ember_frenzy') emberFrenzyStacks += 1;
   }
+  const bastionFervorCrit =
+    snapshot.weeklyMutators.includes('mut_bastion_fervor') && snapshot.gateShield > 0
+      ? Math.min(8, snapshot.gateShield) * 0.04
+      : 0;
   return (
     snapshot.synergyBonuses.critChance +
     snapshot.runeBonuses.critChance +
     emberFrenzyStacks * 0.14 +
+    bastionFervorCrit +
     extraCrit
   );
 }
@@ -647,7 +662,16 @@ export function formatRewardContextPills(
       if (nextWave.groups.some((g) => g.enemyId === 'gale_moth')) traits.push('飞行');
       if (nextWave.groups.some((g) => g.enemyId === 'lotus_mender')) traits.push('治疗');
       if (nextWave.groups.some((g) => g.enemyId === 'banner_spirit')) traits.push('墨幡');
-      if (nextWave.groups.some((g) => g.enemyId === 'ward_turtle')) traits.push('护盾');
+      const nextWaveHasDynamicShield =
+        snapshot.weeklyMutators.includes('mut_aftershock_pulse') ||
+        snapshot.weeklyMutators.includes('mut_iron_vanguard') ||
+        (snapshot.endlessMode && snapshot.endlessAffixes.includes('shield_tide')) ||
+        (snapshot.mapId === 'mirror_crossing' &&
+          (snapshot.puzzleId === undefined ||
+            getPuzzleDef(snapshot.puzzleId)?.enableBridgeRapids === true));
+      if (nextWave.groups.some((g) => g.enemyId === 'ward_turtle') || nextWaveHasDynamicShield) {
+        traits.push('护盾');
+      }
       if (nextWave.groups.some((g) => g.enemyId === 'horn_charger')) traits.push('冲阵');
       if (traits.length > 0) {
         pills.push({ text: `下波第${snapshot.wave}波 · 含${traits.slice(0, 3).join('/')}`, tone: 'normal' });
