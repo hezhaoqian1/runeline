@@ -1101,10 +1101,10 @@ function isCanonicalFullOrLegacyPool<T>(
   return true;
 }
 
-const HISTORICAL_WEEKLY_MUTATOR_POOL_SIZES = [LEGACY_WEEKLY_MUTATOR_POOL_SIZE, 8] as const;
+const HISTORICAL_WEEKLY_MUTATOR_POOL_SIZES = [LEGACY_WEEKLY_MUTATOR_POOL_SIZE, 8, 10] as const;
 
 /**
- * Reproduces the exact historical weekly mutator pair for a prior pool size (6 or 8)
+ * Reproduces the exact historical weekly mutator pair for a prior pool size (6, 8, or 10)
  * so persisted weekly records & backups remain valid across additive mutator expansions.
  */
 export function getLegacyWeeklyMutatorsForPoolSize(
@@ -1356,7 +1356,7 @@ export function verifyWeeklyRunSubmission(
   replay: SimReplay,
   stateHash: string,
 ): WeeklyVerifyResult {
-  // Enforce current week's official 10-mutator ruleset while allowing runs started prior to a
+  // Enforce current week's official 12-mutator ruleset while allowing runs started prior to a
   // purely additive hero/rune catalog expansion (e.g. 40->44->48 runes) to finish and certify cleanly.
   const cfgCheck = validateWeeklyReplayConfig(weekKey, replay, { allowLegacyCatalogPool: true });
   if (!cfgCheck.ok) {

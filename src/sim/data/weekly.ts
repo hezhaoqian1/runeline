@@ -31,6 +31,8 @@ export const ALL_WEEKLY_MUTATOR_IDS: readonly WeeklyMutatorId[] = [
   'mut_iron_vanguard',
   'mut_status_amplify',
   'mut_ascendant_stars',
+  'mut_aftershock_pulse',
+  'mut_bastion_fervor',
 ];
 
 export const WEEKLY_MUTATOR_DEFS: Readonly<Record<WeeklyMutatorId, WeeklyMutatorDef>> = {
@@ -113,6 +115,22 @@ export const WEEKLY_MUTATOR_DEFS: Readonly<Record<WeeklyMutatorId, WeeklyMutator
     color: 'gold',
     desc: '2★/3★ 英雄非过早无冲撞大招 +35%、普攻/持续伤害 +12% 且攻速 +10%，但敌军血量 +10% 且移速 +6%',
     counterHint: '三选一优先追主力升星，高星核心须卡准绝机/好时机放招（过早散阵不享星芒增伤）',
+  },
+  mut_aftershock_pulse: {
+    id: 'mut_aftershock_pulse',
+    name: '绝机震波',
+    shortTag: '绝机≥3敌30%真伤余震(1.5×碎盾) · 敌速+8%/8秒凝10%盾',
+    color: 'cyan',
+    desc: '破阵绝机（非冲突）命中 ≥3 敌时触发 30% 无视护甲震波余震（1.5× 碎盾），但全敌移速 +8% 且每 8 秒非召唤敌凝结 10% 最大生命墨盾（上限 25%）',
+    counterHint: '严禁散阵空大！攒满聚怪或连招触发破阵绝机，以无视护甲余震与 1.5× 碎盾一键清盾',
+  },
+  mut_bastion_fervor: {
+    id: 'mut_bastion_fervor',
+    name: '玄盾激锋',
+    shortTag: '每点阵盾+3.5%攻速/+4%暴击(上限8层) · 敌血+14%/漏伤+1',
+    color: 'gold',
+    desc: '每持有 1 点阵眼护盾，全队获得 +3.5% 攻速与 +4% 暴击率（至多计 8 点：+28% 攻速/+32% 暴击），但全敌血量 +14% 且非首领敌漏关伤害 +1',
+    counterHint: '优先构筑盾系、护盾符文与筑盾英雄保持高额阵眼护盾，一旦失盾或漏怪代价陡增',
   },
 };
 

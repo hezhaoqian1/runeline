@@ -31,7 +31,7 @@ const BLOCK7_MUTATORS: readonly WeeklyMutatorId[] = [
 
 describe('Block 7: 2 New Purely-Additive Weekly Challenge Mutators (8 -> 10)', () => {
   it('appends the 2 mutators strictly at indices 8..9 with complete metadata and customModal rendering', () => {
-    expect(ALL_WEEKLY_MUTATOR_IDS).toHaveLength(10);
+    expect(ALL_WEEKLY_MUTATOR_IDS.length).toBeGreaterThanOrEqual(10);
     expect(ALL_WEEKLY_MUTATOR_IDS.slice(8, 10)).toEqual(BLOCK7_MUTATORS);
 
     for (const id of BLOCK7_MUTATORS) {
