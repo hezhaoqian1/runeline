@@ -16,7 +16,9 @@ import {
   type UltPreview,
 } from '../sim';
 import {
+  evaluateLiveUltTactics,
   getTerrainResonanceExtraRatio,
+  getUpcomingWaveTerrainMask,
   pickSpotlightUltSlot,
 } from '../ui/tacticalFeedback';
 import type { GraphicsQuality } from '../meta/settings';
@@ -145,6 +147,9 @@ export class BattleScene extends Phaser.Scene {
   private vulnTriPool: Phaser.GameObjects.Image[] = [];
   private burstSpritePool: Phaser.GameObjects.Image[] = [];
   private stampPool: Phaser.GameObjects.Image[] = [];
+  private chargeWakePool: Phaser.GameObjects.Image[] = [];
+  private bannerAuraPool: Phaser.GameObjects.Image[] = [];
+  private bannerPulsePool: Phaser.GameObjects.Image[] = [];
 
   private prevHeroStarAuraCount = 0;
   private prevHeroRingCount = 0;
@@ -157,6 +162,9 @@ export class BattleScene extends Phaser.Scene {
   private prevVulnCount = 0;
   private prevBurstCount = 0;
   private prevStampCount = 0;
+  private prevChargeWakeCount = 0;
+  private prevBannerAuraCount = 0;
+  private prevBannerPulseCount = 0;
 
   private barBgBuf: number[] = [];
   private barNormBuf: number[] = [];
@@ -165,6 +173,9 @@ export class BattleScene extends Phaser.Scene {
   private barArmorBuf: number[] = [];
   private barShieldBuf: number[] = [];
   private setupMarkBuf: number[] = [];
+  private activeChargerBuf: number[] = [];
+  private cachedPrepCueKey = '';
+  private cachedPrepCueMask = 0;
 
   private rangeGraphics!: Phaser.GameObjects.Graphics;
   private zoneGraphics!: Phaser.GameObjects.Graphics;
@@ -338,14 +349,17 @@ export class BattleScene extends Phaser.Scene {
       .setAlpha(0);
 
     // Pre-warm CJK + tactical symbol canvas font fallback & backing textures once at scene init so the first ult never stalls DirectWrite/WebGL
-    this.reticleLabel.setText('✦★⚡符');
-    this.lastReticleText = '✦★⚡符';
+    this.reticleLabel.setText('✦★⚡◇⚑符');
+    this.lastReticleText = '✦★⚡◇⚑符';
     this.bannerText.setText('⚡符');
     this.lastBannerText = '⚡符';
 
     // Pre-allocate high-density status & burst pools at fixed depths so first AoE ult triggers 0 DisplayList allocations/sorts
     this.prewarmImagePool(this.heroStarAuraPool, 8, 'hero_star2_aura', 16);
+    this.prewarmImagePool(this.bannerAuraPool, 4, 'vfx_banner_aura', 21);
+    this.prewarmImagePool(this.bannerPulsePool, 4, 'vfx_ring', 21);
     this.prewarmImagePool(this.shieldRimPool, 48, 'vfx_shield_rim', 33);
+    this.prewarmImagePool(this.chargeWakePool, 6, 'vfx_charge_wake', 34);
     this.prewarmImagePool(this.burstSpritePool, MAX_BURSTS, 'vfx_ring', 37);
     this.prewarmImagePool(this.freezeRimPool, 48, 'vfx_freeze_rim', 38);
     this.prewarmImagePool(this.burnRimPool, 48, 'vfx_burn_rim', 39);
@@ -400,6 +414,9 @@ export class BattleScene extends Phaser.Scene {
       this.vulnTriPool = [];
       this.burstSpritePool = [];
       this.stampPool = [];
+      this.chargeWakePool = [];
+      this.bannerAuraPool = [];
+      this.bannerPulsePool = [];
       this.prevHeroStarAuraCount = 0;
       this.prevHeroRingCount = 0;
       this.prevHeroDotCount = 0;
@@ -411,6 +428,9 @@ export class BattleScene extends Phaser.Scene {
       this.prevVulnCount = 0;
       this.prevBurstCount = 0;
       this.prevStampCount = 0;
+      this.prevChargeWakeCount = 0;
+      this.prevBannerAuraCount = 0;
+      this.prevBannerPulseCount = 0;
       this.barBgBuf = [];
       this.barNormBuf = [];
       this.barBossBuf = [];
@@ -418,6 +438,9 @@ export class BattleScene extends Phaser.Scene {
       this.barArmorBuf = [];
       this.barShieldBuf = [];
       this.setupMarkBuf = [];
+      this.activeChargerBuf = [];
+      this.cachedPrepCueKey = '';
+      this.cachedPrepCueMask = 0;
       this.slotImages = [];
       this.slotHotkeyTexts = [];
       this.mapStaticObjects = [];
@@ -495,6 +518,15 @@ export class BattleScene extends Phaser.Scene {
     this.prevArmorBreakCount = 0;
     this.hideUnused(this.vulnTriPool, 0, this.prevVulnCount);
     this.prevVulnCount = 0;
+    this.hideUnused(this.chargeWakePool, 0, this.prevChargeWakeCount);
+    this.prevChargeWakeCount = 0;
+    this.hideUnused(this.bannerAuraPool, 0, this.prevBannerAuraCount);
+    this.prevBannerAuraCount = 0;
+    this.hideUnused(this.bannerPulsePool, 0, this.prevBannerPulseCount);
+    this.prevBannerPulseCount = 0;
+    this.activeChargerBuf.length = 0;
+    this.cachedPrepCueKey = '';
+    this.cachedPrepCueMask = 0;
     if (this.rangeGraphics && this.rangeGraphics.scene) {
       this.rangeGraphics.clear();
     }
@@ -1190,8 +1222,13 @@ export class BattleScene extends Phaser.Scene {
       if (sprite.alpha !== targetAlpha) {
         sprite.setAlpha(targetAlpha);
       }
+      const isChargingHorn = enemy.type === 'horn_charger' && enemy.hasteTimer > 0;
       const telegraphScale =
-        enemy.bossTelegraphTimer > 0 ? 1 + 0.06 * Math.sin(this.pulseTime * 18) : 1.0;
+        enemy.bossTelegraphTimer > 0
+          ? 1 + 0.06 * Math.sin(this.pulseTime * 18)
+          : isChargingHorn
+            ? 1.06 + 0.04 * Math.sin(this.pulseTime * 18)
+            : 1.0;
       if (sprite.scaleX !== telegraphScale) {
         sprite.setScale(telegraphScale);
       }
@@ -1200,16 +1237,20 @@ export class BattleScene extends Phaser.Scene {
         ultraLow && !isMajor
           ? enemy.freezeTimer > 0
             ? 0x7be8e3
-            : 0xffffff
+            : isChargingHorn
+              ? 0xffa447
+              : 0xffffff
           : enemy.freezeTimer > 0
             ? 0x7be8e3
-            : enemy.burnTimer > 0
-              ? 0xff9f85
-              : enemy.hasteTimer > 0
-                ? 0xffd27d
-                : enemy.slowRatio > 0
-                  ? 0xa7dfdd
-                  : 0xffffff;
+            : isChargingHorn
+              ? 0xffa447
+              : enemy.burnTimer > 0
+                ? 0xff9f85
+                : enemy.hasteTimer > 0
+                  ? 0xffd27d
+                  : enemy.slowRatio > 0
+                    ? 0xa7dfdd
+                    : 0xffffff;
       if (sprite.tintTopLeft !== targetTint) {
         if (targetTint === 0xffffff) {
           sprite.clearTint();
@@ -1384,6 +1425,61 @@ export class BattleScene extends Phaser.Scene {
       }
       g.lineStyle(2.8, this.selectedSlot === focusSlot ? 0x25211e : 0x8b7e68, 0.85);
       this.strokeArcPoly(g, slotDef.x, slotDef.y, 40, 0, Math.PI * 2, 28, true);
+    }
+
+    if (snapshot.phase === 'prep') {
+      const prepKey = `${snapshot.puzzleId ?? ''}|${snapshot.endlessMode ? 1 : 0}|${snapshot.totalWaves}|${snapshot.wave}`;
+      if (prepKey !== this.cachedPrepCueKey) {
+        this.cachedPrepCueKey = prepKey;
+        this.cachedPrepCueMask = getUpcomingWaveTerrainMask(snapshot);
+      }
+      const cueMask = this.cachedPrepCueMask;
+      if ((cueMask & 3) !== 0) {
+        let hasHeroOnHighland = false;
+        if ((cueMask & 1) !== 0) {
+          for (let i = 0; i < snapshot.heroes.length; i++) {
+            if (snapshot.heroes[i]!.terrain === 'highland') {
+              hasHeroOnHighland = true;
+              break;
+            }
+          }
+        }
+        const cuePulse = 0.5 + 0.5 * Math.sin(this.pulseTime * 4.8);
+        for (let i = 0; i < mapSlots.length; i++) {
+          const s = mapSlots[i]!;
+          const isEmpty = !snapshot.slots[i];
+          if ((cueMask & 1) !== 0 && s.terrain === 'highland') {
+            if (activePrepHeroId === null && isEmpty) {
+              if (!hasHeroOnHighland) {
+                g.fillStyle(0x2c9aa0, 0.06 + 0.04 * cuePulse);
+                this.fillDiscPoly(g, s.x, s.y, 38, 24);
+                g.lineStyle(1.4, 0x52c2c8, 0.36 + 0.24 * cuePulse);
+                this.strokeArcPoly(g, s.x, s.y, 43 + cuePulse * 2.5, 0, Math.PI * 2, 24, true);
+              }
+              g.lineStyle(
+                hasHeroOnHighland ? 1.8 : 2.6,
+                0x2c9aa0,
+                hasHeroOnHighland ? 0.36 + 0.16 * cuePulse : 0.62 + 0.28 * cuePulse,
+              );
+              this.strokeArcPoly(g, s.x, s.y, 39, 0, Math.PI * 2, 24, true);
+            }
+            // Crisp upward anti-air chevron ^ at (s.x, s.y - 46) — compact during active swap so gold/cyan/red fit rings stay primary
+            const chevAlpha =
+              activePrepHeroId !== null ? 0.78 : hasHeroOnHighland ? 0.62 : 0.84 + 0.16 * cuePulse;
+            const chevY =
+              s.y - 46 - (activePrepHeroId === null && !hasHeroOnHighland && isEmpty ? cuePulse * 2 : 0);
+            g.lineStyle(2.2, 0x2c9aa0, chevAlpha);
+            g.beginPath();
+            g.moveTo(s.x - 7, chevY + 4);
+            g.lineTo(s.x, chevY - 3);
+            g.lineTo(s.x + 7, chevY + 4);
+            g.strokePath();
+          } else if (activePrepHeroId === null && (cueMask & 2) !== 0 && s.terrain === 'choke' && isEmpty) {
+            g.lineStyle(1.8, 0xc88a1c, 0.36 + 0.18 * cuePulse);
+            this.strokeArcPoly(g, s.x, s.y, 39, 0, Math.PI * 2, 24, true);
+          }
+        }
+      }
     }
 
     if (activePrepHeroId !== null) {
@@ -1731,6 +1827,7 @@ export class BattleScene extends Phaser.Scene {
     this.barArmorBuf.length = 0;
     this.barShieldBuf.length = 0;
     this.setupMarkBuf.length = 0;
+    this.activeChargerBuf.length = 0;
 
     let shieldRimIdx = 0;
     let freezeRimIdx = 0;
@@ -1738,11 +1835,19 @@ export class BattleScene extends Phaser.Scene {
     let dangerIdx = 0;
     let armorBreakIdx = 0;
     let vulnIdx = 0;
+    let chargeWakeIdx = 0;
+    let bannerAuraIdx = 0;
+    let bannerPulseIdx = 0;
     let setupMarkCount = 0;
     const dangerPulseAlpha = 0.65 + 0.35 * Math.sin(this.pulseTime * 14);
     const freezePulseAlpha = 0.78 + 0.2 * Math.sin(this.pulseTime * 6);
     const burnRot = this.pulseTime * 1.1;
     const setupPulse = 0.62 + 0.32 * Math.sin(this.pulseTime * 10);
+    const chargeWakeScale = 0.74 + 0.08 * Math.sin(this.pulseTime * 16);
+    const chargeWakeAlpha = 0.78 + 0.18 * Math.sin(this.pulseTime * 16);
+    const bannerAuraScale = 145 / 120;
+    const bannerAuraRot = this.pulseTime * 0.22;
+    const bannerAuraAlpha = 0.56 + 0.16 * Math.sin(this.pulseTime * 3.4);
     const isLow = this.quality === 'low';
     const isMed = this.quality === 'medium';
     const enemyCount = snapshot.enemies.length;
@@ -1752,6 +1857,8 @@ export class BattleScene extends Phaser.Scene {
     const maxStatusSprites = isLow ? 16 : isMed ? 48 : highDensity ? 96 : 400;
     const maxEffectRims = computeEnemyRimBudget(this.quality, enemyCount);
     const maxSetupMarks = isLow ? 6 : isMed ? 14 : 24;
+    const maxChargeWakes = isLow ? 4 : 8;
+    const maxBannerAuras = isLow ? 2 : 6;
 
     for (let i = 0; i < enemyCount; i++) {
       const e = snapshot.enemies[i]!;
@@ -1766,6 +1873,43 @@ export class BattleScene extends Phaser.Scene {
 
       // Layered pooled status rims (ward shield / crystalline freeze / ember burn) — Boss & Elite always readable
       const stealthRimAlpha = e.isStealth ? 0.5 : 1.0;
+
+      // Active horn_charger sprint wake (depth 34) + flat XY buffer for zero-GC ult charge-shatter spotlight
+      if (e.type === 'horn_charger' && e.hasteTimer > 0) {
+        this.activeChargerBuf.push(e.x, e.y);
+        if (chargeWakeIdx < maxChargeWakes) {
+          const wake = this.acquirePooledImage(this.chargeWakePool, chargeWakeIdx++, 'vfx_charge_wake', 34);
+          wake.x = e.x;
+          wake.y = drawY;
+          wake.setRotation(e.angle);
+          wake.setScale(chargeWakeScale);
+          wake.setAlpha(chargeWakeAlpha * stealthRimAlpha);
+          if (!wake.visible) wake.setVisible(true);
+        }
+      }
+
+      // Active unfrozen banner_spirit 145px golden shield/haste aura + expanding pulse ring (depth 21)
+      if (e.type === 'banner_spirit' && e.freezeTimer <= 0 && bannerAuraIdx < maxBannerAuras) {
+        const aura = this.acquirePooledImage(this.bannerAuraPool, bannerAuraIdx++, 'vfx_banner_aura', 21);
+        aura.x = e.x;
+        aura.y = e.y;
+        if (aura.scaleX !== bannerAuraScale) aura.setScale(bannerAuraScale);
+        aura.setRotation(bannerAuraRot);
+        aura.setAlpha(bannerAuraAlpha * stealthRimAlpha);
+        if (!aura.visible) aura.setVisible(true);
+        if (!isLow) {
+          const pulsePhase = (((this.pulseTime * 0.45 + (e.id % 5) * 0.2) % 1) + 1) % 1;
+          const pulseFactor = 0.25 + 0.75 * pulsePhase;
+          const pulseRing = this.acquirePooledImage(this.bannerPulsePool, bannerPulseIdx++, 'vfx_ring', 21);
+          pulseRing.x = e.x;
+          pulseRing.y = e.y;
+          pulseRing.setScale((145 / 58) * pulseFactor);
+          if (pulseRing.tintTopLeft !== GOLD_PERFECT) pulseRing.setTint(GOLD_PERFECT);
+          pulseRing.setAlpha((1 - pulsePhase) * 0.34 * stealthRimAlpha);
+          if (!pulseRing.visible) pulseRing.setVisible(true);
+        }
+      }
+
       if (e.shield > 0 && (isMajor || shieldRimIdx < maxEffectRims)) {
         const rim = this.acquirePooledImage(this.shieldRimPool, shieldRimIdx++, 'vfx_shield_rim', 33);
         rim.x = e.x;
@@ -1904,6 +2048,9 @@ export class BattleScene extends Phaser.Scene {
     this.hideUnused(this.dangerRingPool, dangerIdx, this.prevDangerCount);
     this.hideUnused(this.armorBreakRingPool, armorBreakIdx, this.prevArmorBreakCount);
     this.hideUnused(this.vulnTriPool, vulnIdx, this.prevVulnCount);
+    this.hideUnused(this.chargeWakePool, chargeWakeIdx, this.prevChargeWakeCount);
+    this.hideUnused(this.bannerAuraPool, bannerAuraIdx, this.prevBannerAuraCount);
+    this.hideUnused(this.bannerPulsePool, bannerPulseIdx, this.prevBannerPulseCount);
 
     this.prevShieldRimCount = shieldRimIdx;
     this.prevFreezeRimCount = freezeRimIdx;
@@ -1911,6 +2058,9 @@ export class BattleScene extends Phaser.Scene {
     this.prevDangerCount = dangerIdx;
     this.prevArmorBreakCount = armorBreakIdx;
     this.prevVulnCount = vulnIdx;
+    this.prevChargeWakeCount = chargeWakeIdx;
+    this.prevBannerAuraCount = bannerAuraIdx;
+    this.prevBannerPulseCount = bannerPulseIdx;
 
     if (snapshot.anyLeakDanger) {
       const gatePos = getMapExitGateCenter(snapshot.mapId);
@@ -1932,9 +2082,9 @@ export class BattleScene extends Phaser.Scene {
       return;
     }
 
-    // Show hovered/selected ready hero preview first; otherwise spotlight Boss interrupt FIRST, then best live 破阵绝机!
+    // Show hovered/selected ready hero preview first; otherwise spotlight Boss interrupt > ⚡断冲 > combo > 绝机 > ◇起手!
     const focusSlot = this.hoveredSlot ?? this.selectedSlot;
-    const previewSlot = pickSpotlightUltSlot(ultPreviews, focusSlot);
+    const previewSlot = pickSpotlightUltSlot(ultPreviews, focusSlot, this.activeChargerBuf);
 
     if (previewSlot < 0) {
       if (this.reticleLabel.visible) this.reticleLabel.setVisible(false);
@@ -1950,35 +2100,64 @@ export class BattleScene extends Phaser.Scene {
 
     const def = HERO_DEFS[hero.id];
     const pal = RUNE_PALETTE[def.color];
-    const isInterrupt = Boolean(preview.willInterruptBoss);
-    const isPerfect = preview.grade === 'perfect';
-    const isComboPerfect = isPerfect && !isInterrupt && preview.comboCount >= 2;
+    const tactics = evaluateLiveUltTactics(snapshot, preview);
+    const isInterrupt = tactics.willInterruptBoss;
+    const isConflict = Boolean(preview.ultConflict);
     const isEarly = preview.grade === 'early';
-    const pulse = 0.5 + 0.5 * Math.sin(this.pulseTime * (isInterrupt ? 14 : isComboPerfect ? 11 : 9));
+    const isPerfect = preview.grade === 'perfect' && !isConflict;
+    const isChargeShatter = !isInterrupt && tactics.willBreakCharge;
+    const isComboPerfect = !isInterrupt && !isChargeShatter && isPerfect && tactics.isComboPayoff;
+    const isRegularPerfect = !isInterrupt && !isChargeShatter && !isComboPerfect && isPerfect;
+    const isSetupPrime =
+      !isInterrupt && !isChargeShatter && !isComboPerfect && !isRegularPerfect && tactics.isSetupPrime;
+    const pulse =
+      0.5 + 0.5 * Math.sin(this.pulseTime * (isInterrupt ? 14 : isChargeShatter ? 13 : isComboPerfect ? 11 : 9));
 
     const ringColor = isInterrupt
       ? DANGER_RED
-      : isComboPerfect
-        ? 0x1f8a8c
-        : isPerfect
-          ? GOLD_PERFECT
-          : isEarly
-            ? 0x6f675b
-            : pal.hex;
+      : isChargeShatter
+        ? 0xe67700
+        : isComboPerfect
+          ? 0x1f8a8c
+          : isRegularPerfect
+            ? GOLD_PERFECT
+            : isSetupPrime
+              ? 0x229995
+              : isConflict || isEarly
+                ? 0x6f675b
+                : pal.hex;
     const fillAlpha = isInterrupt
       ? 0.16 + 0.08 * pulse
-      : isComboPerfect
-        ? 0.14 + 0.07 * pulse
+      : isChargeShatter
+        ? 0.15 + 0.07 * pulse
+        : isComboPerfect
+          ? 0.14 + 0.07 * pulse
+          : isRegularPerfect
+            ? 0.14 + 0.06 * pulse
+            : isSetupPrime
+              ? 0.1 + 0.04 * pulse
+              : isConflict || isEarly
+                ? 0.04
+                : 0.09;
+    const lineAlpha = isInterrupt
+      ? 0.96
+      : isChargeShatter
+        ? 0.94
         : isPerfect
-          ? 0.14 + 0.06 * pulse
-          : isEarly
-            ? 0.04
-            : 0.09;
-    const lineAlpha = isInterrupt ? 0.96 : isPerfect ? 0.92 : isEarly ? 0.55 : 0.78;
+          ? 0.92
+          : isSetupPrime
+            ? 0.84
+            : isConflict || isEarly
+              ? 0.55
+              : 0.78;
 
     g.fillStyle(ringColor, fillAlpha);
     this.fillDiscPoly(g, preview.x, preview.y, preview.radius, 32);
-    g.lineStyle(isInterrupt ? 3.2 : isPerfect ? 2.8 : 1.8, ringColor, lineAlpha);
+    g.lineStyle(
+      isInterrupt ? 3.2 : isChargeShatter ? 3.0 : isPerfect ? 2.8 : isSetupPrime ? 2.2 : 1.8,
+      ringColor,
+      lineAlpha,
+    );
     this.strokeArcPoly(g, preview.x, preview.y, preview.radius, 0, Math.PI * 2, 36, true);
 
     if (isInterrupt) {
@@ -1994,8 +2173,19 @@ export class BattleScene extends Phaser.Scene {
       g.moveTo(preview.x, preview.y - 14);
       g.lineTo(preview.x, preview.y + 14);
       g.strokePath();
+    } else if (isChargeShatter) {
+      // Vivid amber-orange charge-shatter reticle + sharp X break mark for active horn_charger sprint!
+      g.lineStyle(2.2, 0xffd27d, 0.88);
+      this.strokeArcPoly(g, preview.x, preview.y, preview.radius + 5 + pulse * 5, 0, Math.PI * 2, 36, true);
+      g.lineStyle(2.8, 0xe67700, 0.98);
+      g.beginPath();
+      g.moveTo(preview.x - 11, preview.y - 11);
+      g.lineTo(preview.x + 11, preview.y + 11);
+      g.moveTo(preview.x + 11, preview.y - 11);
+      g.lineTo(preview.x - 11, preview.y + 11);
+      g.strokePath();
     } else if (isComboPerfect) {
-      // Distinct turquoise-gold resonance double reticle when a prior setup ult primes a 连招绝机!
+      // Distinct turquoise-gold resonance double reticle when a prior setup ult primes a 连招绝机 (incl. Boss-solo setup)!
       g.lineStyle(2.2, GOLD_PERFECT, 0.92);
       this.strokeArcPoly(g, preview.x, preview.y, preview.radius + 5 + pulse * 5, 0, Math.PI * 2, 36, true);
       g.lineStyle(2.2, GOLD_PERFECT, 0.95);
@@ -2006,7 +2196,7 @@ export class BattleScene extends Phaser.Scene {
       g.lineTo(preview.x - 11, preview.y);
       g.closePath();
       g.strokePath();
-    } else if (isPerfect) {
+    } else if (isRegularPerfect) {
       g.lineStyle(1.8, pal.hex, 0.72);
       this.strokeArcPoly(g, preview.x, preview.y, preview.radius + 4 + pulse * 4, 0, Math.PI * 2, 36, true);
       // Subtle targeting crosshair at impact center
@@ -2017,31 +2207,54 @@ export class BattleScene extends Phaser.Scene {
       g.moveTo(preview.x, preview.y - 10);
       g.lineTo(preview.x, preview.y + 10);
       g.strokePath();
+    } else if (isSetupPrime) {
+      // Crisp jade-teal outer ring + hollow ◇ diamond signaling ◇先手起手 combo primer
+      g.lineStyle(1.6, 0x229995, 0.62 + 0.22 * pulse);
+      this.strokeArcPoly(g, preview.x, preview.y, preview.radius + 4 + pulse * 3, 0, Math.PI * 2, 36, true);
+      g.lineStyle(2.0, 0x229995, 0.92);
+      g.beginPath();
+      g.moveTo(preview.x, preview.y - 9);
+      g.lineTo(preview.x + 9, preview.y);
+      g.lineTo(preview.x, preview.y + 9);
+      g.lineTo(preview.x - 9, preview.y);
+      g.closePath();
+      g.strokePath();
     }
 
     const hotkeyLabel = this.slotHotkeyLabels[previewSlot] ?? String(previewSlot + 1);
-    const labelText = isInterrupt
+    const shownRefund = !isConflict && !isEarly && tactics.refundEnergy >= 15 ? tactics.refundEnergy : 0;
+    const refundSuffix = shownRefund >= 15 ? ` · 返${shownRefund}能` : '';
+    const baseLabelText = isInterrupt
       ? `[${hotkeyLabel}] ${def.name} · ⚡ 破招打断! ×${preview.hitCount}`
-      : isComboPerfect
-        ? `[${hotkeyLabel}] ${def.name} · ✦ 连招绝机 ×${preview.hitCount}`
-        : isPerfect
-          ? `[${hotkeyLabel}] ${def.name} · 破阵绝机 ×${preview.hitCount}`
-          : preview.ultConflict
-            ? `[${hotkeyLabel}] ${def.name} · 灵脉冲突 ×${preview.hitCount}`
-            : isEarly
-              ? `[${hotkeyLabel}] ${def.name} · 过早散阵 ×${preview.hitCount}`
-              : `[${hotkeyLabel}] ${def.name} · 常规 ×${preview.hitCount}`;
+      : isChargeShatter
+        ? `[${hotkeyLabel}] ${def.name} · ${isPerfect ? '⚡断冲绝机' : '⚡断冲'} ×${preview.hitCount}`
+        : isComboPerfect
+          ? `[${hotkeyLabel}] ${def.name} · ✦ 连招绝机 ×${preview.hitCount}`
+          : isRegularPerfect
+            ? `[${hotkeyLabel}] ${def.name} · 破阵绝机 ×${preview.hitCount}`
+            : isSetupPrime
+              ? `[${hotkeyLabel}] ${def.name} · ◇先手起手 ×${preview.hitCount}`
+              : isConflict
+                ? `[${hotkeyLabel}] ${def.name} · 灵脉冲突 ×${preview.hitCount}`
+                : isEarly
+                  ? `[${hotkeyLabel}] ${def.name} · 过早散阵 ×${preview.hitCount}`
+                  : `[${hotkeyLabel}] ${def.name} · 常规 ×${preview.hitCount}`;
+    const labelText = `${baseLabelText}${refundSuffix}`;
 
     const labelColor = isInterrupt
       ? '#b81d18'
-      : isComboPerfect
-        ? '#0e6b6d'
-        : isPerfect
-          ? '#8c5400'
-          : isEarly
-            ? '#6e6559'
-            : pal.css;
-    const metaKey = `${previewSlot}|${hotkeyLabel}|${preview.grade}|${preview.willInterruptBoss ? 1 : 0}|${isComboPerfect ? 1 : 0}|${preview.ultConflict ? 1 : 0}`;
+      : isChargeShatter
+        ? '#b84a00'
+        : isComboPerfect
+          ? '#0e6b6d'
+          : isRegularPerfect
+            ? '#8c5400'
+            : isSetupPrime
+              ? '#146d6b'
+              : isConflict || isEarly
+                ? '#6e6559'
+                : pal.css;
+    const metaKey = `${previewSlot}|${hotkeyLabel}|${preview.grade}|${isInterrupt ? 1 : 0}|${isComboPerfect ? 1 : 0}|${isConflict ? 1 : 0}|${isChargeShatter ? 1 : 0}|${isSetupPrime ? 1 : 0}|${shownRefund}`;
     const metaChanged = metaKey !== this.lastReticleMetaKey;
     const minReticleUploadGap = snapshot.enemies.length > 60 ? 0.25 : 0.12;
     const canUploadHitDelta =
@@ -2073,7 +2286,15 @@ export class BattleScene extends Phaser.Scene {
       }
     }
     this.reticleLabel.x = Math.max(110, Math.min(970, preview.x));
-    this.reticleLabel.y = Math.max(92, preview.y - preview.radius - 14);
+    const hasExtraTopStrip =
+      Boolean(snapshot.puzzleId) ||
+      Boolean(snapshot.activeBoss) ||
+      snapshot.weeklyMutators.length > 0 ||
+      snapshot.endlessMode;
+    const minReticleY = hasExtraTopStrip ? 132 : 96;
+    const aboveY = preview.y - preview.radius - 14;
+    this.reticleLabel.y =
+      aboveY < minReticleY ? Math.min(585, preview.y + preview.radius + 14) : aboveY;
     if (!this.reticleLabel.visible) this.reticleLabel.setVisible(true);
   }
 

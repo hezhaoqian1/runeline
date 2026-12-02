@@ -3,15 +3,24 @@ import {
   HERO_DEFS,
   RunelineSim,
   computeProjectedHeroRange,
+  type EnemyState,
   type UltPreview,
 } from '../../src/sim';
 import {
+  BANNER_FREEZE_HERO_IDS,
+  CHARGE_SHATTER_ULT_HERO_IDS,
+  SETUP_ULT_HERO_IDS,
+  SHIELD_ULT_HERO_IDS,
   buildPrepWaveIntel,
   describeSwapFitBadge,
+  evaluateLiveUltTactics,
   formatBossTelegraphBanner,
   formatPrepSwapHint,
   getBossBreakerHotkeys,
+  getUpcomingWaveTerrainMask,
   pickSpotlightUltSlot,
+  ultPreviewWillPrimeSetup,
+  ultPreviewWillShatterCharge,
 } from '../../src/ui/tacticalFeedback';
 
 function makePreview(overrides: Partial<UltPreview> & { slotIndex: number }): UltPreview {
@@ -255,5 +264,451 @@ describe('M6-3b: Prep swap-target fit / ghost range projection & Boss-interrupt 
       endlessAffixes: ['lotus_symbiosis' as const],
     });
     expect(w35Symbiosis!.traits.some((t) => t.key === 'healer')).toBe(true);
+  });
+});
+
+function makeEnemy(overrides: Partial<EnemyState> = {}): EnemyState {
+  return {
+    id: 1,
+    type: 'ink_runner',
+    x: 500,
+    y: 300,
+    angle: 0,
+    progress: 400,
+    dangerRatio: 0.45,
+    hp: 200,
+    maxHp: 200,
+    shield: 0,
+    maxShield: 0,
+    speed: 60,
+    armor: 0,
+    effectiveArmor: 0,
+    leakDamage: 1,
+    radius: 14,
+    isFlying: false,
+    isStealth: false,
+    revealedTimer: 0,
+    isElite: false,
+    isBoss: false,
+    hasteTimer: 0,
+    bossTelegraphTimer: 0,
+    bossSkillName: '',
+    slowRatio: 0,
+    slowTimer: 0,
+    freezeTimer: 0,
+    burnDps: 0,
+    burnTimer: 0,
+    armorBreakTimer: 0,
+    vulnRatio: 0,
+    vulnTimer: 0,
+    ultSetupTimer: 0,
+    ...overrides,
+  };
+}
+
+describe('M17-1: Battlefield Positioning & Manual Ult Timing Tactical Evaluators', () => {
+  it('exports exact canonical hero sets matching engine.ts mechanics', () => {
+    expect([...CHARGE_SHATTER_ULT_HERO_IDS].sort()).toEqual(
+      ['bingzhang', 'jinge', 'linyan', 'luodun', 'moyu', 'shuangxing', 'shuangzhu', 'xuanpan'].sort(),
+    );
+    expect([...SETUP_ULT_HERO_IDS].sort()).toEqual(
+      [
+        'bingzhang',
+        'chiwei',
+        'hanfeng',
+        'jinge',
+        'jinsha',
+        'linyan',
+        'moxiao',
+        'moyu',
+        'qingsuo',
+        'shuangxing',
+        'shuangzhu',
+        'yexing',
+        'yingfeng',
+      ].sort(),
+    );
+    expect([...BANNER_FREEZE_HERO_IDS].sort()).toEqual(
+      ['bingzhang', 'linyan', 'shuangxing', 'shuangzhu'].sort(),
+    );
+    expect([...SHIELD_ULT_HERO_IDS].sort()).toEqual(
+      ['bingzhang', 'chigang', 'luodun', 'qingsuo', 'xuanpan'].sort(),
+    );
+  });
+
+  it('enforces 5-tier spotlight priority in pickSpotlightUltSlot (Boss interrupt > ⚡断冲 > combo > perfect > ◇先手起手)', () => {
+    const chargerXY = [510, 305];
+
+    // Setup prime preview (non-perfect, non-early setup hero hitting >=2 with comboCount < 2)
+    const setupP = makePreview({
+      slotIndex: 0,
+      heroId: 'linyan',
+      x: 200,
+      y: 200,
+      grade: 'good',
+      hitCount: 4,
+      comboCount: 0,
+    });
+    // Regular perfect preview
+    const perfectP = makePreview({
+      slotIndex: 1,
+      heroId: 'chizhu',
+      x: 500,
+      y: 300,
+      grade: 'perfect',
+      hitCount: 7,
+      comboCount: 0,
+    });
+    // Combo payoff perfect preview
+    const comboP = makePreview({
+      slotIndex: 2,
+      heroId: 'xingren',
+      x: 500,
+      y: 300,
+      grade: 'perfect',
+      hitCount: 4,
+      comboCount: 3,
+    });
+    // Active horn_charger charge shatter preview (non-perfect breaker hitting chargerXY)
+    const chargeBreakGood = makePreview({
+      slotIndex: 3,
+      heroId: 'luodun',
+      x: 500,
+      y: 300,
+      radius: 120,
+      grade: 'good',
+      hitCount: 2,
+      comboCount: 0,
+    });
+    // Active horn_charger charge shatter perfect preview
+    const chargeBreakPerfect = makePreview({
+      slotIndex: 4,
+      heroId: 'bingzhang',
+      x: 500,
+      y: 300,
+      radius: 120,
+      grade: 'perfect',
+      hitCount: 3,
+      comboCount: 0,
+    });
+    // Boss telegraph interrupt preview
+    const bossInterrupt = makePreview({
+      slotIndex: 5,
+      heroId: 'yanzhui',
+      x: 700,
+      y: 300,
+      grade: 'good',
+      hitCount: 1,
+      willInterruptBoss: true,
+    });
+
+    // Helper sanity checks
+    expect(ultPreviewWillShatterCharge(chargeBreakGood, chargerXY)).toBe(true);
+    expect(ultPreviewWillShatterCharge(perfectP, chargerXY)).toBe(false); // chizhu is not a charge breaker
+    expect(ultPreviewWillShatterCharge({ ...chargeBreakGood, ultConflict: true }, chargerXY)).toBe(false);
+    expect(ultPreviewWillPrimeSetup(setupP)).toBe(true);
+    expect(ultPreviewWillPrimeSetup({ ...setupP, grade: 'early' })).toBe(false);
+    expect(ultPreviewWillPrimeSetup({ ...setupP, ultConflict: true })).toBe(false);
+
+    // Tier 1: explicit focusSlot always wins
+    expect(
+      pickSpotlightUltSlot([setupP, perfectP, comboP, chargeBreakGood, chargeBreakPerfect, bossInterrupt], 0, chargerXY),
+    ).toBe(0);
+
+    // Tier 2: Boss interrupt beats everything (including perfect charge shatter)
+    expect(
+      pickSpotlightUltSlot([setupP, perfectP, comboP, chargeBreakGood, chargeBreakPerfect, bossInterrupt], null, chargerXY),
+    ).toBe(5);
+
+    // Tier 3: ⚡断冲 charge shatter beats combo perfect & regular perfect (and perfect shatter beats good shatter)
+    expect(
+      pickSpotlightUltSlot([setupP, perfectP, comboP, chargeBreakGood, chargeBreakPerfect, null], null, chargerXY),
+    ).toBe(4);
+    expect(
+      pickSpotlightUltSlot([setupP, perfectP, comboP, chargeBreakGood, null, null], null, chargerXY),
+    ).toBe(3);
+
+    // Tier 4: Combo perfect beats higher-hit regular perfect
+    expect(pickSpotlightUltSlot([setupP, perfectP, comboP, null, null, null], null, chargerXY)).toBe(2);
+
+    // Tier 5: Regular perfect beats setup prime (and ignores ultConflict perfects)
+    expect(pickSpotlightUltSlot([setupP, perfectP, null, null, null, null], null, chargerXY)).toBe(1);
+    expect(
+      pickSpotlightUltSlot([setupP, { ...perfectP, ultConflict: true }, null, null, null, null], null, chargerXY),
+    ).toBe(0);
+
+    // Tier 6: Setup prime spotlighted when no perfects/breaks exist; non-setup good preview returns -1
+    expect(pickSpotlightUltSlot([setupP, null], null)).toBe(0);
+    expect(
+      pickSpotlightUltSlot(
+        [makePreview({ slotIndex: 0, heroId: 'xingren', grade: 'good', hitCount: 3, comboCount: 0 })],
+        null,
+      ),
+    ).toBe(-1);
+  });
+
+  it('evaluates live ult tactics accurately (charge shatter, Boss-solo combo fix, chigang double-shield, banner hit, shieldedHits & refundEnergy)', () => {
+    const baseSnap = new RunelineSim(17001, {
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['jinge', 'chizhu', 'chigang'],
+    }).getSnapshot();
+
+    // 1) Charging horn_charger inside breaker vs non-breaker vs conflict + unfrozen/frozen banner_spirit + shieldedHits
+    const chargerSnap = {
+      ...baseSnap,
+      phase: 'wave' as const,
+      enemies: [
+        makeEnemy({ id: 1, type: 'horn_charger', x: 520, y: 300, hasteTimer: 1.6, shield: 80, maxShield: 80 }),
+        makeEnemy({ id: 2, type: 'banner_spirit', x: 480, y: 310, freezeTimer: 0, shield: 0 }),
+        makeEnemy({ id: 3, type: 'ward_turtle', x: 510, y: 290, shield: 150, maxShield: 150 }),
+        makeEnemy({ id: 4, type: 'ward_turtle', x: 900, y: 300, shield: 150, maxShield: 150 }), // outside radius
+      ],
+    };
+
+    const breakerTactics = evaluateLiveUltTactics(
+      chargerSnap,
+      makePreview({ slotIndex: 0, heroId: 'jinge', x: 500, y: 300, radius: 120, grade: 'good', hitCount: 3, refundEnergy: 18.4 }),
+    );
+    expect(breakerTactics.willBreakCharge).toBe(true);
+    expect(breakerTactics.willHitBanner).toBe(true);
+    expect(breakerTactics.isSetupPrime).toBe(true);
+    expect(breakerTactics.shieldedHits).toBe(2);
+    expect(breakerTactics.refundEnergy).toBe(18);
+
+    // Non-breaker (chizhu) does NOT trigger willBreakCharge, still flags banner hit
+    const nonBreakerTactics = evaluateLiveUltTactics(
+      chargerSnap,
+      makePreview({ slotIndex: 1, heroId: 'chizhu', x: 500, y: 300, radius: 120, grade: 'good', hitCount: 3 }),
+    );
+    expect(nonBreakerTactics.willBreakCharge).toBe(false);
+    expect(nonBreakerTactics.willHitBanner).toBe(true);
+
+    // Conflict suppresses break/banner/combo/setup flags
+    const conflictTactics = evaluateLiveUltTactics(
+      chargerSnap,
+      makePreview({ slotIndex: 0, heroId: 'jinge', x: 500, y: 300, radius: 120, grade: 'early', ultConflict: true }),
+    );
+    expect(conflictTactics.willBreakCharge).toBe(false);
+    expect(conflictTactics.willHitBanner).toBe(false);
+    expect(conflictTactics.isSetupPrime).toBe(false);
+
+    // Frozen banner_spirit does NOT trigger willHitBanner
+    const frozenBannerSnap = {
+      ...chargerSnap,
+      enemies: [makeEnemy({ id: 2, type: 'banner_spirit', x: 480, y: 310, freezeTimer: 1.2 })],
+    };
+    expect(
+      evaluateLiveUltTactics(
+        frozenBannerSnap,
+        makePreview({ slotIndex: 0, heroId: 'linyan', x: 500, y: 300, radius: 120 }),
+      ).willHitBanner,
+    ).toBe(false);
+
+    // 2) Boss-solo combo fix: 1-target Boss with ultSetupTimer > 0 sets isComboPayoff=true even when preview.comboCount === 1!
+    const soloBossSnap = {
+      ...baseSnap,
+      phase: 'wave' as const,
+      enemies: [
+        makeEnemy({
+          id: 10,
+          type: 'boss_w5_rocklord',
+          isBoss: true,
+          x: 505,
+          y: 300,
+          ultSetupTimer: 2.1,
+          shield: 300,
+          maxShield: 300,
+        }),
+      ],
+    };
+    const soloBossTactics = evaluateLiveUltTactics(
+      soloBossSnap,
+      makePreview({ slotIndex: 0, heroId: 'jinge', x: 500, y: 300, radius: 120, grade: 'perfect', hitCount: 1, comboCount: 1 }),
+    );
+    expect(soloBossTactics.isComboPayoff).toBe(true);
+    expect(soloBossTactics.isSetupPrime).toBe(false);
+    expect(soloBossTactics.shieldedHits).toBe(1);
+
+    // 3) chigang double-shield: >=3 burning enemies OR 1 burning Boss inside radius
+    const threeBurnSnap = {
+      ...baseSnap,
+      phase: 'wave' as const,
+      enemies: [
+        makeEnemy({ id: 1, x: 490, y: 300, burnTimer: 2.0 }),
+        makeEnemy({ id: 2, x: 500, y: 310, burnTimer: 1.5 }),
+        makeEnemy({ id: 3, x: 510, y: 295, burnTimer: 0.8 }),
+      ],
+    };
+    expect(
+      evaluateLiveUltTactics(
+        threeBurnSnap,
+        makePreview({ slotIndex: 2, heroId: 'chigang', x: 500, y: 300, radius: 120, grade: 'good' }),
+      ).isChigangDoubleShield,
+    ).toBe(true);
+    // Only 2 burning non-bosses -> false
+    const twoBurnSnap = { ...threeBurnSnap, enemies: threeBurnSnap.enemies.slice(0, 2) };
+    expect(
+      evaluateLiveUltTactics(
+        twoBurnSnap,
+        makePreview({ slotIndex: 2, heroId: 'chigang', x: 500, y: 300, radius: 120, grade: 'good' }),
+      ).isChigangDoubleShield,
+    ).toBe(false);
+    // Single burning Boss -> true
+    const burnBossSnap = {
+      ...baseSnap,
+      phase: 'wave' as const,
+      enemies: [makeEnemy({ id: 10, type: 'boss_w5_rocklord', isBoss: true, x: 500, y: 300, burnTimer: 1.2 })],
+    };
+    expect(
+      evaluateLiveUltTactics(
+        burnBossSnap,
+        makePreview({ slotIndex: 2, heroId: 'chigang', x: 500, y: 300, radius: 120, grade: 'good' }),
+      ).isChigangDoubleShield,
+    ).toBe(true);
+    // Early grade chigang cannot grant double shield
+    expect(
+      evaluateLiveUltTactics(
+        burnBossSnap,
+        makePreview({ slotIndex: 2, heroId: 'chigang', x: 500, y: 300, radius: 120, grade: 'early' }),
+      ).isChigangDoubleShield,
+    ).toBe(false);
+  });
+
+  it('warns on bilateral partner terrain mismatch in describeSwapFitBadge while keeping 4-arg calls identical', () => {
+    // Moving chizhu (from choke) onto highland (good) while pushing partner jinge onto choke (neutral -> -12% on ink_tribulation)
+    const trapGood = describeSwapFitBadge('chizhu', 'highland', 'ink_tribulation', false, 'jinge', 'choke');
+    expect(trapGood.tone).toBe('mismatch');
+    expect(trapGood.label).toBe('换此适配·⚠对方失位');
+
+    // Moving linyan (from choke) onto spring (ideal) while pushing partner jinge onto choke keeps ideal tone + warning label
+    const trapIdeal = describeSwapFitBadge('linyan', 'spring', 'ink_tribulation', false, 'jinge', 'choke');
+    expect(trapIdeal.tone).toBe('ideal');
+    expect(trapIdeal.label).toBe('✦ 换此绝配·⚠对方失位');
+
+    // On normal difficulty (no mismatch damage penalty), no partner warning is appended
+    const normalSwap = describeSwapFitBadge('chizhu', 'highland', 'normal', false, 'jinge', 'choke');
+    expect(normalSwap.tone).toBe('good');
+    expect(normalSwap.label).toBe('换此适配');
+
+    // Bench deploy moves partner to bench (not sourceTerrain), so no warning
+    const benchSwap = describeSwapFitBadge('chizhu', 'highland', 'ink_tribulation', true, 'jinge', 'choke');
+    expect(benchSwap.tone).toBe('good');
+    expect(benchSwap.label).toBe('上阵适配');
+  });
+
+  it('appends destination choke/spring bonuses (incl. mut_choke_mastery / terrain resonance) and highland anti-air cue in formatPrepSwapHint', () => {
+    // qingya_trail: slot 0 = highland, slot 1 = choke, slot 2 = spring
+    const sim = new RunelineSim(17002, {
+      mapId: 'qingya_trail',
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['jinge'],
+    });
+    const baseSnap = sim.getSnapshot();
+
+    // Moving onto empty choke slot #2 (index 1) -> +25%范围伤
+    const chokeHint = formatPrepSwapHint(baseSnap, 0, null, 1)!;
+    expect(chokeHint).toContain('+25%范围伤');
+
+    // Moving onto empty spring slot #3 (index 2) -> +30%回能
+    const springHint = formatPrepSwapHint(baseSnap, 0, null, 2)!;
+    expect(springHint).toContain('+30%回能');
+
+    // Scaled with mut_choke_mastery -> +50%范围伤 / +60%回能
+    const masterySnap = { ...baseSnap, weeklyMutators: ['mut_choke_mastery' as const] };
+    expect(formatPrepSwapHint(masterySnap, 0, null, 1)!).toContain('+50%范围伤');
+    expect(formatPrepSwapHint(masterySnap, 0, null, 2)!).toContain('+60%回能');
+
+    // Scaled with 1x pact_terrain_resonance (+50% terrain bonus) -> +37.5%范围伤 / +45%回能
+    const resSnap = { ...baseSnap, endlessPacts: ['pact_terrain_resonance' as const] };
+    expect(formatPrepSwapHint(resSnap, 0, null, 1)!).toContain('+37.5%范围伤');
+    expect(formatPrepSwapHint(resSnap, 0, null, 2)!).toContain('+45%回能');
+
+    // Moving onto highland during a flying wave (pz_01_highland_antiair: xingren at slot 7 choke -> empty slot 3 highland) -> ✈对空+25%
+    const pzSim = new RunelineSim(130101, { puzzleId: 'pz_01_highland_antiair' });
+    const pzSnap = pzSim.getSnapshot();
+    const antiAirHint = formatPrepSwapHint(pzSnap, 7, null, 3)!;
+    expect(antiAirHint).toContain('✈对空+25%');
+    // Non-flying Wave 1 highland move does NOT show ✈对空+25%
+    expect(formatPrepSwapHint(baseSnap, 0, null, 3)!).not.toContain('✈对空+25%');
+  });
+
+  it('orders banner & charger traits before generic shield, mentions 145px aura, and emits charger/banner readiness hints in buildPrepWaveIntel', () => {
+    // 1) W14 (banner_spirit + ward_turtle + gale_moth): banner appears BEFORE shield, and counterHint mentions 145px
+    const simW14 = new RunelineSim(17003, { waveSet: 'm1_full', startWave: 14, starterHeroes: ['jinge'] });
+    const intel14 = buildPrepWaveIntel(simW14.getSnapshot())!;
+    const bannerIdx = intel14.traits.findIndex((t) => t.key === 'banner');
+    const shieldIdx = intel14.traits.findIndex((t) => t.key === 'shield');
+    expect(bannerIdx).toBeGreaterThanOrEqual(0);
+    expect(shieldIdx).toBeGreaterThan(bannerIdx);
+    const bannerEntry = intel14.enemies.find((e) => e.id === 'banner_spirit')!;
+    expect(bannerEntry.tooltip).toContain('145px');
+
+    // 2) W12 (horn_charger + mist_shade) with 影 hero (yingfeng) + NO charge breaker deployed:
+    //    - bench empty -> generic charger readiness hint
+    //    - bench has luodun -> names 落盾 to swap in!
+    //    - with ink_tribulation (adds vanguard shield) -> charger trait still comes BEFORE generic shield
+    const simW12 = new RunelineSim(17004, {
+      waveSet: 'm1_full',
+      startWave: 12,
+      difficulty: 'ink_tribulation',
+      starterHeroes: ['yingfeng', 'chizhu'],
+    });
+    const w12Snap = simW12.getSnapshot();
+    const intel12 = buildPrepWaveIntel(w12Snap)!;
+    const chargerIdx = intel12.traits.findIndex((t) => t.key === 'charger');
+    const w12ShieldIdx = intel12.traits.findIndex((t) => t.key === 'shield');
+    expect(chargerIdx).toBeGreaterThanOrEqual(0);
+    expect(w12ShieldIdx).toBeGreaterThan(chargerIdx);
+    expect(intel12.readinessHint).toContain('冲阵角魅');
+    expect(intel12.readinessHint).toContain('无击退/冰封断冲将');
+
+    const w12WithBenchBreaker = {
+      ...w12Snap,
+      bench: [{ instanceId: 99, id: 'luodun' as const, star: 1 as const }],
+    };
+    const intel12Bench = buildPrepWaveIntel(w12WithBenchBreaker)!;
+    expect(intel12Bench.readinessHint).toContain(HERO_DEFS.luodun.name);
+
+    // 3) W24 (banner_spirit + horn_charger, no flying/stealth): with a charge breaker off highland, emits 145px banner readiness hint unconditionally!
+    const simW24 = new RunelineSim(17005, {
+      waveSet: 'm1_full',
+      startWave: 24,
+      enableDraft: false,
+      starterHeroes: ['jinge'],
+    });
+    const w24Snap = simW24.getSnapshot();
+    const w24OffHighland = {
+      ...w24Snap,
+      heroes: w24Snap.heroes.map((h) => ({ ...h, terrain: 'choke' as const })),
+    };
+    const intel24 = buildPrepWaveIntel(w24OffHighland)!;
+    expect(intel24.traits.some((t) => t.key === 'banner')).toBe(true);
+    expect(intel24.traits.some((t) => t.key === 'flying')).toBe(false);
+    expect(intel24.readinessHint).toContain('墨幡魅(145px护盾光环)');
+    expect(getUpcomingWaveTerrainMask(w24Snap)).toBe(4 | 8);
+  });
+
+  it('computes exact zero-allocation terrain bitmasks in getUpcomingWaveTerrainMask', () => {
+    // pz_01_highland_antiair: flying (1) only
+    const pzSnap = new RunelineSim(130101, { puzzleId: 'pz_01_highland_antiair' }).getSnapshot();
+    expect(getUpcomingWaveTerrainMask(pzSnap)).toBe(1);
+
+    // W12: horn_charger (4) only
+    const w12Snap = new RunelineSim(17006, { waveSet: 'm1_full', startWave: 12, starterHeroes: ['jinge'] }).getSnapshot();
+    expect(getUpcomingWaveTerrainMask(w12Snap)).toBe(4);
+
+    // W14: gale_moth (1) + banner_spirit (8) = 9
+    const w14Snap = new RunelineSim(17007, { waveSet: 'm1_full', startWave: 14, starterHeroes: ['jinge'] }).getSnapshot();
+    expect(getUpcomingWaveTerrainMask(w14Snap)).toBe(1 | 8);
+
+    // W15: gale_moth + boss_w15_frostgale -> flying (1) only
+    const w15Snap = new RunelineSim(17008, { waveSet: 'm1_full', startWave: 15, starterHeroes: ['jinge'] }).getSnapshot();
+    expect(getUpcomingWaveTerrainMask(w15Snap)).toBe(1);
+
+    // W7: ink_slime -> split (2)
+    const w7Snap = new RunelineSim(17009, { waveSet: 'm1_full', startWave: 7, starterHeroes: ['jinge'] }).getSnapshot();
+    expect(getUpcomingWaveTerrainMask(w7Snap) & 2).toBe(2);
   });
 });

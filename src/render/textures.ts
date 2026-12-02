@@ -1801,6 +1801,113 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
     }
   });
 
+  // Active horn_charger sprint wake (+X oriented, vivid amber-orange distinct from DANGER_RED)
+  createCanvasTexture(scene, 'vfx_charge_wake', 96, 96, (ctx, w, h) => {
+    const cx = w / 2;
+    const cy = h / 2;
+
+    // Soft forward-biased amber rush glow
+    const grad = ctx.createRadialGradient(cx + 10, cy, 8, cx + 6, cy, 42);
+    grad.addColorStop(0, 'rgba(255, 224, 138, 0.22)');
+    grad.addColorStop(0.62, 'rgba(255, 140, 26, 0.26)');
+    grad.addColorStop(1, 'rgba(255, 140, 26, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx + 6, cy, 42, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Forward rush bow arc (+X side)
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#ff8c1a';
+    ctx.lineWidth = 5.4;
+    ctx.beginPath();
+    ctx.arc(cx + 2, cy, 37, -Math.PI * 0.42, Math.PI * 0.42);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#ffe08a';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(cx + 4, cy, 36, -Math.PI * 0.34, Math.PI * 0.34);
+    ctx.stroke();
+
+    // Twin trailing speed chevrons pointing +X
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(255, 140, 26, 0.85)';
+    ctx.lineWidth = 3.8;
+    ctx.beginPath();
+    ctx.moveTo(11, cy - 17);
+    ctx.lineTo(25, cy);
+    ctx.lineTo(11, cy + 17);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#ff8c1a';
+    ctx.lineWidth = 4.6;
+    ctx.beginPath();
+    ctx.moveTo(22, cy - 22);
+    ctx.lineTo(38, cy);
+    ctx.lineTo(22, cy + 22);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#ffe08a';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(23, cy - 20);
+    ctx.lineTo(37, cy);
+    ctx.lineTo(23, cy + 20);
+    ctx.stroke();
+
+    // Flanking horizontal rush streaks
+    ctx.strokeStyle = 'rgba(255, 224, 138, 0.78)';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(18, cy - 26);
+    ctx.lineTo(54, cy - 26);
+    ctx.moveTo(18, cy + 26);
+    ctx.lineTo(54, cy + 26);
+    ctx.stroke();
+  });
+
+  // Active banner_spirit 145px shield/haste aura (r=120px base -> scale 145/120 for exact 145px in 2 tris)
+  createCanvasTexture(scene, 'vfx_banner_aura', 256, 256, (ctx, w, h) => {
+    const cx = w / 2;
+    const cy = h / 2;
+    const r = 120;
+
+    // Soft warm-gold radial tint
+    const grad = ctx.createRadialGradient(cx, cy, 16, cx, cy, r);
+    grad.addColorStop(0, 'rgba(240, 199, 98, 0.03)');
+    grad.addColorStop(0.68, 'rgba(240, 199, 98, 0.08)');
+    grad.addColorStop(0.92, 'rgba(232, 184, 75, 0.18)');
+    grad.addColorStop(1, 'rgba(232, 184, 75, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp 1.6px dashed golden perimeter at exact r=120
+    ctx.strokeStyle = 'rgba(218, 158, 36, 0.88)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([12, 8]);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 8 subtle cardinal & diagonal range ticks
+    for (let k = 0; k < 8; k++) {
+      const a = (k * Math.PI) / 4;
+      const isCardinal = k % 2 === 0;
+      const inner = isCardinal ? r - 8 : r - 5;
+      const outer = isCardinal ? r + 3 : r + 2;
+      ctx.strokeStyle = isCardinal ? 'rgba(246, 212, 117, 0.94)' : 'rgba(232, 184, 75, 0.72)';
+      ctx.lineWidth = isCardinal ? 1.8 : 1.3;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner);
+      ctx.lineTo(cx + Math.cos(a) * outer, cy + Math.sin(a) * outer);
+      ctx.stroke();
+    }
+  });
+
   // Prebaked ink-wash impact chop seals (baked ONCE at scene init -> zero runtime Canvas2D text uploads!)
   const sealSpecs: readonly {
     key: string;

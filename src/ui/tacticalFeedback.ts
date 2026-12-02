@@ -7,6 +7,7 @@ import {
   getHeroTerrainFit,
   getMapDef,
   getPuzzleDef,
+  getTerrainBonus,
   getWaveDef,
   type DifficultyId,
   type EndlessPactId,
@@ -47,26 +48,209 @@ export interface SwapFitBadge {
 }
 
 /**
+ * Exact 8 heroes whose manual ult applies knockback or freeze and therefore shatters
+ * an active `horn_charger` sprint into 2.5s of 25% vulnerability (mirrors `src/sim/engine.ts`).
+ */
+export const CHARGE_SHATTER_ULT_HERO_IDS: ReadonlySet<HeroId> = new Set<HeroId>([
+  'jinge',
+  'linyan',
+  'luodun',
+  'bingzhang',
+  'shuangxing',
+  'xuanpan',
+  'moyu',
+  'shuangzhu',
+]);
+
+/**
+ * Exact 13 heroes whose manual ult plants `ultSetupTimer` when cast first (non-early, non-conflict),
+ * priming a follow-up ✦连招绝机 payoff (mirrors `src/sim/engine.ts`).
+ */
+export const SETUP_ULT_HERO_IDS: ReadonlySet<HeroId> = new Set<HeroId>([
+  'jinge',
+  'linyan',
+  'jinsha',
+  'hanfeng',
+  'bingzhang',
+  'shuangxing',
+  'moyu',
+  'yexing',
+  'shuangzhu',
+  'qingsuo',
+  'moxiao',
+  'chiwei',
+  'yingfeng',
+]);
+
+/** Exact 4 frost-control heroes whose manual ult freezes and pauses `banner_spirit` aura pulses. */
+export const BANNER_FREEZE_HERO_IDS: ReadonlySet<HeroId> = new Set<HeroId>([
+  'linyan',
+  'bingzhang',
+  'shuangxing',
+  'shuangzhu',
+]);
+
+/** Exact 5 heroes whose manual ult grants gate shield on non-early/non-conflict casts. */
+export const SHIELD_ULT_HERO_IDS: ReadonlySet<HeroId> = new Set<HeroId>([
+  'luodun',
+  'bingzhang',
+  'xuanpan',
+  'qingsuo',
+  'chigang',
+]);
+
+export interface LiveUltTactics {
+  readonly willInterruptBoss: boolean;
+  readonly willBreakCharge: boolean;
+  readonly willHitBanner: boolean;
+  readonly isComboPayoff: boolean;
+  readonly isSetupPrime: boolean;
+  readonly isChigangDoubleShield: boolean;
+  readonly shieldedHits: number;
+  readonly refundEnergy: number;
+}
+
+/**
+ * Zero-allocation check: true iff `preview` is a non-conflicting charge-breaker ult
+ * whose radius covers at least one actively charging `horn_charger` `(x, y)` pair.
+ */
+export function ultPreviewWillShatterCharge(
+  preview: UltPreview,
+  chargerXY: readonly number[],
+): boolean {
+  if (
+    chargerXY.length < 2 ||
+    preview.ultConflict ||
+    !CHARGE_SHATTER_ULT_HERO_IDS.has(preview.heroId)
+  ) {
+    return false;
+  }
+  const rSq = preview.radius * preview.radius;
+  const px = preview.x;
+  const py = preview.y;
+  for (let i = 0; i + 1 < chargerXY.length; i += 2) {
+    const dx = chargerXY[i]! - px;
+    const dy = chargerXY[i + 1]! - py;
+    if (dx * dx + dy * dy <= rSq) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Zero-allocation check: true iff `preview` will plant `ultSetupTimer` on >=2 targets
+ * without already being a multi-target combo payoff.
+ */
+export function ultPreviewWillPrimeSetup(preview: UltPreview): boolean {
+  return (
+    !preview.ultConflict &&
+    preview.grade !== 'early' &&
+    SETUP_ULT_HERO_IDS.has(preview.heroId) &&
+    preview.hitCount >= 2 &&
+    preview.comboCount < 2
+  );
+}
+
+/**
+ * Evaluates live tactical payoffs for a ready hero's ult preview in a single tight
+ * zero-allocation pass over `snapshot.enemies` (shared by HUD slot cards & battlefield reticle).
+ */
+export function evaluateLiveUltTactics(
+  snapshot: SimSnapshot,
+  preview: UltPreview,
+): LiveUltTactics {
+  const notConflict = !preview.ultConflict;
+  const canBreakCharge = notConflict && CHARGE_SHATTER_ULT_HERO_IDS.has(preview.heroId);
+  const canChigangDouble =
+    notConflict && preview.grade !== 'early' && preview.heroId === 'chigang';
+  const rSq = preview.radius * preview.radius;
+  const px = preview.x;
+  const py = preview.y;
+  const enemies = snapshot.enemies;
+
+  let willBreakCharge = false;
+  let willHitBanner = false;
+  let hasSetupBoss = false;
+  let burningHits = 0;
+  let hitBurningBoss = false;
+  let shieldedHits = 0;
+
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i]!;
+    if (e.hp <= 0) continue;
+    const dx = e.x - px;
+    const dy = e.y - py;
+    if (dx * dx + dy * dy > rSq) continue;
+
+    if (e.shield > 0) {
+      shieldedHits += 1;
+    }
+    if (canBreakCharge && !willBreakCharge && e.type === 'horn_charger' && e.hasteTimer > 0) {
+      willBreakCharge = true;
+    }
+    if (notConflict && !willHitBanner && e.type === 'banner_spirit' && e.freezeTimer <= 0) {
+      willHitBanner = true;
+    }
+    if (notConflict && !hasSetupBoss && e.isBoss && (e.ultSetupTimer ?? 0) > 0) {
+      hasSetupBoss = true;
+    }
+    if (canChigangDouble && e.burnTimer > 0) {
+      burningHits += 1;
+      if (e.isBoss) hitBurningBoss = true;
+    }
+  }
+
+  const isComboPayoff =
+    notConflict && (preview.comboCount >= 2 || (hasSetupBoss && preview.comboCount >= 1));
+  const isSetupPrime = ultPreviewWillPrimeSetup(preview) && !isComboPayoff;
+  const isChigangDoubleShield = canChigangDouble && (burningHits >= 3 || hitBurningBoss);
+
+  return {
+    willInterruptBoss: Boolean(preview.willInterruptBoss),
+    willBreakCharge,
+    willHitBanner,
+    isComboPayoff,
+    isSetupPrime,
+    isChigangDoubleShield,
+    shieldedHits,
+    refundEnergy: Math.round(preview.refundEnergy),
+  };
+}
+
+/**
  * Picks which ready hero's ult reticle should be spotlighted on the battlefield:
  * 1) Explicitly hovered/selected ready slot always wins;
- * 2) Otherwise strictly prioritize any Boss-telegraph interrupt (perfect interrupt first, then any interrupt)
- *    so a red Boss-cast break opportunity is never buried behind a trash-mob 破阵绝机;
- * 3) Finally fall back to the highest-hit live 破阵绝机 opportunity.
+ * 2) Boss-telegraph interrupt (perfect interrupt first, then any interrupt);
+ * 3) Active `horn_charger` charge shatter (perfect first, then highest hitCount);
+ * 4) Non-conflict combo payoff perfect (`comboCount >= 2`, highest hitCount);
+ * 5) Non-conflict 破阵绝机 perfect (highest hitCount);
+ * 6) Setup prime (`ultPreviewWillPrimeSetup`, highest hitCount).
  */
 export function pickSpotlightUltSlot(
   ultPreviews: readonly (UltPreview | null)[],
   focusSlot: number | null,
+  chargerXY?: readonly number[],
 ): number {
   if (focusSlot !== null && focusSlot >= 0 && focusSlot < ultPreviews.length && ultPreviews[focusSlot]) {
     return focusSlot;
   }
 
+  const hasChargers = chargerXY !== undefined && chargerXY.length >= 2;
   let bestInterruptPerfectSlot = -1;
   let bestInterruptPerfectHits = -1;
   let bestInterruptAnySlot = -1;
   let bestInterruptAnyHits = -1;
+  let bestChargePerfectSlot = -1;
+  let bestChargePerfectHits = -1;
+  let bestChargeAnySlot = -1;
+  let bestChargeAnyHits = -1;
+  let bestComboPerfectSlot = -1;
+  let bestComboPerfectHits = 0;
   let bestPerfectSlot = -1;
   let bestPerfectHits = 0;
+  let bestSetupSlot = -1;
+  let bestSetupHits = 0;
 
   for (let i = 0; i < ultPreviews.length; i++) {
     const p = ultPreviews[i];
@@ -80,15 +264,41 @@ export function pickSpotlightUltSlot(
         bestInterruptAnyHits = p.hitCount;
         bestInterruptAnySlot = i;
       }
-    } else if (p.grade === 'perfect' && p.hitCount > bestPerfectHits) {
-      bestPerfectHits = p.hitCount;
-      bestPerfectSlot = i;
+      continue;
+    }
+    if (hasChargers && ultPreviewWillShatterCharge(p, chargerXY)) {
+      if (p.grade === 'perfect' && p.hitCount > bestChargePerfectHits) {
+        bestChargePerfectHits = p.hitCount;
+        bestChargePerfectSlot = i;
+      }
+      if (p.hitCount > bestChargeAnyHits) {
+        bestChargeAnyHits = p.hitCount;
+        bestChargeAnySlot = i;
+      }
+      continue;
+    }
+    if (!p.ultConflict && p.grade === 'perfect') {
+      if (p.comboCount >= 2 && p.hitCount > bestComboPerfectHits) {
+        bestComboPerfectHits = p.hitCount;
+        bestComboPerfectSlot = i;
+      }
+      if (p.hitCount > bestPerfectHits) {
+        bestPerfectHits = p.hitCount;
+        bestPerfectSlot = i;
+      }
+    } else if (ultPreviewWillPrimeSetup(p) && p.hitCount > bestSetupHits) {
+      bestSetupHits = p.hitCount;
+      bestSetupSlot = i;
     }
   }
 
   if (bestInterruptPerfectSlot >= 0) return bestInterruptPerfectSlot;
   if (bestInterruptAnySlot >= 0) return bestInterruptAnySlot;
-  return bestPerfectSlot;
+  if (bestChargePerfectSlot >= 0) return bestChargePerfectSlot;
+  if (bestChargeAnySlot >= 0) return bestChargeAnySlot;
+  if (bestComboPerfectSlot >= 0) return bestComboPerfectSlot;
+  if (bestPerfectSlot >= 0) return bestPerfectSlot;
+  return bestSetupSlot;
 }
 
 /**
@@ -131,27 +341,65 @@ export function formatBossTelegraphBanner(
 
 /**
  * Computes concise swap/deploy terrain-fit badge for a candidate target slot during prep.
+ * When optional `partnerHeroId` & `sourceTerrain` are provided on a board swap and moving
+ * the partner onto `sourceTerrain` triggers a mismatched-terrain damage penalty, warns explicitly.
  */
 export function describeSwapFitBadge(
   heroId: HeroId,
   targetTerrain: TerrainType,
   difficulty: DifficultyId,
   isFromBench: boolean,
+  partnerHeroId?: HeroId,
+  sourceTerrain?: TerrainType,
 ): SwapFitBadge {
   const fit = getHeroTerrainFit(heroId, targetTerrain).fit;
   const misMult = getDifficultyDef(difficulty).mismatchedTerrainDamageMult;
   const action = isFromBench ? '上阵' : '换此';
+  const partnerMismatched =
+    !isFromBench &&
+    partnerHeroId !== undefined &&
+    sourceTerrain !== undefined &&
+    misMult < 1 &&
+    getHeroTerrainFit(partnerHeroId, sourceTerrain).fit === 'neutral';
+
+  let base: SwapFitBadge;
   if (fit === 'ideal') {
-    return { tone: 'ideal', label: `✦ ${action}绝配`, shortLabel: '绝配' };
-  }
-  if (fit === 'good') {
-    return { tone: 'good', label: `${action}适配`, shortLabel: '适配' };
-  }
-  if (misMult < 1) {
+    base = { tone: 'ideal', label: `✦ ${action}绝配`, shortLabel: '绝配' };
+  } else if (fit === 'good') {
+    base = { tone: 'good', label: `${action}适配`, shortLabel: '适配' };
+  } else if (misMult < 1) {
     const pen = Math.round((1 - misMult) * 100);
-    return { tone: 'mismatch', label: `⚠ ${action}失位-${pen}%`, shortLabel: `失位-${pen}%` };
+    base = { tone: 'mismatch', label: `⚠ ${action}失位-${pen}%`, shortLabel: `失位-${pen}%` };
+  } else {
+    base = { tone: 'neutral', label: isFromBench ? '可上阵' : '可换位', shortLabel: '一般' };
   }
-  return { tone: 'neutral', label: isFromBench ? '可上阵' : '可换位', shortLabel: '一般' };
+
+  if (!partnerMismatched) return base;
+  return {
+    tone: fit === 'ideal' ? base.tone : 'mismatch',
+    label: `${base.label}·⚠对方失位`,
+    shortLabel: base.shortLabel,
+  };
+}
+
+function formatDestTerrainBonus(
+  snapshot: SimSnapshot,
+  terrain: TerrainType,
+  terrainResExtra: number,
+  hasFlyingWave: boolean,
+): string {
+  const bonus = getTerrainBonus(terrain, snapshot.weeklyMutators, terrainResExtra);
+  const fmtPct = (mult: number): string => `${Math.round((mult - 1) * 1000) / 10}%`;
+  if (terrain === 'choke') {
+    return ` · +${fmtPct(bonus.aoeDamageMult + snapshot.runeBonuses.chokeExtraAoe)}范围伤`;
+  }
+  if (terrain === 'spring') {
+    return ` · +${fmtPct(bonus.energyRateMult + snapshot.runeBonuses.springExtraEnergy)}回能`;
+  }
+  if (terrain === 'highland' && hasFlyingWave) {
+    return ' · ✈对空+25%';
+  }
+  return '';
 }
 
 /**
@@ -171,6 +419,8 @@ export function formatPrepSwapHint(
   const targetSlot = mapSlots[hoveredSlot]!;
   const targetHero = snapshot.slots[hoveredSlot] ?? null;
   const terrainResExtra = getTerrainResonanceExtraRatio(snapshot.endlessPacts);
+  const hasFlyingWave = (getUpcomingWaveTerrainMask(snapshot) & 1) !== 0;
+  const bonusPart = formatDestTerrainBonus(snapshot, targetSlot.terrain, terrainResExtra, hasFlyingWave);
 
   if (selectedBench !== null) {
     const benchHero = snapshot.bench[selectedBench];
@@ -187,7 +437,7 @@ export function formatPrepSwapHint(
       ),
     );
     const replaceSuffix = targetHero ? `（替换 ${HERO_DEFS[targetHero.id].name} 入备战）` : '';
-    return `点击部署至 #${hoveredSlot + 1} ${targetSlot.label}：${def.name}「${badge.shortLabel}」· 射程 ${projRange}px${replaceSuffix}`;
+    return `点击部署至 #${hoveredSlot + 1} ${targetSlot.label}：${def.name}「${badge.shortLabel}」· 射程 ${projRange}px${bonusPart}${replaceSuffix}`;
   }
 
   if (selectedSlot !== null && selectedSlot !== hoveredSlot && selectedSlot >= 0 && selectedSlot < mapSlots.length) {
@@ -219,9 +469,9 @@ export function formatPrepSwapHint(
         snapshot.difficulty,
         false,
       );
-      return `点击互换：${srcDef.name}→#${hoveredSlot + 1}${targetSlot.label}(${srcBadge.shortLabel}${rangePart}) ⇄ ${partnerDef.name}→#${selectedSlot + 1}${srcSlot.label}(${partnerBadge.shortLabel})`;
+      return `点击互换：${srcDef.name}→#${hoveredSlot + 1}${targetSlot.label}(${srcBadge.shortLabel}${rangePart}${bonusPart}) ⇄ ${partnerDef.name}→#${selectedSlot + 1}${srcSlot.label}(${partnerBadge.shortLabel})`;
     }
-    return `点击移至 #${hoveredSlot + 1} ${targetSlot.label}：${srcDef.name}「${srcBadge.shortLabel}」${rangePart}`;
+    return `点击移至 #${hoveredSlot + 1} ${targetSlot.label}：${srcDef.name}「${srcBadge.shortLabel}」${rangePart}${bonusPart}`;
   }
 
   return null;
@@ -350,7 +600,7 @@ const ENEMY_INTEL_META: Readonly<Record<EnemyId, EnemyIntelMeta>> = {
     shortTrait: '幡',
     tone: 'gold',
     priority: 4,
-    counterHint: '每 4.4s 为周围敌军赋 18% 墨盾与加速，高台速斩或冰封断旗，破阵绝机集中碎盾',
+    counterHint: '每 4.4s 为 145px 周围敌军赋 18% 墨盾与加速，高台速斩或冰封断旗，破阵绝机集中碎盾',
   },
   ward_turtle: {
     shortTrait: '盾',
@@ -412,6 +662,27 @@ function resolveUpcomingWaveDef(snapshot: SimSnapshot): WaveDef | undefined {
           ? 'stress_400'
           : 'm0';
   return getWaveDef(waveSetId, snapshot.wave);
+}
+
+/**
+ * Zero-allocation bitmask of upcoming-wave terrain threats:
+ * bit 1 = flying, bit 2 = split, bit 4 = charger, bit 8 = banner.
+ */
+export function getUpcomingWaveTerrainMask(snapshot: SimSnapshot): number {
+  const waveDef = resolveUpcomingWaveDef(snapshot);
+  if (!waveDef) return 0;
+  let mask = 0;
+  const groups = waveDef.groups;
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i]!;
+    if (g.count <= 0) continue;
+    const def = ENEMY_DEFS[g.enemyId];
+    if (def.isFlying) mask |= 1;
+    if (def.splitCount && def.splitCount > 0) mask |= 2;
+    if (def.chargeInterval && def.chargeInterval > 0) mask |= 4;
+    if (def.bannerShieldRatio && def.bannerShieldRatio > 0) mask |= 8;
+  }
+  return mask;
 }
 
 /**
@@ -562,20 +833,12 @@ export function buildPrepWaveIntel(snapshot: SimSnapshot): PrepWaveIntel | null 
       tooltip: '本波含周期回血（青莲医魅 / 医煞共生），优先高爆发或连招大招清场',
     });
   }
-  if (hasShield) {
-    traits.push({
-      key: 'shield',
-      label: '⛨ 护盾·绝机碎盾',
-      tone: 'cyan',
-      tooltip: '敌军携带护盾，破阵绝机可打出高额碎盾收益',
-    });
-  }
   if (hasBanner) {
     traits.push({
       key: 'banner',
       label: '⚑ 墨幡·速斩断盾',
       tone: 'gold',
-      tooltip: '墨幡魅周期为周围非首领友军加墨盾与加速，高台点杀或冰封可阻断挥幡',
+      tooltip: '墨幡魅周期为 145px 周围非首领友军加墨盾与加速，高台点杀或冰封可阻断挥幡',
     });
   }
   if (hasCharger) {
@@ -584,6 +847,14 @@ export function buildPrepWaveIntel(snapshot: SimSnapshot): PrepWaveIntel | null 
       label: '⚡ 冲阵·击退/冰封断冲',
       tone: 'danger',
       tooltip: '冲阵角魅周期高速突进，冲锋时受击退或冰封立刻断冲并陷入 25% 失衡易伤',
+    });
+  }
+  if (hasShield) {
+    traits.push({
+      key: 'shield',
+      label: '⛨ 护盾·绝机碎盾',
+      tone: 'cyan',
+      tooltip: '敌军携带护盾，破阵绝机可打出高额碎盾收益',
     });
   }
   if (hasExplode) {
@@ -630,10 +901,18 @@ export function buildPrepWaveIntel(snapshot: SimSnapshot): PrepWaveIntel | null 
   let readinessHint: string | null = null;
   const hasHeroOnHighland = snapshot.heroes.some((h) => h.terrain === 'highland');
   const hasShadowHero = snapshot.heroes.some((h) => HERO_DEFS[h.id].tags.includes('影'));
+  const hasChargeBreaker = snapshot.heroes.some((h) => CHARGE_SHATTER_ULT_HERO_IDS.has(h.id));
   if (hasFlying && !hasHeroOnHighland && snapshot.heroes.length > 0) {
     readinessHint = '💡 本波含飞行怪，当前高台无人值守，建议换位上高台防空';
   } else if (hasStealth && !hasShadowHero && snapshot.heroes.length > 0) {
     readinessHint = '💡 本波含隐身怪且暂无影系，留意用溅射/范围大招破隐';
+  } else if (hasCharger && !hasChargeBreaker && snapshot.heroes.length > 0) {
+    const benchBreaker = snapshot.bench.find((b) => CHARGE_SHATTER_ULT_HERO_IDS.has(b.id));
+    readinessHint = benchBreaker
+      ? `💡 本波含冲阵角魅，当前无击退/冰封断冲将，可从备战席换上 ${HERO_DEFS[benchBreaker.id].name} 断冲`
+      : '💡 本波含冲阵角魅，当前无击退/冰封断冲将，留意提前集火或预留绝机爆发';
+  } else if (hasBanner && !hasHeroOnHighland && snapshot.heroes.length > 0) {
+    readinessHint = '💡 本波含墨幡魅(145px护盾光环)，建议高台优先速斩或冰封断旗';
   } else if (boss !== null) {
     const telegraphSec = Number((1.2 * diffDef.bossTelegraphMult).toFixed(2));
     readinessHint = `💡 蓄能盯紧「${boss.skillName}」${telegraphSec}s 红警读条，按大招键立刻破招强晕`;
