@@ -2901,7 +2901,7 @@ export class RunelineSim {
     const rawRefund = baseRawRefund + bossInterruptRefund;
     const postCastCap =
       bossInterruptRefund > 0 ? MAX_POST_REFUND_HARD_CAP : MAX_POST_CAST_ENERGY_WITH_REFUND;
-    const postCastBase = Math.min(postCastCap, overchargeAmt);
+    const postCastBase = Math.min(MAX_POST_CAST_ENERGY_WITH_REFUND, overchargeAmt);
     const refundEnergy = Math.min(rawRefund, Math.max(0, postCastCap - postCastBase));
     return {
       slotIndex: hero.slotIndex,

@@ -434,4 +434,42 @@ describe('Block 20: 2 New Purely-Additive Weekly/Custom Mutators (12 -> 14, clea
       }),
     ).toBe(true);
   });
+
+  it('keeps previewUlt.refundEnergy in exact parity with handleCastUlt above 165 energy (mut_overcharge_tide + mut_overclock_boss + rune_echo_reservoir)', () => {
+    const sim = new RunelineSim(200505, {
+      waveSet: 'm1_full',
+      startWave: 5,
+      starterHeroes: ['jinge'],
+      starterRunes: ['rune_echo_reservoir', 'rune_spring_surge', 'rune_wave_charge'],
+      weeklyMutators: ['mut_overcharge_tide', 'mut_overclock_boss', 'mut_turbo_energy'],
+    });
+    // Put jinge on spring slot 2 so natural combat energy climbs past 175 before Boss telegraph
+    sim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 2 });
+    sim.issueCommand({ type: 'start_wave' });
+
+    let telegraphTickFound = false;
+    for (let t = 0; t < TICK_RATE * 40 && sim.getPhase() === 'wave'; t++) {
+      sim.step(1);
+      const snap = sim.getSnapshot();
+      const hero = snap.slots[2];
+      const boss = snap.enemies.find((e) => e.isBoss && e.bossTelegraphTimer > 0);
+      if (hero && hero.energy >= 175 && boss) {
+        const preview = sim.previewUlt(2);
+        if (preview && preview.hitCount > 0) {
+          telegraphTickFound = true;
+          expect(preview.refundEnergy).toBe(10);
+          sim.drainEvents();
+          expect(sim.issueCommand({ type: 'cast_ult', slotIndex: 2 })).toBe(true);
+          const impact = sim.drainEvents().find((ev) => ev.type === 'ult_impact');
+          expect(impact).toBeDefined();
+          if (impact && impact.type === 'ult_impact') {
+            expect(impact.energyRefund).toBe(preview.refundEnergy);
+          }
+          expect(sim.getSnapshot().slots[2]!.energy).toBeCloseTo(75, 4);
+          break;
+        }
+      }
+    }
+    expect(telegraphTickFound).toBe(true);
+  });
 });
