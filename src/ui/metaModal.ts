@@ -798,7 +798,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
         </div>`;
       };
       sectionHtml = `
-        <div class="meta-section-title">山道地脉图鉴（已通关 ${clearedMapCount} / ${mapEntries.length} 张山道 · 全部通关解锁成就「山河踏遍」）</div>
+        <div class="meta-section-title">山道地脉图鉴（已通关 ${clearedMapCount} / ${mapEntries.length} 张山道 · 全通寻常 / 墨劫 / 绝境分获「山河踏遍 / 五岭渡劫 / 五岳绝顶」）</div>
         <div class="pact-codex-grid" data-role="map-codex-grid">${mapEntries.map(renderMapCard).join('')}</div>
       `;
     } else if (codexSubTab === 'achievements') {

@@ -223,5 +223,29 @@ describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15: Puzzle Trials Gallery 
     expect(card17).not.toContain('✦ 玄盾激锋');
     expect(card20).toContain('✦ 绝机震波');
     expect(card20).toContain('✦ 玄盾激锋');
+
+    // 4) Map Codex header links all 3 five-map mastery achievements (Block 16 parity)
+    const store = new MetaProgressStore(null);
+    const mapsHtml = renderMetaModalBody({
+      open: true,
+      activeTab: 'unlocks',
+      codexSubTab: 'maps',
+      runeFilter: 'all',
+      runMode: 'standard',
+      isCustomMode: false,
+      isPuzzleMode: false,
+      todayDailyDate: '2026-12-03',
+      dailySeed: 12345,
+      metaData: store.getData(),
+      unlockedHeroCount: 10,
+      unlockedRuneCount: 24,
+      activeHeroPoolCount: 10,
+      activeRunePoolCount: 24,
+      verifiedRunStatuses: {},
+      replayVerifyResult: null,
+    });
+    expect(mapsHtml).toContain('山河踏遍');
+    expect(mapsHtml).toContain('五岭渡劫');
+    expect(mapsHtml).toContain('五岳绝顶');
   });
 });

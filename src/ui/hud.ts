@@ -567,6 +567,7 @@ export class HudController {
   private lastCustomKey = '';
   private lastCustomStructKey = '';
   private lastPuzzleKey = '';
+  private lastPuzzleStripId: PuzzleTrialId | null = null;
   private lastCheatsheetKey = '';
   private isSettingsCapturing = false;
 
@@ -857,7 +858,7 @@ export class HudController {
           <div class="choice-header">
             <div>
               <h2>${formatPuzzleModalTitle()}</h2>
-              <div class="choice-sub">1–2 波精调实战残局 · 检验地形换位、冰火连招、红警破招与碎盾消爆 · 首通即赠墨晶</div>
+              <div class="choice-sub">1–2 波精调实战残局 · 检验地形换位、冰火连招、红警破招、跨岸镜映、山道地脉与奇局规则 · 首通即赠墨晶</div>
             </div>
             <div class="choice-actions-inline">
               <button class="hud-btn primary" type="button" data-action="close-puzzle">关闭 [Esc]</button>
@@ -1310,6 +1311,10 @@ export class HudController {
         }
         if (target.closest<HTMLButtonElement>('[data-action="puzzle-strip-exit"]')) {
           callbacks.onExitPuzzleMode();
+          return;
+        }
+        if (target.closest('.puzzle-strip-goal, .puzzle-strip-hint')) {
+          this.puzzleStripEl.classList.toggle('hint-expanded');
         }
       },
       { signal },
@@ -2228,6 +2233,11 @@ export class HudController {
     this.weeklyStripEl.classList.toggle('boss-compact', showWeeklyStrip && hasActiveBoss);
     this.puzzleStripEl.classList.toggle('hidden', !showPuzzleStrip);
     this.puzzleStripEl.classList.toggle('boss-compact', showPuzzleStrip && hasActiveBoss);
+    const nextPuzzleStripId = showPuzzleStrip && puzzleDef ? puzzleDef.id : null;
+    if (nextPuzzleStripId !== this.lastPuzzleStripId || hasActiveBoss) {
+      this.lastPuzzleStripId = nextPuzzleStripId;
+      this.puzzleStripEl.classList.remove('hint-expanded');
+    }
     this.prepStripEl.classList.toggle(
       'below-endless',
       showEndlessStrip || showWeeklyStrip || showPuzzleStrip,

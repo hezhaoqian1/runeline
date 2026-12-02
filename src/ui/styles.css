@@ -1592,6 +1592,8 @@ body {
 .draft-pool-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
 }
 
@@ -1603,6 +1605,7 @@ body {
   background: rgba(31, 138, 140, 0.14);
   border: 1px solid rgba(31, 138, 140, 0.45);
   color: #135c5e;
+  white-space: nowrap;
 }
 
 .draft-shards-pill {
@@ -1614,6 +1617,7 @@ body {
   background: rgba(141, 128, 106, 0.16);
   border: 1px solid rgba(141, 128, 106, 0.48);
   color: #4f463a;
+  white-space: nowrap;
   cursor: pointer;
   transition: transform 0.1s ease, background 0.12s ease;
 }
@@ -5817,6 +5821,19 @@ body {
   .puzzle-strip-hint {
     white-space: normal;
     flex-basis: 100%;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    line-height: 1.32;
+    cursor: pointer;
+  }
+
+  .puzzle-objective-strip.hint-expanded .puzzle-strip-goal,
+  .puzzle-objective-strip.hint-expanded .puzzle-strip-hint {
+    display: block;
+    -webkit-line-clamp: unset;
+    overflow: visible;
   }
 
   .puzzle-grid {
@@ -6158,6 +6175,10 @@ body {
     align-items: flex-start;
   }
 
+  .draft-pool-row {
+    justify-content: flex-start;
+  }
+
   .draft-setup-row,
   .choice-actions-inline {
     flex-wrap: wrap;
@@ -6237,6 +6258,34 @@ body {
 
   .meta-weekly-actions {
     align-items: stretch;
+  }
+
+  .welcome-head {
+    flex-wrap: wrap;
+    gap: 8px 10px;
+  }
+
+  .welcome-head .hud-btn {
+    margin-left: auto;
+  }
+
+  .welcome-title-group {
+    flex: 1 1 100%;
+    order: 3;
+  }
+
+  .welcome-title-group h2 {
+    font-size: 1.2em;
+    letter-spacing: 0.6px;
+  }
+
+  .ascension-ladder-bar .ladder-arrow {
+    display: none;
+  }
+
+  .ascension-ladder-bar .ladder-goal {
+    margin-left: 0;
+    flex-basis: 100%;
   }
 }
 
