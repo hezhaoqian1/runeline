@@ -5,8 +5,8 @@ import { renderMetaModalBody } from '../../src/ui/metaModal';
 import { renderPuzzleModalBody } from '../../src/ui/puzzleModal';
 import { resolveTopModeStripKind, shouldRenderPuzzleStripTag } from '../../src/ui/hud';
 
-describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15: Puzzle Trials Gallery & MetaModal Integration (残局演武)', () => {
-  it('renders all 20 trials with remaining ink-shard summary and start buttons', () => {
+describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15 / Block 19: Puzzle Trials Gallery & MetaModal Integration (残局演武)', () => {
+  it('renders all 24 trials with remaining ink-shard summary and start buttons', () => {
     const html = renderPuzzleModalBody({
       open: true,
       activePuzzleId: null,
@@ -14,8 +14,8 @@ describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15: Puzzle Trials Gallery 
       puzzleRecords: {},
       inkShards: 120,
     });
-    expect(html).toContain('已破阵 0 / 20');
-    expect(html).toContain('剩余首通可领 +765 墨晶');
+    expect(html).toContain('已破阵 0 / 24');
+    expect(html).toContain('剩余首通可领 +960 墨晶');
     expect(html).toContain('当前墨晶 120');
     expect(html).not.toContain('puzzle-exit-standard');
     for (const id of ALL_PUZZLE_IDS) {
@@ -51,8 +51,8 @@ describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15: Puzzle Trials Gallery 
       inkShards: 265,
       statusNotice: '✓ 已复制残局 #1 分享码',
     });
-    expect(html).toContain('已破阵 2 / 20');
-    expect(html).toContain('剩余首通可领 +720 墨晶（已领 45）');
+    expect(html).toContain('已破阵 2 / 24');
+    expect(html).toContain('剩余首通可领 +915 墨晶（已领 45）');
     expect(html).toContain('data-action="puzzle-exit-standard"');
     expect(html).toContain('class="puzzle-card active" data-puzzle-card="pz_03_boss_interrupt"');
     expect(html).toContain('✓ 已破阵');
@@ -63,7 +63,7 @@ describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15: Puzzle Trials Gallery 
     expect(html).toContain('✓ 已复制残局 #1 分享码');
   });
 
-  it('shows completion celebration when all 20 trials are cleared', () => {
+  it('shows completion celebration when all 24 trials are cleared', () => {
     const html = renderPuzzleModalBody({
       open: true,
       activePuzzleId: null,
@@ -71,8 +71,8 @@ describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15: Puzzle Trials Gallery 
       puzzleRecords: {},
       inkShards: 500,
     });
-    expect(html).toContain('已破阵 20 / 20');
-    expect(html).toContain('全 20 关破阵圆满（累计已领 +765 墨晶）');
+    expect(html).toContain('已破阵 24 / 24');
+    expect(html).toContain('全 24 关破阵圆满（累计已领 +960 墨晶）');
     expect(html).not.toContain('首通 +');
   });
 
@@ -100,7 +100,7 @@ describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15: Puzzle Trials Gallery 
       verifiedRunStatuses: {},
       replayVerifyResult: null,
     });
-    expect(recordsHtml).toContain('残局演武 · 战术破阵印章（1 / 20）');
+    expect(recordsHtml).toContain('残局演武 · 战术破阵印章（1 / 24）');
     expect(recordsHtml).toContain('data-action="meta-open-puzzles"');
     expect(recordsHtml).toContain('#1 高台截风 ✓');
 
@@ -125,10 +125,11 @@ describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15: Puzzle Trials Gallery 
       verifiedRunStatuses: {},
       replayVerifyResult: null,
     });
-    expect(fullRecordsHtml).toContain('残局演武 · 战术破阵印章（20 / 20）');
-    expect(fullRecordsHtml).toContain('🏆 全 20 关圆满破阵！');
+    expect(fullRecordsHtml).toContain('残局演武 · 战术破阵印章（24 / 24）');
+    expect(fullRecordsHtml).toContain('🏆 全 24 关圆满破阵！');
     expect(fullRecordsHtml).toContain('#16 双渡双王 ✓');
     expect(fullRecordsHtml).toContain('#20 镜枢绝震 ✓');
+    expect(fullRecordsHtml).toContain('#24 余韵绝潮 ✓');
 
     const unlocksHtml = renderMetaModalBody({
       open: true,
@@ -209,7 +210,7 @@ describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15: Puzzle Trials Gallery 
     expect(shouldRenderPuzzleStripTag('双规终试', ['绝机震波', '玄盾激锋'], false)).toBe(true);
     expect(shouldRenderPuzzleStripTag('双规终试', ['绝机震波', '玄盾激锋'], true)).toBe(false);
 
-    // 3) Puzzle modal gallery renders mutator badges strictly on #18/#19/#20 cards (not #17)
+    // 3) Puzzle modal gallery renders mutator badges strictly on mutator cards (#18/#19/#20/#23, not #17/#21/#22/#24)
     const html = renderPuzzleModalBody({
       open: true,
       activePuzzleId: null,
@@ -218,11 +219,15 @@ describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15: Puzzle Trials Gallery 
       inkShards: 0,
     });
     const card17 = html.slice(html.indexOf('#17'), html.indexOf('#18'));
-    const card20 = html.slice(html.indexOf('#20'));
+    const card20 = html.slice(html.indexOf('#20'), html.indexOf('#21'));
+    const card23 = html.slice(html.indexOf('#23'), html.indexOf('#24'));
+    const card24 = html.slice(html.indexOf('#24'));
     expect(card17).not.toContain('✦ 绝机震波');
     expect(card17).not.toContain('✦ 玄盾激锋');
     expect(card20).toContain('✦ 绝机震波');
     expect(card20).toContain('✦ 玄盾激锋');
+    expect(card23).toContain('✦ 重甲铁壁');
+    expect(card24).not.toContain('✦ 重甲铁壁');
 
     // 4) Map Codex header links all 3 five-map mastery achievements (Block 16 parity)
     const store = new MetaProgressStore(null);
