@@ -568,7 +568,7 @@ body {
 }
 
 .resonance-pill.above-replay {
-  bottom: 184px;
+  bottom: 218px;
 }
 
 .resonance-head {
@@ -3424,8 +3424,10 @@ body {
 .replay-analytics-card {
   position: absolute;
   left: 14px;
-  bottom: 186px;
+  bottom: 218px;
   width: min(460px, calc(100% - 266px));
+  max-height: min(44dvh, 340px);
+  overflow-y: auto;
   padding: 10px 12px;
   z-index: 17;
   pointer-events: auto;
@@ -5373,6 +5375,22 @@ body {
     top: 122px;
   }
 
+  .guide-banner.placement-sky {
+    top: 90px;
+    left: max(8px, env(safe-area-inset-left));
+    max-width: calc(100% - 216px);
+  }
+
+  .live-unlock-toast {
+    top: 90px;
+  }
+
+  .live-unlock-toast.below-boss {
+    top: 142px;
+    right: 208px;
+    max-width: calc(100% - 224px);
+  }
+
   .boss-bar {
     left: 12px;
     width: min(380px, calc(100% - 412px));
@@ -5692,11 +5710,32 @@ body {
 
   .live-unlock-toast,
   .low-fps-suggest,
-  .fps-pill,
-  .resonance-pill,
   .replay-theater-bar,
   .replay-analytics-card {
     position: fixed;
+  }
+
+  .fps-pill {
+    position: static;
+    bottom: auto;
+    right: auto;
+    align-self: flex-end;
+    order: 2;
+    flex: 0 0 auto;
+    margin: 0 4px;
+  }
+
+  .resonance-pill,
+  .resonance-pill.above-replay {
+    position: static;
+    bottom: auto;
+    left: auto;
+    transform: none;
+    order: 4;
+    flex: 0 0 auto;
+    align-self: center;
+    width: min(320px, calc(100% - 16px));
+    margin: 2px auto;
   }
 
   .low-fps-suggest {
@@ -5752,12 +5791,35 @@ body {
     bottom: max(10px, env(safe-area-inset-bottom));
   }
 
+  .replay-bar-top {
+    flex-wrap: wrap;
+    row-gap: 3px;
+  }
+
+  .replay-bar-label {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .replay-bar-controls {
     flex-wrap: wrap;
   }
 
+  .replay-timeline {
+    order: -1;
+    flex: 1 0 100%;
+    min-width: 100%;
+    margin: 2px 0;
+  }
+
   .replay-analytics-card {
-    bottom: 120px;
+    left: 8px;
+    right: 8px;
+    width: auto;
+    bottom: 218px;
+    max-height: min(38dvh, 260px);
+    overflow-y: auto;
   }
 }
 
@@ -5851,6 +5913,16 @@ body {
   .slot-card {
     min-height: 44px;
     padding: 3px 5px;
+  }
+
+  .replay-analytics-card {
+    top: 72px;
+    bottom: auto;
+    left: 8px;
+    right: 8px;
+    width: auto;
+    max-height: min(40dvh, 150px);
+    overflow-y: auto;
   }
 }
 
@@ -6206,6 +6278,8 @@ body {
 .stage-shell.a11y-symbols .draft-card.color-cyan .draft-hero-title::before,
 .stage-shell.a11y-symbols .reward-card.color-cyan .reward-title::before,
 .stage-shell.a11y-symbols .hero-codex-card.color-cyan .codex-head strong::before,
+.stage-shell.a11y-symbols .pact-codex-card.color-cyan .codex-head strong::before,
+.stage-shell.a11y-symbols .custom-mutator-btn.color-cyan .custom-mutator-head strong::before,
 .stage-shell.a11y-symbols .weekly-mutator-card.color-cyan .weekly-mutator-head strong::before,
 .stage-shell.a11y-symbols .weekly-rule-chip.color-cyan::before,
 .stage-shell.a11y-symbols .puzzle-mini-chip.color-cyan::before {
@@ -6218,6 +6292,8 @@ body {
 .stage-shell.a11y-symbols .draft-card.color-gold .draft-hero-title::before,
 .stage-shell.a11y-symbols .reward-card.color-gold .reward-title::before,
 .stage-shell.a11y-symbols .hero-codex-card.color-gold .codex-head strong::before,
+.stage-shell.a11y-symbols .pact-codex-card.color-gold .codex-head strong::before,
+.stage-shell.a11y-symbols .custom-mutator-btn.color-gold .custom-mutator-head strong::before,
 .stage-shell.a11y-symbols .weekly-mutator-card.color-gold .weekly-mutator-head strong::before,
 .stage-shell.a11y-symbols .weekly-rule-chip.color-gold::before,
 .stage-shell.a11y-symbols .puzzle-mini-chip.color-gold::before {
@@ -6230,6 +6306,8 @@ body {
 .stage-shell.a11y-symbols .draft-card.color-vermilion .draft-hero-title::before,
 .stage-shell.a11y-symbols .reward-card.color-vermilion .reward-title::before,
 .stage-shell.a11y-symbols .hero-codex-card.color-vermilion .codex-head strong::before,
+.stage-shell.a11y-symbols .pact-codex-card.color-vermilion .codex-head strong::before,
+.stage-shell.a11y-symbols .custom-mutator-btn.color-vermilion .custom-mutator-head strong::before,
 .stage-shell.a11y-symbols .weekly-mutator-card.color-vermilion .weekly-mutator-head strong::before,
 .stage-shell.a11y-symbols .weekly-rule-chip.color-vermilion::before,
 .stage-shell.a11y-symbols .puzzle-mini-chip.color-vermilion::before {

@@ -15,6 +15,35 @@ export interface SymbolLegendEntry {
   readonly cssClass: string;
 }
 
+const NON_TEXT_INPUT_TYPES = new Set([
+  'range',
+  'checkbox',
+  'radio',
+  'button',
+  'submit',
+  'reset',
+  'color',
+  'file',
+]);
+
+/**
+ * Returns true only when the focused keyboard event target accepts typed text
+ * (text/search/number inputs, textareas, selects, contentEditable), so non-text
+ * controls such as Settings volume `<input type="range">` or checkboxes never
+ * swallow the global `?` cheatsheet shortcut.
+ */
+export function isTextEntryElement(target: EventTarget | null): boolean {
+  if (!target || typeof target !== 'object') return false;
+  const el = target as { tagName?: unknown; type?: unknown; isContentEditable?: unknown };
+  const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (tag === 'INPUT') {
+    const inputType = typeof el.type === 'string' ? el.type.toLowerCase() : 'text';
+    return !NON_TEXT_INPUT_TYPES.has(inputType);
+  }
+  return el.isContentEditable === true;
+}
+
 function listSynergyTagsByColor(color: HeroDef['color']): string {
   return Object.values(SYNERGY_DEFS)
     .filter((def) => def.color === color)

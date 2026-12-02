@@ -112,6 +112,7 @@ import {
   stripShareParamsFromUrl,
 } from './meta/shareLink';
 import { BattleScene } from './render/BattleScene';
+import { isTextEntryElement } from './ui/hotkeyCheatsheet';
 import { HudController } from './ui/hud';
 import type {
   AchievementFilter,
@@ -2747,11 +2748,7 @@ class RunelineApp {
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
     if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
 
-    const isTextEntry =
-      event.target instanceof HTMLTextAreaElement ||
-      event.target instanceof HTMLInputElement ||
-      event.target instanceof HTMLSelectElement ||
-      (event.target instanceof HTMLElement && event.target.isContentEditable);
+    const isTextEntry = isTextEntryElement(event.target);
     const isCheatsheetKey =
       !isTextEntry && (event.key === '?' || (event.code === 'Slash' && event.shiftKey));
 

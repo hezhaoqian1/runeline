@@ -2127,11 +2127,15 @@ export class HudController {
         : `<span class="puzzle-strip-seal">⚔ 残局 #${puzzleDef.index}「${escapeHtml(puzzleDef.title)}」</span><span class="puzzle-strip-tag">${escapeHtml(puzzleDef.tagLabel)}</span>${rewardChip}<span class="puzzle-strip-goal" title="${escapeHtml(`${puzzleDef.objectiveText}\n提示：${puzzleDef.tacticalHint}`)}">${escapeHtml(puzzleDef.objectiveText)}</span><span class="puzzle-strip-hint" title="${escapeHtml(puzzleDef.tacticalHint)}">💡 ${escapeHtml(puzzleDef.tacticalHint)}</span>${actionBtns}`;
     }
     if (showWeeklyStrip) {
-      const weekLabel = !isReplay && options.isCustomMode
-        ? '奇局规则'
-        : !isReplay && options.runMode === 'weekly'
-          ? `周赛 ${options.activeRunWeeklyKey.slice(5)}`
-          : '周赛规则';
+      const weekLabel = resolveWeeklyRuleStripLabel({
+        isReplay,
+        isCustomMode: options.isCustomMode,
+        runMode: options.runMode,
+        activeRunWeeklyKey: options.activeRunWeeklyKey,
+        difficulty: snapshot.difficulty,
+        mutatorCount: validWeeklyMutators.length,
+        replayLabel: options.replayState?.label ?? null,
+      });
       const mutHtml = validWeeklyMutators
         .map((id) => {
           const m = WEEKLY_MUTATOR_DEFS[id];
@@ -3102,12 +3106,16 @@ export class HudController {
   }
 
   private renderWelcomeModal(snapshot: SimSnapshot, options: HudViewOptions): void {
-    const show =
-      options.replayState === null &&
-      options.welcomeOpen &&
-      snapshot.phase === 'draft' &&
-      !options.settingsModal.open &&
-      !options.metaModal.open;
+    const show = shouldShowWelcomeModal({
+      hasReplay: options.replayState !== null,
+      welcomeOpen: options.welcomeOpen,
+      phase: snapshot.phase,
+      settingsOpen: options.settingsModal.open,
+      metaOpen: options.metaModal.open,
+      cheatsheetOpen: options.cheatsheetModal.open,
+      customOpen: options.customModal.open,
+      puzzleOpen: options.puzzleModal.open,
+    });
     const startKeyLabel = formatKeyCodeLabel(options.keybindings.startWave);
     const key = show ? `on|${startKeyLabel}` : 'off';
     if (key === this.lastWelcomeKey) return;
@@ -4130,4 +4138,49 @@ export class HudController {
     this.lastCheatsheetKey = key;
     this.cheatsheetBodyEl.innerHTML = renderHotkeyCheatsheetBody(state);
   }
+}
+
+export function shouldShowWelcomeModal(params: {
+  hasReplay: boolean;
+  welcomeOpen: boolean;
+  phase: SimSnapshot['phase'];
+  settingsOpen: boolean;
+  metaOpen: boolean;
+  cheatsheetOpen: boolean;
+  customOpen: boolean;
+  puzzleOpen: boolean;
+}): boolean {
+  return (
+    !params.hasReplay &&
+    params.welcomeOpen &&
+    params.phase === 'draft' &&
+    !params.settingsOpen &&
+    !params.metaOpen &&
+    !params.cheatsheetOpen &&
+    !params.customOpen &&
+    !params.puzzleOpen
+  );
+}
+
+export function resolveWeeklyRuleStripLabel(params: {
+  isReplay: boolean;
+  isCustomMode: boolean;
+  runMode: RunMode;
+  activeRunWeeklyKey: string;
+  difficulty: DifficultyId;
+  mutatorCount: number;
+  replayLabel: string | null;
+}): string {
+  if (!params.isReplay && params.isCustomMode) return '奇局规则';
+  if (params.isReplay) {
+    const isCustomReplay =
+      params.difficulty !== DEFAULT_DIFFICULTY_ID ||
+      params.mutatorCount !== 2 ||
+      Boolean(params.replayLabel && params.replayLabel.includes('奇局'));
+    return isCustomReplay ? '奇局规则' : '周赛规则';
+  }
+  if (params.runMode === 'weekly') {
+    return `周赛 ${params.activeRunWeeklyKey.slice(5)}`;
+  }
+  return '周赛规则';
 }
