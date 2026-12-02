@@ -569,7 +569,11 @@ export type PuzzleTrialId =
   | 'pz_09_charge_breaker'
   | 'pz_10_banner_snipe'
   | 'pz_11_moxiao_crescendo'
-  | 'pz_12_dual_spirits_finale';
+  | 'pz_12_dual_spirits_finale'
+  | 'pz_13_mirror_crossing_link'
+  | 'pz_14_tri_balance_bastion'
+  | 'pz_15_highland_pierce_siege'
+  | 'pz_16_mirror_twin_boss_finale';
 
 export interface PuzzleHeroPlacement {
   readonly slotIndex: number;
@@ -593,6 +597,8 @@ export interface PuzzleTrialDef {
   readonly mapId: MapId;
   readonly difficulty: DifficultyId;
   readonly baseHp: number;
+  readonly enableMapLeyline?: boolean;
+  readonly enableBridgeRapids?: boolean;
   readonly weeklyMutators?: readonly WeeklyMutatorId[];
   readonly placements: readonly PuzzleHeroPlacement[];
   readonly benchHeroes?: readonly PuzzleBenchHero[];

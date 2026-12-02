@@ -433,6 +433,8 @@ export class RunelineSim {
   private readonly mapDef: MapDef;
   private readonly difficultyDef: DifficultyDef;
   private readonly puzzleId: PuzzleTrialId | undefined;
+  private readonly puzzleEnableMapLeyline: boolean;
+  private readonly puzzleEnableBridgeRapids: boolean;
   private readonly weeklyMutators: readonly WeeklyMutatorId[];
   private readonly weeklyMutatorSet: ReadonlySet<WeeklyMutatorId>;
   private readonly heroPool: readonly HeroId[];
@@ -572,6 +574,8 @@ export class RunelineSim {
       ? getPuzzleDef(options.puzzleId)
       : undefined;
     this.puzzleId = puzzleDef?.id;
+    this.puzzleEnableMapLeyline = puzzleDef?.enableMapLeyline === true;
+    this.puzzleEnableBridgeRapids = puzzleDef?.enableBridgeRapids === true;
 
     this.mapDef = getMapDef(puzzleDef ? puzzleDef.mapId : options.mapId);
     this.difficultyDef = getDifficultyDef(puzzleDef ? puzzleDef.difficulty : options.difficulty);
@@ -805,8 +809,24 @@ export class RunelineSim {
   }
 
   private hasAscensionMapLeyline(id?: MapLeylineId): boolean {
-    if (this.difficultyDef.tier < 2 || this.puzzleId !== undefined) return false;
+    if (this.difficultyDef.tier < 2) return false;
+    if (this.puzzleId !== undefined && !this.puzzleEnableMapLeyline) return false;
     return id === undefined || this.mapDef.ascensionLeyline.id === id;
+  }
+
+  private isPuzzleWaveTwinBoss(): boolean {
+    if (this.puzzleId === undefined) return false;
+    const waveDef = this.waves[this.wave - 1];
+    if (!waveDef) return false;
+    let bossCount = 0;
+    for (let i = 0; i < waveDef.groups.length; i++) {
+      const g = waveDef.groups[i]!;
+      if (ENEMY_DEFS[g.enemyId].isBoss) {
+        bossCount += g.count;
+        if (bossCount >= 2) return true;
+      }
+    }
+    return false;
   }
 
   private isTriBalanceLeylineActive(): boolean {
@@ -1055,7 +1075,9 @@ export class RunelineSim {
       wave: this.wave,
       totalWaves: this.totalWaves,
       endlessMode: this.endlessMode,
-      ...(this.endlessMode && isEndlessTwinBossWave(this.wave) ? { isTwinBossWave: true } : {}),
+      ...((this.endlessMode && isEndlessTwinBossWave(this.wave)) || this.isPuzzleWaveTwinBoss()
+        ? { isTwinBossWave: true }
+        : {}),
       endlessAffixes: [...this.activeEndlessAffixes],
       nextEndlessAffixes: [...this.cachedNextEndlessAffixes],
       endlessPacts: [...this.endlessPactHistory],
@@ -4813,7 +4835,7 @@ export class RunelineSim {
             : 0;
         const bridgeRapidBonus =
           this.mapDef.id === 'mirror_crossing' &&
-          this.puzzleId === undefined &&
+          (this.puzzleId === undefined || this.puzzleEnableBridgeRapids) &&
           ((enemy.dangerRatio >= 0.18 && enemy.dangerRatio <= 0.28) ||
             (enemy.dangerRatio >= 0.68 && enemy.dangerRatio <= 0.78))
             ? 0.28
@@ -4881,7 +4903,7 @@ export class RunelineSim {
             !enemy.bridgeShieldApplied &&
             enemy.dangerRatio >= 0.2 &&
             this.mapDef.id === 'mirror_crossing' &&
-            this.puzzleId === undefined
+            (this.puzzleId === undefined || this.puzzleEnableBridgeRapids)
           ) {
             enemy.bridgeShieldApplied = true;
             const bridgeShieldGain = Math.round(enemy.maxHp * 0.14);

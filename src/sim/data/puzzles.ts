@@ -1,7 +1,7 @@
 import type { PuzzleTrialDef, PuzzleTrialId } from '../types';
 
 /**
- * 12 Curated Tactical Puzzle Trials (「残局演武」) covering every flagship mechanic of Runeline:
+ * 16 Curated Tactical Puzzle Trials (「残局演武」) covering every flagship mechanic of Runeline:
  * 1. Highland anti-air swap (风纸蛾)
  * 2. Frost -> Flame combo chain (✦连招绝机)
  * 3. 1.2s Boss red-telegraph interrupt (镇崖石王 · 墨劫飞升)
@@ -14,6 +14,10 @@ import type { PuzzleTrialDef, PuzzleTrialId } from '../types';
  * 10. Banner Spirit freeze-pause + highland anti-air/stealth & ink-breaker shatter (墨幡魅 · 幽涧回廊 · 墨劫)
  * 11. Moxiao armor-ignore crescendo chained behind setup debuffs + combo tempo (墨箫连携 · 望星雪岭 · 墨劫)
  * 12. 2-wave 3-terrain Abyss Seal grand finale uniting all 4 new heroes vs both new spirits & 枯莲法相 (太极墨涡 · 绝境)
+ * 13. Map 5 Mirror Crossing cross-bank Mirror Link swap + Bridge Rapids shield shatter (镜湖双渡 · 寻常)
+ * 14. Ascension Map Leyline `leyline_tri_balance` activation + shielded bastion tempo (三才镇岳阵 · 青崖山径 · 墨劫)
+ * 15. Ascension Map Leyline `leyline_highland_pierce` 3-highland armor-shred siege (孤峰裂甲势 · 望星雪岭 · 墨劫)
+ * 16. Abyss Seal Twin-Boss staggered double-interrupt under `leyline_mirror_tide` + Bridge Rapids (双渡双王 · 镜湖双渡 · 绝境)
  *
  * Every trial is deterministically verified to:
  * - FAIL if played passively (no swaps / no manual ults)
@@ -425,6 +429,146 @@ export const PUZZLE_TRIAL_DEFS: Readonly<Record<PuzzleTrialId, PuzzleTrialDef>> 
     tacticalHint: '备战把墨箫/雪鸦换上 #7/#5 高台、赤罡/青梭去 #6/#1 泉眼、熔壁守 #3 内圈隘口；第 1 波熔壁击退断冲再接赤罡焚盾，第 2 波留大招破枯莲红警并用青梭→墨箫连招豁免收割。',
     rewardShards: 50,
   },
+
+  pz_13_mirror_crossing_link: {
+    id: 'pz_13_mirror_crossing_link',
+    index: 13,
+    title: '双渡镜映',
+    subtitle: '镜湖双渡首试：两步换位点亮双组跨岸镜映连结，破阵绝机碎穿双渡桥盾',
+    tagLabel: '镜映破盾',
+    seed: 131313,
+    mapId: 'mirror_crossing',
+    difficulty: 'normal',
+    baseHp: 4,
+    enableBridgeRapids: true,
+    placements: [
+      { slotIndex: 0, heroId: 'chizhu', star: 1, initialEnergy: 85 },
+      { slotIndex: 1, heroId: 'yingfeng', star: 1, initialEnergy: 85 },
+      { slotIndex: 3, heroId: 'shuangxing', star: 1, initialEnergy: 90 },
+      { slotIndex: 7, heroId: 'linyan', star: 1, initialEnergy: 90 },
+    ],
+    starterRunes: ['rune_ult_tri_refund', 'rune_combo_chain', 'rune_perfect_echo'],
+    waves: [
+      {
+        wave: 1,
+        name: '双渡急盾',
+        groups: [
+          { enemyId: 'ward_turtle', count: 10, startTime: 0.4, interval: 0.9, hpScale: 13.1 },
+          { enemyId: 'stone_brute', count: 6, startTime: 1.2, interval: 1.15, hpScale: 11.5 },
+          { enemyId: 'gale_moth', count: 10, startTime: 1.8, interval: 0.72, hpScale: 7.8 },
+        ],
+      },
+    ],
+    objectiveText: '两步换位激活 #1↔#8「影」与 #2↔#7「星」两组镜映连结，借跨岸地形共享与冰火破阵绝机碎穿双渡桥盾',
+    tacticalHint: '备战先换 #1↔#2 让影锋登高台与 #8 凛砚结成影·镜映，再把 #4 霜星换到 #7 泉眼与 #2 赤烛结成星·镜映双锁北桥；切忌散阵空大！等敌群初过中桥凝盾聚拢后，先霜星/凛砚冰封起手再接赤烛/影锋破阵绝机，吃满 2.0× 碎盾、三曜返能与对岸 +6 回能。',
+    rewardShards: 40,
+  },
+
+  pz_14_tri_balance_bastion: {
+    id: 'pz_14_tri_balance_bastion',
+    index: 14,
+    title: '三才镇岳',
+    subtitle: '2层·墨劫激活青崖地脉「三才镇岳阵」，聚敌绝机叠盾反杀近关铁潮',
+    tagLabel: '三才地脉',
+    seed: 131414,
+    mapId: 'qingya_trail',
+    difficulty: 'ink_tribulation',
+    baseHp: 4,
+    enableMapLeyline: true,
+    placements: [
+      { slotIndex: 1, heroId: 'jinge', star: 1, initialEnergy: 85 },
+      { slotIndex: 2, heroId: 'chiwei', star: 1, initialEnergy: 85 },
+      { slotIndex: 4, heroId: 'xuanpan', star: 1, initialEnergy: 90 },
+      { slotIndex: 5, heroId: 'qingsuo', star: 1, initialEnergy: 90 },
+    ],
+    starterRunes: ['rune_shield_bulwark', 'rune_ult_tri_refund'],
+    waves: [
+      {
+        wave: 1,
+        name: '镇岳铁潮',
+        groups: [
+          { enemyId: 'horn_charger', count: 6, startTime: 0.5, interval: 1.45, hpScale: 19.8 },
+          { enemyId: 'ward_turtle', count: 6, startTime: 1.0, interval: 1.25, hpScale: 19.2 },
+          { enemyId: 'stone_brute', count: 6, startTime: 2.0, interval: 1.2, hpScale: 19.8 },
+        ],
+      },
+    ],
+    objectiveText: '激活「三才镇岳阵」地脉并保持阵眼持盾增伤，在 2层·墨劫下全歼冲阵铁甲潮',
+    tacticalHint: '开局高台无人且金戈错配隘口！备战把金戈移去 #1 高台、赤威移去 #2 隘口、玄磐回 #3 泉眼即可点亮三才阵；战斗中严防散阵，等敌聚拢后用青梭/玄磐破阵绝机叠盾触发持盾增伤与织盾引灵，击退断冲再接金戈/赤威横扫。',
+    rewardShards: 40,
+  },
+
+  pz_15_highland_pierce_siege: {
+    id: 'pz_15_highland_pierce_siege',
+    index: 15,
+    title: '孤峰裂甲',
+    subtitle: '2层·墨劫雪岭地脉再 +4 护甲：三锋抢登望星高台，借孤峰裂甲势穿甲碎盾',
+    tagLabel: '孤峰穿甲',
+    seed: 131515,
+    mapId: 'star_summit',
+    difficulty: 'ink_tribulation',
+    baseHp: 5,
+    enableMapLeyline: true,
+    placements: [
+      { slotIndex: 3, heroId: 'yingfeng', star: 1, initialEnergy: 90 },
+      { slotIndex: 4, heroId: 'hanfeng', star: 1, initialEnergy: 90 },
+      { slotIndex: 1, heroId: 'yanzhui', star: 1, initialEnergy: 90 },
+      { slotIndex: 6, heroId: 'moyu', star: 1, initialEnergy: 95 },
+    ],
+    starterRunes: ['rune_highland_crown', 'rune_pierce_stone'],
+    waves: [
+      {
+        wave: 1,
+        name: '雪岭重甲',
+        groups: [
+          { enemyId: 'elite_warden', count: 3, startTime: 0.5, interval: 3.1, hpScale: 7.5 },
+          { enemyId: 'ward_turtle', count: 7, startTime: 0.9, interval: 1.15, hpScale: 10.3 },
+          { enemyId: 'stone_brute', count: 6, startTime: 1.8, interval: 1.15, hpScale: 10.6 },
+        ],
+      },
+    ],
+    objectiveText: '借望星雪岭「孤峰裂甲势」高台穿甲与碎盾，在 2层·墨劫地脉额外 +4 甲下歼灭重甲精英潮',
+    tacticalHint: '开局三位单体锋核全陷隘口/泉眼吃不到孤峰穿甲！备战把影锋/寒锋/焰锥分别送上 #3/#6/#1 高台，墨御移去 #5 隘口；先放墨御「幽炉锁煞」群体破甲易伤，再错峰接三高台破阵绝机吃满 +28% 穿甲与 +45% 碎盾。',
+    rewardShards: 45,
+  },
+
+  pz_16_mirror_twin_boss_finale: {
+    id: 'pz_16_mirror_twin_boss_finale',
+    index: 16,
+    title: '双渡双王',
+    subtitle: '3层·绝境镜湖双映终试：三步点亮三组镜映，双王错峰压境连环 0.78 秒红警破招',
+    tagLabel: '双王镜映',
+    seed: 131616,
+    mapId: 'mirror_crossing',
+    difficulty: 'abyss_seal',
+    baseHp: 8,
+    enableMapLeyline: true,
+    enableBridgeRapids: true,
+    placements: [
+      { slotIndex: 0, heroId: 'luodun', star: 1, initialEnergy: 90 },
+      { slotIndex: 1, heroId: 'xueya', star: 1, initialEnergy: 90 },
+      { slotIndex: 3, heroId: 'xingren', star: 1, initialEnergy: 90 },
+      { slotIndex: 4, heroId: 'bingzhang', star: 1, initialEnergy: 95 },
+      { slotIndex: 6, heroId: 'chigang', star: 1, initialEnergy: 90 },
+      { slotIndex: 7, heroId: 'yexing', star: 1, initialEnergy: 95 },
+    ],
+    starterRunes: ['rune_perfect_echo', 'rune_combo_chain', 'rune_sky_hunter'],
+    waves: [
+      {
+        wave: 1,
+        name: '双王渡镜',
+        groups: [
+          { enemyId: 'boss_w5_rocklord', count: 1, startTime: 0.6, interval: 1.0, hpScale: 5.4 },
+          { enemyId: 'boss_w15_frostgale', count: 1, startTime: 7.5, interval: 1.0, hpScale: 3.15 },
+          { enemyId: 'gale_moth', count: 8, startTime: 2.0, interval: 1.1, hpScale: 8.1 },
+          { enemyId: 'ink_runner', count: 10, startTime: 3.2, interval: 0.9, hpScale: 8.1 },
+        ],
+      },
+    ],
+    objectiveText: '3层·绝境镜湖双映脉 + 双渡急澜下，激活全 3 组镜映并打断斩杀错峰登场的镇崖石王与裂风墨鹏',
+    tacticalHint: '备战按 #1↔#2、#1↔#4、#4↔#5 三步归位，一口气激活星(#1↔#8)/焰盾(#2↔#7)/霜(#5↔#4)全三组镜映！战中始终留至少 1 个满能大招盯紧双王 0.78 秒红警破招，其余大招用夜星/冰嶂/熔壁起手接雪鸦/星刃/赤罡触发绝境连招豁免与对岸 +10 回能。',
+    rewardShards: 55,
+  },
 };
 
 export const ALL_PUZZLE_IDS: readonly PuzzleTrialId[] = [
@@ -440,6 +584,10 @@ export const ALL_PUZZLE_IDS: readonly PuzzleTrialId[] = [
   'pz_10_banner_snipe',
   'pz_11_moxiao_crescendo',
   'pz_12_dual_spirits_finale',
+  'pz_13_mirror_crossing_link',
+  'pz_14_tri_balance_bastion',
+  'pz_15_highland_pierce_siege',
+  'pz_16_mirror_twin_boss_finale',
 ];
 
 export function isValidPuzzleId(val: unknown): val is PuzzleTrialId {
