@@ -915,7 +915,7 @@ export function buildPrepWaveIntel(snapshot: SimSnapshot): PrepWaveIntel | null 
     readinessHint = '💡 本波含墨幡魅(145px护盾光环)，建议高台优先速斩或冰封断旗';
   } else if (boss !== null) {
     const telegraphSec = Number((1.2 * diffDef.bossTelegraphMult).toFixed(2));
-    readinessHint = `💡 蓄能盯紧「${boss.skillName}」${telegraphSec}s 红警读条，按大招键立刻破招强晕`;
+    readinessHint = `💡 留满能盯紧「${boss.skillName}」${telegraphSec}s 红警，按大招键立刻破招强晕`;
   }
 
   const countBoostedLabel =
@@ -937,4 +937,30 @@ export function buildPrepWaveIntel(snapshot: SimSnapshot): PrepWaveIntel | null 
     readinessHint,
     countBoostedLabel,
   };
+}
+
+export type LiveUnlockToastPlacement =
+  | 'default'
+  | 'modal-bottom'
+  | 'below-boss'
+  | 'below-top'
+  | 'below-double-top';
+
+/**
+ * Resolves a collision-free placement slot for `.live-unlock-toast` so mid-run
+ * achievement/milestone notifications never overlap guide banners, prep strips,
+ * mode rule strips, boss bars, or open 3-choose-1 / draft modals.
+ */
+export function resolveLiveUnlockToastPlacement(params: {
+  readonly isModalOpen: boolean;
+  readonly hasActiveBoss: boolean;
+  readonly hasSkyGuide: boolean;
+  readonly hasModeStrip: boolean;
+  readonly hasPrepStrip: boolean;
+}): LiveUnlockToastPlacement {
+  if (params.isModalOpen) return 'modal-bottom';
+  if (params.hasActiveBoss) return 'below-boss';
+  if (params.hasModeStrip && params.hasPrepStrip) return 'below-double-top';
+  if (params.hasSkyGuide || params.hasModeStrip || params.hasPrepStrip) return 'below-top';
+  return 'default';
 }

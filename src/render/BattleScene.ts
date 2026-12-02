@@ -596,19 +596,24 @@ export class BattleScene extends Phaser.Scene {
     this.updateFloatingLabels(dtSec);
 
     if (this.bannerRemaining > 0) {
-      const hasBoss =
-        snapshot.phase === 'wave' &&
-        (snapshot.activeBoss !== undefined
-          ? snapshot.activeBoss !== null
-          : snapshot.enemies.some((e) => e.isBoss));
-      const targetX = hasBoss ? 830 : 785;
-      const targetY = hasBoss ? 92 : 78;
-      if (this.bannerText.x !== targetX || this.bannerText.y !== targetY) {
-        this.bannerText.setPosition(targetX, targetY);
+      if (snapshot.phase === 'prep' && this.lastBannerText.includes('选符整备')) {
+        this.bannerRemaining = 0;
+        this.bannerText.setAlpha(0);
+      } else {
+        const hasBoss =
+          snapshot.phase === 'wave' &&
+          (snapshot.activeBoss !== undefined
+            ? snapshot.activeBoss !== null
+            : snapshot.enemies.some((e) => e.isBoss));
+        const targetX = hasBoss ? 830 : 785;
+        const targetY = hasBoss ? 92 : 78;
+        if (this.bannerText.x !== targetX || this.bannerText.y !== targetY) {
+          this.bannerText.setPosition(targetX, targetY);
+        }
+        this.bannerRemaining = Math.max(0, this.bannerRemaining - dtSec);
+        const alpha = this.bannerRemaining < 0.35 ? this.bannerRemaining / 0.35 : 1;
+        this.bannerText.setAlpha(alpha);
       }
-      this.bannerRemaining = Math.max(0, this.bannerRemaining - dtSec);
-      const alpha = this.bannerRemaining < 0.35 ? this.bannerRemaining / 0.35 : 1;
-      this.bannerText.setAlpha(alpha);
     }
   }
 
@@ -850,7 +855,7 @@ export class BattleScene extends Phaser.Scene {
               : isPerfect
                 ? `破阵绝机 ×${ev.hitCount}${refundText}`
                 : isEarly
-                  ? `过早散阵 ×${ev.hitCount}`
+                  ? `过早散阵 ×${ev.hitCount}（降伤）`
                   : `命中 ${ev.hitCount}`;
             const textColor = isConflict
               ? '#6a6156'
@@ -2237,7 +2242,7 @@ export class BattleScene extends Phaser.Scene {
               : isConflict
                 ? `[${hotkeyLabel}] ${def.name} · 灵脉冲突 ×${preview.hitCount}`
                 : isEarly
-                  ? `[${hotkeyLabel}] ${def.name} · 过早散阵 ×${preview.hitCount}`
+                  ? `[${hotkeyLabel}] ${def.name} · 等聚怪(现×${preview.hitCount})·早放降伤`
                   : `[${hotkeyLabel}] ${def.name} · 常规 ×${preview.hitCount}`;
     const labelText = `${baseLabelText}${refundSuffix}`;
 

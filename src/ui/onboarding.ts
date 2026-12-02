@@ -1,5 +1,7 @@
 import {
   HERO_DEFS,
+  getHeroTerrainFit,
+  getMapDef,
   type HeroId,
   type MapId,
   type SimEvent,
@@ -13,7 +15,8 @@ import {
   formatKeyCodeLabel,
   type KeyBindings,
 } from '../meta/settings';
-import { computeDraftCandidatePreview } from './rewardPreview';
+import { computeDraftCandidatePreview, recommendedTerrainType } from './rewardPreview';
+import { SETUP_ULT_HERO_IDS, getBossBreakerHotkeys } from './tacticalFeedback';
 
 export type GuideStepId =
   | 'draft'
@@ -97,8 +100,8 @@ export function pickRecommendedDraftHero(
       const def = HERO_DEFS[id];
       const preview = computeDraftCandidatePreview(id, picked, mapId);
       const pairableTags = def.tags.filter((t) => (tagFreq.get(t) ?? 0) >= 2).length;
-      const roleBonus = preview.role === '起手' ? 3 : preview.role === '阵眼' ? 2 : 1;
-      const score = pairableTags * 10 + roleBonus + preview.mapTerrainSlots;
+      const setupBonus = SETUP_ULT_HERO_IDS.has(id) ? 3 : 0;
+      const score = pairableTags * 10 + setupBonus + preview.mapTerrainSlots;
       if (score > bestScore) {
         bestScore = score;
         bestId = id;
@@ -107,12 +110,13 @@ export function pickRecommendedDraftHero(
     return bestId;
   }
 
+  const alreadyHasSetup = picked.some((id) => SETUP_ULT_HERO_IDS.has(id));
   let bestId = unpicked[0]!;
   let bestScore = -1;
   for (const id of unpicked) {
     const preview = computeDraftCandidatePreview(id, picked, mapId);
-    const roleBonus = preview.role === '起手' ? 2 : 1;
-    const score = preview.activatesTags.length * 20 + roleBonus + preview.mapTerrainSlots;
+    const setupBonus = SETUP_ULT_HERO_IDS.has(id) ? (alreadyHasSetup ? 1 : 3) : 0;
+    const score = preview.activatesTags.length * 20 + setupBonus + preview.mapTerrainSlots;
     if (score > bestScore) {
       bestScore = score;
       bestId = id;
@@ -177,7 +181,15 @@ export class OnboardingTracker {
     if (snapshot.wave >= 2) {
       changed = this.markCompletedInternal('terrain') || changed;
     }
-    if (snapshot.stats.ultCasts >= 1) {
+    const castNonEarlyUlt = events.some(
+      (ev) => ev.type === 'ult_impact' && ev.timingGrade !== 'early',
+    );
+    if (
+      snapshot.stats.perfectUlts >= 1 ||
+      castNonEarlyUlt ||
+      (snapshot.wave >= 2 && snapshot.stats.ultCasts >= 1) ||
+      (events.length === 0 && snapshot.stats.ultCasts >= 2)
+    ) {
       changed = this.markCompletedInternal('manual_ult') || changed;
     }
     if (
@@ -227,12 +239,27 @@ export class OnboardingTracker {
 
     if (snapshot.phase === 'prep' && snapshot.wave === 1 && !this.completed.has('terrain')) {
       const startKey = formatKeyCodeLabel(keybindings.startWave);
+      const mapSlots = getMapDef(snapshot.mapId).slots;
+      let moveMessage =
+        '点击两名英雄或空符位换位：高台(+25%射程)、隘口(+25%范围伤)、泉眼(+30%回能)，随时可开战';
+      for (const hero of snapshot.heroes) {
+        if (getHeroTerrainFit(hero.id, hero.terrain).fit !== 'neutral') continue;
+        const idealTerrain = recommendedTerrainType(hero.id);
+        const emptyIdealIdx = mapSlots.findIndex(
+          (slot, idx) => slot.terrain === idealTerrain && !snapshot.slots[idx],
+        );
+        if (emptyIdealIdx >= 0) {
+          const targetSlot = mapSlots[emptyIdealIdx]!;
+          moveMessage = `试试调位：点 #${hero.slotIndex + 1} ${HERO_DEFS[hero.id].name} → 再点空 #${emptyIdealIdx + 1} ${targetSlot.label} 吃「绝配」加成（高台+25%射程 / 隘口+25%群伤 / 泉眼+30%回能）`;
+          break;
+        }
+      }
       return {
         id: 'terrain',
         stepNumber: 2,
         totalSteps: ALL_STEPS.length,
         title: '三地形摆位加成',
-        message: '点击两名英雄或空符位换位：高台(+25%射程)、隘口(+25%范围伤)、泉眼(+30%回能)，随时可开战',
+        message: moveMessage,
         tone: 'normal',
         placement: 'sky',
         primaryAction: { kind: 'start_wave', label: `▶ 开战 [${startKey}]` },
@@ -284,15 +311,42 @@ export class OnboardingTracker {
           : snapshot.enemies.find((e) => e.isBoss);
       if (activeBoss && !this.completed.has('boss_interrupt')) {
         const slotKeysLabel = formatSlotKeys();
+        if (snapshot.anyBossTelegraph) {
+          const breakerSlots = getBossBreakerHotkeys(ultPreviews);
+          if (breakerSlots.length > 0) {
+            const breakerKeys = breakerSlots
+              .map((k) => {
+                const action = SLOT_KEY_ACTIONS[k - 1];
+                return `[${action ? formatKeyCodeLabel(keybindings[action]) : String(k)}]`;
+              })
+              .join('');
+            return {
+              id: 'boss_interrupt',
+              stepNumber: 5,
+              totalSteps: ALL_STEPS.length,
+              title: `红警读条 · 立刻按 ${breakerKeys} 破招!`,
+              message: `按 ${breakerKeys} 释放满能大招打断首领施法，触发强晕与破阵绝机！`,
+              tone: 'danger',
+              placement: 'boss-sky',
+            };
+          }
+          return {
+            id: 'boss_interrupt',
+            stepNumber: 5,
+            totalSteps: ALL_STEPS.length,
+            title: '首领施法中 · 暂无满能!',
+            message: `当前无人满能无法破招；下轮红警前留 1 名满能英雄，待读条亮起按 ${slotKeysLabel} 打断！`,
+            tone: 'danger',
+            placement: 'boss-sky',
+          };
+        }
         return {
           id: 'boss_interrupt',
           stepNumber: 5,
           totalSteps: ALL_STEPS.length,
-          title: snapshot.anyBossTelegraph ? '红警读条 · 立刻破招!' : '首领破招打断',
-          message: snapshot.anyBossTelegraph
-            ? `立刻按 ${slotKeysLabel} 释放满能大招打断首领施法，触发强晕与破阵绝机！`
-            : `首领蓄力出红色读条时，按 ${slotKeysLabel} 放任意大招可「破招打断」并强晕 1 秒`,
-          tone: snapshot.anyBossTelegraph ? 'danger' : 'normal',
+          title: '首领破招打断',
+          message: `首领蓄力出红色读条时，按 ${slotKeysLabel} 放任意满能大招可「破招打断」并强晕 1 秒`,
+          tone: 'normal',
           placement: 'boss-sky',
         };
       }
@@ -314,6 +368,24 @@ export class OnboardingTracker {
             title: '★破阵绝机已亮!',
             message: `立刻按 [${heroKey}] 释放 ${def.name} 大招，享受 +${dmgPct}% 伤害${refund > 0 ? `并返还 ${refund} 能量` : ''}！`,
             tone: 'perfect',
+            placement: 'sky',
+          };
+        }
+        const earlyHero = snapshot.heroes.find((h) => {
+          const preview = ultPreviews[h.slotIndex];
+          return h.energy >= h.maxEnergy && preview?.grade === 'early' && !preview.ultConflict;
+        });
+        if (earlyHero) {
+          const def = HERO_DEFS[earlyHero.id];
+          const preview = ultPreviews[earlyHero.slotIndex]!;
+          const heroKey = formatKeyCodeLabel(keybindings[SLOT_KEY_ACTIONS[earlyHero.slotIndex] ?? 'slot1']);
+          return {
+            id: 'manual_ult',
+            stepNumber: 3,
+            totalSteps: ALL_STEPS.length,
+            title: '先别急按 · 等聚怪!',
+            message: `${def.name} 已满能但敌群分散（仅中 ${preview.hitCount} 敌，早放降伤且不返能）；等 ≥3 敌聚拢出现「★破阵绝机」再按 [${heroKey}]！`,
+            tone: 'normal',
             placement: 'sky',
           };
         }

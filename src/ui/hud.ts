@@ -139,6 +139,8 @@ import {
   formatPrepSwapHint,
   getBossBreakerHotkeys,
   getTerrainResonanceExtraRatio,
+  resolveLiveUnlockToastPlacement,
+  type LiveUnlockToastPlacement,
 } from './tacticalFeedback';
 
 export interface HudCallbacks {
@@ -529,6 +531,10 @@ export class HudController {
   private readonly saveBackupInputEl: HTMLInputElement;
 
   private lastTopKey = '';
+  private lastTopLayout: { hasModeStrip: boolean; hasPrepStrip: boolean } = {
+    hasModeStrip: false,
+    hasPrepStrip: false,
+  };
   private lastPrepWaveIntelKey = '';
   private lastGuideKey = '';
   private lastUnlockToastKey = '';
@@ -1886,8 +1892,59 @@ export class HudController {
     const hasActiveBoss = activeBoss !== null;
     this.renderTopBar(snapshot, options, hasActiveBoss);
     this.renderPrepWaveIntel(snapshot, isReplay);
-    this.renderGuideBanner(options.guideTip);
-    this.renderLiveUnlockToast(options.liveUnlockToast, hasActiveBoss);
+    let effectiveGuideTip = options.guideTip;
+    if (
+      effectiveGuideTip !== null &&
+      effectiveGuideTip.placement === 'sky' &&
+      !isReplay &&
+      snapshot.phase === 'prep' &&
+      (options.selectedSlot !== null || options.selectedBench !== null)
+    ) {
+      const swapHint = formatPrepSwapHint(
+        snapshot,
+        options.selectedSlot,
+        options.selectedBench,
+        options.hoveredSlot,
+      );
+      if (swapHint !== null) {
+        effectiveGuideTip = {
+          ...effectiveGuideTip,
+          title: '换位收益预览',
+          message: `${swapHint}（点击确认 · 右键/Esc 取消）`,
+          tone: 'perfect',
+        };
+      } else if (options.selectedSlot !== null) {
+        const selHero = snapshot.slots[options.selectedSlot];
+        effectiveGuideTip = {
+          ...effectiveGuideTip,
+          title: `已选 #${options.selectedSlot + 1} ${selHero ? HERO_DEFS[selHero.id].name : '符位'}`,
+          message: '悬停另一符位预览射程与地形收益，点击标金「✦ 换此绝配」换位（右键/Esc 取消）',
+          tone: 'perfect',
+        };
+      } else {
+        effectiveGuideTip = {
+          ...effectiveGuideTip,
+          title: '已选备战英雄',
+          message: '悬停阵位预览射程，点击标金「✦ 上阵绝配」上阵或替换（右键/Esc 取消）',
+          tone: 'perfect',
+        };
+      }
+    }
+    const isModalOpen =
+      !isReplay &&
+      (snapshot.phase === 'draft' ||
+        snapshot.phase === 'reward' ||
+        snapshot.phase === 'victory' ||
+        snapshot.phase === 'defeat');
+    const toastPlacement = resolveLiveUnlockToastPlacement({
+      isModalOpen,
+      hasActiveBoss,
+      hasSkyGuide: effectiveGuideTip !== null && effectiveGuideTip.placement === 'sky',
+      hasModeStrip: this.lastTopLayout.hasModeStrip,
+      hasPrepStrip: this.lastTopLayout.hasPrepStrip,
+    });
+    this.renderGuideBanner(effectiveGuideTip);
+    this.renderLiveUnlockToast(options.liveUnlockToast, toastPlacement);
     this.renderBossBar(options.ultPreviews, activeBoss, options.keybindings);
     this.renderResonancePill(snapshot, isReplay);
     this.renderSynergies(snapshot);
@@ -1940,7 +1997,9 @@ export class HudController {
                         ? '★绝机'
                         : tactics?.isSetupPrime
                           ? '◇起手'
-                          : '';
+                          : p?.grade === 'early'
+                            ? '(等聚怪)'
+                            : '';
               const slotAction = SLOT_KEY_ACTIONS[h.slotIndex] ?? 'slot1';
               const slotKeyLabel = formatKeyCodeLabel(options.keybindings[slotAction]);
               return `[${slotKeyLabel}]${HERO_DEFS[h.id].name}${mark}`;
@@ -2216,6 +2275,7 @@ export class HudController {
     if (isReplay) {
       this.startWaveBtn.disabled = true;
       this.startWaveBtn.textContent = '回放观战中';
+      this.prepStripEl.title = '';
       this.prepStripEl.style.display = 'none';
     } else if (snapshot.phase === 'prep') {
       this.startWaveBtn.disabled = false;
@@ -2231,7 +2291,11 @@ export class HudController {
           ? '沙盒奇局不计墨晶与正式榜（完赛可导出回放与战绩图）'
           : snapshot.endlessMode
             ? `无尽额外墨晶 +${estShards}${ascTag}`
-            : `本局预计墨晶 +${estShards}（${perfShardCapped ? `过波+15 / 绝机满+${MAX_CAMPAIGN_PERFECT_ULT_SHARDS}` : `过波+15 / 绝机+5，上限${MAX_CAMPAIGN_PERFECT_ULT_SHARDS}`}${ascTag}）`;
+            : `预计墨晶 +${estShards}${perfShardCapped ? '（绝机已满）' : ''}${ascTag}`;
+      const shardDetailTitle =
+        !puzzleDef && !options.isCustomMode && !snapshot.endlessMode
+          ? `本局预计墨晶 +${estShards}（${perfShardCapped ? `过波+15 / 绝机满+${MAX_CAMPAIGN_PERFECT_ULT_SHARDS}` : `过波+15 / 绝机+5，单局绝机上限 ${MAX_CAMPAIGN_PERFECT_ULT_SHARDS}`}${ascTag}）`
+          : '';
       const misPct = Math.round((1 - diffDef.mismatchedTerrainDamageMult) * 100);
       const hoverSwapHint = formatPrepSwapHint(
         snapshot,
@@ -2247,6 +2311,8 @@ export class HudController {
         const spDesc = getTerrainBonus('spring', snapshot.weeklyMutators, terrainResExtra).desc;
         selectedSlotTerrainHint = `已选 ${options.selectedSlot + 1} 号符位：悬停另一符位预览射程，点标金「绝配」换位（高台${hlDesc} / 隘口${chDesc} / 泉眼${spDesc}）`;
       }
+      const showingInteractiveSwap =
+        hoverSwapHint !== null || options.selectedBench !== null || options.selectedSlot !== null;
       this.prepStripEl.textContent =
         hoverSwapHint !== null
           ? hoverSwapHint
@@ -2259,10 +2325,12 @@ export class HudController {
                 : prepSpotlightRunes
                   ? `✦ 新符文「${prepSpotlightRunes}」已入池，${prepSpotlightCount > 1 ? '清完第 1 波起三选一陆续亮相' : '清完第 1 波三选一必亮相'} · ${shardHint}`
                   : `备战中：点击符位调位吃三地形加成 · ${shardHint}`;
+      this.prepStripEl.title = showingInteractiveSwap ? '' : shardDetailTitle;
       this.prepStripEl.style.display = skyGuideActive ? 'none' : 'block';
     } else if (snapshot.phase === 'wave') {
       this.startWaveBtn.disabled = true;
       this.startWaveBtn.textContent = '波次进行中';
+      this.prepStripEl.title = '';
       if (hasActiveBoss || skyGuideActive) {
         // Boss bar or sky guide banner occupies the top sky strip above the road; avoid overlap
         this.prepStripEl.style.display = 'none';
@@ -2284,8 +2352,13 @@ export class HudController {
             : snapshot.phase === 'draft'
               ? '点将中'
               : '选符中';
+      this.prepStripEl.title = '';
       this.prepStripEl.style.display = 'none';
     }
+    this.lastTopLayout = {
+      hasModeStrip: showEndlessStrip || showWeeklyStrip || showPuzzleStrip,
+      hasPrepStrip: this.prepStripEl.style.display !== 'none',
+    };
   }
 
   private renderPrepWaveIntel(snapshot: SimSnapshot, isReplay: boolean): void {
@@ -2392,12 +2465,25 @@ export class HudController {
     }
   }
 
-  private renderLiveUnlockToast(message: string, hasActiveBoss: boolean): void {
-    const key = `${message}|${hasActiveBoss ? 1 : 0}`;
+  private renderLiveUnlockToast(
+    message: string,
+    placement: LiveUnlockToastPlacement,
+  ): void {
+    const key = `${message}|${placement}`;
     if (key === this.lastUnlockToastKey) return;
     this.lastUnlockToastKey = key;
-    this.liveUnlockToastEl.classList.toggle('hidden', !message);
-    this.liveUnlockToastEl.classList.toggle('below-boss', Boolean(message) && hasActiveBoss);
+    const visible = Boolean(message);
+    this.liveUnlockToastEl.classList.toggle('hidden', !visible);
+    this.liveUnlockToastEl.classList.toggle('below-boss', visible && placement === 'below-boss');
+    this.liveUnlockToastEl.classList.toggle('below-top', visible && placement === 'below-top');
+    this.liveUnlockToastEl.classList.toggle(
+      'below-double-top',
+      visible && placement === 'below-double-top',
+    );
+    this.liveUnlockToastEl.classList.toggle(
+      'toast-modal-bottom',
+      visible && placement === 'modal-bottom',
+    );
     this.liveUnlockToastEl.textContent = message;
   }
 
@@ -2970,6 +3056,7 @@ export class HudController {
           refs.statusEl.className = '';
           refs.statusEl.textContent = isPrepPhase ? '点击调位' : '未部署';
         }
+        refs.statusEl.title = '';
         refs.pctEl.textContent = '';
         continue;
       }
@@ -3055,6 +3142,7 @@ export class HudController {
       refs.energyFillEl.style.transform = `scaleX(${pct / 100})`;
       refs.overchargeFillEl.style.transform = `scaleX(${ocPct / 100})`;
 
+      refs.statusEl.title = '';
       if (isPrep && swapBadge) {
         refs.statusEl.className = `prep-fit-badge ${swapBadge.tone}`;
         refs.statusEl.textContent = swapBadge.label;
@@ -3070,7 +3158,7 @@ export class HudController {
           refs.statusEl.textContent = `⚠ 失位-${Math.round((1 - misMult) * 100)}%`;
         } else {
           refs.statusEl.className = 'prep-fit-badge neutral';
-          refs.statusEl.textContent = `宜${recommendedTerrainLabel(hero.id)}`;
+          refs.statusEl.textContent = `⇄ 宜${recommendedTerrainLabel(hero.id)}`;
         }
       } else if (isReady && preview) {
         if (preview.ultConflict) {
@@ -3104,7 +3192,8 @@ export class HudController {
           refs.statusEl.textContent = `◇先手起手 ×${preview.hitCount}`;
         } else if (preview.grade === 'early') {
           refs.statusEl.className = 'ready-badge early';
-          refs.statusEl.textContent = `过早散阵 ×${preview.hitCount}`;
+          refs.statusEl.textContent = `等聚怪 ×${preview.hitCount}`;
+          refs.statusEl.title = `过早散阵：当前仅命中 ${preview.hitCount} 名普通敌人，早放伤害大幅降低且不返能，等 ≥3 敌聚拢、连招或重甲/首领再放`;
         } else {
           refs.statusEl.className = isResonanceExempt ? 'ready-badge exempt' : 'ready-badge';
           refs.statusEl.textContent = isResonanceExempt

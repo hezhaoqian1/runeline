@@ -19,6 +19,7 @@ import {
   getBossBreakerHotkeys,
   getUpcomingWaveTerrainMask,
   pickSpotlightUltSlot,
+  resolveLiveUnlockToastPlacement,
   ultPreviewWillPrimeSetup,
   ultPreviewWillShatterCharge,
 } from '../../src/ui/tacticalFeedback';
@@ -710,5 +711,67 @@ describe('M17-1: Battlefield Positioning & Manual Ult Timing Tactical Evaluators
     // W7: ink_slime -> split (2)
     const w7Snap = new RunelineSim(17009, { waveSet: 'm1_full', startWave: 7, starterHeroes: ['jinge'] }).getSnapshot();
     expect(getUpcomingWaveTerrainMask(w7Snap) & 2).toBe(2);
+  });
+
+  it('M18: resolves collision-free live unlock toast placements across modal, boss, double-strip, and prep views', () => {
+    expect(
+      resolveLiveUnlockToastPlacement({
+        isModalOpen: true,
+        hasActiveBoss: false,
+        hasSkyGuide: true,
+        hasModeStrip: true,
+        hasPrepStrip: true,
+      }),
+    ).toBe('modal-bottom');
+
+    expect(
+      resolveLiveUnlockToastPlacement({
+        isModalOpen: false,
+        hasActiveBoss: true,
+        hasSkyGuide: false,
+        hasModeStrip: true,
+        hasPrepStrip: false,
+      }),
+    ).toBe('below-boss');
+
+    expect(
+      resolveLiveUnlockToastPlacement({
+        isModalOpen: false,
+        hasActiveBoss: false,
+        hasSkyGuide: false,
+        hasModeStrip: true,
+        hasPrepStrip: true,
+      }),
+    ).toBe('below-double-top');
+
+    expect(
+      resolveLiveUnlockToastPlacement({
+        isModalOpen: false,
+        hasActiveBoss: false,
+        hasSkyGuide: true,
+        hasModeStrip: false,
+        hasPrepStrip: false,
+      }),
+    ).toBe('below-top');
+
+    expect(
+      resolveLiveUnlockToastPlacement({
+        isModalOpen: false,
+        hasActiveBoss: false,
+        hasSkyGuide: false,
+        hasModeStrip: false,
+        hasPrepStrip: true,
+      }),
+    ).toBe('below-top');
+
+    expect(
+      resolveLiveUnlockToastPlacement({
+        isModalOpen: false,
+        hasActiveBoss: false,
+        hasSkyGuide: false,
+        hasModeStrip: false,
+        hasPrepStrip: false,
+      }),
+    ).toBe('default');
   });
 });

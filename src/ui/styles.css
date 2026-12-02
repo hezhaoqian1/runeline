@@ -291,19 +291,19 @@ body {
   position: absolute;
   left: 12px;
   bottom: 108px;
-  max-width: calc(100% - 312px);
+  max-width: calc(100% - 296px);
   display: flex;
   align-items: center;
-  flex-wrap: nowrap;
-  gap: 6px;
+  flex-wrap: wrap;
+  row-gap: 3px;
+  column-gap: 6px;
   padding: 4px 10px;
   border-radius: 6px;
-  background: rgba(251, 246, 234, 0.95);
+  background: rgba(251, 246, 234, 0.96);
   border: 1.5px solid #9b8c72;
   box-shadow: 0 3px 10px rgba(36, 30, 22, 0.14);
   font-size: 0.78em;
   z-index: 8;
-  overflow: hidden;
   contain: layout style;
 }
 
@@ -340,14 +340,11 @@ body {
 .prep-intel-traits {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
   min-width: 0;
+  max-width: 100%;
   flex-shrink: 1;
-}
-
-.prep-intel-enemies {
-  flex-shrink: 1;
-  overflow: hidden;
 }
 
 .prep-intel-chip {
@@ -467,13 +464,11 @@ body {
 .prep-intel-tip {
   flex: 0 1 auto;
   min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  line-height: 1.28;
   color: #844114;
   font-weight: 700;
-  padding-left: 4px;
-  border-left: 1px solid rgba(141, 128, 106, 0.42);
+  padding-left: 2px;
 }
 
 /* M8-2b: Endless 5-Wave Cycle Affix & Next-Cycle Early Forecast Strip */
@@ -673,11 +668,37 @@ body {
 }
 
 .live-unlock-toast.below-boss {
-  top: 92px;
+  top: 96px;
   left: auto;
   right: 226px;
   transform: none;
-  max-width: 440px;
+  max-width: min(440px, calc(100% - 620px));
+}
+
+.live-unlock-toast.below-top {
+  top: 96px;
+  left: auto;
+  right: 226px;
+  transform: none;
+  max-width: min(480px, calc(100% - 260px));
+}
+
+.live-unlock-toast.below-double-top {
+  top: 124px;
+  left: auto;
+  right: 226px;
+  transform: none;
+  max-width: min(480px, calc(100% - 260px));
+}
+
+.live-unlock-toast.toast-modal-bottom {
+  top: auto;
+  bottom: 16px;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  max-width: min(640px, calc(100% - 32px));
+  z-index: 30;
 }
 
 .guide-banner.tone-perfect {
@@ -1382,8 +1403,8 @@ body {
 }
 
 .prep-fit-badge.neutral {
-  color: var(--ink-muted);
-  font-weight: 600;
+  color: #9a5a12;
+  font-weight: 700;
 }
 
 /* Modals (5-Choose-3 Draft, 3-Choose-1 Reward, End-of-Run) */
@@ -3081,7 +3102,7 @@ body {
 
 .low-fps-suggest {
   position: absolute;
-  bottom: 134px;
+  top: 134px;
   right: 226px;
   z-index: 12;
   display: inline-flex;
@@ -5385,10 +5406,35 @@ body {
     top: 90px;
   }
 
+  .live-unlock-toast.below-top {
+    top: 126px;
+    right: 208px;
+    left: auto;
+    transform: none;
+    max-width: calc(100% - 224px);
+  }
+
+  .live-unlock-toast.below-double-top {
+    top: 156px;
+    right: 208px;
+    left: auto;
+    transform: none;
+    max-width: calc(100% - 224px);
+  }
+
   .live-unlock-toast.below-boss {
     top: 142px;
     right: 208px;
     max-width: calc(100% - 224px);
+  }
+
+  .live-unlock-toast.toast-modal-bottom {
+    top: auto;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    max-width: calc(100% - 24px);
   }
 
   .boss-bar {
@@ -5739,6 +5785,7 @@ body {
   }
 
   .low-fps-suggest {
+    top: auto;
     left: 8px;
     right: 8px;
     bottom: max(10px, env(safe-area-inset-bottom));
@@ -5748,8 +5795,21 @@ body {
   }
 
   .live-unlock-toast,
-  .live-unlock-toast.below-boss {
+  .live-unlock-toast.below-boss,
+  .live-unlock-toast.below-top,
+  .live-unlock-toast.below-double-top {
     top: max(10px, env(safe-area-inset-top));
+    bottom: auto;
+    left: 8px;
+    right: 8px;
+    transform: none;
+    max-width: none;
+    text-align: center;
+  }
+
+  .live-unlock-toast.toast-modal-bottom {
+    top: auto;
+    bottom: max(10px, env(safe-area-inset-bottom));
     left: 8px;
     right: 8px;
     transform: none;

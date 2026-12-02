@@ -285,4 +285,164 @@ describe('M2-3: Lightweight contextual onboarding tracker', () => {
     expect(wave2Tip?.primaryAction?.kind).toBe('start_wave');
     expect(wave2Tip?.primaryAction?.label).toContain('[回车]');
   });
+
+  it('M18: fixes setup-hero draft scoring, concrete Wave-1 move hint, early-ult coaching, and honest Boss breaker prompts', () => {
+    // 1. pickRecommendedDraftHero uses real SETUP_ULT_HERO_IDS instead of dead role strings
+    const pickAfterHanfeng = pickRecommendedDraftHero(
+      ['hanfeng', 'yanzhui', 'jinge', 'linyan', 'chizhu'],
+      ['hanfeng'],
+      DEFAULT_MAP_ID,
+    );
+    expect(pickAfterHanfeng).toBe('jinge');
+
+    const pickAfterNonSetup = pickRecommendedDraftHero(
+      ['yanzhui', 'chizhu', 'jinge', 'luodun', 'xingren'],
+      ['yanzhui'],
+      DEFAULT_MAP_ID,
+    );
+    expect(pickAfterNonSetup).toBe('jinge');
+
+    // 2. Wave 1 Prep names a concrete misplaced hero and empty ideal slot when present
+    const prepSim = new RunelineSim(7201, {
+      starterHeroes: ['hanfeng', 'yanzhui', 'jinge'],
+      enableRewards: true,
+      waveSet: 'm1_full',
+    });
+    const guide = new OnboardingTracker(new MemoryStorage());
+    const prepTip = guide.getActiveTip(prepSim.getSnapshot(), new Array(8).fill(null));
+    expect(prepTip?.id).toBe('terrain');
+    expect(prepTip?.message).toContain('#2 焰锥');
+    expect(prepTip?.message).toContain('#4 高台');
+
+    // 3. Early ready ult shows wait-for-cluster coaching and single early cast does not swallow manual_ult
+    prepSim.issueCommand({ type: 'start_wave' });
+    prepSim.step(TICK_RATE * 2);
+    const w1Snap = prepSim.getSnapshot();
+    const earlyHero = w1Snap.heroes[0]!;
+    const readyW1Snap = {
+      ...w1Snap,
+      heroes: w1Snap.heroes.map((h, i) => (i === 0 ? { ...h, energy: h.maxEnergy } : h)),
+    };
+    const earlyPreviews: (UltPreview | null)[] = new Array(8).fill(null);
+    earlyPreviews[earlyHero.slotIndex] = {
+      slotIndex: earlyHero.slotIndex,
+      heroId: earlyHero.id,
+      x: 320,
+      y: 145,
+      radius: 120,
+      hitCount: 1,
+      comboCount: 0,
+      maxDangerRatio: 0.15,
+      grade: 'early',
+      damageMult: 0.45,
+      refundEnergy: 0,
+      label: '过早散阵',
+    };
+    const earlyTip = guide.getActiveTip(readyW1Snap, earlyPreviews);
+    expect(earlyTip?.id).toBe('manual_ult');
+    expect(earlyTip?.title).toContain('等聚怪');
+    expect(earlyTip?.message).toContain('仅中 1 敌');
+
+    // Ascension ultConflict preview (grade='early', ultConflict=true) must NOT trigger early-scatter coaching
+    const conflictPreviews: (UltPreview | null)[] = new Array(8).fill(null);
+    conflictPreviews[earlyHero.slotIndex] = {
+      ...earlyPreviews[earlyHero.slotIndex]!,
+      hitCount: 5,
+      ultConflict: true,
+    };
+    const conflictTip = guide.getActiveTip(readyW1Snap, conflictPreviews);
+    expect(conflictTip?.id).toBe('manual_ult');
+    expect(conflictTip?.title).not.toContain('等聚怪');
+
+    // Entering Wave 2 with 0 ult casts must NOT swallow manual_ult
+    guide.syncFromSnapshot({
+      ...w1Snap,
+      wave: 2,
+      stats: { ...w1Snap.stats, ultCasts: 0, perfectUlts: 0 },
+    });
+    expect(guide.isCompleted('manual_ult')).toBe(false);
+
+    guide.syncFromSnapshot(
+      { ...w1Snap, stats: { ...w1Snap.stats, ultCasts: 1, perfectUlts: 0 } },
+      [
+        {
+          type: 'ult_impact',
+          tick: w1Snap.tick,
+          heroId: earlyHero.id,
+          color: HERO_DEFS[earlyHero.id].color,
+          x: 320,
+          y: 145,
+          radius: 120,
+          hitCount: 1,
+          timingGrade: 'early',
+          energyRefund: 0,
+        },
+      ],
+    );
+    expect(guide.isCompleted('manual_ult')).toBe(false);
+
+    guide.syncFromSnapshot(
+      { ...w1Snap, stats: { ...w1Snap.stats, ultCasts: 2, perfectUlts: 0 } },
+      [
+        {
+          type: 'ult_impact',
+          tick: w1Snap.tick + 1,
+          heroId: earlyHero.id,
+          color: HERO_DEFS[earlyHero.id].color,
+          x: 320,
+          y: 145,
+          radius: 120,
+          hitCount: 3,
+          timingGrade: 'good',
+          energyRefund: 0,
+        },
+      ],
+    );
+    expect(guide.isCompleted('manual_ult')).toBe(true);
+
+    // 4. Boss telegraph Guide 5/5 distinguishes 0 ready breakers vs exact ready breaker hotkeys
+    const bossSim = new RunelineSim(7205, {
+      starterHeroes: ['jinge', 'xuanpan', 'linyan'],
+      starterRunes: ['rune_wave_charge'],
+      waveSet: 'm1_full',
+      startWave: 5,
+    });
+    bossSim.issueCommand({ type: 'start_wave' });
+    let telegraphSnap = bossSim.getSnapshot();
+    for (let i = 0; i < TICK_RATE * 25; i++) {
+      bossSim.step(1);
+      telegraphSnap = bossSim.getSnapshot();
+      if (telegraphSnap.anyBossTelegraph) break;
+    }
+    expect(telegraphSnap.anyBossTelegraph).toBe(true);
+
+    const noBreakerTip = guide.getActiveTip(telegraphSnap, new Array(8).fill(null));
+    expect(noBreakerTip?.id).toBe('boss_interrupt');
+    expect(noBreakerTip?.tone).toBe('danger');
+    expect(noBreakerTip?.title).toContain('暂无满能');
+    expect(noBreakerTip?.message).toContain('留 1 名满能');
+
+    const breakerPreviews: (UltPreview | null)[] = new Array(8).fill(null);
+    breakerPreviews[1] = {
+      slotIndex: 1,
+      heroId: 'xuanpan',
+      x: 360,
+      y: 145,
+      radius: 135,
+      hitCount: 2,
+      comboCount: 0,
+      maxDangerRatio: 0.3,
+      grade: 'perfect',
+      damageMult: 1.5,
+      refundEnergy: 22,
+      label: '破阵绝机',
+      willInterruptBoss: true,
+    };
+    const customBossKeys = { ...DEFAULT_KEYBINDINGS, slot2: 'KeyB' };
+    const readyBreakerTip = guide.getActiveTip(telegraphSnap, breakerPreviews, customBossKeys);
+    expect(readyBreakerTip?.id).toBe('boss_interrupt');
+    expect(readyBreakerTip?.tone).toBe('danger');
+    expect(readyBreakerTip?.title).toContain('[B]');
+    expect(readyBreakerTip?.message).toContain('[B]');
+  });
 });
