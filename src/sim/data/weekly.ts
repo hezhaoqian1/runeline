@@ -35,6 +35,8 @@ export const ALL_WEEKLY_MUTATOR_IDS: readonly WeeklyMutatorId[] = [
   'mut_bastion_fervor',
   'mut_overcharge_tide',
   'mut_ideal_resonance',
+  'mut_chain_detonation',
+  'mut_execution_window',
 ];
 
 export const WEEKLY_MUTATOR_DEFS: Readonly<Record<WeeklyMutatorId, WeeklyMutatorDef>> = {
@@ -149,6 +151,22 @@ export const WEEKLY_MUTATOR_DEFS: Readonly<Record<WeeklyMutatorId, WeeklyMutator
     color: 'gold',
     desc: '部署在绝配地形（含镜湖跨岸镜映共享绝配地形）的英雄获得 +12% 暴击率、+15% 护甲穿透与 +10% 回能；错配地形英雄直伤与大招 -15%，且全敌血量 +12%',
     counterHint: '备战严格按高台/隘口/泉眼绝配换位（镜湖双渡亦可借跨岸镜映触发同调），避开错配减伤惩罚',
+  },
+  mut_chain_detonation: {
+    id: 'mut_chain_detonation',
+    name: '蚀痕殉爆',
+    shortTag: '带负面状态阵亡16%真伤殉爆(1.35×碎盾) · 敌血+14%/速+8%',
+    color: 'vermilion',
+    desc: '携带灼烧/减速/冰封/破甲/易伤的非召唤敌阵亡时，触发 95px 无视护甲殉爆（16% 最大生命，1.35× 碎盾，随波次封顶且至多连锁 1 代）；但全敌血量 +14% 且移速 +8%',
+    counterHint: '高频铺开灼烧、霜缓、破甲或易伤并在隘口/双渡桥聚怪，靠连环真伤殉爆撕碎重盾群潮',
+  },
+  mut_execution_window: {
+    id: 'mut_execution_window',
+    name: '破壳斩势',
+    shortTag: '≤45%血直伤/大招+28%·普攻暴击+15%/暴伤+25% · ≥70%血减伤18%/敌血+10%',
+    color: 'vermilion',
+    desc: '对生命 ≤45% 目标的直伤与大招 +28%，且普攻/溅射额外 +15% 暴击率（上限 95%）与 +25% 暴击伤害；但对生命 ≥70% 目标的直伤与大招 -18%，且全敌血量 +10%',
+    counterHint: '前段善用灼烧持续伤或集火压穿 70% 护壳，压入 45% 斩杀线后以高暴击与爆发大招一举清场',
   },
 };
 

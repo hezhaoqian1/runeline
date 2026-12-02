@@ -129,6 +129,10 @@ const BURN_EXPLODE_CAP = 75;
 const RUNE_BURN_EXPLODE_CAP = 55;
 const COMBINED_BURN_EXPLODE_CAP = 110;
 const MAX_BURN_EXPLOSIONS_PER_TICK = 16;
+const MUT_CHAIN_DETONATION_RADIUS = 95;
+const MUT_CHAIN_DETONATION_RATIO = 0.16;
+const MUT_CHAIN_DETONATION_CAP = 95;
+const MUT_CHAIN_DETONATION_SHIELD_MULT = 1.35;
 const BLADE_FOURTH_CLEAVE_RADIUS = 92;
 const BLADE_FOURTH_CLEAVE_RATIO = 0.7;
 const BLADE_CRIT_CLEAVE_RADIUS = 84;
@@ -506,6 +510,9 @@ export class RunelineSim {
   private currentBurnExplosionGen = -1;
   private burnExplosionsThisTick = 0;
   private pendingBurnExplosions: BurnExplosionItem[] = [];
+  private currentMutDetonationGen = -1;
+  private mutDetonationsThisTick = 0;
+  private pendingMutDetonations: BurnExplosionItem[] = [];
 
   private spawnQueue: SpawnEntry[] = [];
   private spawnCursor = 0;
@@ -4223,6 +4230,7 @@ export class RunelineSim {
 
     this.tick += 1;
     this.burnExplosionsThisTick = 0;
+    this.mutDetonationsThisTick = 0;
     if (this.phase !== 'wave') return;
 
     this.processSpawns();
@@ -4325,6 +4333,12 @@ export class RunelineSim {
     if (this.hasWeeklyMutator('mut_ideal_resonance')) {
       rawHp *= 1.12;
     }
+    if (this.hasWeeklyMutator('mut_chain_detonation')) {
+      rawHp *= 1.14;
+    }
+    if (this.hasWeeklyMutator('mut_execution_window')) {
+      rawHp *= 1.1;
+    }
     if (!def.isBoss && this.hasAscensionMapLeyline('leyline_spiral_vortex')) {
       rawHp *= 1.06;
     }
@@ -4410,7 +4424,8 @@ export class RunelineSim {
     const weeklySpeedMult =
       (this.hasWeeklyMutator('mut_turbo_energy') ? 1.15 : 1) *
       (this.hasWeeklyMutator('mut_ascendant_stars') ? 1.06 : 1) *
-      (this.hasWeeklyMutator('mut_aftershock_pulse') ? 1.08 : 1);
+      (this.hasWeeklyMutator('mut_aftershock_pulse') ? 1.08 : 1) *
+      (this.hasWeeklyMutator('mut_chain_detonation') ? 1.08 : 1);
     const leylineSpeedMult = this.hasAscensionMapLeyline('leyline_spring_echo')
       ? 1.04
       : this.hasAscensionMapLeyline('leyline_mirror_tide')
@@ -6465,6 +6480,16 @@ export class RunelineSim {
         dmg *= rBonus.vsLowHpDamageMult;
       }
 
+      // 每周奇局·破壳斩势 (mut_execution_window): direct/ult hits -18% vs >=70% HP, +28% vs <=45% HP
+      const hasExecWindowMut = isDirectHit && this.hasWeeklyMutator('mut_execution_window');
+      if (hasExecWindowMut) {
+        if (hpRatio >= 0.7) {
+          dmg *= 0.82;
+        } else if (hpRatio <= 0.45) {
+          dmg *= 1.28;
+        }
+      }
+
       // 背水玄符 low gate HP (<=60% maxBaseHp: 12 on 寻常 / 10 on 墨劫 / 8 on 绝境) team damage bonus
       if (this.baseHp <= Math.round(this.maxBaseHp * 0.6) && rBonus.lowGateHpDamageMult > 1) {
         dmg *= rBonus.lowGateHpDamageMult;
@@ -6536,6 +6561,7 @@ export class RunelineSim {
         hero && this.hasWeeklyMutator('mut_ideal_resonance') && this.isHeroIdealResonant(hero)
           ? 0.12
           : 0;
+      const execWindowCrit = hasExecWindowMut && hpRatio <= 0.45 ? 0.15 : 0;
       const totalCritChance = Math.min(
         0.95,
         syn.critChance +
@@ -6545,11 +6571,13 @@ export class RunelineSim {
           mirrorLeylineCrit +
           bastionFervorCrit +
           bossEliteRuneCrit +
-          idealResCrit,
+          idealResCrit +
+          execWindowCrit,
       );
       if (canCrit && totalCritChance > 0 && this.rng.next() < totalCritChance) {
         isCrit = true;
-        dmg *= Math.max(syn.critMult, minCritMult) + rBonus.critDamageBonus;
+        const execWindowCritDmg = hasExecWindowMut && hpRatio <= 0.45 ? 0.25 : 0;
+        dmg *= Math.max(syn.critMult, minCritMult) + rBonus.critDamageBonus + execWindowCritDmg;
       }
 
       // 霜(6) brittle current-HP bonus damage added AFTER crit/multipliers, scaling sublinearly with wave hpScale
@@ -6846,7 +6874,7 @@ export class RunelineSim {
         : hasSynergyBurnExplode
           ? BURN_EXPLODE_CAP
           : RUNE_BURN_EXPLODE_CAP;
-    const nextGen = this.currentBurnExplosionGen + 1;
+    const nextGen = Math.max(this.currentBurnExplosionGen, this.currentMutDetonationGen) + 1;
     if (
       wasBurning &&
       burnExplodeRatio > 0 &&
@@ -6945,6 +6973,116 @@ export class RunelineSim {
         } finally {
           this.pendingBurnExplosions.length = 0;
           this.currentBurnExplosionGen = -1;
+        }
+      }
+    }
+
+    // 每周奇局·蚀痕殉爆 (mut_chain_detonation): debuffed non-summon deaths trigger armor-ignoring 16% maxHp AoE (1.35x vs shields, max 1 chain gen, max 16/tick)
+    const hadMutDetonationDebuff =
+      wasBurning ||
+      enemy.burnTimer > 0 ||
+      enemy.slowTimer > 0 ||
+      enemy.freezeTimer > 0 ||
+      enemy.armorBreakTimer > 0 ||
+      enemy.basicArmorShredTimer > 0 ||
+      enemy.vulnTimer > 0;
+    const nextMutGen = Math.max(this.currentMutDetonationGen, this.currentBurnExplosionGen) + 1;
+    if (
+      !enemy.isSummon &&
+      this.hasWeeklyMutator('mut_chain_detonation') &&
+      hadMutDetonationDebuff &&
+      nextMutGen <= 1 &&
+      this.mutDetonationsThisTick < MAX_BURN_EXPLOSIONS_PER_TICK
+    ) {
+      this.pendingMutDetonations.push({
+        x: enemy.x,
+        y: enemy.y,
+        maxHp: enemy.maxHp,
+        hpScale: enemy.hpScale,
+        isBoss: enemy.isBoss,
+        killerHeroId,
+        killerInstanceId,
+        generation: nextMutGen,
+      });
+
+      if (this.currentMutDetonationGen === -1) {
+        try {
+          let cursor = 0;
+          const rSq = MUT_CHAIN_DETONATION_RADIUS * MUT_CHAIN_DETONATION_RADIUS;
+          while (
+            cursor < this.pendingMutDetonations.length &&
+            this.mutDetonationsThisTick < MAX_BURN_EXPLOSIONS_PER_TICK
+          ) {
+            const item = this.pendingMutDetonations[cursor++]!;
+            this.currentMutDetonationGen = item.generation;
+            this.mutDetonationsThisTick += 1;
+            const genMult = item.generation === 0 ? 1.0 : 0.5;
+            const effectiveScale = item.isBoss
+              ? Math.max(item.hpScale, item.maxHp / 250)
+              : item.hpScale;
+            const scaledCap =
+              MUT_CHAIN_DETONATION_CAP * Math.max(1, Math.pow(effectiveScale, 0.72) * 0.42);
+            const explodeDmg =
+              Math.min(scaledCap, item.maxHp * MUT_CHAIN_DETONATION_RATIO) * genMult;
+
+            let explosionTotalDmg = 0;
+            let firstVictimId = -1;
+            const initialEnemyCount = this.enemies.length;
+            for (let i = 0; i < initialEnemyCount; i++) {
+              const other = this.enemies[i]!;
+              if (other.hp <= 0 || other.leaked) continue;
+              if (distSq(other.x, other.y, item.x, item.y) <= rSq) {
+                const otherWasBurning = other.burnTimer > 0;
+                const otherDeathwardSealed =
+                  otherWasBurning || other.freezeTimer > 0 || other.vulnTimer > 0;
+                const res = this.applyDamageCore(
+                  other,
+                  explodeDmg,
+                  item.killerHeroId,
+                  item.killerInstanceId,
+                  true,
+                  0,
+                  false,
+                  0,
+                  0,
+                  false,
+                  false,
+                  true,
+                  MUT_CHAIN_DETONATION_SHIELD_MULT,
+                );
+                if (res.finalDamage > 0) {
+                  this.revealStealthOnHit(other, AOE_REVEAL_SEC);
+                  explosionTotalDmg += res.finalDamage;
+                  if (firstVictimId < 0) firstVictimId = other.id;
+                }
+                if (res.killed) {
+                  this.onEnemyKilled(
+                    other,
+                    item.killerHeroId,
+                    item.killerInstanceId,
+                    otherWasBurning,
+                    otherDeathwardSealed,
+                  );
+                }
+              }
+            }
+            if (explosionTotalDmg > 0 && firstVictimId >= 0) {
+              this.events.push({
+                type: 'damage',
+                tick: this.tick,
+                heroId: item.killerHeroId,
+                enemyId: firstVictimId,
+                x: item.x,
+                y: item.y,
+                amount: explosionTotalDmg,
+                source: 'synergy',
+                color: HERO_DEFS[item.killerHeroId].color,
+              });
+            }
+          }
+        } finally {
+          this.pendingMutDetonations.length = 0;
+          this.currentMutDetonationGen = -1;
         }
       }
     }
