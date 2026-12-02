@@ -607,7 +607,11 @@ export type PuzzleTrialId =
   | 'pz_21_interrupt_surge_twin'
   | 'pz_22_mirror_harmony_tri'
   | 'pz_23_pierce_afterburn_shatter'
-  | 'pz_24_echo_reservoir_crescendo';
+  | 'pz_24_echo_reservoir_crescendo'
+  | 'pz_25_overcharge_tide_spring'
+  | 'pz_26_mirror_ideal_rescue'
+  | 'pz_27_mirror_overcharge_twin'
+  | 'pz_28_mirror_dual_resonance_finale';
 
 export interface PuzzleHeroPlacement {
   readonly slotIndex: number;
