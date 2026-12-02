@@ -54,6 +54,8 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
       'rune_ult_tri_refund',
       'rune_boss_slayer',
       'rune_ink_breaker',
+      'rune_echo_reservoir',
+      'rune_mirror_harmony',
       'rune_tri_terrain',
     ],
     preferredTerrainWeight: { choke: 1.35, spring: 1.05, highland: 0.95 },
@@ -75,8 +77,11 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
       'rune_debuff_surge',
       'rune_ink_breaker',
       'rune_combo_tempo',
+      'rune_echo_reservoir',
+      'rune_interrupt_surge',
       'rune_boss_slayer',
       'rune_craft_ledger',
+      'rune_mirror_harmony',
       'rune_wave_charge',
       'rune_kill_siphon',
       'rune_tri_terrain',
@@ -100,6 +105,9 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
       'rune_debuff_surge',
       'rune_sky_hunter',
       'rune_combo_tempo',
+      'rune_echo_reservoir',
+      'rune_pierce_afterburn',
+      'rune_mirror_harmony',
       'rune_keen_blade',
       'rune_wide_seal',
       'rune_execute_seal',
@@ -119,10 +127,13 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
       'rune_ink_breaker',
       'rune_keen_blade',
       'rune_crit_edge',
+      'rune_pierce_afterburn',
       'rune_pierce_stone',
       'rune_debuff_surge',
       'rune_combo_tempo',
       'rune_boss_slayer',
+      'rune_interrupt_surge',
+      'rune_mirror_harmony',
       'rune_sky_hunter',
       'rune_execute_seal',
       'rune_craft_ledger',
@@ -149,6 +160,8 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
       'rune_ink_breaker',
       'rune_shield_bulwark',
       'rune_boss_slayer',
+      'rune_interrupt_surge',
+      'rune_mirror_harmony',
       'rune_debuff_surge',
       'rune_vanguard_oath',
       'rune_jade_repair',
@@ -401,6 +414,23 @@ export function scoreRuneForArchetype(
   if (runeId === 'rune_craft_ledger') {
     if (snapshot.runes.length >= 5) score += 3;
     else if (snapshot.runes.length >= 3) score += 1;
+  }
+  if (runeId === 'rune_interrupt_surge') {
+    if (snapshot.wave >= 14 || snapshot.difficulty !== 'normal') score += 5;
+  }
+  if (runeId === 'rune_mirror_harmony') {
+    const highSynCount = snapshot.synergies.filter((s) => s.activeTier >= 4).length;
+    if (highSynCount >= 2) score += 8;
+    else if (highSynCount >= 1) score += 4;
+    else if (snapshot.wave >= 12) score -= 4;
+  }
+  if (runeId === 'rune_pierce_afterburn') {
+    const singleCount = snapshot.heroes.filter((h) => HERO_DEFS[h.id].splashRadius === 0).length;
+    if (singleCount >= 2) score += 6;
+    else if (singleCount === 0) score -= 5;
+  }
+  if (runeId === 'rune_echo_reservoir') {
+    if (owned.has('rune_overcharge_amp') || owned.has('rune_perfect_echo')) score += 6;
   }
   if (snapshot.weeklyMutators.includes('mut_status_amplify')) {
     if (

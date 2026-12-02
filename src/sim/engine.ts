@@ -467,6 +467,7 @@ export class RunelineSim {
   private endlessSymbiosisTimer = 0;
   private endlessRallyTimer = 0;
   private mutAftershockShieldTimer = 0;
+  private echoReservoirTimer = 0;
   private waveTime = 0;
   private baseHp: number;
   private maxBaseHp: number;
@@ -1545,6 +1546,10 @@ export class RunelineSim {
         h = mixFnvInt(h, 0x4d53484c);
         h = mixFnvFloat(h, this.mutAftershockShieldTimer);
       }
+    }
+    if (this.echoReservoirTimer > 0) {
+      h = mixFnvInt(h, 0x4543484f);
+      h = mixFnvFloat(h, this.echoReservoirTimer);
     }
     if (this.waveVeiledFirstSeen.size > 0) {
       h = mixFnvInt(h, 0x5646534e);
@@ -2713,6 +2718,7 @@ export class RunelineSim {
     this.endlessSymbiosisTimer = this.hasEndlessAffix('lotus_symbiosis') ? 6.0 : 0;
     this.endlessRallyTimer = this.hasEndlessAffix('banner_vanguard') ? 7.0 : 0;
     this.mutAftershockShieldTimer = this.hasWeeklyMutator('mut_aftershock_pulse') ? 8.0 : 0;
+    this.echoReservoirTimer = 0;
     this.waveTime = 0;
     this.phase = 'wave';
 
@@ -3887,6 +3893,12 @@ export class RunelineSim {
           const mirrorEnergy = this.hasAscensionMapLeyline('leyline_mirror_tide') ? 10 : 6;
           this.grantCappedAllyEnergy(mirrorPartner, mirrorEnergy);
         }
+        if (
+          rBonus.perfectUltEchoBuffSec > 0 &&
+          (evalRes.effectiveHitCount >= 4 || evalRes.comboCount > 0)
+        ) {
+          this.echoReservoirTimer = Math.max(this.echoReservoirTimer, rBonus.perfectUltEchoBuffSec);
+        }
       }
     }
 
@@ -4097,6 +4109,18 @@ export class RunelineSim {
     if (this.hasWeeklyMutator('mut_overclock_boss')) {
       this.applyAuraVuln(enemy, 0.35, 3.0, true);
     }
+    const rBonus = this.cachedRuneBonuses;
+    if (rBonus.bossInterruptVulnSec > 0) {
+      this.applyAuraVuln(enemy, 0.25, rBonus.bossInterruptVulnSec, true);
+    }
+    if (rBonus.bossInterruptTeamEnergy > 0) {
+      for (let i = 0; i < this.slots.length; i++) {
+        const h = this.slots[i];
+        if (h) {
+          this.addHeroEnergy(h, rBonus.bossInterruptTeamEnergy, true);
+        }
+      }
+    }
     if (this.endlessBloodForgeStacks > 0) {
       this.baseHp = Math.min(this.maxBaseHp, this.baseHp + this.endlessBloodForgeStacks);
       const teamEnergyGain = 10 * this.endlessBloodForgeStacks;
@@ -4198,6 +4222,12 @@ export class RunelineSim {
       this.normalComboPayoffCooldown = Math.max(0, this.normalComboPayoffCooldown - DT);
       if (this.normalComboPayoffCooldown <= EPS) {
         this.normalComboPayoffCooldown = 0;
+      }
+    }
+    if (this.echoReservoirTimer > 0) {
+      this.echoReservoirTimer = Math.max(0, this.echoReservoirTimer - DT);
+      if (this.echoReservoirTimer <= EPS) {
+        this.echoReservoirTimer = 0;
       }
     }
 
@@ -4665,13 +4695,24 @@ export class RunelineSim {
       }
     }
 
-    // 连环阵印符、化劲筑垣符与青崖三才镇岳阵 for delayed fire ult perfect timing
-    if (canSetup && evalRes.grade === 'perfect' && this.mapDef.id === 'mirror_crossing') {
-      const caster = this.findHeroByInstance(zone.heroInstanceId, zone.heroId);
-      const mirrorPartner = caster ? this.getMirrorLinkedPartner(caster.slotIndex) : null;
-      if (mirrorPartner) {
-        const mirrorEnergy = this.hasAscensionMapLeyline('leyline_mirror_tide') ? 10 : 6;
-        this.grantCappedAllyEnergy(mirrorPartner, mirrorEnergy);
+    // 连环阵印符、化劲筑垣符、余韵蓄灵符与青崖三才镇岳阵 for delayed fire ult perfect timing
+    if (canSetup && evalRes.grade === 'perfect') {
+      if (this.mapDef.id === 'mirror_crossing') {
+        const caster = this.findHeroByInstance(zone.heroInstanceId, zone.heroId);
+        const mirrorPartner = caster ? this.getMirrorLinkedPartner(caster.slotIndex) : null;
+        if (mirrorPartner) {
+          const mirrorEnergy = this.hasAscensionMapLeyline('leyline_mirror_tide') ? 10 : 6;
+          this.grantCappedAllyEnergy(mirrorPartner, mirrorEnergy);
+        }
+      }
+      if (
+        this.cachedRuneBonuses.perfectUltEchoBuffSec > 0 &&
+        (evalRes.effectiveHitCount >= 4 || evalRes.comboCount > 0)
+      ) {
+        this.echoReservoirTimer = Math.max(
+          this.echoReservoirTimer,
+          this.cachedRuneBonuses.perfectUltEchoBuffSec,
+        );
       }
     }
     if (evalRes.grade === 'perfect') {
@@ -5582,6 +5623,7 @@ export class RunelineSim {
               ? casterBonus.energyRateMult + this.cachedRuneBonuses.springExtraEnergy + springLeylineBonus
               : casterBonus.energyRateMult;
           const weeklyEnergyMult = this.hasWeeklyMutator('mut_turbo_energy') ? 1.35 : 1;
+          const echoEnergyMult = this.echoReservoirTimer > 0 ? 1.2 : 1;
           this.addHeroEnergy(
             caster,
             1.5 *
@@ -5589,7 +5631,8 @@ export class RunelineSim {
               this.cachedBonuses.energyRateMult *
               this.cachedRuneBonuses.energyGainMult *
               (1 + this.endlessEnergyRateBonus) *
-              weeklyEnergyMult,
+              weeklyEnergyMult *
+              echoEnergyMult,
             true,
           );
         }
@@ -5603,6 +5646,7 @@ export class RunelineSim {
               ? casterBonus.energyRateMult + this.cachedRuneBonuses.springExtraEnergy + springLeylineBonus
               : casterBonus.energyRateMult;
           const weeklyEnergyMult = this.hasWeeklyMutator('mut_turbo_energy') ? 1.35 : 1;
+          const echoEnergyMult = this.echoReservoirTimer > 0 ? 1.2 : 1;
           this.addHeroEnergy(
             caster,
             1.8 *
@@ -5610,7 +5654,8 @@ export class RunelineSim {
               this.cachedBonuses.energyRateMult *
               this.cachedRuneBonuses.energyGainMult *
               (1 + this.endlessEnergyRateBonus) *
-              weeklyEnergyMult,
+              weeklyEnergyMult *
+              echoEnergyMult,
             true,
           );
         }
@@ -5893,18 +5938,37 @@ export class RunelineSim {
     this.syncEnemyDerivedVuln(enemy);
   }
 
+  private getHighTierSynergyStacks(): number {
+    let count = 0;
+    for (let i = 0; i < this.cachedSynergies.length; i++) {
+      if (this.cachedSynergies[i]!.activeTier >= 4) count += 1;
+    }
+    return Math.min(3, count);
+  }
+
   private updateHeroes(): void {
     const rBonus = this.cachedRuneBonuses;
     const terrainResonanceAtkSpeed =
       this.endlessTerrainResonanceStacks > 0 ? 1 + this.endlessTerrainResonanceStacks * 0.15 : 1;
+    const highSynStacks =
+      rBonus.highSynergyAtkSpdBonus > 0 ? this.getHighTierSynergyStacks() : 0;
+    const highSynAtkSpeed =
+      highSynStacks > 0 ? 1 + highSynStacks * rBonus.highSynergyAtkSpdBonus : 1;
+    const echoAtkSpeed = this.echoReservoirTimer > 0 ? 1.16 : 1;
     const teamAtkSpeedMult =
-      this.cachedBonuses.attackSpeedMult * rBonus.attackSpeedMult * terrainResonanceAtkSpeed;
+      this.cachedBonuses.attackSpeedMult *
+      rBonus.attackSpeedMult *
+      terrainResonanceAtkSpeed *
+      highSynAtkSpeed *
+      echoAtkSpeed;
     const weeklyEnergyMult = this.hasWeeklyMutator('mut_turbo_energy') ? 1.35 : 1;
+    const echoEnergyMult = this.echoReservoirTimer > 0 ? 1.2 : 1;
     const teamEnergyRateMult =
       this.cachedBonuses.energyRateMult *
       rBonus.energyGainMult *
       (1 + this.endlessEnergyRateBonus) *
-      weeklyEnergyMult;
+      weeklyEnergyMult *
+      echoEnergyMult;
 
     for (let i = 0; i < this.slots.length; i++) {
       const hero = this.slots[i];
@@ -6035,6 +6099,7 @@ export class RunelineSim {
     this.endlessSymbiosisTimer = 0;
     this.endlessRallyTimer = 0;
     this.mutAftershockShieldTimer = 0;
+    this.echoReservoirTimer = 0;
 
     this.events.push({
       type: 'wave_cleared',
@@ -6255,6 +6320,12 @@ export class RunelineSim {
       if (isDirectHit && rBonus.runeCountDamageMult > 1) {
         dmg *= rBonus.runeCountDamageMult;
       }
+      if (isDirectHit && rBonus.highSynergyDmgBonus > 0) {
+        const highSynStacks = this.getHighTierSynergyStacks();
+        if (highSynStacks > 0) {
+          dmg *= 1 + highSynStacks * rBonus.highSynergyDmgBonus;
+        }
+      }
       if (this.endlessGlobalDamageMult > 1) {
         dmg *= this.endlessGlobalDamageMult;
       }
@@ -6413,6 +6484,10 @@ export class RunelineSim {
         this.hasWeeklyMutator('mut_bastion_fervor') && this.gateShield > 0
           ? Math.min(8, this.gateShield) * 0.04
           : 0;
+      const bossEliteRuneCrit =
+        (enemy.isBoss || enemy.isElite) && rBonus.vsBossEliteCritChance > 0
+          ? rBonus.vsBossEliteCritChance
+          : 0;
       const totalCritChance = Math.min(
         0.95,
         syn.critChance +
@@ -6420,7 +6495,8 @@ export class RunelineSim {
           extraCritChance +
           pactCritBonus +
           mirrorLeylineCrit +
-          bastionFervorCrit,
+          bastionFervorCrit +
+          bossEliteRuneCrit,
       );
       if (canCrit && totalCritChance > 0 && this.rng.next() < totalCritChance) {
         isCrit = true;
@@ -6454,9 +6530,21 @@ export class RunelineSim {
       this.hasAscensionMapLeyline('leyline_highland_pierce')
         ? 0.28
         : 0;
+    const isSingleTargetBasic =
+      isDirectHit &&
+      !isUltSource &&
+      !skipBonusStacks &&
+      hero !== null &&
+      HERO_DEFS[hero.id].splashRadius === 0;
+    const singleCritPen = isCrit && isSingleTargetBasic ? rBonus.singleCritArmorPen : 0;
     const totalPen = Math.min(
       1,
-      syn.armorPenetration + rBonus.armorPenetration + controlledPen + extraArmorPen + leylineHighlandPen,
+      syn.armorPenetration +
+        rBonus.armorPenetration +
+        controlledPen +
+        extraArmorPen +
+        leylineHighlandPen +
+        singleCritPen,
     );
     const effectiveArmor = baseArmor * (1 - totalPen);
     let finalDamage = ignoreArmor ? dmg : dmg * (100 / (100 + effectiveArmor));
@@ -6467,6 +6555,23 @@ export class RunelineSim {
     let dealt = 0;
     let remainingDmg = finalDamage;
     // Enemy barrier shield absorbs damage before HP; manual ults deal 1.5x shatter damage (2.0x on Ascension 破阵绝机, 1.0x on early/conflict!)
+    // 裂甲追星符: single-target basic crits strip 18% current shield (min 12) before remaining damage hits shield/HP
+    if (
+      enemy.shield > 0 &&
+      remainingDmg > 0 &&
+      isCrit &&
+      isSingleTargetBasic &&
+      rBonus.singleCritShieldBreakRatio > 0
+    ) {
+      const extraBreak = Math.min(
+        enemy.shield,
+        Math.max(12, enemy.shield * rBonus.singleCritShieldBreakRatio),
+      );
+      enemy.shield -= extraBreak;
+      if (enemy.shield <= EPS) enemy.shield = 0;
+      dealt += extraBreak;
+      finalDamage += extraBreak;
+    }
     // 破墨镇盾符 (rune_ink_breaker) & 望星雪岭高台地脉 multiplicatively amplify direct/splash/ult shield shatter
     if (enemy.shield > 0 && remainingDmg > 0) {
       const baseShieldFactor = isUltSource ? this.activeUltShieldShatterMult : extraShieldMult;

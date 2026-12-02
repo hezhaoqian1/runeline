@@ -415,7 +415,7 @@ describe('M5-2: Post-wave 3-choose-1 2-second readability preview & live impact 
   });
 
   it('M17-2: eliminates ALL 16 generic fallbacks across all 48 runes with live numeric board-specific impacts', () => {
-    expect(ALL_RUNE_IDS).toHaveLength(48);
+    expect(ALL_RUNE_IDS).toHaveLength(52);
 
     const makeRuneChoice = (runeId: RuneId, extra?: Partial<RewardChoice>): RewardChoice => {
       const def = RUNE_DEFS[runeId];

@@ -508,6 +508,62 @@ export const RUNE_DEFS: Readonly<Record<RuneId, RuneDef>> = {
     desc: '立刻获得 1 次重随；你每持有 1 枚符文（含本符），全队直接与技能伤害额外 +1.5%（最高叠加至 +12%）。',
     effects: { damagePerRuneBonus: 0.015, grantRerolls: 1 },
   },
+
+  // ===== Block 18: 4 Capstone Build-Defining Runes (indices 48..51, total 52 runes) =====
+  rune_interrupt_surge: {
+    id: 'rune_interrupt_surge',
+    name: '断势回澜符',
+    category: 'mechanic',
+    rarity: 'epic',
+    color: 'cyan',
+    shortEffect: '首领破招全队+15能/3s易伤 · 精英暴+10%',
+    desc: '每次打断关底首领红警蓄力，全队立刻回能 15 且令首领额外陷入 3.0 秒 25% 易伤（可起手）；全队对精英与首领暴击率 +10%。',
+    effects: {
+      bossInterruptTeamEnergy: 15,
+      bossInterruptVulnSec: 3.0,
+      vsBossEliteCritChance: 0.1,
+    },
+  },
+  rune_mirror_harmony: {
+    id: 'rune_mirror_harmony',
+    name: '双契映灵符',
+    category: 'mechanic',
+    rarity: 'rare',
+    color: 'gold',
+    shortEffect: '每条4/6阶羁绊 +6%伤/+4%攻速(上限3层)',
+    desc: '场上每激活 1 条 4 阶或 6 阶羁绊，全队直接与技能伤害 +6%、攻速 +4%（最高计 3 条 = +18% 伤 / +12% 攻速）。',
+    effects: {
+      highSynergyDmgBonus: 0.06,
+      highSynergyAtkSpdBonus: 0.04,
+    },
+  },
+  rune_pierce_afterburn: {
+    id: 'rune_pierce_afterburn',
+    name: '裂甲追星符',
+    category: 'mechanic',
+    rarity: 'rare',
+    color: 'vermilion',
+    shortEffect: '单攻暴击再穿20%甲+碎18%当前盾 · 暴击+8%',
+    desc: '全队暴击率 +8%；单体普攻（非溅射）触发暴击时额外穿透 20% 护甲，并对带墨盾目标额外击碎 18% 当前墨盾（保底破盾 12）。',
+    effects: {
+      critChance: 0.08,
+      singleCritArmorPen: 0.2,
+      singleCritShieldBreakRatio: 0.18,
+    },
+  },
+  rune_echo_reservoir: {
+    id: 'rune_echo_reservoir',
+    name: '余韵蓄灵符',
+    category: 'mechanic',
+    rarity: 'epic',
+    color: 'cyan',
+    shortEffect: '绝机连携3s+16%速/+20%能 · 溢出+15',
+    desc: '全队大招溢出充能上限 +15；打出无灵脉冲突的破阵绝机且触发连携或命中 ≥4 敌时，全队获 3.0 秒「余韵」：攻速 +16%、回能 +20%。',
+    effects: {
+      extraOvercharge: 15,
+      perfectUltEchoBuffSec: 3.0,
+    },
+  },
 };
 
 export const ALL_RUNE_IDS: readonly RuneId[] = Object.keys(RUNE_DEFS) as RuneId[];
@@ -565,6 +621,14 @@ export function createEmptyRuneBonuses(): RuneBonuses {
     vsBurningDamageMult: 1.0,
     vsUltSetupDamageMult: 1.0,
     runeCountDamageMult: 1.0,
+    bossInterruptTeamEnergy: 0,
+    bossInterruptVulnSec: 0,
+    vsBossEliteCritChance: 0,
+    highSynergyDmgBonus: 0,
+    highSynergyAtkSpdBonus: 0,
+    singleCritArmorPen: 0,
+    singleCritShieldBreakRatio: 0,
+    perfectUltEchoBuffSec: 0,
   };
 }
 
@@ -616,6 +680,14 @@ export function computeRuneBonuses(ownedRunes: readonly RuneId[]): RuneBonuses {
   let vsBurningDamageMult = 1.0;
   let vsUltSetupDamageMult = 1.0;
   let damagePerRuneBonus = 0;
+  let bossInterruptTeamEnergy = 0;
+  let bossInterruptVulnSec = 0;
+  let vsBossEliteCritChance = 0;
+  let highSynergyDmgBonus = 0;
+  let highSynergyAtkSpdBonus = 0;
+  let singleCritArmorPen = 0;
+  let singleCritShieldBreakRatio = 0;
+  let perfectUltEchoBuffSec = 0;
 
   for (let i = 0; i < ownedRunes.length; i++) {
     const e = RUNE_DEFS[ownedRunes[i]!].effects;
@@ -668,6 +740,18 @@ export function computeRuneBonuses(ownedRunes: readonly RuneId[]): RuneBonuses {
     if (e.vsBurningDamageMult) vsBurningDamageMult += e.vsBurningDamageMult;
     if (e.vsUltSetupDamageMult) vsUltSetupDamageMult += e.vsUltSetupDamageMult;
     if (e.damagePerRuneBonus) damagePerRuneBonus += e.damagePerRuneBonus;
+    if (e.bossInterruptTeamEnergy) bossInterruptTeamEnergy += e.bossInterruptTeamEnergy;
+    if (e.bossInterruptVulnSec) bossInterruptVulnSec = Math.max(bossInterruptVulnSec, e.bossInterruptVulnSec);
+    if (e.vsBossEliteCritChance) vsBossEliteCritChance += e.vsBossEliteCritChance;
+    if (e.highSynergyDmgBonus) highSynergyDmgBonus += e.highSynergyDmgBonus;
+    if (e.highSynergyAtkSpdBonus) highSynergyAtkSpdBonus += e.highSynergyAtkSpdBonus;
+    if (e.singleCritArmorPen) singleCritArmorPen += e.singleCritArmorPen;
+    if (e.singleCritShieldBreakRatio) {
+      singleCritShieldBreakRatio = Math.max(singleCritShieldBreakRatio, e.singleCritShieldBreakRatio);
+    }
+    if (e.perfectUltEchoBuffSec) {
+      perfectUltEchoBuffSec = Math.max(perfectUltEchoBuffSec, e.perfectUltEchoBuffSec);
+    }
   }
 
   const runeCountDamageMult =
@@ -721,5 +805,13 @@ export function computeRuneBonuses(ownedRunes: readonly RuneId[]): RuneBonuses {
     vsBurningDamageMult,
     vsUltSetupDamageMult,
     runeCountDamageMult,
+    bossInterruptTeamEnergy,
+    bossInterruptVulnSec,
+    vsBossEliteCritChance,
+    highSynergyDmgBonus,
+    highSynergyAtkSpdBonus,
+    singleCritArmorPen,
+    singleCritShieldBreakRatio,
+    perfectUltEchoBuffSec,
   };
 }

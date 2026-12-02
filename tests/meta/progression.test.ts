@@ -233,7 +233,7 @@ describe('M3: Meta persistence, progressive unlocks, daily challenge, and replay
     ]);
     expect(out1.newlyUnlockedHeroes).toEqual(['xingren', 'luodun', 'xuanshu', 'moyu', 'qingsuo']);
     expect(store.getUnlockedHeroes()).toHaveLength(15);
-    expect(store.getUnlockedRunes()).toHaveLength(37);
+    expect(store.getUnlockedRunes()).toHaveLength(38);
 
     // Run 2: Daily challenge victory on 2026-11-29 -> unlocks remaining 3 milestones & sets daily record
     const dailySim = new RunelineSim(dailySeedA, {
