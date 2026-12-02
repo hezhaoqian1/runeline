@@ -16,9 +16,12 @@
  * - v7: Block 8 four Ascension map-signature leylines (57130cc —
  *   leyline_tri_balance / leyline_spring_echo / leyline_highland_pierce / leyline_spiral_vortex
  *   on tier >= 2 non-puzzle runs; Normal & all 12 puzzles unchanged).
- * - v8 (CURRENT_BALANCE_VERSION): Tier-3 abyss_seal balance calibration (a128eb7 —
+ * - v8: Tier-3 abyss_seal balance calibration (a128eb7 —
  *   abyss_seal HP/armor/perfectUltBonusMult/veiled/deathward tuning & pz_06/pz_12 hpScale parity;
  *   Normal, Ink Tribulation, and the other 10 puzzles unchanged).
+ * - v9 (CURRENT_BALANCE_VERSION): Block 10 Endless mode deepening (4cfb7f2 —
+ *   2 new Endless affixes banner_vanguard/resonance_flux, 2 new Endless pacts pact_dual_echo/pact_blood_forge,
+ *   W31+ scaling 1.19->1.135 & W50+ staggered Twin-Boss waves; W1-30 campaign & all 12 puzzles unchanged).
  *
  * Bumping policy:
  * - DO increment (+1) when changes alter existing deterministic replays: existing hero/rune/synergy/enemy/boss
@@ -29,7 +32,7 @@
  *   and `weeklyMutators` in `replay.options` / `RL2-v3` bitmasks), or UI/render/audio/meta changes.
  */
 export const LEGACY_BALANCE_VERSION = 1;
-export const CURRENT_BALANCE_VERSION = 8;
+export const CURRENT_BALANCE_VERSION = 9;
 export const MAX_BALANCE_VERSION = 65535;
 
 export type BalanceVersionRelation = 'match' | 'older' | 'newer';
