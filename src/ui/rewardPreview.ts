@@ -259,6 +259,8 @@ function getRuneCategoryLabel(runeId: RuneId): string {
     eff.waveStartEnergy ||
     eff.ultDamageMult ||
     eff.vsUltSetupDamageMult ||
+    eff.perfectUltEchoBuffSec ||
+    eff.bossInterruptTeamEnergy ||
     eff.killEnergyBonus
   ) {
     return '大招连携';
@@ -269,6 +271,7 @@ function getRuneCategoryLabel(runeId: RuneId): string {
     eff.shieldDamageBonus ||
     eff.vsDebuffedDamageMult ||
     eff.vsBossEliteDamageMult ||
+    eff.singleCritArmorPen ||
     eff.vsArmoredDamageMult
   ) {
     return '战术克制';
@@ -395,11 +398,20 @@ function computeTeamAttackSpeedMult(snapshot: SimSnapshot, extraRuneAtkSpd = 0):
     snapshot.weeklyMutators.includes('mut_bastion_fervor') && snapshot.gateShield > 0
       ? 1 + Math.min(8, snapshot.gateShield) * 0.035
       : 1;
+  let highSynCount = 0;
+  for (let i = 0; i < snapshot.synergies.length; i++) {
+    if (snapshot.synergies[i]!.activeTier >= 4) highSynCount += 1;
+  }
+  const highSynAtkSpd =
+    snapshot.runeBonuses.highSynergyAtkSpdBonus > 0 && highSynCount > 0
+      ? 1 + Math.min(3, highSynCount) * snapshot.runeBonuses.highSynergyAtkSpdBonus
+      : 1;
   return (
     snapshot.synergyBonuses.attackSpeedMult *
     (snapshot.runeBonuses.attackSpeedMult + extraRuneAtkSpd) *
     terrainResAtkSpd *
-    bastionFervorAtkSpd
+    bastionFervorAtkSpd *
+    highSynAtkSpd
   );
 }
 
@@ -1232,11 +1244,18 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         : 40 + snapshot.runeBonuses.extraOvercharge;
       const afterAmpPer10 = snapshot.runeBonuses.overchargeAmpPer10 + eff.overchargeAmpPer10;
       const maxBonusPct = Math.round((overchargeBuffer / 10) * afterAmpPer10 * 100);
-      const hasSpringSurge = snapshot.runeBonuses.extraOvercharge > 0;
+      const hasSpringSurge = snapshot.runes.includes('rune_spring_surge');
+      const hasEchoReservoir = snapshot.runes.includes('rune_echo_reservoir');
       const springIds = snapshot.heroes.filter((h) => h.terrain === 'spring').map((h) => h.id);
-      if (hasSpringSurge) {
+      if (hasSpringSurge || hasEchoReservoir) {
+        const linkedLabel =
+          hasSpringSurge && hasEchoReservoir
+            ? '泉眼涌流+余韵蓄灵'
+            : hasSpringSurge
+              ? '泉眼涌流'
+              : '余韵蓄灵';
         return {
-          text: `蓄势上限 +${overchargeBuffer}能（最高大招 +${maxBonusPct}%）· 已联动泉眼涌流${springIds.length > 0 ? ` · 泉眼${springIds.length}名` : ''}`,
+          text: `蓄势上限 +${overchargeBuffer}能（最高大招 +${maxBonusPct}%）· 已联动${linkedLabel}${springIds.length > 0 ? ` · 泉眼${springIds.length}名` : ''}`,
           tone: 'good',
         };
       }
@@ -1376,6 +1395,63 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       return ids.length > 0
         ? { text: `当前破甲/易伤手：${ids.length} 名${formatHeroNameList(ids)}（追击+14%）`, tone: 'good' }
         : { text: '当前无破甲/易伤英雄（需搭配起手破防将）', tone: 'warn' };
+    }
+    if (eff.perfectUltEchoBuffSec) {
+      const curBuf = snapshot.heroes[0]
+        ? Math.max(0, snapshot.heroes[0].maxOvercharge - snapshot.heroes[0].maxEnergy)
+        : 40 + snapshot.runeBonuses.extraOvercharge;
+      const nextBuf = curBuf + (eff.extraOvercharge ?? 0);
+      const ampNote = snapshot.runeBonuses.overchargeAmpPer10 > 0 ? '（联动蓄势增伤）' : '';
+      return {
+        text: `溢出上限 +${curBuf}→+${nextBuf}${ampNote} · 绝机连携/≥4敌全队 3s +16%攻速/+20%回能`,
+        tone: 'good',
+      };
+    }
+    if (eff.bossInterruptTeamEnergy) {
+      return threats.hasBoss || threats.hasElite
+        ? {
+            text: `下波含首领/精英 · 破招全队+${eff.bossInterruptTeamEnergy}能/3s易伤25% · 攻坚暴击+10%`,
+            tone: 'good',
+          }
+        : {
+            text: `首领破招全队+${eff.bossInterruptTeamEnergy}能/3s易伤25% · 对精英/首领+10%暴击`,
+            tone: 'good',
+          };
+    }
+    if (eff.highSynergyDmgBonus) {
+      const activeHigh = snapshot.synergies.filter((s) => s.activeTier >= 4);
+      const stacks = Math.min(3, activeHigh.length);
+      if (stacks > 0) {
+        const dmgPct = Math.round(stacks * eff.highSynergyDmgBonus * 100);
+        const spdPct = Math.round(stacks * (eff.highSynergyAtkSpdBonus ?? 0) * 100);
+        const tagsStr = activeHigh.map((s) => `${s.tag}(${s.activeTier})`).join('/');
+        const capNote = activeHigh.length > 3 ? `（已达3层上限：${tagsStr}）` : `（${tagsStr}）`;
+        return {
+          text: `当前 ${activeHigh.length} 条高阶羁绊${capNote}：立刻 +${dmgPct}%伤 / +${spdPct}%攻速`,
+          tone: 'good',
+        };
+      }
+      return {
+        text: '当前 0 条 4/6 阶羁绊（凑出 4 阶起每条 +6%伤/+4%攻速，上限 3 层）',
+        tone: 'warn',
+      };
+    }
+    if (eff.singleCritArmorPen) {
+      const singleIds = snapshot.heroes.filter((h) => HERO_DEFS[h.id].splashRadius === 0).map((h) => h.id);
+      const curCritRaw = computeTeamCritChanceRaw(snapshot, 0);
+      const curCritPct = Math.round(Math.min(0.95, curCritRaw) * 100);
+      const nextCritPct = Math.round(Math.min(0.95, curCritRaw + (eff.critChance ?? 0)) * 100);
+      const atCap = curCritRaw >= 0.95;
+      if (singleIds.length === 0) {
+        return {
+          text: `当前无单体普攻英雄（仍享全队暴击 ${curCritPct}%→${nextCritPct}%）`,
+          tone: 'warn',
+        };
+      }
+      return {
+        text: `单体受益 ${singleIds.length} 名${formatHeroNameList(singleIds)}（暴击+20%穿甲/碎18%盾）· 暴击 ${curCritPct}%→${nextCritPct}%${atCap ? '（满上限）' : ''}`,
+        tone: atCap ? 'warn' : 'good',
+      };
     }
     if (eff.vsBossEliteDamageMult) {
       return threats.hasBoss || threats.hasElite
@@ -1717,6 +1793,14 @@ function getRuneCaveatLine(runeId: RuneId, snapshot: SimSnapshot): string {
       return '仅直击与大招碎盾生效，不含灼烧';
     case 'rune_craft_ledger':
       return '仅直伤/大招生效，上限+12%（8符封顶）';
+    case 'rune_interrupt_surge':
+      return '破招易伤可作连携起手；暴击仍受95%总上限约束';
+    case 'rune_mirror_harmony':
+      return '仅统计4阶与6阶羁绊（上限3条）；增伤不含灼烧DoT';
+    case 'rune_pierce_afterburn':
+      return '碎盾/额外穿甲仅单体普攻暴击生效（保底碎12盾）';
+    case 'rune_echo_reservoir':
+      return '需无灵脉冲突的破阵绝机触发，重复触发刷新3秒时长';
     default:
       return '';
   }
@@ -1763,6 +1847,7 @@ function computeRewardFitTag(
         runeId === 'rune_kill_siphon' ||
         runeId === 'rune_ult_tri_refund' ||
         runeId === 'rune_pierce_stone' ||
+        (runeId === 'rune_pierce_afterburn' && impact.text.includes('满上限')) ||
         Boolean(RUNE_DEFS[runeId].effects.bonusTag)
       ) {
         return { label: '⚠ 收益溢出', tone: 'warn' };
@@ -1802,6 +1887,8 @@ function computeRewardFitTag(
         eff.vsDebuffedDamageMult ||
         eff.vsUltSetupDamageMult ||
         eff.shieldedDamageMult ||
+        eff.singleCritArmorPen ||
+        eff.highSynergyDmgBonus ||
         eff.knockbackMult ||
         eff.splashSecondaryBonus ||
         eff.highStarDamageMult,
@@ -1811,6 +1898,7 @@ function computeRewardFitTag(
       impact.text.includes('联动') ||
       impact.text.includes('立刻生效') ||
       impact.text.includes('立刻 +10%伤') ||
+      impact.text.includes('高阶羁绊') ||
       impact.text.includes('锋(4)') ||
       impact.text.includes('叠影2') ||
       impact.text.includes('已达+12%上限') ||

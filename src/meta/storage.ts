@@ -510,28 +510,28 @@ export const META_MILESTONES: readonly MilestoneDef[] = [
     title: '绝机初成',
     conditionDesc: '累计触发 10 次「破阵绝机」',
     rewardHeroes: ['moyu', 'qingsuo'],
-    rewardRunes: ['rune_combo_chain', 'rune_overcharge_amp', 'rune_kill_siphon', 'rune_debuff_surge', 'rune_combo_tempo'],
+    rewardRunes: ['rune_combo_chain', 'rune_overcharge_amp', 'rune_kill_siphon', 'rune_debuff_surge', 'rune_combo_tempo', 'rune_echo_reservoir'],
   },
   {
     id: 'reach_wave_15',
     title: '裂风御空',
     conditionDesc: '单局抵达第 15 波',
     rewardHeroes: ['shuangxing', 'xueya'],
-    rewardRunes: ['rune_ult_tri_refund', 'rune_deep_frost', 'rune_tri_terrain', 'rune_sky_hunter', 'rune_burn_catalyst'],
+    rewardRunes: ['rune_ult_tri_refund', 'rune_deep_frost', 'rune_tri_terrain', 'rune_sky_hunter', 'rune_burn_catalyst', 'rune_pierce_afterburn'],
   },
   {
     id: 'reach_wave_25',
     title: '焚山问鼎',
     conditionDesc: '单局抵达第 25 波',
     rewardHeroes: ['yexing', 'moxiao'],
-    rewardRunes: ['rune_execute_seal', 'rune_blood_pact', 'rune_boss_slayer'],
+    rewardRunes: ['rune_execute_seal', 'rune_blood_pact', 'rune_boss_slayer', 'rune_interrupt_surge'],
   },
   {
     id: 'first_victory',
     title: '封山大捷',
     conditionDesc: '首次通关第 30 波完整战役',
     rewardHeroes: ['chiwei', 'chigang'],
-    rewardRunes: ['rune_star_resonance', 'rune_vanguard_oath', 'rune_craft_ledger'],
+    rewardRunes: ['rune_star_resonance', 'rune_vanguard_oath', 'rune_craft_ledger', 'rune_mirror_harmony'],
   },
 ];
 
@@ -578,12 +578,16 @@ export const RUNE_UNLOCK_COSTS: Readonly<Partial<Record<RuneId, number>>> = {
   rune_deep_frost: 75,
   rune_tri_terrain: 75,
   rune_debuff_surge: 75,
+  rune_pierce_afterburn: 80,
   rune_ink_breaker: 85,
   rune_combo_tempo: 85,
+  rune_echo_reservoir: 90,
   rune_execute_seal: 90,
   rune_blood_pact: 90,
   rune_boss_slayer: 95,
   rune_craft_ledger: 95,
+  rune_mirror_harmony: 95,
+  rune_interrupt_surge: 100,
   rune_star_resonance: 110,
   rune_vanguard_oath: 110,
 };
@@ -1357,7 +1361,7 @@ export function verifyWeeklyRunSubmission(
   stateHash: string,
 ): WeeklyVerifyResult {
   // Enforce current week's official 12-mutator ruleset while allowing runs started prior to a
-  // purely additive hero/rune catalog expansion (e.g. 40->44->48 runes) to finish and certify cleanly.
+  // purely additive hero/rune catalog expansion (e.g. 40->44->48->52 runes) to finish and certify cleanly.
   const cfgCheck = validateWeeklyReplayConfig(weekKey, replay, { allowLegacyCatalogPool: true });
   if (!cfgCheck.ok) {
     return { ok: false, error: cfgCheck.error };

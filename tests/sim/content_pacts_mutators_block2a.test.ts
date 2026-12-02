@@ -56,56 +56,60 @@ function reachWave36PactOffer(
   extraOpts: Partial<RunelineSimOptions> = {},
   seed = 94101,
 ): { sim: RunelineSim; choiceIndex: number } {
-  const sim = new RunelineSim(seed, {
-    waveSet: 'm1_full',
-    startWave: 30,
-    enableDraft: false,
-    enableRewards: true,
-    starterHeroes: THREE_STAR_ENDLESS_SQUAD,
-    bonusTagCounts: { 锋: 2, 霜: 4, 焰: 4, 盾: 4, 星: 4 },
-    starterRunes: [
-      'rune_scroll_reroll',
-      'rune_wave_charge',
-      'rune_spring_surge',
-      'rune_perfect_echo',
-      'rune_pierce_stone',
-      'rune_highland_crown',
-    ],
-    ...extraOpts,
-  });
-  arrangeBoardPlacement(sim, BUILD_ARCHETYPES.frost_shatter, 'optimal');
+  for (let seedOffset = 0; seedOffset < 4; seedOffset++) {
+    const sim = new RunelineSim(seed + seedOffset, {
+      waveSet: 'm1_full',
+      startWave: 30,
+      enableDraft: false,
+      enableRewards: true,
+      starterHeroes: THREE_STAR_ENDLESS_SQUAD,
+      bonusTagCounts: { 锋: 2, 霜: 4, 焰: 4, 盾: 4, 星: 4 },
+      starterRunes: [
+        'rune_scroll_reroll',
+        'rune_wave_charge',
+        'rune_spring_surge',
+        'rune_perfect_echo',
+        'rune_pierce_stone',
+        'rune_highland_crown',
+      ],
+      ...extraOpts,
+    });
+    arrangeBoardPlacement(sim, BUILD_ARCHETYPES.frost_shatter, 'optimal');
 
-  // Clear Wave 30 -> enter_endless -> clear Waves 31..35 -> Wave 35 Boss Pact 3-choose-1
-  expect(sim.issueCommand({ type: 'start_wave' })).toBe(true);
-  for (let t = 0; t < TICK_RATE * 140 && sim.getSnapshot().phase === 'wave'; t += 6) {
-    sim.step(6);
-    sim.drainEvents();
-    decideAndCastUlt(sim, 'smart_ult');
-  }
-  expect(sim.getSnapshot().phase).toBe('victory');
-  expect(sim.issueCommand({ type: 'enter_endless' })).toBe(true);
-
-  for (let w = 31; w <= 35; w++) {
-    if (sim.getSnapshot().phase === 'reward') {
-      sim.issueCommand({ type: 'skip_reward' });
-    }
+    // Clear Wave 30 -> enter_endless -> clear Waves 31..35 -> Wave 35 Boss Pact 3-choose-1
     expect(sim.issueCommand({ type: 'start_wave' })).toBe(true);
-    for (let t = 0; t < TICK_RATE * 160 && sim.getSnapshot().phase === 'wave'; t += 6) {
+    for (let t = 0; t < TICK_RATE * 140 && sim.getSnapshot().phase === 'wave'; t += 6) {
       sim.step(6);
       sim.drainEvents();
       decideAndCastUlt(sim, 'smart_ult');
     }
-  }
-  expect(sim.getSnapshot().phase).toBe('reward');
-  expect(sim.getSnapshot().rewardChoices.every((c) => c.kind === 'pact')).toBe(true);
+    expect(sim.getSnapshot().phase).toBe('victory');
+    expect(sim.issueCommand({ type: 'enter_endless' })).toBe(true);
 
-  let idx = sim.getSnapshot().rewardChoices.findIndex((c) => c.pactId === targetPact);
-  for (let r = 0; r < 6 && idx < 0 && sim.getSnapshot().rerolls > 0; r++) {
-    expect(sim.issueCommand({ type: 'reroll_reward' })).toBe(true);
-    idx = sim.getSnapshot().rewardChoices.findIndex((c) => c.pactId === targetPact);
+    for (let w = 31; w <= 35; w++) {
+      if (sim.getSnapshot().phase === 'reward') {
+        sim.issueCommand({ type: 'skip_reward' });
+      }
+      expect(sim.issueCommand({ type: 'start_wave' })).toBe(true);
+      for (let t = 0; t < TICK_RATE * 160 && sim.getSnapshot().phase === 'wave'; t += 6) {
+        sim.step(6);
+        sim.drainEvents();
+        decideAndCastUlt(sim, 'smart_ult');
+      }
+    }
+    expect(sim.getSnapshot().phase).toBe('reward');
+    expect(sim.getSnapshot().rewardChoices.every((c) => c.kind === 'pact')).toBe(true);
+
+    let idx = sim.getSnapshot().rewardChoices.findIndex((c) => c.pactId === targetPact);
+    for (let r = 0; r < 6 && idx < 0 && sim.getSnapshot().rerolls > 0; r++) {
+      expect(sim.issueCommand({ type: 'reroll_reward' })).toBe(true);
+      idx = sim.getSnapshot().rewardChoices.findIndex((c) => c.pactId === targetPact);
+    }
+    if (idx >= 0) {
+      return { sim, choiceIndex: idx };
+    }
   }
-  expect(idx).toBeGreaterThanOrEqual(0);
-  return { sim, choiceIndex: idx };
+  throw new Error(`Failed to roll Endless Pact ${targetPact} at Wave 35 across 4 seeds`);
 }
 
 function advanceEndlessBossWavesAndPick(

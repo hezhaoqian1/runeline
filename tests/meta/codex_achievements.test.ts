@@ -77,9 +77,9 @@ function makeBaseSnapshot(seed = 10101): { sim: RunelineSim; snap: SimSnapshot }
 }
 
 describe('M10-1: Full discovery codex & achievements data layer', () => {
-  it('covers all codex items (21 heroes + 48 runes + 18 enemies + 10 pacts = 97) and 30 achievements with complete metadata', () => {
+  it('covers all codex items (21 heroes + 52 runes + 18 enemies + 10 pacts = 101) and 30 achievements with complete metadata', () => {
     expect(ALL_HERO_IDS.length).toBe(21);
-    expect(ALL_RUNE_IDS.length).toBe(48);
+    expect(ALL_RUNE_IDS.length).toBe(52);
     expect(ALL_ENEMY_IDS.length).toBe(18);
     expect(REGULAR_ENEMY_IDS.length).toBe(12);
     expect(BOSS_ENEMY_IDS.length).toBe(6);
@@ -109,7 +109,7 @@ describe('M10-1: Full discovery codex & achievements data layer', () => {
 
     const store = new MetaProgressStore(new CountingMemoryStorage());
     const summary = getCodexProgressSummary(store.getData());
-    expect(summary.totalItems).toBe(97);
+    expect(summary.totalItems).toBe(101);
     expect(summary.totalDiscovered).toBe(0);
     expect(summary.maps).toEqual({ discovered: 0, total: 5 });
     expect(summary.achievementsTotal).toBe(30);
@@ -548,18 +548,18 @@ describe('M10-1: Full discovery codex & achievements data layer', () => {
       replayVerifyResult: null,
     });
 
-    // Heroes subtab: 97-item overview + explicit discovery hint on unlocked-but-undiscovered heroes
+    // Heroes subtab: 101-item overview + explicit discovery hint on unlocked-but-undiscovered heroes
     const heroesHtml = renderMetaModalBody(buildView('heroes'));
-    expect(heroesHtml).toContain('全收集图鉴点亮：7 / 97');
-    expect(heroesHtml).toContain('还差 90 项待点亮');
+    expect(heroesHtml).toContain('全收集图鉴点亮：7 / 101');
+    expect(heroesHtml).toContain('还差 94 项待点亮');
     expect(heroesHtml).toContain('★ 已点亮');
     expect(heroesHtml).toContain('点亮条件：开局点将或波后招募上阵 1 次');
 
-    // Runes subtab: 'undiscovered' filter lists 47 remaining runes with explicit pick condition
+    // Runes subtab: 'undiscovered' filter lists 51 remaining runes with explicit pick condition
     const undiscRunesHtml = renderMetaModalBody(
       buildView('runes', { runeFilter: 'undiscovered' }),
     );
-    expect(undiscRunesHtml).toContain('未点亮 (47)');
+    expect(undiscRunesHtml).toContain('未点亮 (51)');
     expect(undiscRunesHtml).toContain('点亮条件：波后三选一拾取 1 次');
     expect(undiscRunesHtml).not.toContain('data-codex-rune="rune_ink_weight"');
 

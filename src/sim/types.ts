@@ -131,7 +131,11 @@ export type RuneId =
   | 'rune_shield_bulwark'
   | 'rune_burn_catalyst'
   | 'rune_combo_tempo'
-  | 'rune_craft_ledger';
+  | 'rune_craft_ledger'
+  | 'rune_interrupt_surge'
+  | 'rune_mirror_harmony'
+  | 'rune_pierce_afterburn'
+  | 'rune_echo_reservoir';
 
 export interface RuneEffectPatch {
   readonly attackSpeedMult?: number;
@@ -183,6 +187,14 @@ export interface RuneEffectPatch {
   readonly vsBurningDamageMult?: number;
   readonly vsUltSetupDamageMult?: number;
   readonly damagePerRuneBonus?: number;
+  readonly bossInterruptTeamEnergy?: number;
+  readonly bossInterruptVulnSec?: number;
+  readonly vsBossEliteCritChance?: number;
+  readonly highSynergyDmgBonus?: number;
+  readonly highSynergyAtkSpdBonus?: number;
+  readonly singleCritArmorPen?: number;
+  readonly singleCritShieldBreakRatio?: number;
+  readonly perfectUltEchoBuffSec?: number;
 }
 
 export interface RuneDef {
@@ -244,6 +256,14 @@ export interface RuneBonuses {
   readonly vsBurningDamageMult: number;
   readonly vsUltSetupDamageMult: number;
   readonly runeCountDamageMult: number;
+  readonly bossInterruptTeamEnergy: number;
+  readonly bossInterruptVulnSec: number;
+  readonly vsBossEliteCritChance: number;
+  readonly highSynergyDmgBonus: number;
+  readonly highSynergyAtkSpdBonus: number;
+  readonly singleCritArmorPen: number;
+  readonly singleCritShieldBreakRatio: number;
+  readonly perfectUltEchoBuffSec: number;
 }
 
 export interface SynergyDeltaPreview {
