@@ -579,7 +579,9 @@ export type WeeklyMutatorId =
   | 'mut_status_amplify'
   | 'mut_ascendant_stars'
   | 'mut_aftershock_pulse'
-  | 'mut_bastion_fervor';
+  | 'mut_bastion_fervor'
+  | 'mut_overcharge_tide'
+  | 'mut_ideal_resonance';
 
 export type PuzzleTrialId =
   | 'pz_01_highland_antiair'

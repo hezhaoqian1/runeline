@@ -462,13 +462,20 @@ describe('M11-3: Weekly Fixed-Seed Special-Rules Challenge & Replay-Verified Bes
     const zeroWm = new Uint8Array(rawPayload);
     zeroWm[zeroWm.length - 2] = 0x00;
     expect(decodeReplayShareCode(`RL2-${bytesToB64Url(zeroWm)}`).ok).toBe(false);
-    // Encode invalid high bit (1 << ALL_WEEKLY_MUTATOR_IDS.length) as 2-byte LEB128 varint
-    const invalidBit = 1 << ALL_WEEKLY_MUTATOR_IDS.length;
-    const unknownBitWm = new Uint8Array(rawPayload.length + 1);
+    // Encode invalid high bit (1 << ALL_WEEKLY_MUTATOR_IDS.length) as exact LEB128 varint (works across any mutator pool size <= 30)
+    let invalidBit = 1 << ALL_WEEKLY_MUTATOR_IDS.length;
+    const varintBytes: number[] = [];
+    while (invalidBit >= 0x80) {
+      varintBytes.push((invalidBit & 0x7f) | 0x80);
+      invalidBit >>>= 7;
+    }
+    varintBytes.push(invalidBit);
+    const unknownBitWm = new Uint8Array(rawPayload.length - 1 + varintBytes.length);
     unknownBitWm.set(rawPayload.subarray(0, rawPayload.length - 2), 0);
-    unknownBitWm[rawPayload.length - 2] = (invalidBit & 0x7f) | 0x80;
-    unknownBitWm[rawPayload.length - 1] = invalidBit >>> 7;
-    unknownBitWm[rawPayload.length] = rawPayload[rawPayload.length - 1]!;
+    for (let i = 0; i < varintBytes.length; i++) {
+      unknownBitWm[rawPayload.length - 2 + i] = varintBytes[i]!;
+    }
+    unknownBitWm[unknownBitWm.length - 1] = rawPayload[rawPayload.length - 1]!;
     expect(decodeReplayShareCode(`RL2-${bytesToB64Url(unknownBitWm)}`).ok).toBe(false);
   });
 

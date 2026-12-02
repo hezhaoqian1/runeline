@@ -356,8 +356,14 @@ export function scoreRuneForArchetype(
 
   // Synergy with already owned combo pieces & board state
   const owned = new Set(snapshot.runes);
-  if (runeId === 'rune_overcharge_amp' && owned.has('rune_spring_surge')) score += 12;
+  if (
+    runeId === 'rune_overcharge_amp' &&
+    (owned.has('rune_spring_surge') || owned.has('rune_echo_reservoir'))
+  ) {
+    score += 12;
+  }
   if (runeId === 'rune_spring_surge' && owned.has('rune_overcharge_amp')) score += 12;
+  if (runeId === 'rune_echo_reservoir' && owned.has('rune_overcharge_amp')) score += 12;
   if (runeId === 'rune_combo_chain' && (owned.has('rune_ult_tri_refund') || owned.has('rune_perfect_echo'))) {
     score += 14;
   }
@@ -430,7 +436,7 @@ export function scoreRuneForArchetype(
     else if (singleCount === 0) score -= 5;
   }
   if (runeId === 'rune_echo_reservoir') {
-    if (owned.has('rune_overcharge_amp') || owned.has('rune_perfect_echo')) score += 6;
+    if (owned.has('rune_perfect_echo')) score += 6;
   }
   if (snapshot.weeklyMutators.includes('mut_status_amplify')) {
     if (
@@ -465,6 +471,28 @@ export function scoreRuneForArchetype(
       runeId === 'rune_crit_edge'
     ) {
       score += 7;
+    }
+  }
+  if (snapshot.weeklyMutators.includes('mut_overcharge_tide')) {
+    if (
+      runeId === 'rune_overcharge_amp' ||
+      runeId === 'rune_spring_surge' ||
+      runeId === 'rune_echo_reservoir' ||
+      runeId === 'rune_wave_charge' ||
+      runeId === 'rune_ult_tri_refund'
+    ) {
+      score += 7;
+    }
+  }
+  if (snapshot.weeklyMutators.includes('mut_ideal_resonance')) {
+    if (
+      runeId === 'rune_highland_crown' ||
+      runeId === 'rune_choke_furnace' ||
+      runeId === 'rune_spring_surge' ||
+      runeId === 'rune_crit_edge' ||
+      runeId === 'rune_pierce_afterburn'
+    ) {
+      score += 6;
     }
   }
 

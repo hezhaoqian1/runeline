@@ -414,7 +414,7 @@ describe('M5-2: Post-wave 3-choose-1 2-second readability preview & live impact 
     expect(pickRecommendedRewardIndex([makePactChoice(0, 'pact_overdrive_ult'), makePactChoice(1, 'pact_spirit_reforge')], fullHpSwift)).toBeNull();
   });
 
-  it('M17-2: eliminates ALL 16 generic fallbacks across all 48 runes with live numeric board-specific impacts', () => {
+  it('M17-2: eliminates ALL 16 generic fallbacks across all 52 runes with live numeric board-specific impacts', () => {
     expect(ALL_RUNE_IDS).toHaveLength(52);
 
     const makeRuneChoice = (runeId: RuneId, extra?: Partial<RewardChoice>): RewardChoice => {
@@ -441,7 +441,7 @@ describe('M5-2: Post-wave 3-choose-1 2-second readability preview & live impact 
     });
     const snap = sim.getSnapshot();
 
-    // 1) Exhaustive guard across ALL 48 runes: ZERO runes ever hit the generic fallback
+    // 1) Exhaustive guard across ALL 52 runes: ZERO runes ever hit the generic fallback
     for (const runeId of ALL_RUNE_IDS) {
       const impact = computeRewardImpact(makeRuneChoice(runeId), snap);
       expect(impact.text.length, `${runeId} impact should be non-empty`).toBeGreaterThan(6);
