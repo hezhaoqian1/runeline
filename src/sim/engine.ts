@@ -195,6 +195,7 @@ const STATUS_ULT_HERO_IDS: ReadonlySet<HeroId> = new Set([
   'shuangzhu',
   'chiwei',
   'qingsuo',
+  'chigang',
 ]);
 
 interface HeroInternal {
@@ -3243,7 +3244,8 @@ export class RunelineSim {
         hero.id === 'xuanpan' ||
         hero.id === 'chiwei' ||
         hero.id === 'xueya' ||
-        hero.id === 'moxiao');
+        hero.id === 'moxiao' ||
+        hero.id === 'chigang');
 
     // Snapshot count so split-on-death spawns (e.g. ink_slime -> ink_runner) aren't hit by the same ult
     const initialEnemyCount = this.enemies.length;
@@ -3263,6 +3265,18 @@ export class RunelineSim {
       this.suppressedDamageAnyCrit = false;
     }
     let interruptedBossTelegraph = false;
+    let chigangBurningHits = 0;
+    let chigangHitBurningBoss = false;
+    // Snapshot pre-cast burning targets before the damage loop so intra-ult 焰(4) burn-spread explosions never create array-order dependence
+    if (hero.id === 'chigang') {
+      for (let i = 0; i < initialEnemyCount; i++) {
+        const enemy = this.enemies[i]!;
+        if (enemy.hp <= 0 || enemy.leaked || enemy.burnTimer <= 0) continue;
+        if (distSq(enemy.x, enemy.y, cx, cy) > rSq) continue;
+        chigangBurningHits += 1;
+        if (enemy.isBoss) chigangHitBurningBoss = true;
+      }
+    }
     try {
     for (let i = 0; i < initialEnemyCount; i++) {
       const enemy = this.enemies[i]!;
@@ -3513,6 +3527,20 @@ export class RunelineSim {
           }
           break;
         }
+        case 'chigang': {
+          this.applyDamage(enemy, 115 * ultScale, hero.id, hero.instanceId, 'ult', false);
+          if (enemy.hp > 0) {
+            this.applyBurn(
+              enemy,
+              'ult',
+              4.0,
+              hero.id,
+              hero.instanceId,
+              starBurnMult * ultBurnTimingMult,
+            );
+          }
+          break;
+        }
       }
     }
     } finally {
@@ -3550,6 +3578,8 @@ export class RunelineSim {
       } else if (hero.id === 'qingsuo') {
         this.addUltGateShield(1);
         this.grantAlliesEnergy(hero.instanceId, 3);
+      } else if (hero.id === 'chigang') {
+        this.addUltGateShield(chigangBurningHits >= 3 || chigangHitBurningBoss ? 2 : 1);
       }
     }
 
@@ -5054,6 +5084,10 @@ export class RunelineSim {
         extraCritChance = 0.2;
         minCritMult = 1.6;
       }
+    } else if (proj.heroId === 'chigang') {
+      if (target.dangerRatio >= 0.55) {
+        rawDamage *= 1.35;
+      }
     }
 
     const hitResult = this.applyDamageDetailed(
@@ -5148,7 +5182,8 @@ export class RunelineSim {
       id === 'luodun' ||
       id === 'jinsha' ||
       id === 'shuangzhu' ||
-      id === 'chiwei'
+      id === 'chiwei' ||
+      id === 'chigang'
     ) {
       this.applyBurn(enemy, 'basic', CHIZHU_BASIC_BURN_SEC, id, proj.heroInstanceId, proj.starBurnMult);
     }

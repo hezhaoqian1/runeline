@@ -53,6 +53,7 @@ const BURN_HERO_IDS: ReadonlySet<HeroId> = new Set([
   'jinsha',
   'shuangzhu',
   'chiwei',
+  'chigang',
 ]);
 
 const FROST_CONTROL_HERO_IDS: ReadonlySet<HeroId> = new Set([
@@ -92,6 +93,7 @@ const HERO_CARD_SUMMARY: Readonly<Record<HeroId, { readonly role: string; readon
   qingsuo: { role: '织盾充能', ultShort: '大招「星盾织幕」· 105群伤+2.8s易伤20%+1盾+友军回能3（起手）' },
   xueya: { role: '对空反隐', ultShort: '大招「霜羽掠影」· 155领跑群伤(对空/隐+30%)+2.5s轻减速' },
   moxiao: { role: '破甲暴击', ultShort: '大招「裂甲断音」· 155无视甲(破甲/易伤+25%)+3.5s破甲' },
+  chigang: { role: '守关双盾', ultShort: '大招「赤鼎焚疆」· 115群伤+4s灼烧，中≥3灼烧/首领筑2盾' },
 };
 
 function formatHeroNameList(heroIds: readonly HeroId[]): string {

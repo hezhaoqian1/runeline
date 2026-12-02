@@ -444,7 +444,7 @@ export const META_MILESTONES: readonly MilestoneDef[] = [
     id: 'first_victory',
     title: '封山大捷',
     conditionDesc: '首次通关第 30 波完整战役',
-    rewardHeroes: ['chiwei'],
+    rewardHeroes: ['chiwei', 'chigang'],
     rewardRunes: ['rune_star_resonance', 'rune_vanguard_oath'],
   },
 ];
@@ -469,6 +469,7 @@ export const HERO_UNLOCK_COSTS: Readonly<Partial<Record<HeroId, number>>> = {
   xueya: 130,
   moxiao: 140,
   yexing: 150,
+  chigang: 160,
   chiwei: 180,
 };
 

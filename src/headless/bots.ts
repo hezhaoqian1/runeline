@@ -39,7 +39,7 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
     name: '焰爆隘口流',
     primaryTags: ['焰'],
     secondaryTags: ['星', '锋', '霜'],
-    preferredHeroes: ['chizhu', 'chiwei', 'shuangzhu', 'luodun', 'jinsha', 'yanzhui', 'linyan'],
+    preferredHeroes: ['chizhu', 'chiwei', 'shuangzhu', 'luodun', 'chigang', 'jinsha', 'yanzhui', 'linyan'],
     preferredRunes: [
       'rune_emblem_flame',
       'rune_choke_furnace',
@@ -120,7 +120,7 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
     name: '镇岳守关反冲流',
     primaryTags: ['盾'],
     secondaryTags: ['霜', '星', '锋'],
-    preferredHeroes: ['jinge', 'xuanpan', 'qingsuo', 'bingzhang', 'luodun', 'moyu', 'moxiao', 'linyan', 'shuangxing'],
+    preferredHeroes: ['jinge', 'xuanpan', 'qingsuo', 'chigang', 'bingzhang', 'luodun', 'moyu', 'moxiao', 'linyan', 'shuangxing'],
     preferredRunes: [
       'rune_emblem_shield',
       'rune_gate_bastion',
@@ -158,6 +158,7 @@ const SHIELD_ULT_HEROES: ReadonlySet<HeroId> = new Set([
   'luodun',
   'bingzhang',
   'qingsuo',
+  'chigang',
 ]);
 
 // Per-map lane slot priorities reflecting each mountain trail's killzone geometry
