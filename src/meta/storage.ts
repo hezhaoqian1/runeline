@@ -84,6 +84,83 @@ export interface MilestoneDef {
   readonly rewardRunes: readonly RuneId[];
 }
 
+export type EndlessMilestoneId =
+  | 'endless_w35'
+  | 'endless_w40'
+  | 'endless_w45'
+  | 'endless_w50'
+  | 'endless_w60';
+
+export interface EndlessMilestoneDef {
+  readonly id: EndlessMilestoneId;
+  readonly targetWave: number;
+  readonly title: string;
+  readonly desc: string;
+  readonly shardReward: number;
+}
+
+export const ENDLESS_MILESTONES: readonly EndlessMilestoneDef[] = [
+  {
+    id: 'endless_w35',
+    targetWave: 35,
+    title: '初破余潮',
+    desc: '无尽余潮抵达第 35 波首领战',
+    shardReward: 40,
+  },
+  {
+    id: 'endless_w40',
+    targetWave: 40,
+    title: '斩渊四十',
+    desc: '无尽余潮抵达第 40 波首领战',
+    shardReward: 60,
+  },
+  {
+    id: 'endless_w45',
+    targetWave: 45,
+    title: '镇浪四五',
+    desc: '无尽余潮突破双劫抵达第 45 波',
+    shardReward: 80,
+  },
+  {
+    id: 'endless_w50',
+    targetWave: 50,
+    title: '双王压境',
+    desc: '无尽余潮直面第 50 波双王首领战',
+    shardReward: 120,
+  },
+  {
+    id: 'endless_w60',
+    targetWave: 60,
+    title: '墨渊六十',
+    desc: '无尽余潮深入第 60 波墨渊绝潮',
+    shardReward: 160,
+  },
+];
+
+export const ALL_ENDLESS_MILESTONE_IDS: readonly EndlessMilestoneId[] = ENDLESS_MILESTONES.map(
+  (m) => m.id,
+);
+
+const VALID_ENDLESS_MILESTONE_SET = new Set<string>(ALL_ENDLESS_MILESTONE_IDS);
+
+export function isValidEndlessMilestoneId(val: unknown): val is EndlessMilestoneId {
+  return typeof val === 'string' && VALID_ENDLESS_MILESTONE_SET.has(val);
+}
+
+/**
+ * Escalating Endless wave shard curve:
+ * - Waves 31..40 (first 10 extra waves): 12 shards / wave
+ * - Waves 41..50 (next 10 extra waves):  16 shards / wave
+ * - Waves 51+    (deep endless):         22 shards / wave
+ */
+export function computeEndlessWaveShards(extraWaves: number): number {
+  const safe = Math.max(0, Math.floor(Number.isFinite(extraWaves) ? extraWaves : 0));
+  const tier1 = Math.min(10, safe);
+  const tier2 = Math.min(10, Math.max(0, safe - 10));
+  const tier3 = Math.max(0, safe - 20);
+  return tier1 * 12 + tier2 * 16 + tier3 * 22;
+}
+
 export interface RunCompHero {
   readonly id: HeroId;
   readonly star: HeroStar;
@@ -102,6 +179,7 @@ export interface RunRecord {
   readonly weeklyKey?: string;
   readonly weeklyMutators?: readonly WeeklyMutatorId[];
   readonly endless?: boolean;
+  readonly endlessPacts?: readonly EndlessPactId[];
   readonly mapId?: MapId;
   readonly difficulty?: DifficultyId;
   readonly seed: number;
@@ -197,6 +275,8 @@ export interface MetaProgressData {
   readonly bestWave: number;
   readonly bestEndlessWave: number;
   readonly bestEndlessByDifficulty: Readonly<Partial<Record<DifficultyId, number>>>;
+  readonly bestEndlessByMap?: Readonly<Partial<Record<MapId, number>>>;
+  readonly claimedEndlessMilestones?: readonly EndlessMilestoneId[];
   readonly bestVictoryHp: number;
   readonly totalKills: number;
   readonly totalPerfectUlts: number;
@@ -277,10 +357,13 @@ export interface RecordRunOutcome {
   readonly newlyUnlockedRunes: readonly RuneId[];
   readonly newlyUnlockedDifficulty: DifficultyId | null;
   readonly newlyUnlockedAchievements: readonly AchievementDef[];
+  readonly newlyClaimedEndlessMilestones?: readonly EndlessMilestoneDef[];
   readonly inkShardsEarned: number;
+  readonly endlessMilestoneShardsEarned?: number;
   readonly achievementShardsEarned: number;
   readonly isNewBestWave: boolean;
   readonly isNewBestEndlessWave: boolean;
+  readonly isNewBestEndlessMapWave?: boolean;
   readonly isNewDailyBest: boolean;
   readonly isNewWeeklyBest: boolean;
   readonly weeklyVerified?: boolean;
@@ -537,7 +620,7 @@ export function estimateRunInkShards(snapshot: SimSnapshot): number {
   const waveReached = snapshot.phase === 'victory' ? snapshot.totalWaves : snapshot.wave;
   const ascMult = getAscensionShardMult(snapshot.difficulty);
   if (snapshot.endlessMode) {
-    return Math.round(Math.max(0, waveReached - snapshot.totalWaves) * 12 * ascMult);
+    return Math.round(computeEndlessWaveShards(Math.max(0, waveReached - snapshot.totalWaves)) * ascMult);
   }
   const campaignWave = Math.min(snapshot.totalWaves, waveReached);
   const baseShards = Math.max(
@@ -1538,6 +1621,10 @@ export function isValidRunRecord(r: unknown): r is RunRecord {
       (Array.isArray(rec.weeklyMutators) &&
         rec.weeklyMutators.every((m: unknown) => isValidWeeklyMutatorId(m)))) &&
     (rec.endless === undefined || typeof rec.endless === 'boolean') &&
+    (rec.endlessPacts === undefined ||
+      (Array.isArray(rec.endlessPacts) &&
+        rec.endlessPacts.length <= 64 &&
+        rec.endlessPacts.every((p: unknown) => isValidEndlessPactId(p)))) &&
     (rec.mapId === undefined || isValidMapId(rec.mapId)) &&
     (rec.difficulty === undefined || isValidDifficultyId(rec.difficulty)) &&
     typeof rec.seed === 'number' &&
@@ -1740,6 +1827,8 @@ function defaultMetaData(): MetaProgressData {
     bestWave: 0,
     bestEndlessWave: 0,
     bestEndlessByDifficulty: {},
+    bestEndlessByMap: {},
+    claimedEndlessMilestones: [],
     bestVictoryHp: 0,
     totalKills: 0,
     totalPerfectUlts: 0,
@@ -2193,7 +2282,9 @@ export class MetaProgressStore {
           snapshot.stats.perfectUlts >= 15) ||
         (!this.unlockedAchievementSet.has('ach_perfect_100_total') &&
           liveTotalPerfectUlts >= 100) ||
-        (!this.unlockedAchievementSet.has('ach_endless_40') && liveEndlessWave >= 40);
+        (!this.unlockedAchievementSet.has('ach_endless_40') && liveEndlessWave >= 40) ||
+        (!this.unlockedAchievementSet.has('ach_endless_50') && liveEndlessWave >= 50) ||
+        (!this.unlockedAchievementSet.has('ach_endless_twin_boss') && liveEndlessWave >= 51);
       if (!mayUnlockLiveOnly) {
         return EMPTY_LIVE_DISCOVERY;
       }
@@ -2296,6 +2387,9 @@ export class MetaProgressStore {
       ...(input.weeklyKey ? { weeklyKey: input.weeklyKey } : {}),
       ...(snap.weeklyMutators.length > 0 ? { weeklyMutators: [...snap.weeklyMutators] } : {}),
       ...(isEndlessRun ? { endless: true } : {}),
+      ...(isEndlessRun && snap.endlessPacts.length > 0
+        ? { endlessPacts: [...snap.endlessPacts] }
+        : {}),
       ...(snap.mapId !== DEFAULT_MAP_ID ? { mapId: snap.mapId } : {}),
       ...(snap.difficulty !== DEFAULT_DIFFICULTY_ID ? { difficulty: snap.difficulty } : {}),
       seed: snap.seed,
@@ -2324,12 +2418,37 @@ export class MetaProgressStore {
     const nextBestEndlessByDifficulty: Partial<Record<DifficultyId, number>> = {
       ...this.data.bestEndlessByDifficulty,
     };
+    const nextBestEndlessByMap: Partial<Record<MapId, number>> = {
+      ...(this.data.bestEndlessByMap ?? {}),
+    };
+    let isNewBestEndlessMapWave = false;
     if (isEndlessRun && waveReached > snap.totalWaves) {
       const prevTierBest = nextBestEndlessByDifficulty[snap.difficulty] ?? 0;
       if (waveReached > prevTierBest) {
         nextBestEndlessByDifficulty[snap.difficulty] = waveReached;
       }
+      const prevMapBest = nextBestEndlessByMap[snap.mapId] ?? 0;
+      if (waveReached > prevMapBest) {
+        nextBestEndlessByMap[snap.mapId] = waveReached;
+        isNewBestEndlessMapWave = true;
+      }
     }
+    const existingEndlessMilestones = new Set<EndlessMilestoneId>(
+      this.data.claimedEndlessMilestones ?? [],
+    );
+    const newlyClaimedEndlessMilestones: EndlessMilestoneDef[] = [];
+    if (isEndlessRun && waveReached > snap.totalWaves) {
+      for (const def of ENDLESS_MILESTONES) {
+        if (!existingEndlessMilestones.has(def.id) && waveReached >= def.targetWave) {
+          existingEndlessMilestones.add(def.id);
+          newlyClaimedEndlessMilestones.push(def);
+        }
+      }
+    }
+    const endlessMilestoneShardsEarned = newlyClaimedEndlessMilestones.reduce(
+      (sum, m) => sum + m.shardReward,
+      0,
+    );
     const deltaKills = base
       ? Math.max(0, snap.stats.enemiesKilled - base.enemiesKilled)
       : snap.stats.enemiesKilled;
@@ -2376,7 +2495,7 @@ export class MetaProgressStore {
     const ascShardMult = getAscensionShardMult(snap.difficulty);
     const inkShardsEarned = base
       ? Math.round(
-          (Math.max(0, waveReached - snap.totalWaves) * 12 +
+          (computeEndlessWaveShards(Math.max(0, waveReached - snap.totalWaves)) +
             computePerfectUltShardBonus(deltaPerfectUlts, true)) *
             ascShardMult,
         )
@@ -2565,6 +2684,10 @@ export class MetaProgressStore {
       bestWave: nextBestWave,
       bestEndlessWave: nextBestEndlessWave,
       bestEndlessByDifficulty: nextBestEndlessByDifficulty,
+      bestEndlessByMap: nextBestEndlessByMap,
+      claimedEndlessMilestones: ALL_ENDLESS_MILESTONE_IDS.filter((id) =>
+        existingEndlessMilestones.has(id),
+      ),
       bestVictoryHp: nextBestVictoryHp,
       totalKills: this.data.totalKills + deltaKills,
       totalPerfectUlts: nextTotalPerfectUlts,
@@ -2574,7 +2697,7 @@ export class MetaProgressStore {
       hasFlawlessVictory: nextHasFlawless,
       bestRunPerfectUlts: nextBestRunPerfectUlts,
       bestRunPacts: nextBestRunPacts,
-      inkShards: this.data.inkShards + inkShardsEarned,
+      inkShards: this.data.inkShards + inkShardsEarned + endlessMilestoneShardsEarned,
       unlockAllOverride: this.data.unlockAllOverride,
       unlockedMilestones: META_MILESTONES.map((m) => m.id).filter((id) => existingMilestones.has(id)),
       manualUnlockedHeroes: this.data.manualUnlockedHeroes,
@@ -2622,10 +2745,14 @@ export class MetaProgressStore {
       newlyUnlockedRunes,
       newlyUnlockedDifficulty,
       newlyUnlockedAchievements,
+      ...(newlyClaimedEndlessMilestones.length > 0
+        ? { newlyClaimedEndlessMilestones, endlessMilestoneShardsEarned }
+        : { newlyClaimedEndlessMilestones: [], endlessMilestoneShardsEarned: 0 }),
       inkShardsEarned,
       achievementShardsEarned,
       isNewBestWave: nextBestWave > prevBestWave,
       isNewBestEndlessWave: nextBestEndlessWave > prevBestEndlessWave,
+      isNewBestEndlessMapWave,
       isNewDailyBest,
       isNewWeeklyBest,
       ...(weeklyVerified !== undefined ? { weeklyVerified } : {}),
@@ -2992,9 +3119,47 @@ export class MetaProgressStore {
       const bestEndlessByDifficulty: Readonly<Partial<Record<DifficultyId, number>>> = {
         ...bestEndlessMap,
       };
+      const bestEndlessByMapAcc: Partial<Record<MapId, number>> = Object.create(null);
+      const hasExplicitMapEndless =
+        Boolean(parsed.bestEndlessByMap) &&
+        typeof parsed.bestEndlessByMap === 'object' &&
+        !Array.isArray(parsed.bestEndlessByMap);
+      if (hasExplicitMapEndless) {
+        for (const [k, v] of Object.entries(parsed.bestEndlessByMap as Record<string, unknown>)) {
+          if (!isValidMapId(k)) continue;
+          const n = safeNonNegInt(v);
+          if (n > 30) bestEndlessByMapAcc[k] = n;
+        }
+      } else {
+        for (const run of recentRuns) {
+          if (run.endless && run.waveReached > 30) {
+            const mId = run.mapId ?? DEFAULT_MAP_ID;
+            bestEndlessByMapAcc[mId] = Math.max(bestEndlessByMapAcc[mId] ?? 0, run.waveReached);
+          }
+        }
+        if (rawBestEndless > 30) {
+          const maxMapVal = Math.max(0, ...Object.values(bestEndlessByMapAcc).map((v) => v ?? 0));
+          if (rawBestEndless > maxMapVal) {
+            bestEndlessByMapAcc[DEFAULT_MAP_ID] = Math.max(
+              bestEndlessByMapAcc[DEFAULT_MAP_ID] ?? 0,
+              rawBestEndless,
+            );
+          }
+        }
+      }
+      const bestEndlessByMap: Readonly<Partial<Record<MapId, number>>> = {
+        ...bestEndlessByMapAcc,
+      };
+      const claimedEndlessSet = new Set<EndlessMilestoneId>();
+      if (Array.isArray(parsed.claimedEndlessMilestones)) {
+        for (const id of parsed.claimedEndlessMilestones) {
+          if (isValidEndlessMilestoneId(id)) claimedEndlessSet.add(id);
+        }
+      }
       const bestEndlessWave = Math.max(
         rawBestEndless > 30 ? rawBestEndless : 0,
         ...Object.values(bestEndlessByDifficulty).map((v) => v ?? 0),
+        ...Object.values(bestEndlessByMap).map((v) => v ?? 0),
       );
       const bestWave = safeNonNegInt(parsed.bestWave);
       const totalPerfectUlts = safeNonNegInt(parsed.totalPerfectUlts);
@@ -3108,6 +3273,10 @@ export class MetaProgressStore {
         bestWave,
         bestEndlessWave,
         bestEndlessByDifficulty,
+        bestEndlessByMap,
+        claimedEndlessMilestones: ALL_ENDLESS_MILESTONE_IDS.filter((id) =>
+          claimedEndlessSet.has(id),
+        ),
         bestVictoryHp,
         totalKills: safeNonNegInt(parsed.totalKills),
         totalPerfectUlts,
@@ -3206,8 +3375,15 @@ export class MetaProgressStore {
     } catch {
       // Final fallback without embedded weekly / puzzle replays (keeps completedPuzzles seals & inkShards!)
       const bare: MetaProgressData = { ...minimal, weeklyRecords: {}, puzzleRecords: {} };
+      const compactBare: Record<string, unknown> = { ...bare };
+      if (Object.keys(minimal.bestEndlessByMap ?? {}).length === 0) {
+        delete compactBare.bestEndlessByMap;
+      }
+      if ((minimal.claimedEndlessMilestones ?? []).length === 0) {
+        delete compactBare.claimedEndlessMilestones;
+      }
       try {
-        this.storage.setItem(META_STORAGE_KEY, JSON.stringify(bare));
+        this.storage.setItem(META_STORAGE_KEY, JSON.stringify(compactBare));
         this.data = bare;
       } catch {
         // Storage completely unwritable

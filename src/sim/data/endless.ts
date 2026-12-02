@@ -8,6 +8,8 @@ export const ALL_ENDLESS_AFFIX_IDS: readonly EndlessAffixId[] = [
   'shroud_mist',
   'spirit_surge',
   'lotus_symbiosis',
+  'banner_vanguard',
+  'resonance_flux',
 ];
 
 export const ENDLESS_AFFIX_DEFS: Readonly<Record<EndlessAffixId, EndlessAffixDef>> = {
@@ -53,6 +55,20 @@ export const ENDLESS_AFFIX_DEFS: Readonly<Record<EndlessAffixId, EndlessAffixDef
     counterHint: '优先点杀医魅或以高伤灼烧/易伤连招速秒首领',
     desc: '战中每 6 秒，若场上存在青莲医魅或首领，全体敌军回复 5% 最大生命（首领回复 2%）',
   },
+  banner_vanguard: {
+    id: 'banner_vanguard',
+    name: '战幡齐鸣',
+    shortTag: '战幡齐鸣 · 增援幡角+7s鼓舞',
+    counterHint: '先挂灼烧/冰封/易伤/破甲可封印 7s 鼓舞，优先断冲斩幡',
+    desc: '每波额外增援 1 名墨幡魅与 2 名冲阵角魅；战中每 7 秒未挂异常状态的非召唤敌军获 1.8s 加速（+35%）与 +8% 墨盾（上限 65%）',
+  },
+  resonance_flux: {
+    id: 'resonance_flux',
+    name: '灵潮过载',
+    shortTag: '灵潮过载 · 绝机+25%/+4能 · 散阵×0.75/红警-15%',
+    counterHint: '高风险手操爽局！紧盯首领红警与绝机时机，严禁盲按过早大招',
+    desc: '破阵绝机大招伤害再 +25% 且额外返 4 点能量；但过早散阵伤害再 ×0.75，首领红警蓄力时长缩短 15%',
+  },
 };
 
 export const ALL_ENDLESS_PACT_IDS: readonly EndlessPactId[] = [
@@ -64,6 +80,8 @@ export const ALL_ENDLESS_PACT_IDS: readonly EndlessPactId[] = [
   'pact_ember_frenzy',
   'pact_frost_shatter',
   'pact_terrain_resonance',
+  'pact_dual_echo',
+  'pact_blood_forge',
 ];
 
 export const ENDLESS_PACT_DEFS: Readonly<Record<EndlessPactId, EndlessPactDef>> = {
@@ -123,6 +141,20 @@ export const ENDLESS_PACT_DEFS: Readonly<Record<EndlessPactId, EndlessPactDef>> 
     headline: '全队攻速 +15%，高台/隘口/泉眼地形加成再提升 50%',
     subline: '代价：无尽敌军最大生命永久 +10% · 阵型摆位高手稳赚不赔',
   },
+  pact_dual_echo: {
+    id: 'pact_dual_echo',
+    name: '双绝回响',
+    color: 'gold',
+    headline: '破阵绝机命中≥3敌触发 32% 破甲余震（碎盾 1.5×）并返 8 能',
+    subline: '代价：阵眼护盾上限永久 -1（最低留 1）· 专为高层无尽破厚甲群潮',
+  },
+  pact_blood_forge: {
+    id: 'pact_blood_forge',
+    name: '淬墨铸锋',
+    color: 'vermilion',
+    headline: '全队对精英与首领伤害 +28%，每次首领破招全队回 10 能并修阵 +1 命',
+    subline: '代价：无尽非首领常规山魅血量永久 +12% · 专斩高层首领与双王压境',
+  },
 };
 
 export function isValidEndlessAffixId(val: unknown): val is EndlessAffixId {
@@ -131,6 +163,43 @@ export function isValidEndlessAffixId(val: unknown): val is EndlessAffixId {
 
 export function isValidEndlessPactId(val: unknown): val is EndlessPactId {
   return typeof val === 'string' && Object.prototype.hasOwnProperty.call(ENDLESS_PACT_DEFS, val);
+}
+
+/**
+ * Returns true on every 10th deep Endless wave starting at Wave 50 (W50, W60, W70...),
+ * where two distinct Bosses march staggered onto the field ("双王压境").
+ */
+export function isEndlessTwinBossWave(wave: number): boolean {
+  return Number.isFinite(wave) && wave >= 50 && Math.floor(wave) % 10 === 0;
+}
+
+export interface EndlessPhaseInfo {
+  readonly tier: 1 | 2 | 3;
+  readonly label: string;
+  readonly desc: string;
+}
+
+export function getEndlessPhaseInfo(wave: number): EndlessPhaseInfo {
+  const safeWave = Number.isFinite(wave) ? Math.floor(wave) : 31;
+  if (safeWave >= 50) {
+    return {
+      tier: 3,
+      label: '墨渊双王',
+      desc: '双词缀叠压 · 每 10 波双首领联袂压境（破局赠 +1 重随与 +1 阵命）',
+    };
+  }
+  if (safeWave >= 41) {
+    return {
+      tier: 2,
+      label: '双劫交叠',
+      desc: '每 5 波同时激活 2 条环境词缀，第 50 波起开启双王压境',
+    };
+  }
+  return {
+    tier: 1,
+    label: '初入余潮',
+    desc: '每 5 波轮换 1 条环境词缀，击破首领三选一奇策',
+  };
 }
 
 /**

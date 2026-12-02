@@ -1116,7 +1116,7 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
       expect(endlessVerified.hashMatched).toBe(true);
       expect(endlessVerified.endlessMode).toBe(true);
 
-      // 3) Controlled multi-seed m1_full Waves 1-5 (through Boss 1 镇崖石王) on ink_tribulation & abyss_seal:
+      // 3) Controlled multi-seed m1_full Waves 1-7 (through Boss 1 镇崖石王 + Wave 7) on ink_tribulation & abyss_seal:
       //    smart_ult decisively beats spam_ult and no_ult on clears, gate HP, leaks, ult grades, and boss interrupts
       const seeds = makeSeedList(202611, 5);
       for (const difficulty of ['ink_tribulation', 'abyss_seal'] as const) {

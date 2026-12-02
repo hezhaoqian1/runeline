@@ -33,7 +33,7 @@ describe('Strict Audit Reproduction Tests (P0-1 / P0-2 / P0-4 / P1-1 / P1-2)', (
         startWave: 5,
         enableDraft: false,
         starterHeroes: ['chizhu', 'yanzhui'],
-        bonusTagCounts: { 焰: 2 }, // chizhu + yanzhui + 2 = 焰(4) -> vsBurningDamageMult = 1.20
+        bonusTagCounts: { 焰: 2 }, // chizhu + yanzhui + 2 = 焰(4) -> vsBurningDamageMult = 1.05
         starterRunes: withCatalyst
           ? ['rune_wave_charge', 'rune_spring_surge', 'rune_burn_catalyst']
           : ['rune_wave_charge', 'rune_spring_surge'],
@@ -108,7 +108,7 @@ describe('Strict Audit Reproduction Tests (P0-1 / P0-2 / P0-4 / P1-1 / P1-2)', (
     expect(withCat.primary / base.primary).toBeCloseTo(1.09, 2);
     // Burn detonation must NOT double-dip rune_burn_catalyst (1.0x, NOT 1.09x!)
     expect(withCat.detonate / base.detonate).toBeCloseTo(1.0, 4);
-    // Burn detonation must NOT double-dip 焰(4) vsBurningDamageMult (1.0x of pure burn formula, NOT 1.20x!)
+    // Burn detonation must NOT double-dip 焰(4) vsBurningDamageMult (1.0x of pure burn formula, NOT 1.05x!)
     expect(base.detonate / base.pureBurnExpected).toBeCloseTo(1.0, 2);
   });
 
@@ -192,6 +192,52 @@ describe('Strict Audit Reproduction Tests (P0-1 / P0-2 / P0-4 / P1-1 / P1-2)', (
     const perfStarMut = measureStar2GoodUlt(['mut_ascendant_stars']);
     expect(perfBase).toBeGreaterThan(0);
     expect(perfStarMut / perfBase).toBeCloseTo(1.35, 2);
+
+    // 1c) Ascension ultConflict === true guard: 2★ conflicted ult under mut_ascendant_stars MUST receive 1.0x (NOT 1.35x!)
+    const measureStar2ConflictUlt = (muts: WeeklyMutatorId[]) => {
+      const sim = new RunelineSim(190209, {
+        waveSet: 'm1_full',
+        difficulty: 'ink_tribulation',
+        startWave: 6,
+        enableDraft: false,
+        starterHeroes: ['xingren', 'jinge'],
+        starterRunes: ['rune_wave_charge', 'rune_spring_surge'],
+        weeklyMutators: muts,
+      });
+      expect(sim.issueCommand({ type: 'recruit_hero', heroId: 'jinge' })).toBe(true);
+      expect(sim.issueCommand({ type: 'recruit_hero', heroId: 'jinge' })).toBe(true);
+      sim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 6 });
+      sim.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 7 });
+      sim.issueCommand({ type: 'start_wave' });
+
+      for (let t = 0; t < TICK_RATE * 35; t++) {
+        sim.step(1);
+        sim.drainEvents();
+        const snap = sim.getSnapshot();
+        const x = snap.slots[6];
+        const j = snap.slots[7];
+        if (!x || !j || x.energy < x.maxEnergy || j.energy < j.maxEnergy) continue;
+        const jBefore = sim.previewUlt(7);
+        if (jBefore && jBefore.grade !== 'early' && jBefore.hitCount >= 2 && !jBefore.willInterruptBoss) {
+          expect(sim.issueCommand({ type: 'cast_ult', slotIndex: 6 })).toBe(true); // sets 2.0s resonance timer
+          sim.drainEvents();
+          const jDuring = sim.previewUlt(7);
+          if (jDuring && jDuring.ultConflict === true) {
+            expect(sim.issueCommand({ type: 'cast_ult', slotIndex: 7 })).toBe(true);
+            const ev = sim
+              .drainEvents()
+              .find((e) => e.type === 'damage' && e.heroId === 'jinge' && e.source === 'ult');
+            return ev && ev.type === 'damage' ? ev.amount : 0;
+          }
+          break;
+        }
+      }
+      return 0;
+    };
+    const conflictBase = measureStar2ConflictUlt([]);
+    const conflictStarMut = measureStar2ConflictUlt(['mut_ascendant_stars']);
+    expect(conflictBase).toBeGreaterThan(0);
+    expect(conflictStarMut / conflictBase).toBeCloseTo(1.0, 4);
 
     // 2) mut_status_amplify: burn DoT bounded to 1.25x (not 1.40x), universal +6% enemy HP cost,
     //    AND direct hit vs vulnerable/armor-broken target deals exact 1.10x (1.0x vs clean)!

@@ -77,7 +77,9 @@ export type AchievementId =
   | 'ach_endless_40'
   | 'ach_pact_collector'
   | 'ach_puzzle_master'
-  | 'ach_weekly_clear';
+  | 'ach_weekly_clear'
+  | 'ach_endless_50'
+  | 'ach_endless_twin_boss';
 
 export interface AchievementDef {
   readonly id: AchievementId;
@@ -283,6 +285,14 @@ export const PACT_CODEX_META: Readonly<Record<EndlessPactId, PactCodexMeta>> = {
     unlockHint: '无尽第 35/40/45+ 波首领战后三选一点亮',
     bestFor: '全员绝配地形阵型首选，全队攻速 +15% 且高台/隘口/泉眼地形收益再涨 50%。',
   },
+  pact_dual_echo: {
+    unlockHint: '无尽第 35/40/45+ 波首领战后三选一点亮',
+    bestFor: '高层无尽破厚甲群潮的手操核心，绝机命中≥3敌触发 32% 破甲余震并返 8 能。',
+  },
+  pact_blood_forge: {
+    unlockHint: '无尽第 35/40/45+ 波首领战后三选一点亮',
+    bestFor: '冲刺第 50 波双王压境与高层首领海首选，对精英/首领 +28% 伤且破招全队回能修阵。',
+  },
 };
 
 export const ACHIEVEMENTS: readonly AchievementDef[] = [
@@ -469,6 +479,22 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     shardReward: 50,
     icon: '周',
   },
+  {
+    id: 'ach_endless_50',
+    category: 'endless',
+    title: '墨渊五十',
+    desc: '无尽余潮模式抵达第 50 波',
+    shardReward: 70,
+    icon: '渊',
+  },
+  {
+    id: 'ach_endless_twin_boss',
+    category: 'endless',
+    title: '双王镇渊',
+    desc: '在无尽余潮中击破第 50 波「双王压境」（进入第 51 波）',
+    shardReward: 60,
+    icon: '王',
+  },
 ];
 
 export const ALL_ACHIEVEMENT_IDS: readonly AchievementId[] = ACHIEVEMENTS.map((a) => a.id);
@@ -590,6 +616,8 @@ export function evaluateAchievements(
       summary.pacts.discovered >= 3,
     ach_puzzle_master: data.completedPuzzles.length >= ALL_PUZZLE_IDS.length,
     ach_weekly_clear: hasWeeklyVictory,
+    ach_endless_50: Math.max(data.bestEndlessWave, ctx?.liveEndlessWave ?? 0) >= 50,
+    ach_endless_twin_boss: Math.max(data.bestEndlessWave, ctx?.liveEndlessWave ?? 0) >= 51,
   };
 
   return ACHIEVEMENTS.filter((def) => !existing.has(def.id) && checks[def.id]);
@@ -697,6 +725,18 @@ function computeAchievementProgress(
     }
     case 'ach_weekly_clear':
       return { text: '在每周挑战中通关第 30 波', ratio: 0 };
+    case 'ach_endless_50': {
+      const cur = data.bestEndlessWave >= 31 ? Math.min(50, data.bestEndlessWave) : 0;
+      return cur > 0
+        ? { text: `无尽最高第 ${cur} / 50 波`, ratio: Math.min(0.95, (cur - 30) / 20) }
+        : { text: '通关第 30 波后挑战无尽第 50 波', ratio: 0 };
+    }
+    case 'ach_endless_twin_boss': {
+      const cur = data.bestEndlessWave >= 31 ? Math.min(50, data.bestEndlessWave) : 0;
+      return cur > 0
+        ? { text: `无尽最高第 ${cur} 波（待破第 50 波双王）`, ratio: Math.min(0.95, (cur - 30) / 21) }
+        : { text: '击破无尽第 50 波双王压境即可达成', ratio: 0 };
+    }
   }
 }
 

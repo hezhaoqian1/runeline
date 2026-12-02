@@ -519,15 +519,18 @@ const WAVE30_BOSS_BASE_HP = Math.max(
 
 /**
  * Deterministic procedural wave generator for post-30 Endless Mode (Waves 31+).
- * Continues smoothly from Wave 30 HP scaling (+19%/wave) with rotating normalized Bosses every 5 waves.
+ * Continues smoothly from Wave 30 HP scaling (+13.5%/wave) with rotating normalized Bosses every 5 waves
+ * and staggered Twin-Boss Sovereign waves ("无尽双王") every 10 waves starting at Wave 50.
  */
 export function generateEndlessWave(wave: number): WaveDef {
   const safeWave = Math.max(31, Math.floor(wave));
   const extra = Math.min(120, safeWave - 30);
-  const growth = Math.pow(1.19, extra);
+  const growth = Math.pow(1.135, extra);
   const hp = Number((WAVE30_BASE_HP_SCALE * growth).toFixed(2));
-  const endlessSpeed = Number(Math.min(1.65, 1.5 + extra * 0.01).toFixed(2));
-  const endlessBossSpeed = Number(Math.min(1.25, 1.12 + extra * 0.005).toFixed(2));
+  const eliteHp = Number((hp * 0.8).toFixed(2));
+  const specHp = Number((hp * 0.92).toFixed(2));
+  const endlessSpeed = Number(Math.min(1.62, 1.46 + extra * 0.008).toFixed(2));
+  const endlessBossSpeed = Number(Math.min(1.22, 1.06 + extra * 0.006).toFixed(2));
   const groups: {
     enemyId: EnemyId;
     count: number;
@@ -539,67 +542,94 @@ export function generateEndlessWave(wave: number): WaveDef {
 
   if (safeWave % 5 === 0) {
     const bossIdx = (Math.floor(safeWave / 5) - 7) % ENDLESS_BOSS_CYCLE.length;
-    const bossId = ENDLESS_BOSS_CYCLE[(bossIdx + ENDLESS_BOSS_CYCLE.length) % ENDLESS_BOSS_CYCLE.length]!;
+    const normIdx = (bossIdx + ENDLESS_BOSS_CYCLE.length) % ENDLESS_BOSS_CYCLE.length;
+    const bossId = ENDLESS_BOSS_CYCLE[normIdx]!;
     const bossDef = ENEMY_DEFS[bossId];
-    const bossHpScale = Number(((WAVE30_BOSS_BASE_HP * growth) / bossDef.maxHp).toFixed(2));
+    const isTwinBoss = safeWave >= 50 && safeWave % 10 === 0;
+    const primaryScaleFactor = isTwinBoss ? 0.76 : 1.0;
+    const bossHpScale = Number(
+      ((WAVE30_BOSS_BASE_HP * growth * primaryScaleFactor) / bossDef.maxHp).toFixed(2),
+    );
+    const subBossId = isTwinBoss
+      ? ENDLESS_BOSS_CYCLE[(normIdx + 2) % ENDLESS_BOSS_CYCLE.length]!
+      : null;
+    const subBossDef = subBossId ? ENEMY_DEFS[subBossId] : null;
     const escortA = ENDLESS_SPEC_POOL[safeWave % ENDLESS_SPEC_POOL.length]!;
     const escortB = ENDLESS_SPEC_POOL[(safeWave + 3) % ENDLESS_SPEC_POOL.length]!;
     const capBossSpec = (id: EnemyId, raw: number): number =>
       id === 'lotus_mender'
-        ? Math.min(5, raw)
+        ? Math.min(4, raw)
         : id === 'scroll_summoner'
           ? Math.min(5, raw)
           : id === 'banner_spirit'
-            ? Math.min(4, raw)
+            ? Math.min(3, raw)
             : id === 'horn_charger'
-              ? Math.min(6, raw)
+              ? Math.min(5, raw)
               : raw;
 
     groups.push(
       {
         enemyId: 'elite_warden',
-        count: Math.min(12, 7 + Math.floor(extra / 5)),
+        count: Math.min(9, 3 + Math.floor(extra / 4)),
         startTime: 0,
-        interval: 0.72,
-        hpScale: hp,
+        interval: 0.8,
+        hpScale: eliteHp,
         speedScale: endlessSpeed,
       },
       {
         enemyId: bossId,
         count: 1,
-        startTime: 2.5,
+        startTime: isTwinBoss ? 2.0 : 2.5,
         interval: 1.0,
         hpScale: bossHpScale,
         speedScale: endlessBossSpeed,
       },
+    );
+    if (isTwinBoss && subBossId && subBossDef) {
+      const subBossHpScale = Number(
+        ((WAVE30_BOSS_BASE_HP * growth * 0.46) / subBossDef.maxHp).toFixed(2),
+      );
+      groups.push({
+        enemyId: subBossId,
+        count: 1,
+        startTime: 8.5,
+        interval: 1.0,
+        hpScale: subBossHpScale,
+        speedScale: Number((endlessBossSpeed * 0.96).toFixed(2)),
+      });
+    }
+    groups.push(
       {
         enemyId: escortA,
-        count: capBossSpec(escortA, Math.min(12, 8 + Math.floor(extra / 6))),
+        count: capBossSpec(escortA, Math.min(isTwinBoss ? 8 : 9, 5 + Math.floor(extra / 5))),
         startTime: 4.0,
-        interval: 0.45,
-        hpScale: hp,
+        interval: 0.5,
+        hpScale: specHp,
         speedScale: endlessSpeed,
       },
       {
         enemyId: escortB,
-        count: capBossSpec(escortB, Math.min(12, 7 + Math.floor(extra / 6))),
+        count: capBossSpec(escortB, Math.min(isTwinBoss ? 7 : 8, 4 + Math.floor(extra / 5))),
         startTime: 7.5,
-        interval: 0.48,
-        hpScale: hp,
+        interval: 0.52,
+        hpScale: specHp,
         speedScale: endlessSpeed,
       },
       {
         enemyId: 'ink_runner',
-        count: Math.min(34, 24 + Math.floor(extra / 3)),
+        count: Math.min(isTwinBoss ? 22 : 26, 16 + Math.floor(extra / 3)),
         startTime: 9.5,
-        interval: 0.14,
-        hpScale: Number((hp * 0.92).toFixed(2)),
+        interval: 0.18,
+        hpScale: Number((hp * 0.86).toFixed(2)),
         speedScale: endlessSpeed,
       },
     );
     return {
       wave: safeWave,
-      name: `无尽首领·${bossDef.name}`,
+      name:
+        isTwinBoss && subBossDef
+          ? `无尽双王·${bossDef.name}×${subBossDef.name}`
+          : `无尽首领·${bossDef.name}`,
       groups,
     };
   }
@@ -609,54 +639,54 @@ export function generateEndlessWave(wave: number): WaveDef {
   const specC = ENDLESS_SPEC_POOL[(safeWave + 4) % ENDLESS_SPEC_POOL.length]!;
   const capSpec = (id: EnemyId, raw: number): number =>
     id === 'lotus_mender'
-      ? Math.min(5, raw)
+      ? Math.min(4, raw)
       : id === 'scroll_summoner'
-        ? Math.min(6, raw)
+        ? Math.min(5, raw)
         : id === 'banner_spirit'
-          ? Math.min(4, raw)
+          ? Math.min(3, raw)
           : id === 'horn_charger'
-            ? Math.min(6, raw)
+            ? Math.min(5, raw)
             : raw;
 
   groups.push(
     {
       enemyId: 'elite_warden',
-      count: Math.min(14, 8 + Math.floor(extra / 4)),
+      count: Math.min(10, 4 + Math.floor(extra / 3)),
       startTime: 0,
-      interval: 0.56,
-      hpScale: hp,
+      interval: 0.78,
+      hpScale: eliteHp,
       speedScale: endlessSpeed,
     },
     {
       enemyId: 'ink_runner',
-      count: Math.min(34, 24 + Math.floor(extra / 3)),
+      count: Math.min(28, 16 + Math.floor(extra / 2)),
       startTime: 0.5,
-      interval: 0.14,
-      hpScale: Number((hp * 0.92).toFixed(2)),
+      interval: 0.2,
+      hpScale: Number((hp * 0.86).toFixed(2)),
       speedScale: endlessSpeed,
     },
     {
       enemyId: specA,
-      count: capSpec(specA, Math.min(12, 8 + Math.floor(extra / 5))),
+      count: capSpec(specA, Math.min(10, 5 + Math.floor(extra / 4))),
       startTime: 4.0,
-      interval: 0.44,
-      hpScale: hp,
+      interval: 0.52,
+      hpScale: specHp,
       speedScale: endlessSpeed,
     },
     {
       enemyId: specB,
-      count: capSpec(specB, Math.min(12, 7 + Math.floor(extra / 5))),
+      count: capSpec(specB, Math.min(9, 4 + Math.floor(extra / 4))),
       startTime: 7.5,
-      interval: 0.46,
-      hpScale: hp,
+      interval: 0.54,
+      hpScale: specHp,
       speedScale: endlessSpeed,
     },
     {
       enemyId: specC,
-      count: capSpec(specC, Math.min(10, 6 + Math.floor(extra / 6))),
+      count: capSpec(specC, Math.min(8, 3 + Math.floor(extra / 5))),
       startTime: 10.5,
-      interval: 0.5,
-      hpScale: Number((hp * 1.05).toFixed(2)),
+      interval: 0.56,
+      hpScale: Number((hp * 0.96).toFixed(2)),
       speedScale: endlessSpeed,
     },
   );

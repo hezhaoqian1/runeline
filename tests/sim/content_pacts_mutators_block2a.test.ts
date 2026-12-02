@@ -3,6 +3,7 @@ import {
   ALL_ENDLESS_PACT_IDS,
   ALL_WEEKLY_MUTATOR_IDS,
   ENDLESS_PACT_DEFS,
+  ENEMY_DEFS,
   HERO_DEFS,
   RUNE_DEFS,
   RunelineSim,
@@ -135,8 +136,9 @@ function advanceEndlessBossWavesAndPick(
 }
 
 describe('Block 2A: 3 New Endless Pacts + 2 New Weekly Mutators + Full Codex/UI/Wire Integration', () => {
-  it('verifies registry ordering (5->8 pacts, 6->8 mutators preserving legacy indices 0..5)', () => {
-    expect(ALL_ENDLESS_PACT_IDS).toEqual([
+  it('verifies registry ordering (5->8+ pacts, 6->8+ mutators preserving legacy indices)', () => {
+    expect(ALL_ENDLESS_PACT_IDS.length).toBeGreaterThanOrEqual(8);
+    expect(ALL_ENDLESS_PACT_IDS.slice(0, 8)).toEqual([
       'pact_star_ascend',
       'pact_tag_imprint',
       'pact_overdrive_ult',
@@ -285,7 +287,7 @@ describe('Block 2A: 3 New Endless Pacts + 2 New Weekly Mutators + Full Codex/UI/
         sim.drainEvents();
       }
       const samples: number[] = [];
-      for (let t = 0; t < TICK_RATE * 10 && sim.getSnapshot().phase === 'wave' && samples.length < 3; t++) {
+      for (let t = 0; t < TICK_RATE * 10 && sim.getSnapshot().phase === 'wave' && samples.length < 5; t++) {
         const pre = sim.getSnapshot();
         const controlledMap = new Map(
           pre.enemies
@@ -299,10 +301,22 @@ describe('Block 2A: 3 New Endless Pacts + 2 New Weekly Mutators + Full Codex/UI/
             .map((e) => [e.id, e]),
         );
         sim.step(1);
+        const post = sim.getSnapshot();
         for (const ev of sim.drainEvents()) {
           if (ev.type === 'damage' && ev.source === 'basic' && ev.heroId === 'xingren') {
             if (ev.isCrit || !controlledMap.has(ev.enemyId)) continue;
             const target = controlledMap.get(ev.enemyId)!;
+            const postTarget = post.enemies.find((e) => e.id === ev.enemyId);
+            // Skip ticks where armor-break/shred/burn/vuln mutated mid-tick before xingren's projectile landed
+            if (
+              !postTarget ||
+              postTarget.effectiveArmor !== target.effectiveArmor ||
+              postTarget.armorBreakTimer !== target.armorBreakTimer ||
+              (postTarget.burnTimer > 0) !== (target.burnTimer > 0) ||
+              postTarget.vulnRatio !== target.vulnRatio
+            ) {
+              continue;
+            }
             const totalPen = Math.min(
               1,
               pre.synergyBonuses.armorPenetration + pre.runeBonuses.armorPenetration,
@@ -311,7 +325,11 @@ describe('Block 2A: 3 New Endless Pacts + 2 New Weekly Mutators + Full Codex/UI/
             const dynVuln =
               target.vulnRatio + (target.freezeTimer > 0 ? pre.synergyBonuses.frozenExtraVuln : 0);
             const burningBonus = target.burnTimer > 0 ? pre.synergyBonuses.vsBurningDamageMult : 1.0;
-            samples.push(((ev.amount / ((1 + dynVuln) * burningBonus)) * (100 + effArmor)) / 100);
+            const armoredBonus =
+              ENEMY_DEFS[target.type].armor > 0 ? pre.runeBonuses.vsArmoredDamageMult : 1.0;
+            samples.push(
+              ((ev.amount / ((1 + dynVuln) * burningBonus * armoredBonus)) * (100 + effArmor)) / 100,
+            );
           }
         }
       }
@@ -797,13 +815,13 @@ describe('Block 2A: 3 New Endless Pacts + 2 New Weekly Mutators + Full Codex/UI/
   it('wires all 8 pacts cleanly through Codex, RewardPreview, and Headless Bot scoring', () => {
     const store = new MetaProgressStore(null);
     const summary = getCodexProgressSummary(store.getData());
-    expect(summary.pacts.total).toBe(8);
+    expect(summary.pacts.total).toBe(ALL_ENDLESS_PACT_IDS.length);
     expect(summary.totalItems).toBe(
       summary.heroes.total + summary.runes.total + summary.enemies.total + summary.pacts.total,
     );
 
     const pactEntries = getPactCodexEntries(store.getData());
-    expect(pactEntries).toHaveLength(8);
+    expect(pactEntries).toHaveLength(ALL_ENDLESS_PACT_IDS.length);
     for (const id of ALL_ENDLESS_PACT_IDS) {
       expect(PACT_CODEX_META[id].unlockHint.length).toBeGreaterThan(4);
       expect(PACT_CODEX_META[id].bestFor.length).toBeGreaterThan(8);

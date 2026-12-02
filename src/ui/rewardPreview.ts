@@ -403,17 +403,26 @@ function computeTeamCritChanceRaw(snapshot: SimSnapshot, extraCrit = 0): number 
   );
 }
 
-function computeEffectiveUltGateShieldCap(snapshot: SimSnapshot, extraCap = 0): number {
+function computeEffectiveUltGateShieldCap(
+  snapshot: SimSnapshot,
+  extraCap = 0,
+  extraDualEcho = 0,
+): number {
   let fortifyStacks = 0;
+  let dualEchoStacks = extraDualEcho;
   for (let i = 0; i < snapshot.endlessPacts.length; i++) {
     if (snapshot.endlessPacts[i] === 'pact_gate_fortify') fortifyStacks += 1;
+    else if (snapshot.endlessPacts[i] === 'pact_dual_echo') dualEchoStacks += 1;
   }
+  const triCapBonus = snapshot.triBalanceLeylineActive ? 2 : 0;
   const rawCap =
     Math.max(4, snapshot.synergyBonuses.maxGateShield) +
     snapshot.runeBonuses.maxGateShield +
     fortifyStacks * 4 +
+    triCapBonus +
     extraCap;
-  let scaled = rawCap;
+  const afterEcho = dualEchoStacks > 0 ? Math.max(1, rawCap - dualEchoStacks) : rawCap;
+  let scaled = afterEcho;
   if (snapshot.weeklyMutators.includes('mut_iron_vanguard')) {
     scaled *= 2;
   }
@@ -429,11 +438,13 @@ function computePerfectUltMult(snapshot: SimSnapshot, extraPerfect = 0): number 
     if (snapshot.endlessPacts[i] === 'pact_overdrive_ult') overdriveStacks += 1;
   }
   const diffBonus = getDifficultyDef(snapshot.difficulty).perfectUltBonusMult;
+  const fluxBonus = snapshot.endlessAffixes.includes('resonance_flux') ? 0.25 : 0;
   const baseMult =
     1.5 +
     snapshot.runeBonuses.perfectUltExtraMult +
     overdriveStacks * 0.35 +
     diffBonus +
+    fluxBonus +
     extraPerfect;
   return snapshot.weeklyMutators.includes('mut_resonance_surge') ? baseMult * 1.3 : baseMult;
 }
@@ -807,6 +818,12 @@ export function pickRecommendedRewardIndex(
           break;
         case 'pact_terrain_resonance':
           score = idealTerrainCount >= 5 ? 84 : idealTerrainCount >= 3 ? 72 : 58;
+          break;
+        case 'pact_dual_echo':
+          score = hasShieldTide || hasSpiritSurge ? 86 : lowHpCritical ? 54 : 74;
+          break;
+        case 'pact_blood_forge':
+          score = snapshot.wave >= 46 ? 88 : 74;
           break;
       }
     } else if (c.willStarUp === 3) {
@@ -1553,6 +1570,35 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         return {
           text: `当前 ${idealCount}/${snapshot.heroes.length} 名英雄处绝配地形 · 攻速 +15% & 地形加成 +50%（代价：敌血 +10%）`,
           tone: idealCount >= 3 ? 'good' : 'neutral',
+        };
+      }
+      case 'pact_dual_echo': {
+        let existingStacks = 0;
+        for (let i = 0; i < snapshot.endlessPacts.length; i++) {
+          if (snapshot.endlessPacts[i] === 'pact_dual_echo') existingStacks += 1;
+        }
+        const curCap = computeEffectiveUltGateShieldCap(snapshot, 0, 0);
+        const afterCap = computeEffectiveUltGateShieldCap(snapshot, 0, 1);
+        const nextPct = Math.round(Math.min(0.8, 0.32 + existingStacks * 0.24) * 100);
+        return {
+          text: `绝机≥3敌触发 ${nextPct}% 破甲余震（碎盾 1.5×）& 返 ${Math.min(14, (existingStacks + 1) * 8)} 能 · 盾上限 ${curCap}→${afterCap}`,
+          tone: afterCap <= 2 && snapshot.baseHp <= Math.round(snapshot.maxBaseHp * 0.5) ? 'warn' : 'good',
+        };
+      }
+      case 'pact_blood_forge': {
+        let existingStacks = 0;
+        for (let i = 0; i < snapshot.endlessPacts.length; i++) {
+          if (snapshot.endlessPacts[i] === 'pact_blood_forge') existingStacks += 1;
+        }
+        const nextStacks = existingStacks + 1;
+        const nextPct = nextStacks * 28;
+        const nextTwinWave = Math.max(50, Math.ceil(snapshot.wave / 10) * 10);
+        const nearTwin = nextTwinWave - snapshot.wave <= 4;
+        return {
+          text: nearTwin
+            ? `对精英/首领 +${nextPct}% 伤 & 破招全队+${nextStacks * 10}能/+${nextStacks}命（直克第 ${nextTwinWave} 波双王！代价：常规怪血 +12%）`
+            : `对精英/首领 +${nextPct}% 伤 & 破招全队+${nextStacks * 10}能/+${nextStacks}命（代价：常规怪血 +12%）`,
+          tone: 'good',
         };
       }
     }

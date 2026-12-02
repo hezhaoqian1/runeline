@@ -515,7 +515,9 @@ export type EndlessAffixId =
   | 'swift_ink'
   | 'shroud_mist'
   | 'spirit_surge'
-  | 'lotus_symbiosis';
+  | 'lotus_symbiosis'
+  | 'banner_vanguard'
+  | 'resonance_flux';
 
 export interface EndlessAffixDef {
   readonly id: EndlessAffixId;
@@ -533,7 +535,9 @@ export type EndlessPactId =
   | 'pact_spirit_reforge'
   | 'pact_ember_frenzy'
   | 'pact_frost_shatter'
-  | 'pact_terrain_resonance';
+  | 'pact_terrain_resonance'
+  | 'pact_dual_echo'
+  | 'pact_blood_forge';
 
 export type WeeklyMutatorId =
   | 'mut_turbo_energy'
@@ -895,6 +899,7 @@ export interface SimSnapshot {
   readonly wave: number;
   readonly totalWaves: number;
   readonly endlessMode: boolean;
+  readonly isTwinBossWave?: boolean;
   readonly endlessAffixes: readonly EndlessAffixId[];
   readonly nextEndlessAffixes: readonly EndlessAffixId[];
   readonly endlessPacts: readonly EndlessPactId[];

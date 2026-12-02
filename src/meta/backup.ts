@@ -32,6 +32,7 @@ import {
   type KeyAction,
 } from './settings';
 import {
+  ALL_ENDLESS_MILESTONE_IDS,
   DATE_KEY_PATTERN,
   MAX_RECENT_RUNS,
   META_MILESTONES,
@@ -39,9 +40,11 @@ import {
   MetaProgressStore,
   getCodexProgressSummary,
   isValidDailyRecord,
+  isValidEndlessMilestoneId,
   isValidPuzzleRecord,
   isValidRunRecord,
   isValidWeeklyRecord,
+  type EndlessMilestoneId,
   type MetaProgressData,
   type MilestoneId,
 } from './storage';
@@ -188,6 +191,28 @@ function validateStrictMeta(raw: unknown): { ok: true; data: MetaProgressData } 
     if (!VALID_DIFFICULTY_SET.has(k) || !isNonNegInt(raw.bestEndlessByDifficulty[k])) {
       return { ok: false, error: `无尽分档纪录包含非法键或值「${k}」` };
     }
+  }
+  if (raw.bestEndlessByMap !== undefined) {
+    if (!isPlainObject(raw.bestEndlessByMap)) {
+      return { ok: false, error: '无尽分图纪录格式无效' };
+    }
+    for (const k of Object.getOwnPropertyNames(raw.bestEndlessByMap)) {
+      if (!VALID_MAP_SET.has(k) || !isValidMapId(k) || !isNonNegInt(raw.bestEndlessByMap[k])) {
+        return { ok: false, error: `无尽分图纪录包含非法键或值「${k}」` };
+      }
+    }
+  }
+  const isEndlessMilestone = (x: unknown): x is EndlessMilestoneId =>
+    isValidEndlessMilestoneId(x);
+  if (
+    raw.claimedEndlessMilestones !== undefined &&
+    !isUniqueValidArray(
+      raw.claimedEndlessMilestones,
+      isEndlessMilestone,
+      ALL_ENDLESS_MILESTONE_IDS.length,
+    )
+  ) {
+    return { ok: false, error: '无尽阶段里程碑列表损坏' };
   }
 
   const isHero = (x: unknown): x is HeroId => typeof x === 'string' && VALID_HERO_SET.has(x);

@@ -715,6 +715,19 @@ export function buildPrepWaveIntel(snapshot: SimSnapshot): PrepWaveIntel | null 
     counts.set(group.enemyId, (counts.get(group.enemyId) ?? 0) + groupCount);
     totalQueued += groupCount;
   }
+  const endlessBannerVanguard =
+    snapshot.endlessMode && snapshot.endlessAffixes.includes('banner_vanguard');
+  if (endlessBannerVanguard) {
+    if (totalQueued < 260) {
+      counts.set('banner_spirit', (counts.get('banner_spirit') ?? 0) + 1);
+      totalQueued += 1;
+    }
+    const chargerExtra = Math.min(2, Math.max(0, 260 - totalQueued));
+    if (chargerExtra > 0) {
+      counts.set('horn_charger', (counts.get('horn_charger') ?? 0) + chargerExtra);
+      totalQueued += chargerExtra;
+    }
+  }
 
   let boss: PrepWaveBossInfo | null = null;
   const entries: PrepWaveEnemyEntry[] = [];
@@ -805,8 +818,12 @@ export function buildPrepWaveIntel(snapshot: SimSnapshot): PrepWaveIntel | null 
     snapshot.endlessAffixes.includes('lotus_symbiosis') &&
     (hasHealer || boss !== null);
   if (ascensionStealth || endlessStealth) hasStealth = true;
-  if (ascensionShield || endlessShield || weeklyBossShield || weeklyIronVanguardShield) hasShield = true;
+  if (ascensionShield || endlessShield || endlessBannerVanguard || weeklyBossShield || weeklyIronVanguardShield) hasShield = true;
   if (endlessHeal) hasHealer = true;
+  if (endlessBannerVanguard) {
+    hasBanner = true;
+    hasCharger = true;
+  }
 
   const traits: PrepWaveTraitBadge[] = [];
   if (hasFlying) {
@@ -914,7 +931,9 @@ export function buildPrepWaveIntel(snapshot: SimSnapshot): PrepWaveIntel | null 
   } else if (hasBanner && !hasHeroOnHighland && snapshot.heroes.length > 0) {
     readinessHint = '💡 本波含墨幡魅(145px护盾光环)，建议高台优先速斩或冰封断旗';
   } else if (boss !== null) {
-    const telegraphSec = Number((1.2 * diffDef.bossTelegraphMult).toFixed(2));
+    const fluxTelegraphMult =
+      snapshot.endlessMode && snapshot.endlessAffixes.includes('resonance_flux') ? 0.85 : 1;
+    const telegraphSec = Number((1.2 * diffDef.bossTelegraphMult * fluxTelegraphMult).toFixed(2));
     readinessHint = `💡 留满能盯紧「${boss.skillName}」${telegraphSec}s 红警，按大招键立刻破招强晕`;
   }
 

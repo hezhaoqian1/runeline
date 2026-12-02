@@ -479,6 +479,17 @@ export function scoreRewardChoice(
         ).length;
         return idealCount >= 5 ? 52 : idealCount >= 3 ? 45 : 36;
       }
+      case 'pact_dual_echo': {
+        const hasResonanceFlux = snapshot.endlessAffixes.includes('resonance_flux');
+        const hasShieldTide = snapshot.endlessAffixes.includes('shield_tide');
+        const lowHp = snapshot.baseHp <= Math.round(snapshot.maxBaseHp * 0.45);
+        if (lowHp && snapshot.gateShield <= 1) return 36;
+        return hasResonanceFlux || hasShieldTide ? 54 : 49;
+      }
+      case 'pact_blood_forge': {
+        const nearTwinBoss = snapshot.wave >= 46;
+        return nearTwinBoss ? 56 : 47;
+      }
     }
   }
   return 0;

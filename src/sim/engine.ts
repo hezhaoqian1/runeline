@@ -9,6 +9,7 @@ import {
   ENDLESS_PACT_DEFS,
   getEndlessCycleAffixes,
   getNextEndlessCyclePreview,
+  isEndlessTwinBossWave,
   isValidEndlessPactId,
 } from './data/endless';
 import { ENEMY_DEFS } from './data/enemies';
@@ -457,7 +458,10 @@ export class RunelineSim {
   private endlessEmberFrenzyStacks = 0;
   private endlessFrostShatterStacks = 0;
   private endlessTerrainResonanceStacks = 0;
+  private endlessDualEchoStacks = 0;
+  private endlessBloodForgeStacks = 0;
   private endlessSymbiosisTimer = 0;
+  private endlessRallyTimer = 0;
   private waveTime = 0;
   private baseHp: number;
   private maxBaseHp: number;
@@ -817,7 +821,9 @@ export class RunelineSim {
       this.endlessGateShieldCapBonus +
       triCapBonus;
     if (rawCap <= 0) return 0;
-    return Math.max(1, this.scaleGateShieldForMutators(rawCap));
+    const afterEchoPenalty =
+      this.endlessDualEchoStacks > 0 ? Math.max(1, rawCap - this.endlessDualEchoStacks) : rawCap;
+    return Math.max(1, this.scaleGateShieldForMutators(afterEchoPenalty));
   }
 
   private computeBossInterruptRefundBonus(maxEnergy: number): number {
@@ -972,7 +978,17 @@ export class RunelineSim {
       if (e.dangerRatio >= LEAK_DANGER_RATIO) anyLeakDanger = true;
       if (e.bossTelegraphTimer > 0) anyBossTelegraph = true;
       const cloned = this.cloneEnemy(e);
-      if (activeBoss === null && cloned.isBoss) activeBoss = cloned;
+      if (cloned.isBoss) {
+        if (
+          activeBoss === null ||
+          (cloned.bossTelegraphTimer > 0 && activeBoss.bossTelegraphTimer <= 0) ||
+          ((cloned.bossTelegraphTimer > 0) === (activeBoss.bossTelegraphTimer > 0) &&
+            (cloned.dangerRatio > activeBoss.dangerRatio ||
+              (cloned.dangerRatio === activeBoss.dangerRatio && cloned.id < activeBoss.id)))
+        ) {
+          activeBoss = cloned;
+        }
+      }
       return cloned;
     });
 
@@ -990,6 +1006,7 @@ export class RunelineSim {
       wave: this.wave,
       totalWaves: this.totalWaves,
       endlessMode: this.endlessMode,
+      ...(this.endlessMode && isEndlessTwinBossWave(this.wave) ? { isTwinBossWave: true } : {}),
       endlessAffixes: [...this.activeEndlessAffixes],
       nextEndlessAffixes: [...this.cachedNextEndlessAffixes],
       endlessPacts: [...this.endlessPactHistory],
@@ -1422,6 +1439,18 @@ export class RunelineSim {
       if (this.endlessTerrainResonanceStacks > 0) {
         h = mixFnvInt(h, 0x54455252);
         h = mixFnvInt(h, this.endlessTerrainResonanceStacks);
+      }
+      if (this.endlessDualEchoStacks > 0) {
+        h = mixFnvInt(h, 0x4455414c);
+        h = mixFnvInt(h, this.endlessDualEchoStacks);
+      }
+      if (this.endlessBloodForgeStacks > 0) {
+        h = mixFnvInt(h, 0x424c4446);
+        h = mixFnvInt(h, this.endlessBloodForgeStacks);
+      }
+      if (this.endlessRallyTimer > 0) {
+        h = mixFnvInt(h, 0x52414c59);
+        h = mixFnvFloat(h, this.endlessRallyTimer);
       }
     }
     if (this.mapDef.id !== DEFAULT_MAP_ID) {
@@ -2252,6 +2281,18 @@ export class RunelineSim {
         this.refreshDeployedHeroRanges();
         break;
       }
+      case 'pact_dual_echo': {
+        this.endlessDualEchoStacks += 1;
+        const capAfter = this.getEffectiveMaxGateShield(true);
+        if (capAfter > 0 && this.gateShield > capAfter) {
+          this.gateShield = capAfter;
+        }
+        break;
+      }
+      case 'pact_blood_forge': {
+        this.endlessBloodForgeStacks += 1;
+        break;
+      }
     }
     return true;
   }
@@ -2557,6 +2598,30 @@ export class RunelineSim {
         totalQueued += 1;
       }
     }
+    if (this.hasEndlessAffix('banner_vanguard')) {
+      const vanguardHpScale = regularHpScale > 0 ? regularHpScale : 1;
+      const vanguardSpeedScale = waveDef.groups[0]?.speedScale ?? 1;
+      if (totalQueued < 260) {
+        queue.push({
+          spawnTime: 2.8,
+          enemyId: 'banner_spirit',
+          hpScale: vanguardHpScale,
+          speedScale: vanguardSpeedScale,
+          order: order++,
+        });
+        totalQueued += 1;
+      }
+      for (let i = 0; i < 2 && totalQueued < 260; i++) {
+        queue.push({
+          spawnTime: 5.0 + i * 2.8,
+          enemyId: 'horn_charger',
+          hpScale: vanguardHpScale,
+          speedScale: vanguardSpeedScale,
+          order: order++,
+        });
+        totalQueued += 1;
+      }
+    }
     queue.sort((a, b) => a.spawnTime - b.spawnTime || a.order - b.order);
 
     this.currentWaveRegularHpScale = regularHpScale > 0 ? regularHpScale : 1;
@@ -2564,6 +2629,7 @@ export class RunelineSim {
     this.spawnCursor = 0;
     this.waveVeiledFirstSeen.clear();
     this.endlessSymbiosisTimer = this.hasEndlessAffix('lotus_symbiosis') ? 6.0 : 0;
+    this.endlessRallyTimer = this.hasEndlessAffix('banner_vanguard') ? 7.0 : 0;
     this.waveTime = 0;
     this.phase = 'wave';
 
@@ -2581,7 +2647,10 @@ export class RunelineSim {
       const openingCap = this.getEffectiveMaxGateShield(true);
       this.gateShield = Math.min(openingCap, Math.max(this.gateShield, waveShield));
     } else {
-      this.gateShield = waveShield;
+      this.gateShield =
+        this.endlessDualEchoStacks > 0 && waveShield > 0
+          ? Math.min(this.getEffectiveMaxGateShield(true), waveShield)
+          : waveShield;
     }
 
     const waveStartEnergy = this.cachedRuneBonuses.waveStartEnergy;
@@ -2638,6 +2707,9 @@ export class RunelineSim {
     }
     if (this.cachedRuneBonuses.ultTriHitRefundRatio > 0 && hitCount >= 3) {
       selfRefund = Math.max(selfRefund, maxEnergy * this.cachedRuneBonuses.ultTriHitRefundRatio);
+    }
+    if (grade === 'perfect' && hitCount >= 3 && this.endlessDualEchoStacks > 0) {
+      selfRefund += Math.min(14, 8 * this.endlessDualEchoStacks);
     }
     const maxAllowedRefund =
       this.cachedRuneBonuses.ultTriHitRefundRatio > 0 && hitCount >= 3
@@ -3029,7 +3101,9 @@ export class RunelineSim {
         ? baseEarlyMult
         : baseEarlyMult * this.endlessEarlyUltPenaltyMult;
     const hasResonanceSurge = this.hasWeeklyMutator('mut_resonance_surge');
-    const earlyDamageMult = hasResonanceSurge ? rawEarlyMult * 0.8 : rawEarlyMult;
+    const hasResonanceFlux = this.hasEndlessAffix('resonance_flux');
+    const earlyDamageMult =
+      rawEarlyMult * (hasResonanceSurge ? 0.8 : 1) * (hasResonanceFlux ? 0.75 : 1);
 
     // Ascension Resonance Shock (灵脉震荡): blindly overlapping non-combo, non-interrupt ults inside the
     // shock window triggers 灵脉冲突 (steep damage cut & 0 refund); at most 1 non-control payoff follow-up
@@ -3072,7 +3146,10 @@ export class RunelineSim {
 
     if (grade === 'perfect') {
       const basePerfectMult =
-        ULT_PERFECT_DAMAGE_MULT + this.cachedRuneBonuses.perfectUltExtraMult + this.endlessPerfectUltBonus;
+        ULT_PERFECT_DAMAGE_MULT +
+        this.cachedRuneBonuses.perfectUltExtraMult +
+        this.endlessPerfectUltBonus +
+        (hasResonanceFlux ? 0.25 : 0);
       const preSurgeMult =
         this.difficultyDef.perfectUltBonusMult === 0
           ? basePerfectMult
@@ -3092,7 +3169,7 @@ export class RunelineSim {
         grade,
         damageMult,
         controlMult: ULT_PERFECT_CONTROL_MULT,
-        refundEnergy: ULT_PERFECT_REFUND,
+        refundEnergy: ULT_PERFECT_REFUND + (hasResonanceFlux ? 4 : 0),
         label: '破阵绝机',
         ultConflict: false,
       };
@@ -3321,6 +3398,9 @@ export class RunelineSim {
       this.suppressedDamageAnyCrit = false;
     }
     let interruptedBossTelegraph = false;
+    const shouldTrackDualEcho =
+      this.endlessDualEchoStacks > 0 && evalRes.grade === 'perfect' && !evalRes.ultConflict;
+    const dualEchoEntries: { enemy: EnemyInternal; preTotal: number }[] = [];
     let chigangBurningHits = 0;
     let chigangHitBurningBoss = false;
     let chigangPreBurningIds: Set<number> | null = null;
@@ -3352,6 +3432,9 @@ export class RunelineSim {
       if (enemy.bossTelegraphTimer > 0) {
         this.interruptBossTelegraph(enemy, hero.id);
         interruptedBossTelegraph = true;
+      }
+      if (shouldTrackDualEcho) {
+        dualEchoEntries.push({ enemy, preTotal: enemy.hp + enemy.shield });
       }
 
       switch (hero.id) {
@@ -3615,6 +3698,9 @@ export class RunelineSim {
       }
       this.activeUltConsumedSetup = false;
     }
+    if (shouldTrackDualEcho && evalRes.effectiveHitCount >= 3 && dualEchoEntries.length > 0) {
+      this.triggerDualEchoAftershock(hero.id, hero.instanceId, dualEchoEntries);
+    }
     } finally {
       this.activeUltShieldShatterMult = prevShieldShatterMult;
       this.activeUltCanSetup = prevUltCanSetup;
@@ -3811,6 +3897,38 @@ export class RunelineSim {
     }
   }
 
+  private triggerDualEchoAftershock(
+    heroId: HeroId,
+    heroInstanceId: number,
+    entries: readonly { enemy: EnemyInternal; preTotal: number }[],
+  ): void {
+    const echoRatio = Math.min(0.8, 0.32 + (this.endlessDualEchoStacks - 1) * 0.24);
+    for (let i = 0; i < entries.length; i++) {
+      const { enemy, preTotal } = entries[i]!;
+      if (enemy.hp <= 0 || enemy.leaked) continue;
+      const lost = Math.max(0, preTotal - (enemy.hp + enemy.shield));
+      if (lost <= EPS) continue;
+      const dynamicVuln =
+        enemy.vulnRatio + (enemy.freezeTimer > 0 ? this.cachedBonuses.frozenExtraVuln : 0);
+      const rawEcho = (lost * echoRatio) / (1 + dynamicVuln);
+      this.applyDamageDetailed(
+        enemy,
+        rawEcho,
+        heroId,
+        heroInstanceId,
+        'synergy',
+        true,
+        false,
+        0,
+        0,
+        0,
+        false,
+        false,
+        1.5,
+      );
+    }
+  }
+
   private interruptBossTelegraph(enemy: EnemyInternal, heroId: HeroId): void {
     const def = ENEMY_DEFS[enemy.type];
     const baseCd = def.bossSkillInterval ?? 7.0;
@@ -3819,6 +3937,16 @@ export class RunelineSim {
     this.applyFreeze(enemy, BOSS_INTERRUPT_STUN_SEC, true, true);
     if (this.hasWeeklyMutator('mut_overclock_boss')) {
       this.applyAuraVuln(enemy, 0.35, 3.0, true);
+    }
+    if (this.endlessBloodForgeStacks > 0) {
+      this.baseHp = Math.min(this.maxBaseHp, this.baseHp + this.endlessBloodForgeStacks);
+      const teamEnergyGain = 10 * this.endlessBloodForgeStacks;
+      for (let i = 0; i < this.slots.length; i++) {
+        const h = this.slots[i];
+        if (h) {
+          this.addHeroEnergy(h, teamEnergyGain, true);
+        }
+      }
     }
     this.events.push({
       type: 'boss_interrupted',
@@ -3988,6 +4116,9 @@ export class RunelineSim {
     }
     if (this.endlessMode && this.endlessTerrainResonanceStacks > 0) {
       rawHp *= 1 + 0.1 * this.endlessTerrainResonanceStacks;
+    }
+    if (this.endlessMode && !def.isBoss && !def.isElite && this.endlessBloodForgeStacks > 0) {
+      rawHp *= 1 + 0.12 * this.endlessBloodForgeStacks;
     }
     const maxHp = Math.max(1, Math.round(rawHp));
     let shieldRatio = def.shieldRatio ?? 0;
@@ -4301,6 +4432,9 @@ export class RunelineSim {
       this.suppressedDamageAnyCrit = false;
     }
     let interruptedBossTelegraph = false;
+    const shouldTrackDualEcho =
+      this.endlessDualEchoStacks > 0 && evalRes.grade === 'perfect' && !evalRes.ultConflict;
+    const dualEchoEntries: { enemy: EnemyInternal; preTotal: number }[] = [];
     try {
       for (let i = 0; i < initialEnemyCount; i++) {
         const enemy = this.enemies[i]!;
@@ -4317,6 +4451,9 @@ export class RunelineSim {
             this.interruptBossTelegraph(enemy, zone.heroId);
             interruptedBossTelegraph = true;
           }
+          if (shouldTrackDualEcho) {
+            dualEchoEntries.push({ enemy, preTotal: enemy.hp + enemy.shield });
+          }
           this.applyDamage(enemy, rawDamage, zone.heroId, zone.heroInstanceId, 'ult', false);
           this.activeUltConsumedSetup = false;
           if (enemy.hp > 0) {
@@ -4331,6 +4468,9 @@ export class RunelineSim {
             );
           }
         }
+      }
+      if (shouldTrackDualEcho && evalRes.effectiveHitCount >= 3 && dualEchoEntries.length > 0) {
+        this.triggerDualEchoAftershock(zone.heroId, zone.heroInstanceId, dualEchoEntries);
       }
     } finally {
       this.activeUltShieldShatterMult = prevShieldShatterMult;
@@ -4429,6 +4569,32 @@ export class RunelineSim {
             if (ally.hp <= 0 || ally.leaked) continue;
             const ratio = ally.isBoss ? 0.02 : 0.05;
             ally.hp = Math.min(ally.maxHp, ally.hp + ally.maxHp * ratio);
+          }
+        }
+      }
+    }
+
+    // Endless Affix: 战幡齐鸣 (banner_vanguard) — every 7s grant unmarked non-summon foes 1.8s haste (+35%) & +8% shield (cap 65%)
+    if (this.endlessRallyTimer > 0) {
+      this.endlessRallyTimer -= DT;
+      if (this.endlessRallyTimer <= EPS) {
+        this.endlessRallyTimer = 7.0;
+        for (let i = 0; i < this.enemies.length; i++) {
+          const ally = this.enemies[i]!;
+          if (ally.hp <= 0 || ally.leaked || ally.isSummon) continue;
+          const isStatusMarked =
+            ally.burnTimer > 0 ||
+            ally.freezeTimer > 0 ||
+            ally.vulnTimer > 0 ||
+            ally.armorBreakTimer > 0 ||
+            ally.basicArmorShredTimer > 0;
+          if (isStatusMarked) continue;
+          ally.hasteTimer = Math.max(ally.hasteTimer, 1.8);
+          const shieldCap = Math.round(ally.maxHp * 0.65);
+          const gain = Math.round(ally.maxHp * 0.08);
+          if (gain > 0 && ally.shield < shieldCap) {
+            ally.shield = Math.min(shieldCap, ally.shield + gain);
+            ally.maxShield = Math.max(ally.maxShield, ally.shield);
           }
         }
       }
@@ -4807,10 +4973,13 @@ export class RunelineSim {
           } else {
             enemy.bossSkillTimer -= DT;
             if (enemy.bossSkillTimer <= EPS) {
-              enemy.bossTelegraphTimer =
+              const baseTelegraph =
                 this.difficultyDef.bossTelegraphMult === 1
                   ? BOSS_TELEGRAPH_SEC
                   : BOSS_TELEGRAPH_SEC * this.difficultyDef.bossTelegraphMult;
+              enemy.bossTelegraphTimer = this.hasEndlessAffix('resonance_flux')
+                ? baseTelegraph * 0.85
+                : baseTelegraph;
             }
           }
         }
@@ -5630,6 +5799,7 @@ export class RunelineSim {
     this.ultResonanceComboUsed = false;
     this.normalComboPayoffCooldown = 0;
     this.endlessSymbiosisTimer = 0;
+    this.endlessRallyTimer = 0;
 
     this.events.push({
       type: 'wave_cleared',
@@ -5653,6 +5823,11 @@ export class RunelineSim {
 
     if (this.hasWeeklyMutator('mut_rich_reroll') && this.wave % 5 === 0) {
       this.rerolls += 1;
+    }
+    // Deep Endless Twin-Boss Sovereign clear bonus (W50, W60, W70...): +1 reroll & +1 gate HP
+    if (this.endlessMode && isEndlessTwinBossWave(this.wave)) {
+      this.rerolls += 1;
+      this.baseHp = Math.min(this.maxBaseHp, this.baseHp + 1);
     }
 
     this.wave += 1;
@@ -5718,6 +5893,7 @@ export class RunelineSim {
     minCritMult = 0,
     isFourthHit = false,
     isDirectHitOverride?: boolean,
+    shieldMultOverride?: number,
   ): { dealt: number; isCrit: boolean } {
     const wasBurning = enemy.burnTimer > 0;
     const deathwardSealed =
@@ -5728,9 +5904,10 @@ export class RunelineSim {
         (STATUS_ULT_HERO_IDS.has(heroId) || (heroId === 'yanzhui' && this.activeUltCanSetup)));
     const isDirectHit = isDirectHitOverride ?? (source !== 'burn' && source !== 'synergy');
     const extraShieldMult =
-      enemy.ultSetupTimer > 0 && isFourthHit && this.cachedBonuses.fourthHitBonusRatio > 0
+      shieldMultOverride ??
+      (enemy.ultSetupTimer > 0 && isFourthHit && this.cachedBonuses.fourthHitBonusRatio > 0
         ? 1.6
-        : 1.0;
+        : 1.0);
     const result = this.applyDamageCore(
       enemy,
       rawDamage,
@@ -5913,9 +6090,12 @@ export class RunelineSim {
         }
       }
 
-      // 斩岳封山符 bonus damage vs elites & bosses
+      // 斩岳封山符 & 无尽奇策·淬墨铸锋 bonus damage vs elites & bosses
       if (rBonus.vsBossEliteDamageMult > 1 && (enemy.isBoss || enemy.isElite)) {
         dmg *= rBonus.vsBossEliteDamageMult;
+      }
+      if (this.endlessBloodForgeStacks > 0 && (enemy.isBoss || enemy.isElite)) {
+        dmg *= 1 + 0.28 * this.endlessBloodForgeStacks;
       }
 
       // 先声夺人符 (>=75% HP) & 斩草除根符 (<=45% HP)
@@ -6110,7 +6290,7 @@ export class RunelineSim {
       killerHeroId,
     });
 
-    // Ascension 3 Deathward Pulse (亡语传盾): unmarked elites & natively-shielded foes pass a 10% barrier to up to 3 allies
+    // Ascension 3 Deathward Pulse (亡语传盾): unmarked elites & natively-shielded foes pass a barrier per difficultyDef.deathwardShieldRatio / deathwardMaxTargets
     if (
       !deathwardSealed &&
       !enemy.isSummon &&
