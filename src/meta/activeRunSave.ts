@@ -1,5 +1,6 @@
 import {
   DEFAULT_DIFFICULTY_ID,
+  DEFAULT_MAP_ID,
   HERO_DEFS,
   RunelineSim,
   WEEK_KEY_PATTERN,
@@ -224,13 +225,13 @@ export class ActiveRunSaveStore {
       if (!input.dailyDate || !DATE_KEY_PATTERN.test(input.dailyDate)) {
         return null;
       }
-      if (!validateDailyReplayConfig(input.dailyDate, replay).ok) {
+      if (!validateDailyReplayConfig(input.dailyDate, replay, { allowLegacyRuleset: true }).ok) {
         return null;
       }
-      const dCfg = getDailyChallengeConfig(input.dailyDate);
+      const expectedDailyMap = replay.options?.mapId ?? DEFAULT_MAP_ID;
       if (
         snapshot.seed !== replay.seed ||
-        snapshot.mapId !== dCfg.mapId ||
+        snapshot.mapId !== expectedDailyMap ||
         snapshot.difficulty !== DEFAULT_DIFFICULTY_ID ||
         snapshot.weeklyMutators.length !== 0 ||
         snapshot.puzzleId !== undefined
@@ -244,17 +245,20 @@ export class ActiveRunSaveStore {
       if (!input.weeklyKey || !WEEK_KEY_PATTERN.test(input.weeklyKey)) {
         return null;
       }
-      if (!validateWeeklyReplayConfig(input.weeklyKey, replay).ok) {
+      if (!validateWeeklyReplayConfig(input.weeklyKey, replay, { allowLegacyRuleset: true }).ok) {
         return null;
       }
       const wCfg = getWeeklyChallengeConfig(input.weeklyKey);
+      const replayMutators = replay.options?.weeklyMutators;
       if (
         snapshot.seed !== replay.seed ||
         snapshot.mapId !== wCfg.mapId ||
         snapshot.difficulty !== DEFAULT_DIFFICULTY_ID ||
+        !replayMutators ||
+        replayMutators.length !== 2 ||
         snapshot.weeklyMutators.length !== 2 ||
-        snapshot.weeklyMutators[0] !== wCfg.mutators[0] ||
-        snapshot.weeklyMutators[1] !== wCfg.mutators[1]
+        snapshot.weeklyMutators[0] !== replayMutators[0] ||
+        snapshot.weeklyMutators[1] !== replayMutators[1]
       ) {
         return null;
       }
@@ -302,50 +306,63 @@ export class ActiveRunSaveStore {
   }
 
   load(): ActiveRunSaveRecord | null {
+    const raw = (() => {
+      try {
+        return this.storage?.getItem(ACTIVE_RUN_STORAGE_KEY) ?? null;
+      } catch {
+        return null;
+      }
+    })();
+    if (!raw) return null;
+    const dropInvalid = (): null => {
+      this.clear();
+      return null;
+    };
     try {
-      const raw = this.storage?.getItem(ACTIVE_RUN_STORAGE_KEY);
-      if (!raw) return null;
       const parsed = JSON.parse(raw) as Partial<ActiveRunSaveRecord>;
-      if (!parsed || typeof parsed !== 'object' || parsed.version !== 1) return null;
-      if (parsed.mode !== 'standard' && parsed.mode !== 'daily' && parsed.mode !== 'weekly') return null;
-      if (typeof parsed.stateHash !== 'string' || parsed.stateHash.length === 0) return null;
-      if (!parsed.replay || typeof parsed.replay !== 'object') return null;
-      if (!isValidSummary(parsed.summary)) return null;
-      if (parsed.summary.mode !== parsed.mode) return null;
+      if (!parsed || typeof parsed !== 'object' || parsed.version !== 1) return dropInvalid();
+      if (parsed.mode !== 'standard' && parsed.mode !== 'daily' && parsed.mode !== 'weekly') {
+        return dropInvalid();
+      }
+      if (typeof parsed.stateHash !== 'string' || parsed.stateHash.length === 0) return dropInvalid();
+      if (!parsed.replay || typeof parsed.replay !== 'object') return dropInvalid();
+      if (!isValidSummary(parsed.summary)) return dropInvalid();
+      if (parsed.summary.mode !== parsed.mode) return dropInvalid();
       if (
         parsed.endlessContinuationBase !== undefined &&
         !isValidContinuationBase(parsed.endlessContinuationBase)
       ) {
-        return null;
+        return dropInvalid();
       }
       if (parsed.mode === 'daily') {
         if (
           typeof parsed.dailyDate !== 'string' ||
           !DATE_KEY_PATTERN.test(parsed.dailyDate) ||
           parsed.summary.dailyDate !== parsed.dailyDate ||
-          !validateDailyReplayConfig(parsed.dailyDate, parsed.replay).ok
+          !validateDailyReplayConfig(parsed.dailyDate, parsed.replay, { allowLegacyRuleset: true }).ok
         ) {
-          return null;
+          return dropInvalid();
         }
         const dCfg = getDailyChallengeConfig(parsed.dailyDate);
+        const expectedDailyMap = parsed.replay.options?.mapId ?? DEFAULT_MAP_ID;
         if (
           parsed.summary.seed !== dCfg.seed ||
-          parsed.summary.mapId !== dCfg.mapId ||
+          parsed.summary.mapId !== expectedDailyMap ||
           parsed.summary.difficulty !== DEFAULT_DIFFICULTY_ID
         ) {
-          return null;
+          return dropInvalid();
         }
       } else if (parsed.dailyDate !== undefined) {
-        return null;
+        return dropInvalid();
       }
       if (parsed.mode === 'weekly') {
         if (
           typeof parsed.weeklyKey !== 'string' ||
           !WEEK_KEY_PATTERN.test(parsed.weeklyKey) ||
           parsed.summary.weeklyKey !== parsed.weeklyKey ||
-          !validateWeeklyReplayConfig(parsed.weeklyKey, parsed.replay).ok
+          !validateWeeklyReplayConfig(parsed.weeklyKey, parsed.replay, { allowLegacyRuleset: true }).ok
         ) {
-          return null;
+          return dropInvalid();
         }
         const wCfg = getWeeklyChallengeConfig(parsed.weeklyKey);
         if (
@@ -353,10 +370,10 @@ export class ActiveRunSaveStore {
           parsed.summary.mapId !== wCfg.mapId ||
           parsed.summary.difficulty !== DEFAULT_DIFFICULTY_ID
         ) {
-          return null;
+          return dropInvalid();
         }
       } else if (parsed.weeklyKey !== undefined) {
-        return null;
+        return dropInvalid();
       }
 
       return {
@@ -375,7 +392,7 @@ export class ActiveRunSaveStore {
         },
       };
     } catch {
-      return null;
+      return dropInvalid();
     }
   }
 
@@ -397,7 +414,9 @@ export class ActiveRunSaveStore {
       if (!record.dailyDate) {
         return { ok: false, error: '每日挑战存档缺少日期编号' };
       }
-      const cfgCheck = validateDailyReplayConfig(record.dailyDate, record.replay);
+      const cfgCheck = validateDailyReplayConfig(record.dailyDate, record.replay, {
+        allowLegacyRuleset: true,
+      });
       if (!cfgCheck.ok) {
         return { ok: false, error: `每日挑战存档校验失败：${cfgCheck.error}` };
       }
@@ -405,7 +424,9 @@ export class ActiveRunSaveStore {
       if (!record.weeklyKey) {
         return { ok: false, error: '每周挑战存档缺少周期编号' };
       }
-      const cfgCheck = validateWeeklyReplayConfig(record.weeklyKey, record.replay);
+      const cfgCheck = validateWeeklyReplayConfig(record.weeklyKey, record.replay, {
+        allowLegacyRuleset: true,
+      });
       if (!cfgCheck.ok) {
         return { ok: false, error: `每周挑战存档校验失败：${cfgCheck.error}` };
       }

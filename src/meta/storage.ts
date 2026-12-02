@@ -1046,7 +1046,10 @@ function isValidWeeklyMutatorPairForWeek(
 export function validateDailyReplayConfig(
   dateKey: string,
   replay: unknown,
+  opts?: { readonly allowLegacyRuleset?: boolean; readonly allowLegacyCatalogPool?: boolean },
 ): { readonly ok: true } | { readonly ok: false; readonly error: string } {
+  const allowLegacyRuleset = Boolean(opts?.allowLegacyRuleset);
+  const allowLegacyCatalogPool = Boolean(opts?.allowLegacyCatalogPool || allowLegacyRuleset);
   if (!DATE_KEY_PATTERN.test(dateKey)) {
     return { ok: false, error: '无效的每日挑战日期' };
   }
@@ -1065,7 +1068,8 @@ export function validateDailyReplayConfig(
   }
   const opt = replay.options;
   const mapId = opt?.mapId ?? DEFAULT_MAP_ID;
-  if (mapId !== cfg.mapId) {
+  const validMap = allowLegacyRuleset ? isValidHistoricalDailyMapId(dateKey, mapId) : mapId === cfg.mapId;
+  if (!validMap) {
     return { ok: false, error: '每日挑战山道地图与当日题面不符' };
   }
   const diffId = opt?.difficulty ?? DEFAULT_DIFFICULTY_ID;
@@ -1092,13 +1096,23 @@ export function validateDailyReplayConfig(
   }
   if (
     opt.unlockedHeroes !== undefined &&
-    !isCanonicalFullList(opt.unlockedHeroes, ALL_HERO_IDS)
+    !isCanonicalFullOrLegacyPool(
+      opt.unlockedHeroes,
+      ALL_HERO_IDS,
+      LEGACY_CATALOG_HERO_COUNT,
+      allowLegacyCatalogPool,
+    )
   ) {
     return { ok: false, error: `每日挑战须使用全 ${ALL_HERO_IDS.length} 英雄标准顺序公平池` };
   }
   if (
     opt.unlockedRunes !== undefined &&
-    !isCanonicalFullList(opt.unlockedRunes, ALL_RUNE_IDS)
+    !isCanonicalFullOrLegacyPool(
+      opt.unlockedRunes,
+      ALL_RUNE_IDS,
+      LEGACY_CATALOG_RUNE_COUNT,
+      allowLegacyCatalogPool,
+    )
   ) {
     return { ok: false, error: `每日挑战须使用全 ${ALL_RUNE_IDS.length} 符文标准顺序公平池` };
   }
@@ -1112,9 +1126,10 @@ export function validateDailyReplayConfig(
 export function validateWeeklyReplayConfig(
   weekKey: string,
   replay: unknown,
-  opts?: { readonly allowLegacyRuleset?: boolean },
+  opts?: { readonly allowLegacyRuleset?: boolean; readonly allowLegacyCatalogPool?: boolean },
 ): { readonly ok: true } | { readonly ok: false; readonly error: string } {
   const allowLegacyRuleset = Boolean(opts?.allowLegacyRuleset);
+  const allowLegacyCatalogPool = Boolean(opts?.allowLegacyCatalogPool || allowLegacyRuleset);
   if (!WEEK_KEY_PATTERN.test(weekKey)) {
     return { ok: false, error: '无效的周赛周期编号' };
   }
@@ -1164,7 +1179,7 @@ export function validateWeeklyReplayConfig(
       opt.unlockedHeroes,
       ALL_HERO_IDS,
       LEGACY_CATALOG_HERO_COUNT,
-      allowLegacyRuleset,
+      allowLegacyCatalogPool,
     )
   ) {
     return { ok: false, error: `周赛须使用全 ${ALL_HERO_IDS.length} 英雄标准顺序公平池` };
@@ -1175,7 +1190,7 @@ export function validateWeeklyReplayConfig(
       opt.unlockedRunes,
       ALL_RUNE_IDS,
       LEGACY_CATALOG_RUNE_COUNT,
-      allowLegacyRuleset,
+      allowLegacyCatalogPool,
     )
   ) {
     return { ok: false, error: `周赛须使用全 ${ALL_RUNE_IDS.length} 符文标准顺序公平池` };
@@ -1212,7 +1227,9 @@ export function verifyWeeklyRunSubmission(
   replay: SimReplay,
   stateHash: string,
 ): WeeklyVerifyResult {
-  const cfgCheck = validateWeeklyReplayConfig(weekKey, replay);
+  // Enforce current week's official 8-mutator ruleset while allowing runs started prior to a
+  // purely additive hero/rune catalog expansion (e.g. 40->44 runes) to finish and certify cleanly.
+  const cfgCheck = validateWeeklyReplayConfig(weekKey, replay, { allowLegacyCatalogPool: true });
   if (!cfgCheck.ok) {
     return { ok: false, error: cfgCheck.error };
   }
@@ -2865,7 +2882,9 @@ export class MetaProgressStore {
       // Migrate pre-M5 legacy saves (no clearedDifficulties key yet) that already had a standard victory
       const recentVictories = recentRuns.filter((r) => r.victory);
       const onlyDailyVictories =
-        recentVictories.length > 0 && recentVictories.every((r) => r.mode === 'daily');
+        recentVictories.length > 0 &&
+        recentVictories.length >= victories &&
+        recentVictories.every((r) => r.mode === 'daily');
       if (!hasExplicitClearedList && victories > 0 && !onlyDailyVictories) {
         validClearedDifficulties.push(`${DEFAULT_MAP_ID}:${DEFAULT_DIFFICULTY_ID}`);
       }

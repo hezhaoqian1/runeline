@@ -1207,12 +1207,8 @@ class RunelineApp {
     }
     const opt = record.replay.options;
     const isFairChallenge = record.mode === 'daily' || record.mode === 'weekly';
-    this.activeHeroPoolCount = isFairChallenge
-      ? ALL_HERO_IDS.length
-      : (opt?.unlockedHeroes?.length ?? ALL_HERO_IDS.length);
-    this.activeRunePoolCount = isFairChallenge
-      ? ALL_RUNE_IDS.length
-      : (opt?.unlockedRunes?.length ?? ALL_RUNE_IDS.length);
+    this.activeHeroPoolCount = opt?.unlockedHeroes?.length ?? ALL_HERO_IDS.length;
+    this.activeRunePoolCount = opt?.unlockedRunes?.length ?? ALL_RUNE_IDS.length;
     this.activeFeaturedRunes = isFairChallenge ? [] : (opt?.featuredRunes ? [...opt.featuredRunes] : []);
     this.endlessContinuationBase = record.endlessContinuationBase
       ? { ...record.endlessContinuationBase }
@@ -2509,6 +2505,7 @@ class RunelineApp {
     this.lastUltPreviews = ultPreviews;
     this.hudDirtyCounter = 0;
     this.ultPreviewDirtyCounter = 0;
+    this.hud.invalidateReplayAnalytics();
     if (events.length > 0) {
       this.audio.playEvents(events);
     }

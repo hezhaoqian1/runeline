@@ -108,9 +108,17 @@ export class ProceduralAudio {
     }
   }
 
+  private resetThrottleTimestamps(): void {
+    this.lastAttackAt = -1;
+    this.lastKillAt = -1;
+    this.lastLeakAt = -1;
+    this.lastDeathwardAt = -1;
+  }
+
   destroy(): void {
     this.onContextReady = null;
     this.readyNotifiedForRunning = false;
+    this.resetThrottleTimestamps();
     if (this.ctx) {
       if (typeof this.ctx.removeEventListener === 'function') {
         this.ctx.removeEventListener('statechange', this.handleContextStateChange);
@@ -132,10 +140,14 @@ export class ProceduralAudio {
   };
 
   playSwap(): void {
+    if (this.muted || this.volume <= 0) return;
+    this.unlock();
     this.tone(330, 440, 0.075, 'triangle', 0.08);
   }
 
   playInvalid(): void {
+    if (this.muted || this.volume <= 0) return;
+    this.unlock();
     this.tone(175, 130, 0.08, 'sine', 0.06);
   }
 
@@ -268,19 +280,33 @@ export class ProceduralAudio {
   }
 
   private ensureContext(): AudioContext | null {
-    if (this.ctx) return this.ctx;
+    if (this.ctx) {
+      if (this.ctx.state !== 'closed') return this.ctx;
+      // Self-heal if OS / Safari / audio hardware transition permanently closed the context
+      if (typeof this.ctx.removeEventListener === 'function') {
+        this.ctx.removeEventListener('statechange', this.handleContextStateChange);
+      }
+      this.ctx = null;
+      this.readyNotifiedForRunning = false;
+      this.resetThrottleTimestamps();
+    }
     if (typeof window === 'undefined') return null;
     const AudioCtx =
       window.AudioContext ??
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return null;
-    const created = new AudioCtx();
-    this.ctx = created;
-    this.readyNotifiedForRunning = false;
-    if (typeof created.addEventListener === 'function') {
-      created.addEventListener('statechange', this.handleContextStateChange);
+    try {
+      const created = new AudioCtx();
+      this.ctx = created;
+      this.readyNotifiedForRunning = false;
+      this.resetThrottleTimestamps();
+      if (typeof created.addEventListener === 'function') {
+        created.addEventListener('statechange', this.handleContextStateChange);
+      }
+      return created;
+    } catch {
+      return null;
     }
-    return created;
   }
 
   private playUltCast(color: RuneColor): void {
@@ -333,7 +359,7 @@ export class ProceduralAudio {
 
   private playArpeggio(freqs: readonly number[], stepSec: number, gainPeak: number): void {
     if (this.muted || this.volume <= 0) return;
-    const ctx = this.ensureContext();
+    const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
     const scaledPeak = Math.max(0.0002, gainPeak * this.volume);
     const baseTime = ctx.currentTime;
@@ -362,7 +388,7 @@ export class ProceduralAudio {
     gainPeak: number,
   ): void {
     if (this.muted || this.volume <= 0) return;
-    const ctx = this.ensureContext();
+    const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
     const scaledPeak = Math.max(0.0002, gainPeak * this.volume);
     const now = ctx.currentTime;

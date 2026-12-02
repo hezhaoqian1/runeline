@@ -236,9 +236,15 @@ export class WaveTimelineCollector {
           }
           break;
         }
-        case 'ult_impact': {
+        case 'ult_cast': {
           if (this.active) {
             this.active.ultCasts += 1;
+            this.active.endTick = Math.max(this.active.endTick, ev.tick);
+          }
+          break;
+        }
+        case 'ult_impact': {
+          if (this.active) {
             if (ev.ultConflict) {
               this.active.conflictUlts += 1;
             } else if (ev.timingGrade === 'perfect') {

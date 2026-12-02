@@ -183,7 +183,7 @@ export class ProceduralBgm {
 
     if (moodChanged) {
       const ctx = this.getRunningContext();
-      if (ctx) {
+      if (ctx && this.boundCtx === ctx) {
         this.fadeOutActiveDrones(ctx);
       }
       if (state.mood !== 'victory' && state.mood !== 'defeat') {
@@ -251,6 +251,24 @@ export class ProceduralBgm {
 
   private ensureMasterGain(ctx: AudioContext): GainNode | null {
     if (this.boundCtx !== ctx || !this.masterGain) {
+      if (this.boundCtx !== ctx) {
+        for (const drone of this.activeDrones) {
+          try {
+            drone.osc.stop();
+          } catch {
+            // ignore already-stopped drone
+          }
+          try {
+            drone.osc.disconnect();
+            drone.gain.disconnect();
+          } catch {
+            // ignore closed AudioContext disconnect errors
+          }
+        }
+        this.activeDrones.clear();
+        // Reset scheduler clock so a recreated AudioContext starting at t=0 does not stall for minutes
+        this.nextStepTime = 0;
+      }
       if (this.masterGain) {
         try {
           this.masterGain.disconnect();

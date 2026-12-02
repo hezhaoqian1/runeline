@@ -1870,6 +1870,11 @@ export class HudController {
       : (snapshot.enemies.find((e) => e.isBoss) ?? null);
   }
 
+  invalidateReplayAnalytics(): void {
+    this.lastReplayAnalyticsTick = -1;
+    this.lastReplayAnalyticsKey = '';
+  }
+
   render(snapshot: SimSnapshot, options: HudViewOptions): void {
     const isReplay = options.replayState !== null;
     const activeBoss = this.getSnapshotActiveBoss(snapshot);
@@ -3966,7 +3971,7 @@ export class HudController {
       .map(([k, v]) => `${k}=${v.ok ? 1 : 0}:${v.text}`)
       .join('|');
     const rKey = state.replayVerifyResult
-      ? `${state.replayVerifyResult.ok ? 1 : 0}:${state.replayVerifyResult.isStandardRules ? 1 : 0}:${state.replayVerifyResult.stateHash}:${state.replayVerifyResult.error ?? ''}`
+      ? `${state.replayVerifyResult.ok ? 1 : 0}:${state.replayVerifyResult.isStandardRules ? 1 : 0}:${state.replayVerifyResult.balanceVersion ?? 0}:${state.replayVerifyResult.balanceMismatch ? 1 : 0}:${state.replayVerifyResult.stateHash}:${state.replayVerifyResult.error ?? ''}`
       : 'none';
     const todayRec = state.metaData.dailyRecords[state.todayDailyDate];
     const dailyRecKey = `${Object.keys(state.metaData.dailyRecords).length}:${todayRec?.victory ? 1 : 0}:${todayRec?.waveReached ?? -1}:${todayRec?.baseHp ?? -1}:${formatTimeUntilNextDailyReset()}`;
