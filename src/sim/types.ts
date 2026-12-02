@@ -478,6 +478,21 @@ export type WaveSetId = 'm0' | 'm1_trial' | 'm1_full' | 'stress_400';
 
 export type MapId = 'qingya_trail' | 'youjian_ravine' | 'star_summit' | 'ink_spiral';
 
+export type MapLeylineId =
+  | 'leyline_tri_balance'
+  | 'leyline_spring_echo'
+  | 'leyline_highland_pierce'
+  | 'leyline_spiral_vortex';
+
+export interface MapLeylineDef {
+  readonly id: MapLeylineId;
+  readonly name: string;
+  readonly color: RuneColor;
+  readonly shortTag: string;
+  readonly desc: string;
+  readonly counterHint: string;
+}
+
 export type DifficultyId = 'normal' | 'ink_tribulation' | 'abyss_seal';
 
 export type AscensionAffixId =
@@ -873,6 +888,8 @@ export interface SimSnapshot {
   readonly tick: number;
   readonly mapId: MapId;
   readonly difficulty: DifficultyId;
+  readonly activeMapLeyline?: MapLeylineDef;
+  readonly triBalanceLeylineActive?: boolean;
   readonly puzzleId?: PuzzleTrialId;
   readonly phase: GamePhase;
   readonly wave: number;

@@ -54,6 +54,7 @@ import {
   type HeroId,
   type HeroStar,
   type HeroState,
+  type MapLeylineId,
   type ProjectileState,
   type PuzzleTrialId,
   type RecordedCommand,
@@ -759,6 +760,27 @@ export class RunelineSim {
     return this.weeklyMutatorSet.size > 0 && this.weeklyMutatorSet.has(id);
   }
 
+  private hasAscensionMapLeyline(id?: MapLeylineId): boolean {
+    if (this.difficultyDef.tier < 2 || this.puzzleId !== undefined) return false;
+    return id === undefined || this.mapDef.ascensionLeyline.id === id;
+  }
+
+  private isTriBalanceLeylineActive(): boolean {
+    if (!this.hasAscensionMapLeyline('leyline_tri_balance')) return false;
+    let hasHighland = false;
+    let hasChoke = false;
+    let hasSpring = false;
+    for (let i = 0; i < this.slots.length; i++) {
+      const h = this.slots[i];
+      if (!h) continue;
+      if (getHeroTerrainFit(h.id, h.terrain).fit === 'neutral') continue;
+      if (h.terrain === 'highland') hasHighland = true;
+      else if (h.terrain === 'choke') hasChoke = true;
+      else if (h.terrain === 'spring') hasSpring = true;
+    }
+    return hasHighland && hasChoke && hasSpring;
+  }
+
   private getEffectiveTerrainBonus(terrain: TerrainType): TerrainBonus {
     return getTerrainBonus(terrain, this.weeklyMutators, this.endlessTerrainResonanceStacks * 0.5);
   }
@@ -786,12 +808,14 @@ export class RunelineSim {
   }
 
   private getEffectiveMaxGateShield(includeUltBaseFloor = false): number {
+    const triCapBonus = this.isTriBalanceLeylineActive() ? 2 : 0;
     const rawCap =
       (includeUltBaseFloor
         ? Math.max(4, this.cachedBonuses.maxGateShield)
         : this.cachedBonuses.maxGateShield) +
       this.cachedRuneBonuses.maxGateShield +
-      this.endlessGateShieldCapBonus;
+      this.endlessGateShieldCapBonus +
+      triCapBonus;
     if (rawCap <= 0) return 0;
     return Math.max(1, this.scaleGateShieldForMutators(rawCap));
   }
@@ -957,6 +981,10 @@ export class RunelineSim {
       tick: this.tick,
       mapId: this.mapDef.id,
       difficulty: this.difficultyDef.id,
+      ...(this.hasAscensionMapLeyline() ? { activeMapLeyline: this.mapDef.ascensionLeyline } : {}),
+      ...(this.hasAscensionMapLeyline('leyline_tri_balance')
+        ? { triBalanceLeylineActive: this.isTriBalanceLeylineActive() }
+        : {}),
       ...(this.puzzleId !== undefined ? { puzzleId: this.puzzleId } : {}),
       phase: this.phase,
       wave: this.wave,
@@ -2655,10 +2683,13 @@ export class RunelineSim {
 
     const def = HERO_DEFS[hero.id];
     const isFrostHero = def.tags.includes('霜');
+    const spiralRadiusMult =
+      hero.terrain === 'choke' && this.hasAscensionMapLeyline('leyline_spiral_vortex') ? 1.12 : 1.0;
     const radius =
       def.ultRadius *
       (isFrostHero ? this.cachedBonuses.frostUltRadiusMult : 1.0) *
-      this.cachedRuneBonuses.aoeRadiusMult;
+      this.cachedRuneBonuses.aoeRadiusMult *
+      spiralRadiusMult;
     const target = this.selectUltTargetForHero(hero.id, radius, isFrostHero);
     if (!target) return null;
 
@@ -2673,6 +2704,9 @@ export class RunelineSim {
     );
     const overchargeAmt = Math.max(0, hero.energy - hero.maxEnergy);
     const overchargeMult = 1 + (overchargeAmt / 10) * this.cachedRuneBonuses.overchargeAmpPer10;
+    const isTriPerfectPreview =
+      evalRes.grade === 'perfect' && !evalRes.ultConflict && this.isTriBalanceLeylineActive();
+    const triUltMult = isTriPerfectPreview ? 1.12 : 1.0;
     const baseRawRefund = this.computeUltSelfRefund(
       hero.id,
       evalRes.effectiveHitCount,
@@ -2698,7 +2732,7 @@ export class RunelineSim {
       comboCount: evalRes.comboCount,
       maxDangerRatio: evalRes.maxDangerRatio,
       grade: evalRes.grade,
-      damageMult: evalRes.damageMult * overchargeMult,
+      damageMult: evalRes.damageMult * overchargeMult * triUltMult,
       refundEnergy,
       label: evalRes.label,
       ...(evalRes.ultConflict ? { ultConflict: true } : {}),
@@ -3139,8 +3173,12 @@ export class RunelineSim {
     const rBonus = this.cachedRuneBonuses;
     const starMult = STAR_MULTIPLIERS[hero.star].ult;
     const starBurnMult = STAR_MULTIPLIERS[hero.star].burn;
+    const spiralChokeActive =
+      hero.terrain === 'choke' && this.hasAscensionMapLeyline('leyline_spiral_vortex');
     const terrainAoeMult =
-      hero.terrain === 'choke' ? bonus.aoeDamageMult + rBonus.chokeExtraAoe : bonus.aoeDamageMult;
+      hero.terrain === 'choke'
+        ? bonus.aoeDamageMult + rBonus.chokeExtraAoe + (spiralChokeActive ? 0.15 : 0)
+        : bonus.aoeDamageMult;
     const highlandMult = hero.terrain === 'highland' ? 1 + rBonus.highlandDamageBonus : 1.0;
     const baseUltScale =
       terrainAoeMult *
@@ -3152,14 +3190,17 @@ export class RunelineSim {
     const radius =
       def.ultRadius *
       (isFrostHero ? this.cachedBonuses.frostUltRadiusMult : 1.0) *
-      rBonus.aoeRadiusMult;
+      rBonus.aoeRadiusMult *
+      (spiralChokeActive ? 1.12 : 1.0);
     const baseKbMult = Math.min(
       MAX_KNOCKBACK_MULT,
-      this.cachedBonuses.knockbackMult * rBonus.knockbackMult,
+      this.cachedBonuses.knockbackMult * rBonus.knockbackMult * (spiralChokeActive ? 1.25 : 1.0),
     );
+    const springCtrlBonus =
+      hero.terrain === 'spring' && this.hasAscensionMapLeyline('leyline_spring_echo') ? 1.15 : 1.0;
     const baseCtrlMult = Math.min(
       MAX_CONTROL_DURATION_MULT,
-      this.cachedBonuses.controlDurationMult * rBonus.controlDurationMult,
+      this.cachedBonuses.controlDurationMult * rBonus.controlDurationMult * springCtrlBonus,
     );
 
     // Delayed telegraph fire ult for Chizhu (timing grade evaluated at detonation!)
@@ -3230,13 +3271,15 @@ export class RunelineSim {
     }
 
     const starUltMult = this.computeStarUltDamageMult(evalRes);
-    const ultScale = baseUltScale * starUltMult * evalRes.damageMult;
-    const kbMult = baseKbMult * evalRes.controlMult;
-    const ctrlMult = baseCtrlMult * evalRes.controlMult;
     // Block early/conflicted ults from planting ultSetupTimer across ALL difficulties (stops spam_ult fake combo chains),
     // while keeping M0/M1 normal-tier debuff durations & burn DPS deterministic (Ascension tiers additionally scale them by timing).
     const isAscension = this.difficultyDef.ultConflictDamageMult < 1;
     const canSetup = evalRes.grade !== 'early' && !evalRes.ultConflict;
+    const triUltMult =
+      evalRes.grade === 'perfect' && canSetup && this.isTriBalanceLeylineActive() ? 1.12 : 1.0;
+    const ultScale = baseUltScale * starUltMult * evalRes.damageMult * triUltMult;
+    const kbMult = baseKbMult * evalRes.controlMult;
+    const ctrlMult = baseCtrlMult * evalRes.controlMult;
     const debuffCtrlMult = isAscension ? evalRes.controlMult : 1.0;
     const ultBurnTimingMult = isAscension ? evalRes.damageMult : 1.0;
 
@@ -3613,13 +3656,15 @@ export class RunelineSim {
       }
     }
 
-    // 连环阵印符 & 化劲筑垣符: perfect ult grants ally energy / gate shield (respects +2/cast cap)
+    // 连环阵印符、化劲筑垣符与青崖三才镇岳阵: perfect ult grants ally energy / gate shield (respects +2/cast cap)
     if (evalRes.grade === 'perfect') {
       if (rBonus.perfectUltAllyEnergy > 0) {
         this.grantAlliesEnergy(hero.instanceId, rBonus.perfectUltAllyEnergy);
       }
-      if (rBonus.perfectUltShield > 0) {
-        this.addUltGateShield(rBonus.perfectUltShield);
+      const perfectShieldGain =
+        rBonus.perfectUltShield + (canSetup && this.isTriBalanceLeylineActive() ? 1 : 0);
+      if (perfectShieldGain > 0) {
+        this.addUltGateShield(perfectShieldGain);
       }
     }
 
@@ -3938,6 +3983,9 @@ export class RunelineSim {
     if (this.hasWeeklyMutator('mut_ascendant_stars')) {
       rawHp *= 1.1;
     }
+    if (!def.isBoss && this.hasAscensionMapLeyline('leyline_spiral_vortex')) {
+      rawHp *= 1.06;
+    }
     if (this.endlessMode && this.endlessTerrainResonanceStacks > 0) {
       rawHp *= 1 + 0.1 * this.endlessTerrainResonanceStacks;
     }
@@ -3972,12 +4020,15 @@ export class RunelineSim {
       this.endlessMode && this.endlessFrostShatterStacks > 0
         ? this.endlessFrostShatterStacks * 10
         : 0;
+    const leylineArmorBonus = this.hasAscensionMapLeyline('leyline_highland_pierce') ? 4 : 0;
     const baseArmor =
       (this.hasWeeklyMutator('mut_rich_reroll')
         ? preWeeklyArmor < 56
           ? Math.min(56, preWeeklyArmor + 12)
           : preWeeklyArmor
-        : preWeeklyArmor) + endlessArmorBonus;
+        : preWeeklyArmor) +
+      endlessArmorBonus +
+      leylineArmorBonus;
     let ccResist = def.ccResist ?? 0;
     if (this.difficultyDef.ccResistFloor > 0) {
       ccResist =
@@ -4014,7 +4065,9 @@ export class RunelineSim {
     const weeklySpeedMult =
       (this.hasWeeklyMutator('mut_turbo_energy') ? 1.15 : 1) *
       (this.hasWeeklyMutator('mut_ascendant_stars') ? 1.06 : 1);
-    const totalSpeedMult = speedScale * swiftMult * weeklySpeedMult * this.endlessEnemySpeedMult;
+    const leylineSpeedMult = this.hasAscensionMapLeyline('leyline_spring_echo') ? 1.04 : 1;
+    const totalSpeedMult =
+      speedScale * swiftMult * weeklySpeedMult * leylineSpeedMult * this.endlessEnemySpeedMult;
     const enemy: EnemyInternal = {
       id: this.nextEnemyId++,
       type: enemyId,
@@ -4222,7 +4275,9 @@ export class RunelineSim {
     }
 
     const starUltMult = this.computeStarUltDamageMult(evalRes);
-    const rawDamage = CHIZHU_ULT_DAMAGE * zone.aoeDamageMult * starUltMult * evalRes.damageMult;
+    const triUltMult =
+      evalRes.grade === 'perfect' && canSetup && this.isTriBalanceLeylineActive() ? 1.12 : 1.0;
+    const rawDamage = CHIZHU_ULT_DAMAGE * zone.aoeDamageMult * starUltMult * evalRes.damageMult * triUltMult;
     let hitCount = 0;
 
     const consumesSetupCombo =
@@ -4300,13 +4355,16 @@ export class RunelineSim {
       }
     }
 
-    // 连环阵印符 & 化劲筑垣符 for delayed fire ult perfect timing
+    // 连环阵印符、化劲筑垣符与青崖三才镇岳阵 for delayed fire ult perfect timing
     if (evalRes.grade === 'perfect') {
       if (this.cachedRuneBonuses.perfectUltAllyEnergy > 0) {
         this.grantAlliesEnergy(zone.heroInstanceId, this.cachedRuneBonuses.perfectUltAllyEnergy);
       }
-      if (this.cachedRuneBonuses.perfectUltShield > 0) {
-        this.addUltGateShield(this.cachedRuneBonuses.perfectUltShield);
+      const perfectShieldGain =
+        this.cachedRuneBonuses.perfectUltShield +
+        (canSetup && this.isTriBalanceLeylineActive() ? 1 : 0);
+      if (perfectShieldGain > 0) {
+        this.addUltGateShield(perfectShieldGain);
       }
     }
 
@@ -4506,7 +4564,16 @@ export class RunelineSim {
       if (enemy.freezeTimer <= 0) {
         const hasteBonus = enemy.hasteTimer > 0 ? EMBER_HASTE_BONUS : 0;
         const eliteRageBonus = enemy.isElite && enemy.hp < enemy.maxHp * 0.5 ? 0.25 : 0;
-        const effectiveSpeed = enemy.speed * (1 + hasteBonus + eliteRageBonus) * (1 - enemy.slowRatio);
+        const unshieldedGateRush =
+          this.gateShield === 0 &&
+          enemy.dangerRatio >= NEAR_GATE_DANGER_RATIO &&
+          this.hasAscensionMapLeyline('leyline_tri_balance')
+            ? 0.12
+            : 0;
+        const effectiveSpeed =
+          enemy.speed *
+          (1 + hasteBonus + eliteRageBonus + unshieldedGateRush) *
+          (1 - enemy.slowRatio);
         enemy.progress += effectiveSpeed * DT;
         if (enemy.progress > enemy.maxProgress) {
           enemy.maxProgress = enemy.progress;
@@ -5113,9 +5180,10 @@ export class RunelineSim {
         const caster = this.findHeroByInstance(proj.heroInstanceId, proj.heroId);
         if (caster) {
           const casterBonus = this.getEffectiveTerrainBonus(caster.terrain);
+          const springLeylineBonus = this.hasAscensionMapLeyline('leyline_spring_echo') ? 0.24 : 0;
           const terrainEnergy =
             caster.terrain === 'spring'
-              ? casterBonus.energyRateMult + this.cachedRuneBonuses.springExtraEnergy
+              ? casterBonus.energyRateMult + this.cachedRuneBonuses.springExtraEnergy + springLeylineBonus
               : casterBonus.energyRateMult;
           const weeklyEnergyMult = this.hasWeeklyMutator('mut_turbo_energy') ? 1.35 : 1;
           this.addHeroEnergy(
@@ -5133,9 +5201,10 @@ export class RunelineSim {
         const caster = this.findHeroByInstance(proj.heroInstanceId, proj.heroId);
         if (caster) {
           const casterBonus = this.getEffectiveTerrainBonus(caster.terrain);
+          const springLeylineBonus = this.hasAscensionMapLeyline('leyline_spring_echo') ? 0.24 : 0;
           const terrainEnergy =
             caster.terrain === 'spring'
-              ? casterBonus.energyRateMult + this.cachedRuneBonuses.springExtraEnergy
+              ? casterBonus.energyRateMult + this.cachedRuneBonuses.springExtraEnergy + springLeylineBonus
               : casterBonus.energyRateMult;
           const weeklyEnergyMult = this.hasWeeklyMutator('mut_turbo_energy') ? 1.35 : 1;
           this.addHeroEnergy(
@@ -5446,9 +5515,10 @@ export class RunelineSim {
       const def = HERO_DEFS[hero.id];
       const bonus = this.getEffectiveTerrainBonus(hero.terrain);
       const starMult = STAR_MULTIPLIERS[hero.star];
+      const springLeylineBonus = this.hasAscensionMapLeyline('leyline_spring_echo') ? 0.24 : 0;
       const terrainEnergyMult =
         hero.terrain === 'spring'
-          ? bonus.energyRateMult + rBonus.springExtraEnergy
+          ? bonus.energyRateMult + rBonus.springExtraEnergy + springLeylineBonus
           : bonus.energyRateMult;
       const totalEnergyRate = terrainEnergyMult * teamEnergyRateMult;
 
@@ -5481,7 +5551,12 @@ export class RunelineSim {
             hero.star >= 2 && this.hasWeeklyMutator('mut_ascendant_stars')
               ? starMult.attackSpeed * 1.1
               : starMult.attackSpeed;
-          const effectiveInterval = def.attackInterval / (starAtkSpeed * teamAtkSpeedMult);
+          const highlandLeylineAtkSpeed =
+            hero.terrain === 'highland' && this.hasAscensionMapLeyline('leyline_highland_pierce')
+              ? 1.12
+              : 1.0;
+          const effectiveInterval =
+            def.attackInterval / (starAtkSpeed * teamAtkSpeedMult * highlandLeylineAtkSpeed);
           hero.attackCooldown = effectiveInterval;
           hero.attackCount += 1;
           hero.facingAngle = Math.atan2(target.y - hero.y, target.x - hero.x);
@@ -5492,8 +5567,14 @@ export class RunelineSim {
           const highlandMult = hero.terrain === 'highland' ? 1 + rBonus.highlandDamageBonus : 1.0;
           const damage = def.damage * starMult.damage * highlandMult * (isStarArrow ? 1.45 : 1.0);
           const splashRadius = def.splashRadius > 0 ? def.splashRadius * rBonus.aoeRadiusMult : 0;
+          const spiralChokeBonus =
+            hero.terrain === 'choke' && this.hasAscensionMapLeyline('leyline_spiral_vortex')
+              ? 0.15
+              : 0;
           const chokeMult =
-            hero.terrain === 'choke' ? bonus.aoeDamageMult + rBonus.chokeExtraAoe : bonus.aoeDamageMult;
+            hero.terrain === 'choke'
+              ? bonus.aoeDamageMult + rBonus.chokeExtraAoe + spiralChokeBonus
+              : bonus.aoeDamageMult;
 
           this.projectiles.push({
             id: this.nextProjectileId++,
@@ -5784,6 +5865,27 @@ export class RunelineSim {
         }
       }
 
+      // 飞升层山径地脉专属加成 (Ascension tier >= 2, non-puzzle)
+      if (this.hasAscensionMapLeyline()) {
+        if (this.isTriBalanceLeylineActive() && this.gateShield > 0 && isDirectHit) {
+          dmg *= enemy.dangerRatio >= NEAR_GATE_DANGER_RATIO ? 1.16 : 1.08;
+        }
+        if (
+          this.hasAscensionMapLeyline('leyline_spring_echo') &&
+          (isControlled || enemy.ultSetupTimer > 0 || (isUltSource && this.activeUltConsumedSetup))
+        ) {
+          dmg *= 1.22;
+        }
+        if (
+          isDirectHit &&
+          hero &&
+          hero.terrain === 'highland' &&
+          this.hasAscensionMapLeyline('leyline_highland_pierce')
+        ) {
+          dmg *= 1.2;
+        }
+      }
+
       // 裂石穿岩符 bonus damage vs naturally armored enemies
       const enemyDef = ENEMY_DEFS[enemy.type];
       if (enemyDef.armor > 0 && rBonus.vsArmoredDamageMult > 1) {
@@ -5907,7 +6009,17 @@ export class RunelineSim {
           ? enemy.armor * (1 - enemy.basicArmorShredRatio)
           : enemy.armor;
     const controlledPen = isControlled ? rBonus.vsControlledArmorPen : 0;
-    const totalPen = Math.min(1, syn.armorPenetration + rBonus.armorPenetration + controlledPen + extraArmorPen);
+    const leylineHighlandPen =
+      isDirectHit &&
+      hero &&
+      hero.terrain === 'highland' &&
+      this.hasAscensionMapLeyline('leyline_highland_pierce')
+        ? 0.28
+        : 0;
+    const totalPen = Math.min(
+      1,
+      syn.armorPenetration + rBonus.armorPenetration + controlledPen + extraArmorPen + leylineHighlandPen,
+    );
     const effectiveArmor = baseArmor * (1 - totalPen);
     let finalDamage = ignoreArmor ? dmg : dmg * (100 / (100 + effectiveArmor));
     // Dynamic vulnerability including 霜(4) extra frozen vulnerability ONLY while frozen
@@ -5917,13 +6029,18 @@ export class RunelineSim {
     let dealt = 0;
     let remainingDmg = finalDamage;
     // Enemy barrier shield absorbs damage before HP; manual ults deal 1.5x shatter damage (2.0x on Ascension 破阵绝机, 1.0x on early/conflict!)
-    // 破墨镇盾符 (rune_ink_breaker) multiplicatively amplifies direct/splash/ult shield shatter (+45%)
+    // 破墨镇盾符 (rune_ink_breaker) & 望星雪岭高台地脉 multiplicatively amplify direct/splash/ult shield shatter
     if (enemy.shield > 0 && remainingDmg > 0) {
       const baseShieldFactor = isUltSource ? this.activeUltShieldShatterMult : extraShieldMult;
-      const shieldFactor =
-        isDirectHit && rBonus.shieldDamageBonus > 0
-          ? baseShieldFactor * (1 + rBonus.shieldDamageBonus)
-          : baseShieldFactor;
+      const runeShatterMult = isDirectHit && rBonus.shieldDamageBonus > 0 ? 1 + rBonus.shieldDamageBonus : 1;
+      const leylineHighlandShatter =
+        isDirectHit &&
+        hero &&
+        hero.terrain === 'highland' &&
+        this.hasAscensionMapLeyline('leyline_highland_pierce')
+          ? 1.45
+          : 1;
+      const shieldFactor = baseShieldFactor * runeShatterMult * leylineHighlandShatter;
       const effectiveShieldDmg = remainingDmg * shieldFactor;
       if (effectiveShieldDmg <= enemy.shield) {
         enemy.shield -= effectiveShieldDmg;

@@ -283,8 +283,8 @@ describe('4-Axis Strict Quality Audit Round 2 — Regression Repro Suite', () =>
       return { amount: 0, snap: sim.getSnapshot() };
     };
 
-    const base12 = measureRunnerBasicAtHp(false, 12, true);
-    const pact12 = measureRunnerBasicAtHp(true, 12, true);
+    const base12 = measureRunnerBasicAtHp(false, 11, true);
+    const pact12 = measureRunnerBasicAtHp(true, 11, true);
     expect(base12.amount).toBeGreaterThan(0);
     expect(pact12.amount).toBeCloseTo(base12.amount, 4);
 

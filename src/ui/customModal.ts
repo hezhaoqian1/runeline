@@ -27,13 +27,16 @@ export function renderCustomModalBody(state: CustomModalViewState): string {
   const selectedSet = new Set(draftConfig.mutators);
   const atLimit = draftConfig.mutators.length >= MAX_CUSTOM_MUTATORS;
 
+  const isAscension = draftConfig.difficulty !== 'normal';
   const mapBtnsHtml = ALL_MAP_IDS.map((id) => {
     const def = MAP_DEFS[id];
     const active = draftConfig.mapId === id;
     const terrain = def.tagline.split(' · ')[1]?.replace(/\s*\/\s*/g, '/') ?? def.tagline;
-    return `<button class="custom-option-btn${active ? ' active' : ''}" type="button" data-custom-map="${id}" aria-pressed="${active ? 'true' : 'false'}">
+    const leyline = def.ascensionLeyline;
+    const subText = isAscension ? `${terrain} · 地脉「${leyline.name}」` : terrain;
+    return `<button class="custom-option-btn${active ? ' active' : ''}" type="button" data-custom-map="${id}" aria-pressed="${active ? 'true' : 'false'}" title="${escapeHtml(`${leyline.name}：${leyline.desc}`)}">
       <span class="custom-option-name">${escapeHtml(def.name)}${active ? ' ✓' : ''}</span>
-      <span class="custom-option-sub">${escapeHtml(terrain)}</span>
+      <span class="custom-option-sub">${escapeHtml(subText)}</span>
     </button>`;
   }).join('');
 

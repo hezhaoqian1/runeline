@@ -252,6 +252,30 @@ export function scoreHeroForArchetype(
     score += 9;
   }
 
+  // Ascension map-signature leyline adaptation (Block 8)
+  const ley = snapshot.activeMapLeyline?.id;
+  if (ley === 'leyline_highland_pierce') {
+    if (getHeroTerrainFit(heroId, 'highland').fit === 'ideal') score += 8;
+  } else if (ley === 'leyline_spring_echo') {
+    if (getHeroTerrainFit(heroId, 'spring').fit === 'ideal') score += 7;
+    if (SETUP_ULT_HEROES.has(heroId) || def.tags.includes('霜')) score += 6;
+  } else if (ley === 'leyline_spiral_vortex') {
+    if (getHeroTerrainFit(heroId, 'choke').fit === 'ideal') score += 8;
+    if (def.splashRadius > 0) score += 5;
+  } else if (ley === 'leyline_tri_balance' && !snapshot.triBalanceLeylineActive) {
+    const covered = new Set<TerrainType>();
+    for (const h of snapshot.heroes) {
+      if (getHeroTerrainFit(h.id, h.terrain).fit !== 'neutral') covered.add(h.terrain);
+    }
+    const missingTerrains: TerrainType[] = (['highland', 'choke', 'spring'] as const).filter(
+      (t) => !covered.has(t),
+    );
+    if (missingTerrains.some((t) => getHeroTerrainFit(heroId, t).fit !== 'neutral')) {
+      score += 11;
+    }
+    if (SHIELD_ULT_HEROES.has(heroId)) score += 5;
+  }
+
   return score;
 }
 
@@ -354,6 +378,32 @@ export function scoreRuneForArchetype(
   }
   if (snapshot.weeklyMutators.includes('mut_ascendant_stars') && runeId === 'rune_star_resonance') {
     score += 8;
+  }
+
+  // Ascension map-signature leyline rune synergy (Block 8)
+  const ley = snapshot.activeMapLeyline?.id;
+  if (ley === 'leyline_highland_pierce') {
+    if (runeId === 'rune_highland_crown' || runeId === 'rune_ink_breaker' || runeId === 'rune_pierce_stone') {
+      score += 8;
+    }
+  } else if (ley === 'leyline_spring_echo') {
+    if (runeId === 'rune_spring_surge' || runeId === 'rune_combo_tempo' || runeId === 'rune_shatter_chill') {
+      score += 8;
+    }
+  } else if (ley === 'leyline_spiral_vortex') {
+    if (runeId === 'rune_choke_furnace' || runeId === 'rune_splash_edge' || runeId === 'rune_choke_knock') {
+      score += 8;
+    }
+  } else if (ley === 'leyline_tri_balance') {
+    if (
+      runeId === 'rune_tri_terrain' ||
+      runeId === 'rune_shield_bulwark' ||
+      runeId === 'rune_gate_bastion' ||
+      runeId === 'rune_ult_shield' ||
+      runeId === 'rune_perfect_echo'
+    ) {
+      score += 7;
+    }
   }
 
   // Low HP makes healing / shield / clutch runes high priority

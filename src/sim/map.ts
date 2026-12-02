@@ -1,5 +1,6 @@
 import type {
   MapId,
+  MapLeylineDef,
   PathSample,
   RuneSlotDef,
   TerrainBonus,
@@ -22,6 +23,7 @@ export interface MapDef {
   readonly id: MapId;
   readonly name: string;
   readonly tagline: string;
+  readonly ascensionLeyline: MapLeylineDef;
   readonly waypoints: readonly Vec2[];
   readonly totalLength: number;
   readonly slots: readonly RuneSlotDef[];
@@ -204,6 +206,14 @@ export const MAP_DEFS: Readonly<Record<MapId, MapDef>> = {
     id: 'qingya_trail',
     name: '青崖山径',
     tagline: '均衡三折 · 3高台 / 3隘口 / 2泉眼',
+    ascensionLeyline: {
+      id: 'leyline_tri_balance',
+      name: '三才镇岳阵',
+      color: 'gold',
+      shortTag: '三地形绝机+12%/+1盾(盾上限+2)·持盾+8%(近关+16%) · 无盾近关敌速+12%',
+      desc: '飞升层激活：高台/隘口/泉眼均部署非错配英雄激活三才阵——破阵绝机大招 +12% 且额外 +1 阵眼护盾（上限 +2，单次大招仍封顶 +2），持盾期间全队直伤 +8%（近阵眼敌 +16%）；但阵眼无盾时逼近终段的敌军移速 +12%。',
+      counterHint: '高/隘/泉三地形齐备并以破阵绝机叠盾稳守，镇岳守关与均衡阵收益最大',
+    },
     waypoints: QINGYA_WAYPOINTS,
     totalLength: QINGYA_BUILT.totalLength,
     slots: QINGYA_SLOTS,
@@ -217,6 +227,14 @@ export const MAP_DEFS: Readonly<Record<MapId, MapDef>> = {
     id: 'youjian_ravine',
     name: '幽涧回廊',
     tagline: '四岛竖峡 · 2高台 / 3隘口 / 3泉眼',
+    ascensionLeyline: {
+      id: 'leyline_spring_echo',
+      name: '幽泉回潮脉',
+      color: 'cyan',
+      shortTag: '泉眼回能+24%/控时+15% · 控场/起手+22%伤 · 敌速+4%',
+      desc: '飞升层激活：泉眼位英雄回能额外 +24% 且大招控场时长 +15%，全队对受减速/冰封或大招起手印记目标伤害 +22%；但峡风令敌军移速 +4%。',
+      counterHint: '抢占三处泉眼高速循环控场大招，玄霜控杀与绝机连环流派在此大放异彩',
+    },
     waypoints: YOUJIAN_WAYPOINTS,
     totalLength: YOUJIAN_BUILT.totalLength,
     slots: YOUJIAN_SLOTS,
@@ -232,6 +250,14 @@ export const MAP_DEFS: Readonly<Record<MapId, MapDef>> = {
     id: 'star_summit',
     name: '望星雪岭',
     tagline: '双峰星脊 · 4高台 / 2隘口 / 2泉眼',
+    ascensionLeyline: {
+      id: 'leyline_highland_pierce',
+      name: '孤峰裂甲势',
+      color: 'gold',
+      shortTag: '高台+28%穿甲/+20%直伤/+12%攻速/+45%碎盾 · 敌甲+4',
+      desc: '飞升层激活：高台位英雄额外获 +28% 直伤护甲穿透、+20% 直伤、+12% 攻速与 +45% 破墨盾倍率；但雪岭寒岩令敌军全员护甲 +4。',
+      counterHint: '优先抢占四处高台部署利锋/影系远程核，以穿甲碎盾碾碎厚甲雪潮',
+    },
     waypoints: STAR_SUMMIT_WAYPOINTS,
     totalLength: STAR_SUMMIT_BUILT.totalLength,
     slots: STAR_SUMMIT_SLOTS,
@@ -248,6 +274,14 @@ export const MAP_DEFS: Readonly<Record<MapId, MapDef>> = {
     id: 'ink_spiral',
     name: '太极墨涡',
     tagline: '向心墨涡 · 2高台 / 4隘口 / 2泉眼',
+    ascensionLeyline: {
+      id: 'leyline_spiral_vortex',
+      name: '墨涡聚势流',
+      color: 'vermilion',
+      shortTag: '隘口群伤+15%/击退+25%/范围+12% · 非首领血+6%',
+      desc: '飞升层激活：隘口位英雄范围溅射与大招伤害再 +15%、大招击退 +25%、大招范围 +12%；但墨涡聚潮令非首领敌军血量 +6%。',
+      counterHint: '四处内圈隘口铺满溅射与击退控场核心，借双线交叉火力压制厚血墨潮',
+    },
     waypoints: INK_SPIRAL_WAYPOINTS,
     totalLength: INK_SPIRAL_BUILT.totalLength,
     slots: INK_SPIRAL_SLOTS,
