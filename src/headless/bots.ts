@@ -232,8 +232,10 @@ function areMirrorPairHeroes(a: HeroId, b: HeroId): boolean {
 function computeMirrorBoardBonus(
   slotIds: readonly (HeroId | null)[],
   isAscensionMirrorLeyline: boolean,
+  hasIdealResonanceMut = false,
 ): number {
   const pairVal = isAscensionMirrorLeyline ? 42 : 28;
+  const mirrorSlots = hasIdealResonanceMut ? getMapDef('mirror_crossing').slots : null;
   let bonus = 0;
   for (let i = 0; i < MIRROR_CROSSING_PAIRS.length; i++) {
     const [a, b] = MIRROR_CROSSING_PAIRS[i]!;
@@ -241,6 +243,19 @@ function computeMirrorBoardBonus(
     const hB = slotIds[b];
     if (hA && hB && areMirrorPairHeroes(hA, hB)) {
       bonus += pairVal;
+      if (mirrorSlots) {
+        const terrA = mirrorSlots[a]!.terrain;
+        const terrB = mirrorSlots[b]!.terrain;
+        const fitA = getHeroTerrainFit(hA, terrA).fit;
+        const fitB = getHeroTerrainFit(hB, terrB).fit;
+        // Cross-bank ideal resonance unlocks +12% crit/+15% pen/+10% energy (and rescues neutral slots from -15% dmg!)
+        if (fitA !== 'ideal' && getHeroTerrainFit(hA, terrB).fit === 'ideal') {
+          bonus += fitA === 'neutral' ? 38 : 26;
+        }
+        if (fitB !== 'ideal' && getHeroTerrainFit(hB, terrA).fit === 'ideal') {
+          bonus += fitB === 'neutral' ? 38 : 26;
+        }
+      }
     }
   }
   return bonus;
@@ -686,7 +701,18 @@ function scoreHeroSlotPlacement(
   const slot = getMapDef(snapshot.mapId).slots[slotIndex]!;
   const terrain = slot.terrain;
   const fit = getHeroTerrainFit(heroId, terrain).fit;
-  const fitScore = fit === 'ideal' ? 42 : fit === 'good' ? 16 : 2;
+  const hasIdealResMut = snapshot.weeklyMutators.includes('mut_ideal_resonance');
+  const fitScore = hasIdealResMut
+    ? fit === 'ideal'
+      ? 58
+      : fit === 'good'
+        ? 16
+        : -22
+    : fit === 'ideal'
+      ? 42
+      : fit === 'good'
+        ? 16
+        : 2;
   const owned = new Set(snapshot.runes);
 
   let runeTerrainBonus = 0;
@@ -762,7 +788,7 @@ export function arrangeBoardPlacement(
     }
   }
 
-  // Pairwise improvement hill-climb (at most 16 swaps, strictly increasing total score)
+  // Pairwise improvement hill-climb (at most 16 passes, strictly increasing total score)
   for (let pass = 0; pass < 16; pass++) {
     snap = sim.getSnapshot();
     let bestGain = 0.01;
@@ -772,11 +798,12 @@ export function arrangeBoardPlacement(
     const mapSlots = getMapDef(snap.mapId).slots;
     const isMirrorMap = snap.mapId === 'mirror_crossing' && policy === 'optimal';
     const isMirrorAscension = snap.activeMapLeyline?.id === 'leyline_mirror_tide';
+    const hasIdealResMut = snap.weeklyMutators.includes('mut_ideal_resonance');
     const baseSlotIds: (HeroId | null)[] = isMirrorMap
       ? snap.slots.map((s) => s?.id ?? null)
       : [];
     const baseMirrorBonus = isMirrorMap
-      ? computeMirrorBoardBonus(baseSlotIds, isMirrorAscension)
+      ? computeMirrorBoardBonus(baseSlotIds, isMirrorAscension, hasIdealResMut)
       : 0;
     for (let i = 0; i < mapSlots.length; i++) {
       const hA = snap.slots[i];
@@ -795,7 +822,11 @@ export function arrangeBoardPlacement(
           const prevB = baseSlotIds[j]!;
           baseSlotIds[i] = prevB;
           baseSlotIds[j] = prevA;
-          const nextMirrorBonus = computeMirrorBoardBonus(baseSlotIds, isMirrorAscension);
+          const nextMirrorBonus = computeMirrorBoardBonus(
+            baseSlotIds,
+            isMirrorAscension,
+            hasIdealResMut,
+          );
           baseSlotIds[i] = prevA;
           baseSlotIds[j] = prevB;
           swapped += nextMirrorBonus - baseMirrorBonus;
@@ -811,6 +842,70 @@ export function arrangeBoardPlacement(
 
     if (swapA >= 0 && swapB >= 0) {
       if (!sim.issueCommand({ type: 'swap_slot', fromSlot: swapA, toSlot: swapB })) break;
+    } else if (isMirrorMap) {
+      // Break 1-swap Mirror Link local optima on Map #5 (e.g. swapping two ideal heroes + moving a partner onto the outer bank)
+      const evalFullBoard = (ids: readonly (HeroId | null)[]): number => {
+        let total = computeMirrorBoardBonus(ids, isMirrorAscension, hasIdealResMut);
+        for (let k = 0; k < ids.length; k++) {
+          const id = ids[k];
+          if (id) total += scoreHeroSlotPlacement(id, k, archetype, snap, policy);
+        }
+        return total;
+      };
+      const baseTotal = evalFullBoard(baseSlotIds);
+      let best2Gain = 0.01;
+      let s1A = -1;
+      let s1B = -1;
+      let s2A = -1;
+      let s2B = -1;
+      const partnerOf = (slotIdx: number): number => {
+        for (let p = 0; p < MIRROR_CROSSING_PAIRS.length; p++) {
+          const [x, y] = MIRROR_CROSSING_PAIRS[p]!;
+          if (x === slotIdx) return y;
+          if (y === slotIdx) return x;
+        }
+        return -1;
+      };
+      const work = [...baseSlotIds];
+      for (let i = 0; i < mapSlots.length; i++) {
+        for (let j = i + 1; j < mapSlots.length; j++) {
+          if (!work[i] && !work[j]) continue;
+          const t1 = work[i]!;
+          work[i] = work[j]!;
+          work[j] = t1;
+          const pI = partnerOf(i);
+          const pJ = partnerOf(j);
+          const anchors = pI === pJ ? [pI] : [pI, pJ];
+          for (let aIdx = 0; aIdx < anchors.length; aIdx++) {
+            const anchor = anchors[aIdx]!;
+            if (anchor < 0) continue;
+            for (let k = 0; k < mapSlots.length; k++) {
+              if (k === anchor || (!work[anchor] && !work[k])) continue;
+              const t2 = work[anchor]!;
+              work[anchor] = work[k]!;
+              work[k] = t2;
+              const gain2 = evalFullBoard(work) - baseTotal;
+              if (gain2 > best2Gain) {
+                best2Gain = gain2;
+                s1A = i;
+                s1B = j;
+                s2A = anchor;
+                s2B = k;
+              }
+              work[k] = work[anchor]!;
+              work[anchor] = t2;
+            }
+          }
+          work[j] = work[i]!;
+          work[i] = t1;
+        }
+      }
+      if (s1A >= 0 && s2A >= 0) {
+        if (!sim.issueCommand({ type: 'swap_slot', fromSlot: s1A, toSlot: s1B })) break;
+        if (!sim.issueCommand({ type: 'swap_slot', fromSlot: s2A, toSlot: s2B })) break;
+      } else {
+        break;
+      }
     } else {
       break;
     }
