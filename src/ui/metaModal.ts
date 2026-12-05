@@ -206,10 +206,14 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
     const weeklySummary = weeklyBest
       ? `本周最佳（✓ 60Hz 回放复核通过）：${weeklyBest.victory ? '已通关 ✓' : `第 ${weeklyBest.waveReached}/${weeklyBest.totalWaves} 波`} · 阵眼 ${weeklyBest.baseHp} · 绝机 ${weeklyBest.perfectUlts}`
       : '本周尚未出战 · 固定周种子 + 双特殊规则（成绩提交前经 60Hz 确定性回放自动复核）';
+    const unlockedAchSet = new Set(metaData.unlockedAchievements);
+    const weeklyVetBadge = unlockedAchSet.has('ach_weekly_veteran_3')
+      ? '成就「三周封山」✓'
+      : `成就「三周封山」${Math.min(3, weeklyStats.totalWeeksCleared)}/3`;
     const weeklyMetaStats =
       weeklyStats.totalWeeksPlayed > 0
-        ? `累计参与 ${weeklyStats.totalWeeksPlayed} 周 · 通关 ${weeklyStats.totalWeeksCleared} 周 · 全 ${ALL_HERO_IDS.length} 英雄 / ${ALL_RUNE_IDS.length} 符文公平池`
-        : '每周一 00:00 轮换固定种子、山道地图与 2 条特殊规则';
+        ? `累计参与 ${weeklyStats.totalWeeksPlayed} 周 · 通关 ${weeklyStats.totalWeeksCleared} 周 · ${weeklyVetBadge} · 全 ${ALL_HERO_IDS.length} 英雄 / ${ALL_RUNE_IDS.length} 符文公平池`
+        : `每周一 00:00 轮换固定种子、山道地图与 2 条特殊规则 · ${weeklyVetBadge}`;
     const weeklyActionsHtml = weeklyBest
       ? `<div class="meta-weekly-actions">
           <button class="hud-btn primary" type="button" data-action="start-weekly">${runMode === 'weekly' ? '重战本周挑战' : '开启本周挑战'}</button>
@@ -773,6 +777,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
     } else if (codexSubTab === 'maps') {
       const mapEntries = getMapCodexEntries(metaData);
       const clearedMapCount = mapEntries.filter((e) => e.cleared).length;
+      const unlockedAchSet = new Set(metaData.unlockedAchievements);
       const renderMapCard = (entry: (typeof mapEntries)[number]): string => {
         const { def, meta, cleared, clearedTiers, bestEndlessWave } = entry;
         const ley = def.ascensionLeyline;
@@ -785,6 +790,10 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
           bestEndlessWave > 30
             ? `<span class="enemy-stat-pill">无尽最高 W${bestEndlessWave}</span>`
             : '';
+        const mapHonorsHtml =
+          entry.id === 'mirror_crossing'
+            ? `<div class="codex-sub">专属成就：双渡映月${unlockedAchSet.has('ach_mirror_crossing_clear') ? ' ✓' : ''} · 镜湖破绝（3层·绝境）${unlockedAchSet.has('ach_mirror_crossing_abyss') ? ' ✓' : ''} · 双渡余潮（无尽W40）${unlockedAchSet.has('ach_mirror_crossing_endless_40') ? ' ✓' : ''}</div>`
+            : '';
         return `<div class="pact-codex-card color-${ley.color} ${cleared ? 'discovered' : 'undiscovered'}" data-codex-map="${entry.id}" data-cleared="${cleared ? '1' : '0'}">
           <div class="codex-head">
             <strong>${escapeHtml(def.name)}</strong>
@@ -794,6 +803,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
           <div class="enemy-stat-row">${tierBadges}${endlessPill}</div>
           <div class="enemy-mech-text">${escapeHtml(meta.terrainFeature)}</div>
           <div class="codex-sub">飞升地脉·${escapeHtml(ley.name)}：${escapeHtml(ley.shortTag)}</div>
+          ${mapHonorsHtml}
           <div class="enemy-counter-box"><b>推荐打法：</b>${escapeHtml(meta.recommendedPlaystyle)}</div>
         </div>`;
       };

@@ -947,7 +947,7 @@ function computeAchievementProgress(
     case 'ach_mirror_crossing_abyss': {
       const keys = new Set(data.clearedDifficulties);
       if (keys.has('mirror_crossing:abyss_seal')) {
-        return { text: '已达成', ratio: 1 };
+        return { text: '条件已满 · 进局或完赛自动领奖', ratio: 1 };
       }
       if (keys.has('mirror_crossing:ink_tribulation')) {
         return { text: '已渡镜湖墨劫 · 待破 3 层·绝境', ratio: 0.66 };

@@ -288,5 +288,141 @@ describe('Block 27: Map #5 & Mastery Hall Achievements Expansion (30 -> 34, 1720
     expect(html).toContain('双渡余潮');
     expect(html).toContain('三周封山');
     expect(html).toContain('半百符尊');
+
+    // Audit P1-4: Map #5 Codex card surfaces all 3 Map #5 honors & Weekly Records card surfaces 三周封山!
+    const mapsHtml = renderMetaModalBody({
+      open: true,
+      activeTab: 'unlocks',
+      codexSubTab: 'maps',
+      runeFilter: 'all',
+      achievementFilter: 'all',
+      runMode: 'standard',
+      todayDailyDate: '2026-12-03',
+      dailySeed: 20261203,
+      metaData: storeFull.getData(),
+      unlockedHeroCount: 21,
+      unlockedRuneCount: 52,
+      activeHeroPoolCount: 21,
+      activeRunePoolCount: 52,
+      verifiedRunStatuses: {},
+      replayVerifyResult: null,
+    });
+    expect(mapsHtml).toContain('双渡映月 ✓');
+    expect(mapsHtml).toContain('镜湖破绝（3层·绝境） ✓');
+    expect(mapsHtml).toContain('双渡余潮（无尽W40） ✓');
+
+    const recordsHtml = renderMetaModalBody({
+      open: true,
+      activeTab: 'records',
+      codexSubTab: 'heroes',
+      runeFilter: 'all',
+      achievementFilter: 'all',
+      runMode: 'standard',
+      todayDailyDate: '2026-12-03',
+      dailySeed: 20261203,
+      metaData: storeFull.getData(),
+      unlockedHeroCount: 21,
+      unlockedRuneCount: 52,
+      activeHeroPoolCount: 21,
+      activeRunePoolCount: 52,
+      verifiedRunStatuses: {},
+      replayVerifyResult: null,
+    });
+    expect(recordsHtml).toContain('成就「三周封山」✓');
+  });
+
+  it('Audit P1-4 & P1-6: upgrades veteran M10+ saves without locked/100% copy contradiction and unlocks all 4 Block 27 honors E2E via MetaProgressStore', () => {
+    // 1) Veteran save with legacy 30 achievements already satisfying all 4 Block 27 thresholds
+    const vetStorage = new MemoryStorage();
+    const seedStore = new MetaProgressStore(vetStorage);
+    const legacy30Ids = ALL_ACHIEVEMENT_IDS.slice(0, 30);
+    const makeRec = (weekKey: string): WeeklyBestRecord => ({
+      weekKey,
+      seed: 12345,
+      mapId: 'mirror_crossing',
+      mutators: ['mut_chain_detonation', 'mut_execution_window'],
+      victory: true,
+      waveReached: 30,
+      totalWaves: 30,
+      baseHp: 15,
+      perfectUlts: 12,
+      stateHash: 'abcdef12',
+      replay: { seed: 12345, totalTicks: 60, commands: [] },
+      verified: true,
+      updatedAt: 1_760_000_000_000,
+    });
+    const upgraded = seedStore.replaceDataStrict({
+      ...seedStore.getData(),
+      unlockedAchievements: [...legacy30Ids],
+      clearedDifficulties: ['mirror_crossing:abyss_seal'],
+      bestEndlessByMap: { mirror_crossing: 42 },
+      discoveredRunes: ALL_RUNE_IDS.slice(0, 50),
+      weeklyRecords: {
+        '2026-W47': makeRec('2026-W47'),
+        '2026-W48': makeRec('2026-W48'),
+        '2026-W49': makeRec('2026-W49'),
+      },
+    });
+    expect(upgraded).toBe(true);
+
+    // Before live entry, ach_mirror_crossing_abyss is still locked and MUST NOT say '已达成' (no UI contradiction!)
+    const preEntry = getAchievementCodexEntries(seedStore.getData()).find(
+      (e) => e.def.id === 'ach_mirror_crossing_abyss',
+    )!;
+    expect(preEntry.unlocked).toBe(false);
+    expect(preEntry.progressText).not.toBe('已达成');
+    expect(preEntry.progressText).toContain('条件已满');
+
+    // Immediately upon entering any run (recordLiveDiscovery with baseStateChanged === false), ALL 4 Block 27 achievements unlock & award +280 shards ONCE!
+    const liveSim = new RunelineSim(270901, {
+      mapId: 'qingya_trail',
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['jinge'],
+    });
+    const preShards = seedStore.getData().inkShards;
+    const liveSnap = liveSim.getSnapshot();
+    // Pre-mark jinge discovered so baseStateChanged === false on the upgrade tick!
+    seedStore.replaceDataStrict({
+      ...seedStore.getData(),
+      discoveredHeroes: ['jinge'],
+    });
+    const upgradeOut = seedStore.recordLiveDiscovery(liveSnap);
+    expect(upgradeOut.changed).toBe(true);
+    expect(upgradeOut.newlyUnlockedAchievements.map((a) => a.id)).toEqual([...block27Ids]);
+    expect(upgradeOut.achievementShardsEarned).toBe(280);
+    expect(seedStore.getData().inkShards).toBe(preShards + 280);
+    // Repeat tick is a zero-write no-op!
+    expect(seedStore.recordLiveDiscovery(liveSnap).changed).toBe(false);
+
+    // 2) E2E MetaProgressStore.recordCompletedRun unlocks ach_mirror_crossing_abyss + recordLiveDiscovery unlocks ach_rune_grandmaster_50 on 50th rune!
+    const freshStorage = new MemoryStorage();
+    const freshStore = new MetaProgressStore(freshStorage);
+    freshStore.replaceDataStrict({
+      ...freshStore.getData(),
+      discoveredHeroes: ['jinge'],
+      discoveredRunes: ALL_RUNE_IDS.slice(0, 49),
+    });
+    const rune50Out = freshStore.recordLiveDiscovery({
+      ...liveSnap,
+      runes: [ALL_RUNE_IDS[49]!],
+    });
+    expect(rune50Out.newlyUnlockedAchievements.map((a) => a.id)).toContain('ach_rune_grandmaster_50');
+
+    const map5AbyssSim = new RunelineSim(270902, {
+      mapId: 'mirror_crossing',
+      difficulty: 'abyss_seal',
+      waveSet: 'm1_full',
+      enableDraft: false,
+    });
+    const map5AbyssOut = freshStore.recordCompletedRun({
+      mode: 'standard',
+      snapshot: { ...map5AbyssSim.getSnapshot(), phase: 'victory', wave: 30, totalWaves: 30, baseHp: 8, enemies: [] },
+      stateHash: map5AbyssSim.getStateHash(),
+      replay: map5AbyssSim.exportReplay(),
+    });
+    expect(map5AbyssOut.newlyUnlockedAchievements.map((a) => a.id)).toContain(
+      'ach_mirror_crossing_abyss',
+    );
   });
 });
