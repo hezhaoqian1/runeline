@@ -26,6 +26,7 @@ import {
   getUpcomingWaveTerrainMask,
   pickSpotlightUltSlot,
   resolveCanvasBannerPosition,
+  type LiveUltTactics,
   type MirrorLinkPreview,
 } from '../ui/tacticalFeedback';
 import type { GraphicsQuality } from '../meta/settings';
@@ -582,6 +583,7 @@ export class BattleScene extends Phaser.Scene {
     events: readonly SimEvent[],
     dtSec: number,
     ultPreviews: readonly (UltPreview | null)[] = [],
+    ultTactics?: readonly (LiveUltTactics | null)[],
   ): void {
     this.pulseTime += dtSec;
 
@@ -604,7 +606,7 @@ export class BattleScene extends Phaser.Scene {
     this.drawRangeAndSlotOverlays(snapshot);
     this.drawZonesAndBursts(snapshot, dtSec);
     this.drawGateAndEnemyOverlays(snapshot);
-    this.drawUltPreviewReticles(snapshot, ultPreviews);
+    this.drawUltPreviewReticles(snapshot, ultPreviews, ultTactics);
     this.updateFloatingLabels(dtSec);
 
     if (this.bannerRemaining > 0) {
@@ -2246,7 +2248,8 @@ export class BattleScene extends Phaser.Scene {
 
       if (e.hp < e.maxHp || e.shield > 0 || e.isBoss || e.isElite || isBrute) {
         const hpRatio = Math.max(0, Math.min(1, e.hp / e.maxHp));
-        if (!denseLow || isMajor || e.dangerRatio >= LEAK_DANGER_RATIO) {
+        // On dense 150+ enemy swarms, omit outer bar frames & thin armor micro-bars on regular trash mobs to cut Graphics fillRect geometry nearly in half
+        if ((!denseLow && enemyCount <= 150) || isMajor || e.dangerRatio >= LEAK_DANGER_RATIO) {
           this.barBgBuf.push(barX - 1, barY - 1, barW + 2, barH + 2);
         }
 
@@ -2266,7 +2269,7 @@ export class BattleScene extends Phaser.Scene {
 
         if (
           e.effectiveArmor > 0 &&
-          ((!highDensity && !denseLow && !(isMed && enemyCount > 100)) || isMajor)
+          ((!highDensity && !denseLow && enemyCount <= 150 && !(isMed && enemyCount > 100)) || isMajor)
         ) {
           this.barArmorBuf.push(barX, barY + barH + 1, barW * 0.45, 2.2);
         }
@@ -2331,6 +2334,7 @@ export class BattleScene extends Phaser.Scene {
   private drawUltPreviewReticles(
     snapshot: SimSnapshot,
     ultPreviews: readonly (UltPreview | null)[],
+    ultTactics?: readonly (LiveUltTactics | null)[],
   ): void {
     const g = this.reticleGraphics;
     g.clear();
@@ -2358,7 +2362,7 @@ export class BattleScene extends Phaser.Scene {
 
     const def = HERO_DEFS[hero.id];
     const pal = RUNE_PALETTE[def.color];
-    const tactics = evaluateLiveUltTactics(snapshot, preview);
+    const tactics = ultTactics?.[previewSlot] ?? evaluateLiveUltTactics(snapshot, preview);
     const isInterrupt = tactics.willInterruptBoss;
     const isConflict = Boolean(preview.ultConflict);
     const isEarly = preview.grade === 'early';

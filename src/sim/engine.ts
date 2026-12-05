@@ -512,6 +512,11 @@ export class RunelineSim {
   private pendingBurnExplosions: BurnExplosionItem[] = [];
   private currentMutDetonationGen = -1;
   private pendingMutDetonations: BurnExplosionItem[] = [];
+  // Read-only per-tick cache for previewUlt() cluster scans (never serialized, hashed, or used by handleCastUlt)
+  private previewClusterCacheTick = -1;
+  private previewClusterCacheEnemyCount = -1;
+  private previewClusterCacheUltCasts = -1;
+  private readonly previewClusterCache = new Map<string, EnemyInternal | null>();
 
   private spawnQueue: SpawnEntry[] = [];
   private spawnCursor = 0;
@@ -2898,7 +2903,7 @@ export class RunelineSim {
       (isFrostHero ? this.cachedBonuses.frostUltRadiusMult : 1.0) *
       this.cachedRuneBonuses.aoeRadiusMult *
       spiralRadiusMult;
-    const target = this.selectUltTargetForHero(hero.id, radius, isFrostHero);
+    const target = this.selectUltTargetForHero(hero.id, radius, isFrostHero, true);
     if (!target) return null;
 
     const evalRes = this.evaluateUltArea(
@@ -3086,6 +3091,7 @@ export class RunelineSim {
     heroId: HeroId,
     radius: number,
     isFrostHero: boolean,
+    usePreviewCache = false,
   ): EnemyInternal | null {
     // Prioritize any boss currently in its red telegraph (for chizhu's 0.25s fuse, only if telegraph can still be hit in time!)
     const minTelegraphSec = heroId === 'chizhu' ? CHIZHU_ULT_TELEGRAPH_SEC + EPS : 0;
@@ -3107,11 +3113,11 @@ export class RunelineSim {
     }
 
     if (heroId === 'chizhu') {
-      return this.selectClusterUltTarget(radius, false, minTelegraphSec);
+      return this.selectClusterUltTarget(radius, false, minTelegraphSec, usePreviewCache);
     }
     return this.isLeadingUltHero(heroId)
       ? this.selectLeadingEnemy()
-      : this.selectClusterUltTarget(radius, isFrostHero, 0);
+      : this.selectClusterUltTarget(radius, isFrostHero, 0, usePreviewCache);
   }
 
   private evaluateUltArea(
@@ -7394,14 +7400,37 @@ export class RunelineSim {
     radius: number,
     weightByDanger: boolean,
     minSetupSec = 0,
+    usePreviewCache = false,
   ): EnemyInternal | null {
+    let previewCacheKey = '';
+    if (usePreviewCache) {
+      if (
+        this.previewClusterCacheTick !== this.tick ||
+        this.previewClusterCacheEnemyCount !== this.enemies.length ||
+        this.previewClusterCacheUltCasts !== this.stats.ultCasts
+      ) {
+        this.previewClusterCache.clear();
+        this.previewClusterCacheTick = this.tick;
+        this.previewClusterCacheEnemyCount = this.enemies.length;
+        this.previewClusterCacheUltCasts = this.stats.ultCasts;
+      }
+      const resFlag = this.ultResonanceTimer > 0 && !this.ultResonanceComboUsed ? 1 : 0;
+      previewCacheKey = `${Math.round(radius * 10)}|${weightByDanger ? 1 : 0}|${minSetupSec}|${resFlag}`;
+      if (this.previewClusterCache.has(previewCacheKey)) {
+        return this.previewClusterCache.get(previewCacheKey) ?? null;
+      }
+    }
+
     const alive = this.clusterAliveScratch;
     alive.length = 0;
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i]!;
       if (e.hp > 0 && !e.leaked) alive.push(e);
     }
-    if (alive.length === 0) return null;
+    if (alive.length === 0) {
+      if (usePreviewCache) this.previewClusterCache.set(previewCacheKey, null);
+      return null;
+    }
 
     // Cap candidate scan for 400-enemy 60fps performance while always keeping determinism
     const stride = alive.length > 64 ? Math.ceil(alive.length / 64) : 1;
@@ -7448,6 +7477,7 @@ export class RunelineSim {
     }
 
     alive.length = 0;
+    if (usePreviewCache) this.previewClusterCache.set(previewCacheKey, best);
     return best;
   }
 

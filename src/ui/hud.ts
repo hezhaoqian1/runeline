@@ -147,6 +147,7 @@ import {
   getTerrainResonanceExtraRatio,
   isSlotIdealResonant,
   resolveLiveUnlockToastPlacement,
+  type LiveUltTactics,
   type LiveUnlockToastPlacement,
 } from './tacticalFeedback';
 
@@ -301,6 +302,7 @@ export interface HudViewOptions {
   readonly cheatsheetModal: HotkeyCheatsheetViewState;
   readonly keybindings: KeyBindings;
   readonly ultPreviews: readonly (UltPreview | null)[];
+  readonly ultTactics?: readonly (LiveUltTactics | null)[];
 }
 
 interface SlotCardRefs {
@@ -540,6 +542,8 @@ export class HudController {
   private readonly saveBackupInputEl: HTMLInputElement;
 
   private lastTopKey = '';
+  private lastEnemyCountText = '';
+  private lastModeStripKey = '';
   private lastTopLayout: { hasModeStrip: boolean; hasPrepStrip: boolean } = {
     hasModeStrip: false,
     hasPrepStrip: false,
@@ -1990,6 +1994,7 @@ export class HudController {
       options.ultPreviews,
       options.keybindings,
       isReplay,
+      options.ultTactics,
     );
     this.renderResumePauseOverlay(snapshot, options);
     this.renderWelcomeModal(snapshot, options);
@@ -2009,13 +2014,29 @@ export class HudController {
     hasActiveBoss: boolean,
   ): void {
     const remainingEnemies = snapshot.enemies.length + snapshot.pendingSpawns;
+    // Update live enemy counter independently of topKey so dense-wave kills/spawns never invalidate the rest of the top bar or rebuild mode-strip innerHTML at 15Hz
+    const enemyCountText =
+      snapshot.phase === 'wave'
+        ? `山魅 ${snapshot.enemies.length}（余 ${remainingEnemies}）`
+        : snapshot.phase === 'draft'
+          ? '开局点将'
+          : snapshot.phase === 'reward'
+            ? '破敌赏符'
+            : '山道静谧';
+    if (enemyCountText !== this.lastEnemyCountText) {
+      this.lastEnemyCountText = enemyCountText;
+      this.enemyCountEl.textContent = enemyCountText;
+    }
+
     const readySummary =
       snapshot.phase === 'wave'
         ? snapshot.heroes
             .filter((h) => h.energy >= h.maxEnergy)
             .map((h) => {
               const p = options.ultPreviews[h.slotIndex];
-              const tactics = p ? evaluateLiveUltTactics(snapshot, p) : null;
+              const tactics = p
+                ? (options.ultTactics?.[h.slotIndex] ?? evaluateLiveUltTactics(snapshot, p))
+                : null;
               const mark = p?.ultConflict
                 ? '⚠冲突'
                 : tactics?.willInterruptBoss
@@ -2107,7 +2128,7 @@ export class HudController {
     const puzzleIsCompleted =
       snapshot.puzzleId !== undefined && metaData.completedPuzzles.includes(snapshot.puzzleId);
     const leylineKey = `${snapshot.activeMapLeyline?.id ?? ''}:${snapshot.triBalanceLeylineActive ? 1 : 0}`;
-    const topKey = `${isReplay ? 1 : 0}|${snapshot.phase}|${snapshot.mapId}|${leylineKey}|${snapshot.puzzleId ?? ''}:${puzzleIsCompleted ? 1 : 0}:${puzzleCompletedCount}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}:${snapshot.isTwinBossWave ? 1 : 0}|${endlessAffixKey}|${weeklyMutKey}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.welcomeOpen ? 1 : 0}|${options.runMode}|${customTopKey}|${options.activeRunDailyDate}|${options.activeRunWeeklyKey}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${startKeyLabel}|${speedKeyLabel}|${slotKeysSig}|${options.selectedSlot}|${options.selectedBench}|${prepHoverKey}|${prepMismatchCount}:${prepMismatchMaxPct}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
+    const topKey = `${isReplay ? 1 : 0}|${snapshot.phase}|${snapshot.mapId}|${leylineKey}|${snapshot.puzzleId ?? ''}:${puzzleIsCompleted ? 1 : 0}:${puzzleCompletedCount}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}:${snapshot.isTwinBossWave ? 1 : 0}|${endlessAffixKey}|${weeklyMutKey}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.welcomeOpen ? 1 : 0}|${options.runMode}|${customTopKey}|${options.activeRunDailyDate}|${options.activeRunWeeklyKey}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${startKeyLabel}|${speedKeyLabel}|${slotKeysSig}|${options.selectedSlot}|${options.selectedBench}|${prepHoverKey}|${prepMismatchCount}:${prepMismatchMaxPct}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
     if (topKey === this.lastTopKey) return;
     this.lastTopKey = topKey;
 
@@ -2137,15 +2158,6 @@ export class HudController {
         ? `${snapshot.baseHp}/${snapshot.maxBaseHp} (+${snapshot.gateShield}盾)`
         : `${snapshot.baseHp} / ${snapshot.maxBaseHp}`;
     this.hpPillEl.classList.toggle('danger', snapshot.baseHp <= 8 || snapshot.anyLeakDanger);
-
-    this.enemyCountEl.textContent =
-      snapshot.phase === 'wave'
-        ? `山魅 ${snapshot.enemies.length}（余 ${remainingEnemies}）`
-        : snapshot.phase === 'draft'
-          ? '开局点将'
-          : snapshot.phase === 'reward'
-            ? '破敌赏符'
-            : '山道静谧';
 
     const puzzleDef = snapshot.puzzleId ? getPuzzleDef(snapshot.puzzleId) : undefined;
     const activeLeyline = snapshot.activeMapLeyline;
@@ -2248,98 +2260,102 @@ export class HudController {
       'below-endless',
       showEndlessStrip || showWeeklyStrip || showPuzzleStrip,
     );
-    if (showPuzzleStrip && puzzleDef) {
-      const rewardChip = puzzleIsCompleted
-        ? '<span class="puzzle-strip-badge cleared">✓ 已破阵</span>'
-        : `<span class="puzzle-strip-badge reward">首通 +${puzzleDef.rewardShards} 墨晶</span>`;
-      const twinBossBadge = snapshot.isTwinBossWave
-        ? '<span class="endless-twin-boss-badge" data-role="puzzle-twin-boss-badge" title="本关为双王错峰压境：保留满能大招连续打断两位首领红警">👑 双王压境</span>'
-        : '';
-      const activeMutatorNames = validWeeklyMutators.map((id) => WEEKLY_MUTATOR_DEFS[id].name);
-      const puzzleMutHtml = validWeeklyMutators
-        .map((id) => {
-          const m = WEEKLY_MUTATOR_DEFS[id];
-          return `<span class="weekly-rule-chip color-${m.color}" data-puzzle-mutator="${escapeHtml(id)}" title="${escapeHtml(`${m.name}：${m.desc}\n对策：${m.counterHint}`)}">✦ ${escapeHtml(m.name)}</span>`;
-        })
-        .join('');
-      const puzzleTagHtml = shouldRenderPuzzleStripTag(
-        puzzleDef.tagLabel,
-        activeMutatorNames,
-        hasActiveBoss,
-      )
-        ? `<span class="puzzle-strip-tag">${escapeHtml(puzzleDef.tagLabel)}</span>`
-        : '';
-      const actionBtns = isReplay
-        ? ''
-        : '<button class="hud-btn mini-btn" type="button" data-action="puzzle-strip-open">选关</button><button class="hud-btn mini-btn" type="button" data-action="puzzle-strip-exit">标准</button>';
-      this.puzzleStripEl.innerHTML = hasActiveBoss
-        ? `<span class="puzzle-strip-seal">⚔ 残局#${puzzleDef.index}</span>${twinBossBadge}${puzzleMutHtml}${puzzleTagHtml}${actionBtns}`
-        : `<span class="puzzle-strip-seal">⚔ 残局 #${puzzleDef.index}「${escapeHtml(puzzleDef.title)}」</span>${twinBossBadge}${puzzleMutHtml}${puzzleTagHtml}${rewardChip}<span class="puzzle-strip-goal" title="${escapeHtml(`${puzzleDef.objectiveText}\n提示：${puzzleDef.tacticalHint}`)}">${escapeHtml(puzzleDef.objectiveText)}</span><span class="puzzle-strip-hint" title="${escapeHtml(puzzleDef.tacticalHint)}">💡 ${escapeHtml(puzzleDef.tacticalHint)}</span>${actionBtns}`;
-    }
-    if (showWeeklyStrip) {
-      const weekLabel = resolveWeeklyRuleStripLabel({
-        isReplay,
-        isCustomMode: options.isCustomMode,
-        runMode: options.runMode,
-        activeRunWeeklyKey: options.activeRunWeeklyKey,
-        difficulty: snapshot.difficulty,
-        mutatorCount: validWeeklyMutators.length,
-        replayLabel: options.replayState?.label ?? null,
-      });
-      const compactMut = hasActiveBoss || validWeeklyMutators.length >= 3;
-      const mutHtml = validWeeklyMutators
-        .map((id) => {
-          const m = WEEKLY_MUTATOR_DEFS[id];
-          const text = compactMut ? m.name : `${m.name} · ${m.shortTag}`;
-          return `<span class="weekly-rule-chip color-${m.color}" title="${escapeHtml(`${m.name}：${m.desc}\n对策：${m.counterHint}`)}">${escapeHtml(text)}</span>`;
-        })
-        .join('');
-      this.weeklyStripEl.innerHTML = `<span class="weekly-strip-seal">${escapeHtml(weekLabel)}</span>${mutHtml}`;
-    }
-    if (showEndlessStrip) {
-      const cycleRange = getEndlessCycleRange(snapshot.wave);
-      const isDual = validActiveEndless.length >= 2;
-      const compactActive = hasActiveBoss || isDual;
-      const activeChipsHtml = validActiveEndless
-        .map((id) => {
-          const def = ENDLESS_AFFIX_DEFS[id];
-          const label = compactActive ? def.name : def.shortTag;
-          const tip = `本轮天象（W${cycleRange.startWave}–W${cycleRange.endWave}）· ${def.name}\n${def.desc}\n对策：${def.counterHint}`;
-          return `<span class="endless-affix-chip active" data-endless-affix="${escapeHtml(id)}" title="${escapeHtml(tip)}">${escapeHtml(label)}</span>`;
-        })
-        .join('');
-      let nextForecastHtml = '';
-      const validNextEndless = snapshot.nextEndlessAffixes.filter((id) => isValidEndlessAffixId(id));
-      if (validNextEndless.length > 0) {
-        const nextStart = cycleRange.endWave + 1;
-        const nextEnd = nextStart + 4;
-        const isImminent = shouldHighlightNextCycleForecast(snapshot.wave);
-        const nextNames = validNextEndless
-          .map((id) => ENDLESS_AFFIX_DEFS[id].name)
-          .join('+');
-        const nextDualTag = validNextEndless.length >= 2 ? '双天象' : '';
-        const nextLabel = hasActiveBoss
-          ? `${isImminent ? '▶ ' : ''}W${nextStart}：${nextNames}`
-          : isImminent
-            ? `▶ 提前预告 W${nextStart}${nextDualTag}：${nextNames}`
-            : `下轮 W${nextStart}${nextDualTag}：${nextNames}`;
-        const nextTip = `下轮天象预告（W${nextStart}–W${nextEnd} · 可提前留备战席/换阵容）：\n${validNextEndless
+    const modeStripKey = `${activeStripKind}|${isReplay ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${snapshot.wave}|${snapshot.isTwinBossWave ? 1 : 0}|${snapshot.puzzleId ?? ''}:${puzzleIsCompleted ? 1 : 0}|${endlessAffixKey}|${weeklyMutKey}|${snapshot.difficulty}|${options.runMode}|${options.isCustomMode ? 1 : 0}|${options.activeRunWeeklyKey}|${options.replayState?.label ?? ''}`;
+    if (modeStripKey !== this.lastModeStripKey) {
+      this.lastModeStripKey = modeStripKey;
+      if (showPuzzleStrip && puzzleDef) {
+        const rewardChip = puzzleIsCompleted
+          ? '<span class="puzzle-strip-badge cleared">✓ 已破阵</span>'
+          : `<span class="puzzle-strip-badge reward">首通 +${puzzleDef.rewardShards} 墨晶</span>`;
+        const twinBossBadge = snapshot.isTwinBossWave
+          ? '<span class="endless-twin-boss-badge" data-role="puzzle-twin-boss-badge" title="本关为双王错峰压境：保留满能大招连续打断两位首领红警">👑 双王压境</span>'
+          : '';
+        const activeMutatorNames = validWeeklyMutators.map((id) => WEEKLY_MUTATOR_DEFS[id].name);
+        const puzzleMutHtml = validWeeklyMutators
+          .map((id) => {
+            const m = WEEKLY_MUTATOR_DEFS[id];
+            return `<span class="weekly-rule-chip color-${m.color}" data-puzzle-mutator="${escapeHtml(id)}" title="${escapeHtml(`${m.name}：${m.desc}\n对策：${m.counterHint}`)}">✦ ${escapeHtml(m.name)}</span>`;
+          })
+          .join('');
+        const puzzleTagHtml = shouldRenderPuzzleStripTag(
+          puzzleDef.tagLabel,
+          activeMutatorNames,
+          hasActiveBoss,
+        )
+          ? `<span class="puzzle-strip-tag">${escapeHtml(puzzleDef.tagLabel)}</span>`
+          : '';
+        const actionBtns = isReplay
+          ? ''
+          : '<button class="hud-btn mini-btn" type="button" data-action="puzzle-strip-open">选关</button><button class="hud-btn mini-btn" type="button" data-action="puzzle-strip-exit">标准</button>';
+        this.puzzleStripEl.innerHTML = hasActiveBoss
+          ? `<span class="puzzle-strip-seal">⚔ 残局#${puzzleDef.index}</span>${twinBossBadge}${puzzleMutHtml}${puzzleTagHtml}${actionBtns}`
+          : `<span class="puzzle-strip-seal">⚔ 残局 #${puzzleDef.index}「${escapeHtml(puzzleDef.title)}」</span>${twinBossBadge}${puzzleMutHtml}${puzzleTagHtml}${rewardChip}<span class="puzzle-strip-goal" title="${escapeHtml(`${puzzleDef.objectiveText}\n提示：${puzzleDef.tacticalHint}`)}">${escapeHtml(puzzleDef.objectiveText)}</span><span class="puzzle-strip-hint" title="${escapeHtml(puzzleDef.tacticalHint)}">💡 ${escapeHtml(puzzleDef.tacticalHint)}</span>${actionBtns}`;
+      }
+      if (showWeeklyStrip) {
+        const weekLabel = resolveWeeklyRuleStripLabel({
+          isReplay,
+          isCustomMode: options.isCustomMode,
+          runMode: options.runMode,
+          activeRunWeeklyKey: options.activeRunWeeklyKey,
+          difficulty: snapshot.difficulty,
+          mutatorCount: validWeeklyMutators.length,
+          replayLabel: options.replayState?.label ?? null,
+        });
+        const compactMut = hasActiveBoss || validWeeklyMutators.length >= 3;
+        const mutHtml = validWeeklyMutators
+          .map((id) => {
+            const m = WEEKLY_MUTATOR_DEFS[id];
+            const text = compactMut ? m.name : `${m.name} · ${m.shortTag}`;
+            return `<span class="weekly-rule-chip color-${m.color}" title="${escapeHtml(`${m.name}：${m.desc}\n对策：${m.counterHint}`)}">${escapeHtml(text)}</span>`;
+          })
+          .join('');
+        this.weeklyStripEl.innerHTML = `<span class="weekly-strip-seal">${escapeHtml(weekLabel)}</span>${mutHtml}`;
+      }
+      if (showEndlessStrip) {
+        const cycleRange = getEndlessCycleRange(snapshot.wave);
+        const isDual = validActiveEndless.length >= 2;
+        const compactActive = hasActiveBoss || isDual;
+        const activeChipsHtml = validActiveEndless
           .map((id) => {
             const def = ENDLESS_AFFIX_DEFS[id];
-            return `• ${def.name}：${def.desc}（对策：${def.counterHint}）`;
+            const label = compactActive ? def.name : def.shortTag;
+            const tip = `本轮天象（W${cycleRange.startWave}–W${cycleRange.endWave}）· ${def.name}\n${def.desc}\n对策：${def.counterHint}`;
+            return `<span class="endless-affix-chip active" data-endless-affix="${escapeHtml(id)}" title="${escapeHtml(tip)}">${escapeHtml(label)}</span>`;
           })
-          .join('\n')}`;
-        nextForecastHtml = `<span class="endless-affix-chip ${isImminent ? 'next-urgent' : 'next-preview'}" data-role="endless-next-forecast" title="${escapeHtml(nextTip)}">${escapeHtml(nextLabel)}</span>`;
+          .join('');
+        let nextForecastHtml = '';
+        const validNextEndless = snapshot.nextEndlessAffixes.filter((id) => isValidEndlessAffixId(id));
+        if (validNextEndless.length > 0) {
+          const nextStart = cycleRange.endWave + 1;
+          const nextEnd = nextStart + 4;
+          const isImminent = shouldHighlightNextCycleForecast(snapshot.wave);
+          const nextNames = validNextEndless
+            .map((id) => ENDLESS_AFFIX_DEFS[id].name)
+            .join('+');
+          const nextDualTag = validNextEndless.length >= 2 ? '双天象' : '';
+          const nextLabel = hasActiveBoss
+            ? `${isImminent ? '▶ ' : ''}W${nextStart}：${nextNames}`
+            : isImminent
+              ? `▶ 提前预告 W${nextStart}${nextDualTag}：${nextNames}`
+              : `下轮 W${nextStart}${nextDualTag}：${nextNames}`;
+          const nextTip = `下轮天象预告（W${nextStart}–W${nextEnd} · 可提前留备战席/换阵容）：\n${validNextEndless
+            .map((id) => {
+              const def = ENDLESS_AFFIX_DEFS[id];
+              return `• ${def.name}：${def.desc}（对策：${def.counterHint}）`;
+            })
+            .join('\n')}`;
+          nextForecastHtml = `<span class="endless-affix-chip ${isImminent ? 'next-urgent' : 'next-preview'}" data-role="endless-next-forecast" title="${escapeHtml(nextTip)}">${escapeHtml(nextLabel)}</span>`;
+        }
+        const phaseInfo = getEndlessPhaseInfo(snapshot.wave);
+        const twinBossHtml = snapshot.isTwinBossWave
+          ? `<span class="endless-twin-boss-badge" data-role="endless-twin-boss-badge" title="${escapeHtml(`${phaseInfo.label}：${phaseInfo.desc}`)}">${hasActiveBoss ? '👑 双王压境' : '👑 双王压境 · 破局+1重随+1命'}</span>`
+          : '';
+        const cycleBadge = hasActiveBoss
+          ? `W${cycleRange.startWave}-${cycleRange.endWave}`
+          : `${phaseInfo.label} · W${cycleRange.startWave}-${cycleRange.endWave}`;
+        const cycleTip = `${phaseInfo.label}（无尽第 ${phaseInfo.tier} 阶）· ${phaseInfo.desc}`;
+        this.endlessStripEl.innerHTML = `<span class="endless-cycle-label" title="${escapeHtml(cycleTip)}">${escapeHtml(cycleBadge)}</span>${twinBossHtml}${activeChipsHtml}${nextForecastHtml}`;
       }
-      const phaseInfo = getEndlessPhaseInfo(snapshot.wave);
-      const twinBossHtml = snapshot.isTwinBossWave
-        ? `<span class="endless-twin-boss-badge" data-role="endless-twin-boss-badge" title="${escapeHtml(`${phaseInfo.label}：${phaseInfo.desc}`)}">${hasActiveBoss ? '👑 双王压境' : '👑 双王压境 · 破局+1重随+1命'}</span>`
-        : '';
-      const cycleBadge = hasActiveBoss
-        ? `W${cycleRange.startWave}-${cycleRange.endWave}`
-        : `${phaseInfo.label} · W${cycleRange.startWave}-${cycleRange.endWave}`;
-      const cycleTip = `${phaseInfo.label}（无尽第 ${phaseInfo.tier} 阶）· ${phaseInfo.desc}`;
-      this.endlessStripEl.innerHTML = `<span class="endless-cycle-label" title="${escapeHtml(cycleTip)}">${escapeHtml(cycleBadge)}</span>${twinBossHtml}${activeChipsHtml}${nextForecastHtml}`;
     }
 
     this.speedBtn.disabled = isReplay;
@@ -3120,6 +3136,7 @@ export class HudController {
     ultPreviews: readonly (UltPreview | null)[],
     keybindings: KeyBindings,
     isReplay: boolean,
+    ultTactics?: readonly (LiveUltTactics | null)[],
   ): void {
     const mapSlots = getMapDef(snapshot.mapId).slots;
     const isPrepPhase = !isReplay && snapshot.phase === 'prep';
@@ -3216,7 +3233,10 @@ export class HudController {
       const isPrep = isPrepPhase;
       const isReady = snapshot.phase === 'wave' && hero.energy >= hero.maxEnergy;
       const resonanceActive = snapshot.phase === 'wave' && snapshot.ultResonanceTimer > 0;
-      const tactics = isReady && preview ? evaluateLiveUltTactics(snapshot, preview) : null;
+      const tactics =
+        isReady && preview
+          ? (ultTactics?.[i] ?? evaluateLiveUltTactics(snapshot, preview))
+          : null;
       const willInterrupt = Boolean(tactics?.willInterruptBoss);
       const willBreakCharge = Boolean(tactics?.willBreakCharge && !willInterrupt && !preview?.ultConflict);
       const isComboPerfect = Boolean(
