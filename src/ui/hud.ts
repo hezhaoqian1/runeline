@@ -2652,7 +2652,7 @@ export class HudController {
     const hasShadow6 = snapshot.synergyBonuses.executeThreshold >= 0.18;
     const hpRatio = boss.maxHp > 0 ? boss.hp / boss.maxHp : 1;
     const inExecWindow = hasExecMut && hpRatio <= 0.45;
-    const inShellWindow = hasExecMut && hpRatio >= 0.7;
+    const inShellWindow = hasExecMut && boss.shield <= 0 && hpRatio >= 0.7;
     const breakerKey =
       telTenths > 0
         ? getBossBreakerHotkeys(ultPreviews)
@@ -3497,7 +3497,7 @@ export class HudController {
                   ? `★绝机(壳) ×${preview.hitCount}`
                   : `★破阵绝机 ×${preview.hitCount}`;
           if (isShellWarn) {
-            refs.statusEl.title = '破壳斩势：命中含 ≥70% 血硬壳且尚无 ≤45% 斩势目标（绝机软化护壳），待压至 ≤45% 血开大可达 1.60× 斩势爆发';
+            refs.statusEl.title = '破壳斩势：命中含无盾 ≥70% 血硬壳且尚无 ≤45% 斩势目标（绝机软化至 0.94×），待压至 ≤45% 血开大可达 1.60× 斩势爆发';
           }
         } else if (isSetupPrime) {
           refs.statusEl.className = 'ready-badge setup';
@@ -3509,7 +3509,7 @@ export class HudController {
         } else if (isShellWarn) {
           refs.statusEl.className = 'ready-badge shell-warn';
           refs.statusEl.textContent = `⚠硬壳 ×${preview.hitCount}`;
-          refs.statusEl.title = '破壳斩势：命中含 ≥70% 血硬壳且尚无 ≤45% 斩势目标，建议先以普攻/灼烧压破护壳再放';
+          refs.statusEl.title = '破壳斩势：命中含无盾 ≥70% 血硬壳（直伤/大招 -12%）且尚无 ≤45% 斩势目标，建议先以普攻/灼烧压破护壳再放';
         } else if (preview.grade === 'early') {
           refs.statusEl.className = 'ready-badge early';
           refs.statusEl.textContent = `等聚怪 ×${preview.hitCount}`;

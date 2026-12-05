@@ -1179,8 +1179,9 @@ describe('M17-1: Battlefield Positioning & Manual Ult Timing Tactical Evaluators
     const templateEnemy = baseExecSnap.enemies[0]!;
     const fakeEnemies: EnemyState[] = [
       { ...templateEnemy, id: 901, x: 300, y: 300, hp: 45, maxHp: 100, shield: 0, maxShield: 0 }, // exact 0.45 boundary -> execHits
-      { ...templateEnemy, id: 902, x: 310, y: 300, hp: 70, maxHp: 100, shield: 0, maxShield: 0 }, // exact 0.70 boundary -> shellHits
+      { ...templateEnemy, id: 902, x: 310, y: 300, hp: 70, maxHp: 100, shield: 0, maxShield: 0 }, // exact 0.70 unshielded -> shellHits
       { ...templateEnemy, id: 903, x: 305, y: 300, hp: 55, maxHp: 100, shield: 0, maxShield: 0 }, // mid-band (neither)
+      { ...templateEnemy, id: 904, x: 308, y: 300, hp: 90, maxHp: 100, shield: 25, maxShield: 25 }, // shielded >=70% -> exempt from shellHits!
     ];
     const execSnap = { ...baseExecSnap, enemies: fakeEnemies };
     const tBoth = evaluateLiveUltTactics(

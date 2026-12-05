@@ -425,7 +425,7 @@ export function evaluateLiveUltTactics(
     if (hasExecWindowMut && e.maxHp > 0) {
       const hpRatio = e.hp / e.maxHp;
       if (hpRatio <= 0.45) execHits += 1;
-      else if (hpRatio >= 0.7) shellHits += 1;
+      else if (e.shield <= 0 && hpRatio >= 0.7) shellHits += 1;
     }
     if (canBreakCharge && !willBreakCharge && e.type === 'horn_charger' && e.hasteTimer > 0) {
       willBreakCharge = true;

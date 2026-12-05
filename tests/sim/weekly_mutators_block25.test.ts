@@ -383,7 +383,7 @@ describe('Block 25: 2 New Vermilion Weekly/Custom Mutators (14 -> 16, clean 8x2 
             const tgt = preById.get(ev.enemyId);
             if (tgt && tgt.type === 'stone_brute' && tgt.slowTimer > 0 && tgt.hp / tgt.maxHp >= 0.72) {
               hitIdx += 1;
-              if (hitIdx === 1) return { dmg: ev.amount, hp: tgt.hp };
+              if (hitIdx === 1) return { dmg: ev.amount, hp: tgt.hp, armor: tgt.effectiveArmor };
             }
           }
         }
@@ -394,9 +394,10 @@ describe('Block 25: 2 New Vermilion Weekly/Custom Mutators (14 -> 16, clean 8x2 
     const frostMut = runFrost6ShellHit(true);
     expect(frostBase).not.toBeNull();
     expect(frostMut).not.toBeNull();
-    // Because enemy maxHp is +6%, 霜(6) brittle scales slightly with hp (~+3% pre-shell), yet AFTER 0.88x shell total dmg is strictly < 0.92x baseline!
-    expect(frostMut!.dmg / frostBase!.dmg).toBeGreaterThan(0.86);
-    expect(frostMut!.dmg / frostBase!.dmg).toBeLessThan(0.92);
+    // Exact post-brittle 0.88x shell check (distinguishes fixed 0.8836x from buggy pre-brittle 0.8912x!)
+    const expectedPostBrittleShellDmg =
+      0.88 * (frostBase!.dmg + 0.006 * (frostMut!.hp - frostBase!.hp) * (100 / (100 + frostMut!.armor)));
+    expect(frostMut!.dmg).toBeCloseTo(expectedPostBrittleShellDmg, 3);
 
     // 2) Burn DoT is NOT penalized by the >=70% HP direct-hit shell
     const runFirstBurn = (withMut: boolean) => {
