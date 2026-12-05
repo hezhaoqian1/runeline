@@ -960,7 +960,9 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
   }
 
   // smart_ult: setup -> 破阵绝机 chains, overcharge awareness, and clutch gate defense
-  const hasOverchargeAmp = snap.runeBonuses.overchargeAmpPer10 > 0;
+  const hasOverchargeAmp =
+    snap.runeBonuses.overchargeAmpPer10 > 0 ||
+    snap.weeklyMutators.includes('mut_overcharge_tide');
   const hasReadyBurstAlly = snap.heroes.some(
     (h) => !SETUP_ULT_HEROES.has(h.id) && h.energy >= h.maxEnergy * 0.88,
   );
@@ -1014,7 +1016,12 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
       }
       // Fire control/vuln/armor-break setup ults first so burst allies immediately hit frozen/debuffed packs
       if (isSetup && hasReadyBurstAlly) priority += 30;
-      // When holding 蓄势待发符, let burst ults build overcharge briefly on safe non-Boss packs
+      // When holding 蓄势待发符, let burst ults build overcharge briefly on safe non-Boss packs;
+      // under mut_overcharge_tide alone (-15% basic regen), only hold briefly to 118 so wave tempo never stalls.
+      const holdTarget =
+        snap.runeBonuses.overchargeAmpPer10 > 0
+          ? Math.min(h.maxOvercharge - 10, 145)
+          : Math.min(h.maxOvercharge - 10, 118);
       if (
         hasOverchargeAmp &&
         !isSetup &&
@@ -1023,7 +1030,7 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
         !preview.willInterruptBoss &&
         !isResonanceFollowUp &&
         preview.maxDangerRatio < 0.62 &&
-        h.energy < h.maxOvercharge - 10
+        h.energy < holdTarget
       ) {
         priority = -Infinity;
       }

@@ -457,15 +457,22 @@ describe('Block 20: 2 New Purely-Additive Weekly/Custom Mutators (12 -> 14, clea
         const preview = sim.previewUlt(2);
         if (preview && preview.hitCount > 0) {
           telegraphTickFound = true;
-          expect(preview.refundEnergy).toBe(10);
+          const overchargeAmt = Math.max(0, hero.energy - hero.maxEnergy);
+          // V10 P0-2 fix: overcharge buffer 90 (mut_overcharge_tide + rune_echo_reservoir + rune_spring_surge)
+          // preserves stored overcharge (up to 82) and keeps Boss-interrupt refund headroom up to 94 (<100)
+          expect(preview.refundEnergy).toBeGreaterThan(10);
           sim.drainEvents();
           expect(sim.issueCommand({ type: 'cast_ult', slotIndex: 2 })).toBe(true);
           const impact = sim.drainEvents().find((ev) => ev.type === 'ult_impact');
           expect(impact).toBeDefined();
           if (impact && impact.type === 'ult_impact') {
-            expect(impact.energyRefund).toBe(preview.refundEnergy);
+            expect(impact.energyRefund).toBeCloseTo(preview.refundEnergy, 4);
           }
-          expect(sim.getSnapshot().slots[2]!.energy).toBeCloseTo(75, 4);
+          expect(sim.getSnapshot().slots[2]!.energy).toBeCloseTo(
+            Math.min(82, overchargeAmt) + preview.refundEnergy,
+            4,
+          );
+          expect(sim.getSnapshot().slots[2]!.energy).toBeLessThanOrEqual(94.01);
           break;
         }
       }

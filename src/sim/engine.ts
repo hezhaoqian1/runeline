@@ -511,7 +511,6 @@ export class RunelineSim {
   private burnExplosionsThisTick = 0;
   private pendingBurnExplosions: BurnExplosionItem[] = [];
   private currentMutDetonationGen = -1;
-  private mutDetonationsThisTick = 0;
   private pendingMutDetonations: BurnExplosionItem[] = [];
 
   private spawnQueue: SpawnEntry[] = [];
@@ -2833,22 +2832,43 @@ export class RunelineSim {
     return Math.min(maxAllowedRefund, selfRefund);
   }
 
+  private getPostCastRefundCaps(hero: HeroInternal): {
+    baseCap: number;
+    refundCap: number;
+    hardCap: number;
+  } {
+    const overchargeBuffer = Math.max(OVERCHARGE_BONUS, this.getMaxOvercharge(hero) - hero.maxEnergy);
+    // Preserve standard (40) and legacy rune_spring_surge (50) anti-loop ceilings (65 / 75) bit-identically;
+    // expand proportionally once mut_overcharge_tide (65) / rune_echo_reservoir (55..90) pushes buffer past 50
+    // so holding for high-overcharge 破阵绝机 never deletes stored energy or zeros refunds.
+    if (overchargeBuffer <= OVERCHARGE_BONUS + 10) {
+      return {
+        baseCap: MAX_POST_CAST_ENERGY_WITH_REFUND,
+        refundCap: MAX_POST_CAST_ENERGY_WITH_REFUND,
+        hardCap: MAX_POST_REFUND_HARD_CAP,
+      };
+    }
+    const baseCap = Math.min(82, Math.max(MAX_POST_CAST_ENERGY_WITH_REFUND, overchargeBuffer));
+    const refundCap = Math.min(88, Math.max(baseCap + 8, overchargeBuffer + 25));
+    const hardCap = Math.min(94, Math.max(MAX_POST_REFUND_HARD_CAP, refundCap + 6));
+    return { baseCap, refundCap, hardCap };
+  }
+
   private applyPostCastRefund(
     hero: HeroInternal,
     rawRefund: number,
     postCastEnergyBase?: number,
-    maxPostCastCap = MAX_POST_CAST_ENERGY_WITH_REFUND,
+    isBossInterrupt = false,
   ): number {
     if (rawRefund <= 0) return 0;
-    // Compute refund budget against cast-time overcharge base (independent of mid-cast kill / 0.25s fuse energy),
-    // while hard-capping total post-cast energy at MAX_POST_REFUND_HARD_CAP (75) so even +10 ally grant stays <= 85 < 100.
-    const effectivePostCap = Math.min(MAX_POST_REFUND_HARD_CAP, maxPostCastCap);
+    const caps = this.getPostCastRefundCaps(hero);
+    const effectivePostCap = isBossInterrupt ? caps.hardCap : caps.refundCap;
     const baseEnergy =
       postCastEnergyBase !== undefined
         ? Math.min(effectivePostCap, postCastEnergyBase)
         : hero.energy;
     const room = Math.max(0, effectivePostCap - baseEnergy);
-    const hardRoom = Math.max(0, MAX_POST_REFUND_HARD_CAP - hero.energy);
+    const hardRoom = Math.max(0, caps.hardCap - hero.energy);
     const actual = Math.min(rawRefund, room, hardRoom);
     if (actual > 0) {
       this.addHeroEnergy(hero, actual, false);
@@ -2906,9 +2926,9 @@ export class RunelineSim {
       ? this.computeBossInterruptRefundBonus(hero.maxEnergy)
       : 0;
     const rawRefund = baseRawRefund + bossInterruptRefund;
-    const postCastCap =
-      bossInterruptRefund > 0 ? MAX_POST_REFUND_HARD_CAP : MAX_POST_CAST_ENERGY_WITH_REFUND;
-    const postCastBase = Math.min(MAX_POST_CAST_ENERGY_WITH_REFUND, overchargeAmt);
+    const caps = this.getPostCastRefundCaps(hero);
+    const postCastCap = bossInterruptRefund > 0 ? caps.hardCap : caps.refundCap;
+    const postCastBase = Math.min(caps.baseCap, overchargeAmt);
     const refundEnergy = Math.min(rawRefund, Math.max(0, postCastCap - postCastBase));
     return {
       slotIndex: hero.slotIndex,
@@ -2964,11 +2984,9 @@ export class RunelineSim {
     const overchargeAmt = Math.max(0, hero.energy - hero.maxEnergy);
     const overchargeMult = 1 + (overchargeAmt / 10) * this.getEffectiveOverchargeAmpPer10();
 
-    // Spend 100 energy while preserving any overcharge buffer earned by holding for a better window
-    const postCastEnergyBase = Math.min(
-      MAX_POST_CAST_ENERGY_WITH_REFUND,
-      Math.max(0, hero.energy - hero.maxEnergy),
-    );
+    // Spend 100 energy while preserving stored overcharge earned by holding for a better window
+    const caps = this.getPostCastRefundCaps(hero);
+    const postCastEnergyBase = Math.min(caps.baseCap, Math.max(0, hero.energy - hero.maxEnergy));
     hero.energy = postCastEnergyBase;
     hero.ultCasts += 1;
     this.stats.ultCasts += 1;
@@ -3953,7 +3971,7 @@ export class RunelineSim {
       hero,
       baseRawRefund + bossRefundBonus,
       postCastEnergyBase,
-      bossRefundBonus > 0 ? MAX_POST_REFUND_HARD_CAP : MAX_POST_CAST_ENERGY_WITH_REFUND,
+      bossRefundBonus > 0,
     );
 
     // Visual zone spawning (scales with timing grade: 绝机 extends seal, 散阵 shortens seal)
@@ -4230,7 +4248,6 @@ export class RunelineSim {
 
     this.tick += 1;
     this.burnExplosionsThisTick = 0;
-    this.mutDetonationsThisTick = 0;
     if (this.phase !== 'wave') return;
 
     this.processSpawns();
@@ -4784,7 +4801,7 @@ export class RunelineSim {
           caster,
           totalRawRefund,
           zone.postCastEnergyBase,
-          bossRefundBonus > 0 ? MAX_POST_REFUND_HARD_CAP : MAX_POST_CAST_ENERGY_WITH_REFUND,
+          bossRefundBonus > 0,
         );
       }
     }
@@ -6874,13 +6891,17 @@ export class RunelineSim {
         : hasSynergyBurnExplode
           ? BURN_EXPLODE_CAP
           : RUNE_BURN_EXPLODE_CAP;
-    const nextGen = Math.max(this.currentBurnExplosionGen, this.currentMutDetonationGen) + 1;
+    // Unified death-explosion queue: 焰(4)/燎原纸符 & mut_chain_detonation share one 16/tick budget,
+    // capture generation once at entry, prevent same-corpse double Gen-0 stacking, and drain without cross-queue re-entrancy.
+    const entryGen = Math.max(this.currentBurnExplosionGen, this.currentMutDetonationGen) + 1;
+    let triggeredBurnExplode = false;
     if (
       wasBurning &&
       burnExplodeRatio > 0 &&
-      nextGen <= 1 &&
+      entryGen <= 1 &&
       this.burnExplosionsThisTick < MAX_BURN_EXPLOSIONS_PER_TICK
     ) {
+      triggeredBurnExplode = true;
       this.pendingBurnExplosions.push({
         x: enemy.x,
         y: enemy.y,
@@ -6889,19 +6910,58 @@ export class RunelineSim {
         isBoss: enemy.isBoss,
         killerHeroId,
         killerInstanceId,
-        generation: nextGen,
+        generation: entryGen,
       });
+    }
 
-      if (this.currentBurnExplosionGen === -1) {
-        try {
-          let cursor = 0;
-          const rSq = BURN_EXPLODE_RADIUS * BURN_EXPLODE_RADIUS;
-          while (
-            cursor < this.pendingBurnExplosions.length &&
-            this.burnExplosionsThisTick < MAX_BURN_EXPLOSIONS_PER_TICK
-          ) {
-            const item = this.pendingBurnExplosions[cursor++]!;
+    // 每周奇局·蚀痕殉爆 (mut_chain_detonation): debuffed non-summon deaths trigger armor-ignoring 16% maxHp AoE (1.35x vs shields, max 1 chain gen)
+    const hadMutDetonationDebuff =
+      wasBurning ||
+      enemy.burnTimer > 0 ||
+      enemy.slowTimer > 0 ||
+      enemy.freezeTimer > 0 ||
+      enemy.armorBreakTimer > 0 ||
+      enemy.basicArmorShredTimer > 0 ||
+      enemy.vulnTimer > 0;
+    const nextMutGen = triggeredBurnExplode ? entryGen + 1 : entryGen;
+    if (
+      !enemy.isSummon &&
+      this.hasWeeklyMutator('mut_chain_detonation') &&
+      hadMutDetonationDebuff &&
+      nextMutGen <= 1 &&
+      this.burnExplosionsThisTick < MAX_BURN_EXPLOSIONS_PER_TICK
+    ) {
+      this.pendingMutDetonations.push({
+        x: enemy.x,
+        y: enemy.y,
+        maxHp: enemy.maxHp,
+        hpScale: enemy.hpScale,
+        isBoss: enemy.isBoss,
+        killerHeroId,
+        killerInstanceId,
+        generation: nextMutGen,
+      });
+    }
+
+    if (
+      this.currentBurnExplosionGen === -1 &&
+      this.currentMutDetonationGen === -1 &&
+      (this.pendingBurnExplosions.length > 0 || this.pendingMutDetonations.length > 0)
+    ) {
+      try {
+        let burnCursor = 0;
+        let mutCursor = 0;
+        const burnRSq = BURN_EXPLODE_RADIUS * BURN_EXPLODE_RADIUS;
+        const mutRSq = MUT_CHAIN_DETONATION_RADIUS * MUT_CHAIN_DETONATION_RADIUS;
+        while (
+          (burnCursor < this.pendingBurnExplosions.length ||
+            mutCursor < this.pendingMutDetonations.length) &&
+          this.burnExplosionsThisTick < MAX_BURN_EXPLOSIONS_PER_TICK
+        ) {
+          if (burnCursor < this.pendingBurnExplosions.length) {
+            const item = this.pendingBurnExplosions[burnCursor++]!;
             this.currentBurnExplosionGen = item.generation;
+            this.currentMutDetonationGen = -1;
             this.burnExplosionsThisTick += 1;
             const genMult = item.generation === 0 ? 1.0 : 0.5;
             // Sub-linear cap growth with boss maxHp/250 normalization (matches 霜(6) M6-1) so bosses never detonate weaker than trash mobs
@@ -6920,7 +6980,7 @@ export class RunelineSim {
             for (let i = 0; i < initialEnemyCount; i++) {
               const other = this.enemies[i]!;
               if (other.hp <= 0 || other.leaked) continue;
-              if (distSq(other.x, other.y, item.x, item.y) <= rSq) {
+              if (distSq(other.x, other.y, item.x, item.y) <= burnRSq) {
                 const otherWasBurning = other.burnTimer > 0;
                 const res = this.applyDamageCore(
                   other,
@@ -6969,53 +7029,11 @@ export class RunelineSim {
                 color: HERO_DEFS[item.killerHeroId].color,
               });
             }
-          }
-        } finally {
-          this.pendingBurnExplosions.length = 0;
-          this.currentBurnExplosionGen = -1;
-        }
-      }
-    }
-
-    // 每周奇局·蚀痕殉爆 (mut_chain_detonation): debuffed non-summon deaths trigger armor-ignoring 16% maxHp AoE (1.35x vs shields, max 1 chain gen, max 16/tick)
-    const hadMutDetonationDebuff =
-      wasBurning ||
-      enemy.burnTimer > 0 ||
-      enemy.slowTimer > 0 ||
-      enemy.freezeTimer > 0 ||
-      enemy.armorBreakTimer > 0 ||
-      enemy.basicArmorShredTimer > 0 ||
-      enemy.vulnTimer > 0;
-    const nextMutGen = Math.max(this.currentMutDetonationGen, this.currentBurnExplosionGen) + 1;
-    if (
-      !enemy.isSummon &&
-      this.hasWeeklyMutator('mut_chain_detonation') &&
-      hadMutDetonationDebuff &&
-      nextMutGen <= 1 &&
-      this.mutDetonationsThisTick < MAX_BURN_EXPLOSIONS_PER_TICK
-    ) {
-      this.pendingMutDetonations.push({
-        x: enemy.x,
-        y: enemy.y,
-        maxHp: enemy.maxHp,
-        hpScale: enemy.hpScale,
-        isBoss: enemy.isBoss,
-        killerHeroId,
-        killerInstanceId,
-        generation: nextMutGen,
-      });
-
-      if (this.currentMutDetonationGen === -1) {
-        try {
-          let cursor = 0;
-          const rSq = MUT_CHAIN_DETONATION_RADIUS * MUT_CHAIN_DETONATION_RADIUS;
-          while (
-            cursor < this.pendingMutDetonations.length &&
-            this.mutDetonationsThisTick < MAX_BURN_EXPLOSIONS_PER_TICK
-          ) {
-            const item = this.pendingMutDetonations[cursor++]!;
+          } else {
+            const item = this.pendingMutDetonations[mutCursor++]!;
+            this.currentBurnExplosionGen = -1;
             this.currentMutDetonationGen = item.generation;
-            this.mutDetonationsThisTick += 1;
+            this.burnExplosionsThisTick += 1;
             const genMult = item.generation === 0 ? 1.0 : 0.5;
             const effectiveScale = item.isBoss
               ? Math.max(item.hpScale, item.maxHp / 250)
@@ -7031,7 +7049,7 @@ export class RunelineSim {
             for (let i = 0; i < initialEnemyCount; i++) {
               const other = this.enemies[i]!;
               if (other.hp <= 0 || other.leaked) continue;
-              if (distSq(other.x, other.y, item.x, item.y) <= rSq) {
+              if (distSq(other.x, other.y, item.x, item.y) <= mutRSq) {
                 const otherWasBurning = other.burnTimer > 0;
                 const otherDeathwardSealed =
                   otherWasBurning || other.freezeTimer > 0 || other.vulnTimer > 0;
@@ -7080,10 +7098,12 @@ export class RunelineSim {
               });
             }
           }
-        } finally {
-          this.pendingMutDetonations.length = 0;
-          this.currentMutDetonationGen = -1;
         }
+      } finally {
+        this.pendingBurnExplosions.length = 0;
+        this.pendingMutDetonations.length = 0;
+        this.currentBurnExplosionGen = -1;
+        this.currentMutDetonationGen = -1;
       }
     }
   }

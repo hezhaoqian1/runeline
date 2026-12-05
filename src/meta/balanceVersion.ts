@@ -19,9 +19,13 @@
  * - v8: Tier-3 abyss_seal balance calibration (a128eb7 —
  *   abyss_seal HP/armor/perfectUltBonusMult/veiled/deathward tuning & pz_06/pz_12 hpScale parity;
  *   Normal, Ink Tribulation, and the other 10 puzzles unchanged).
- * - v9 (CURRENT_BALANCE_VERSION): Block 10 Endless mode deepening (4cfb7f2 —
+ * - v9: Block 10 Endless mode deepening (4cfb7f2 —
  *   2 new Endless affixes banner_vanguard/resonance_flux, 2 new Endless pacts pact_dual_echo/pact_blood_forge,
  *   W31+ scaling 1.19->1.135 & W50+ staggered Twin-Boss waves; W1-30 campaign & all 12 puzzles unchanged).
+ * - v10 (CURRENT_BALANCE_VERSION): Strict 4-axis audit fix pass — unified 焰(4)/mut_chain_detonation
+ *   single 16/tick budget & anti-double-Gen0 state machine, dynamic overcharge post-cast refund headroom,
+ *   mut_execution_window/mut_bastion_fervor & Normal early-ult timing parity, single-target overkill
+ *   75px retarget, 影(6) Boss <=30% HP payoff, and Map #5 abyss_seal bridge shield calibration (0.14->0.08).
  *
  * Bumping policy:
  * - DO increment (+1) when changes alter existing deterministic replays: existing hero/rune/synergy/enemy/boss
@@ -32,7 +36,7 @@
  *   and `weeklyMutators` in `replay.options` / `RL2-v3` bitmasks), or UI/render/audio/meta changes.
  */
 export const LEGACY_BALANCE_VERSION = 1;
-export const CURRENT_BALANCE_VERSION = 9;
+export const CURRENT_BALANCE_VERSION = 10;
 export const MAX_BALANCE_VERSION = 65535;
 
 export type BalanceVersionRelation = 'match' | 'older' | 'newer';

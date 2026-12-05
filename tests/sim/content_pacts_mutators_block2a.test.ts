@@ -391,6 +391,17 @@ describe('Block 2A: 3 New Endless Pacts + 2 New Weekly Mutators + Full Codex/UI/
             drainedOnce = true;
           }
         }
+        // Prevent jinge from camping above +6 overcharge before Boss telegraphs, so a fresh ~100-energy interrupter exposes the full +35% refund
+        if (boss && boss.bossTelegraphTimer === 0) {
+          const overchargedLead = snap.heroes.find(
+            (h) => h.id === 'jinge' && h.energy >= h.maxEnergy + 6,
+          );
+          if (overchargedLead) {
+            sim.issueCommand({ type: 'cast_ult', slotIndex: overchargedLead.slotIndex });
+            sim.drainEvents();
+            continue;
+          }
+        }
         if (boss && boss.bossTelegraphTimer > 0 && interruptRefund === 0) {
           // Exclude chizhu (delayed) and xingren/chiwei (innate refund) so base interrupt refund is cleanly 20 vs 55!
           const candidates = snap.heroes
@@ -399,11 +410,12 @@ describe('Block 2A: 3 New Endless Pacts + 2 New Weekly Mutators + Full Codex/UI/
                 h.energy >= h.maxEnergy &&
                 h.id !== 'chizhu' &&
                 h.id !== 'xingren' &&
-                h.id !== 'chiwei',
+                h.id !== 'chiwei' &&
+                sim.previewUlt(h.slotIndex)?.willInterruptBoss === true,
             )
             .sort((a, b) => a.energy - b.energy);
           const ready =
-            candidates.find((h) => h.energy <= h.maxEnergy + 15) ??
+            candidates.find((h) => h.energy <= h.maxEnergy + 9) ??
             (boss.bossTelegraphTimer <= 0.2 ? candidates[0] : undefined);
           if (ready) {
             const p = sim.previewUlt(ready.slotIndex);
