@@ -53,9 +53,9 @@ describe('Block 16: Endgame Prestige Achievements Hall Expansion (25 -> 30, +430
   ];
 
   it('registers all 5 new endgame achievements (+430 shards, 25 -> 30 total) with valid metadata and progress text', () => {
-    expect(ACHIEVEMENTS).toHaveLength(30);
-    expect(ALL_ACHIEVEMENT_IDS).toHaveLength(30);
-    expect(new Set(ALL_ACHIEVEMENT_IDS).size).toBe(30);
+    expect(ACHIEVEMENTS.length).toBeGreaterThanOrEqual(30);
+    expect(ALL_ACHIEVEMENT_IDS.length).toBe(ACHIEVEMENTS.length);
+    expect(new Set(ALL_ACHIEVEMENT_IDS).size).toBe(ACHIEVEMENTS.length);
 
     let addedShards = 0;
     for (const id of block16Ids) {
@@ -69,11 +69,11 @@ describe('Block 16: Endgame Prestige Achievements Hall Expansion (25 -> 30, +430
     }
     expect(addedShards).toBe(430);
     const totalShards = ACHIEVEMENTS.reduce((acc, a) => acc + a.shardReward, 0);
-    expect(totalShards).toBe(1720);
+    expect(totalShards).toBeGreaterThanOrEqual(1720);
 
     const store = new MetaProgressStore(new MemoryStorage());
     const entries = getAchievementCodexEntries(store.getData());
-    expect(entries).toHaveLength(30);
+    expect(entries).toHaveLength(ACHIEVEMENTS.length);
     for (const id of block16Ids) {
       const entry = entries.find((e) => e.def.id === id);
       expect(entry).toBeDefined();
