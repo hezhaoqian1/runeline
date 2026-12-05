@@ -32,7 +32,9 @@ describe('Block 24: Single-Map Full-Spectrum Spotlight Report (runMapSpotlight)'
       expect(report.endless!.maxEndlessWave).toBe(35);
       expect(report.mutatorMatrix).not.toBeNull();
       expect(report.mutatorMatrix!.rows).toHaveLength(2);
-      expect(DEFAULT_SPOTLIGHT_MUTATORS).toHaveLength(4);
+      expect(DEFAULT_SPOTLIGHT_MUTATORS).toHaveLength(6);
+      expect(DEFAULT_SPOTLIGHT_MUTATORS).toContain('mut_chain_detonation');
+      expect(DEFAULT_SPOTLIGHT_MUTATORS).toContain('mut_execution_window');
 
       const md = formatMapSpotlightMarkdown(report);
       expect(md).toContain('# Runeline Map Spotlight: 镜湖双渡 (mirror_crossing');
@@ -44,7 +46,7 @@ describe('Block 24: Single-Map Full-Spectrum Spotlight Report (runMapSpotlight)'
       expect(md).toContain('焰爆隘口流');
       expect(md).toContain('玄霜控杀流');
     },
-    30_000,
+    60_000,
   );
 
   it(
@@ -73,6 +75,6 @@ describe('Block 24: Single-Map Full-Spectrum Spotlight Report (runMapSpotlight)'
       expect(md).not.toContain('## 2. 无尽余潮深潜');
       expect(md).not.toContain('## 3. 核心奇局对照');
     },
-    15_000,
+    30_000,
   );
 });

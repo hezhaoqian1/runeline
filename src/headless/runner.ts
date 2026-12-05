@@ -1317,7 +1317,7 @@ export function formatEndlessMatrixMarkdown(report: EndlessMatrixReport): string
   return lines.join('\n');
 }
 
-// ===== Block 21: Weekly/Custom Mutator Balance Matrix (all 14 mutators × Map #5 / any map) =====
+// ===== Block 21: Weekly/Custom Mutator Balance Matrix (all 16 mutators × Map #5 / any map) =====
 
 export interface MutatorArchetypeBreakdown {
   readonly archetype: BuildArchetypeId;
@@ -1575,6 +1575,8 @@ export const DEFAULT_SPOTLIGHT_MUTATORS: readonly WeeklyMutatorId[] = [
   'mut_bastion_fervor',
   'mut_overcharge_tide',
   'mut_ideal_resonance',
+  'mut_chain_detonation',
+  'mut_execution_window',
 ];
 
 export interface MapSpotlightTierSummary {

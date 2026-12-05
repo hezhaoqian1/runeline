@@ -1129,4 +1129,115 @@ describe('M5-2: Post-wave 3-choose-1 2-second readability preview & live impact 
     expect(formatRewardCardDisplay(mkRune('rune_overcharge_amp'), emptyTideSnap).caveatLine).toContain('+91%');
     expect(computeRewardImpact(mkRune('rune_echo_reservoir'), emptyTideSnap).text).toContain('+65→+80（联动蓄势潮涌）');
   });
+
+  it('Audit P1-3: surfaces Block 25 mutator preview linkage (mut_chain_detonation & mut_execution_window) and routes pact_ember_frenzy through computeTeamCritChanceRaw', () => {
+    const mkRune = (runeId: RuneId): RewardChoice => ({
+      index: 0,
+      kind: 'rune',
+      runeId,
+      title: RUNE_DEFS[runeId].name,
+      badge: '灵品符文',
+      color: RUNE_DEFS[runeId].color,
+      headline: RUNE_DEFS[runeId].shortEffect,
+      subline: RUNE_DEFS[runeId].desc,
+      willStarUp: null,
+      synergyDeltas: [],
+    });
+
+    // 1) mut_chain_detonation linkage on burn, frost, and debuff-exploit runes
+    const chainSnap = new RunelineSim(251901, {
+      mapId: 'mirror_crossing',
+      waveSet: 'm1_full',
+      startWave: 2,
+      enableDraft: false,
+      starterHeroes: ['chizhu', 'linyan', 'jinge'],
+      weeklyMutators: ['mut_chain_detonation'],
+    }).getSnapshot();
+    expect(computeRewardImpact(mkRune('rune_burn_spread'), chainSnap).text).toContain('联动蚀痕殉爆');
+    expect(computeRewardImpact(mkRune('rune_shatter_chill'), chainSnap).text).toContain('联动蚀痕殉爆');
+    expect(computeRewardImpact(mkRune('rune_debuff_surge'), chainSnap).text).toContain('联动蚀痕殉爆');
+
+    // 2) mut_execution_window linkage on rune_first_strike, rune_mercy_cut, and crit runes (+ conditional <=45% 95% cap warn!)
+    const execSnap = new RunelineSim(251902, {
+      mapId: 'mirror_crossing',
+      waveSet: 'm1_full',
+      startWave: 2,
+      enableDraft: false,
+      starterHeroes: ['jinge', 'xingren'],
+      weeklyMutators: ['mut_execution_window'],
+    }).getSnapshot();
+    expect(computeRewardImpact(mkRune('rune_first_strike'), execSnap).text).toContain('联动破壳斩势');
+    expect(computeRewardImpact(mkRune('rune_mercy_cut'), execSnap).text).toContain('联动破壳斩势');
+    expect(computeRewardImpact(mkRune('rune_crit_edge'), execSnap).text).toContain('联动破壳斩势');
+    expect(computeRewardImpact(mkRune('rune_pierce_afterburn'), execSnap).text).toContain('联动破壳斩势');
+
+    const highCritExecSnap = new RunelineSim(251903, {
+      waveSet: 'm1_full',
+      startWave: 2,
+      enableDraft: false,
+      starterHeroes: ['jinge', 'xingren'],
+      starterRunes: ['rune_keen_blade'], // +8% crit -> 78% base
+      bonusTagCounts: { 锋: 6, 影: 6 }, // 70% + 8% = 78%; +18% rune_crit_edge = 96% / +10% rune_pierce_afterburn = 88% (+15% <=45% = 103% > 95%!)
+      weeklyMutators: ['mut_execution_window'],
+    }).getSnapshot();
+    const execCapWarn = computeRewardImpact(mkRune('rune_crit_edge'), highCritExecSnap);
+    expect(execCapWarn.tone).toBe('warn');
+    expect(execCapWarn.text).toContain(' · 暴伤');
+    expect(execCapWarn.text).toContain('仅享+25%暴伤');
+
+    // Audit R2 P1-2 & P2-2: rune_pierce_afterburn under mut_execution_window <=45% crit overflow maps to '⚠ 收益溢出' (NOT '⚠ 缺前置'),
+    // while deploying zero single-target heroes still maps to '⚠ 缺前置', and non-near-cap execCritOverflow preserves spacing!
+    const midCritExecSnap = new RunelineSim(251905, {
+      waveSet: 'm1_full',
+      startWave: 2,
+      enableDraft: false,
+      starterHeroes: ['jinge', 'xingren'],
+      bonusTagCounts: { 锋: 6, 影: 6 }, // 70% + 18% rune_crit_edge = 88% (+15% = 103% > 95%, nearCritCap=false, execCritOverflow=true!)
+      weeklyMutators: ['mut_execution_window'],
+    }).getSnapshot();
+    const midCritEdge = computeRewardImpact(mkRune('rune_crit_edge'), midCritExecSnap);
+    expect(midCritEdge.tone).toBe('warn');
+    expect(midCritEdge.text).toContain('70%→88% · 暴伤');
+    expect(midCritEdge.text).toContain('将触95%上限');
+
+    const pierceOverflowImpact = computeRewardImpact(mkRune('rune_pierce_afterburn'), highCritExecSnap);
+    expect(pierceOverflowImpact.tone).toBe('warn');
+    expect(pierceOverflowImpact.text).toContain('将触95%上限');
+    const pierceOverflowDisplay = formatRewardCardDisplay(mkRune('rune_pierce_afterburn'), highCritExecSnap);
+    expect(pierceOverflowDisplay.fitTag.label).toBe('⚠ 收益溢出');
+
+    const noSingleExecSnap = new RunelineSim(251906, {
+      waveSet: 'm1_full',
+      startWave: 2,
+      enableDraft: false,
+      starterHeroes: ['chizhu'], // splash-only hero, 0 single-target heroes
+      weeklyMutators: ['mut_execution_window'],
+    }).getSnapshot();
+    expect(formatRewardCardDisplay(mkRune('rune_pierce_afterburn'), noSingleExecSnap).fitTag.label).toBe('⚠ 缺前置');
+
+    // 3) pact_ember_frenzy includes mut_bastion_fervor shield crit via computeTeamCritChanceRaw
+    const fervorSnap: SimSnapshot = {
+      ...new RunelineSim(251904, {
+        waveSet: 'm1_full',
+        startWave: 2,
+        enableDraft: false,
+        starterHeroes: ['jinge'],
+        weeklyMutators: ['mut_bastion_fervor'],
+      }).getSnapshot(),
+      gateShield: 5, // +20% crit from mut_bastion_fervor
+    };
+    const emberPactChoice: RewardChoice = {
+      index: 0,
+      kind: 'pact',
+      pactId: 'pact_ember_frenzy',
+      title: '焚血灵引',
+      badge: '无尽奇策',
+      color: 'vermilion',
+      headline: '',
+      subline: '',
+      willStarUp: null,
+      synergyDeltas: [],
+    };
+    expect(computeRewardImpact(emberPactChoice, fervorSnap).text).toContain('暴击 20%→34%');
+  });
 });

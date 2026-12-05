@@ -1119,6 +1119,8 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
     }
 
     // 5) Archetype / mechanic squad match counters with exact hero names
+    const hasChainDetonation = snapshot.weeklyMutators.includes('mut_chain_detonation');
+    const hasExecutionWindow = snapshot.weeklyMutators.includes('mut_execution_window');
     if (eff.burnDamageMult || eff.extraBurnExplodeRatio || eff.vsBurningDamageMult) {
       const ids = snapshot.heroes.filter((h) => BURN_HERO_IDS.has(h.id)).map((h) => h.id);
       const suffix = eff.vsBurningDamageMult
@@ -1126,8 +1128,9 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         : eff.armorPenetration
           ? ` · 穿甲+${Math.round(eff.armorPenetration * 100)}%`
           : '';
+      const chainSuffix = hasChainDetonation ? ' · 联动蚀痕殉爆' : '';
       if (ids.length > 0) {
-        return { text: `当前灼烧英雄：${ids.length} 名${formatHeroNameList(ids)}${suffix}`, tone: 'good' };
+        return { text: `当前灼烧英雄：${ids.length} 名${formatHeroNameList(ids)}${suffix}${chainSuffix}`, tone: 'good' };
       }
       if (eff.armorPenetration) {
         return {
@@ -1183,8 +1186,9 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
     }
     if (eff.controlDurationMult || eff.vsControlledDamageMult) {
       const ids = snapshot.heroes.filter((h) => FROST_CONTROL_HERO_IDS.has(h.id)).map((h) => h.id);
+      const chainSuffix = hasChainDetonation ? ' · 联动蚀痕殉爆' : '';
       return ids.length > 0
-        ? { text: `当前冰控英雄：${ids.length} 名${formatHeroNameList(ids)}（全队吃受控伤）`, tone: 'good' }
+        ? { text: `当前冰控英雄：${ids.length} 名${formatHeroNameList(ids)}（全队吃受控伤）${chainSuffix}`, tone: 'good' }
         : { text: '当前冰控英雄 0 名（需搭配霜将）', tone: 'warn' };
     }
     if (eff.knockbackMult) {
@@ -1394,8 +1398,9 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
     }
     if (eff.vsDebuffedDamageMult) {
       const ids = snapshot.heroes.filter((h) => DEBUFF_HERO_IDS.has(h.id)).map((h) => h.id);
+      const chainSuffix = hasChainDetonation ? ' · 联动蚀痕殉爆' : '';
       return ids.length > 0
-        ? { text: `当前破甲/易伤手：${ids.length} 名${formatHeroNameList(ids)}（追击+14%）`, tone: 'good' }
+        ? { text: `当前破甲/易伤手：${ids.length} 名${formatHeroNameList(ids)}（追击+14%）${chainSuffix}`, tone: 'good' }
         : { text: '当前无破甲/易伤英雄（需搭配起手破防将）', tone: 'warn' };
     }
     if (eff.perfectUltEchoBuffSec) {
@@ -1450,15 +1455,25 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       const curCritPct = Math.round(Math.min(0.95, curCritRaw) * 100);
       const nextCritPct = Math.round(Math.min(0.95, curCritRaw + (eff.critChance ?? 0)) * 100);
       const atCap = curCritRaw >= 0.95;
+      const nextCritRaw = curCritRaw + (eff.critChance ?? 0);
+      const nextOverCap = !atCap && nextCritRaw > 0.95;
+      const execOverflow = hasExecutionWindow && !atCap && !nextOverCap && nextCritRaw + 0.15 > 0.95;
+      const execSuffix = hasExecutionWindow
+        ? atCap || nextCritRaw >= 0.95
+          ? ' · 联动破壳斩势（≤45%血仅享+25%暴伤）'
+          : execOverflow
+            ? ' · 破壳斩势≤45%血+15%暴击将触95%上限'
+            : ' · 联动破壳斩势（≤45%血再+15%暴击/+25%暴伤）'
+        : '';
       if (singleIds.length === 0) {
         return {
-          text: `当前无单体普攻英雄（仍享全队暴击 ${curCritPct}%→${nextCritPct}%）`,
+          text: `当前无单体普攻英雄（仍享全队暴击 ${curCritPct}%→${nextCritPct}%）${execSuffix}`,
           tone: 'warn',
         };
       }
       return {
-        text: `单体受益 ${singleIds.length} 名${formatHeroNameList(singleIds)}（暴击+20%穿甲/碎18%盾）· 暴击 ${curCritPct}%→${nextCritPct}%${atCap ? '（满上限）' : ''}`,
-        tone: atCap ? 'warn' : 'good',
+        text: `单体受益 ${singleIds.length} 名${formatHeroNameList(singleIds)}（暴击+20%穿甲/碎18%盾）· 暴击 ${curCritPct}%→${nextCritPct}%${atCap ? '（满上限）' : ''}${execSuffix}`,
+        tone: atCap || nextOverCap || execOverflow ? 'warn' : 'good',
       };
     }
     if (eff.vsBossEliteDamageMult) {
@@ -1491,8 +1506,9 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
     if (eff.vsHighHpDamageMult) {
       const curPenPct = Math.round(computeTeamArmorPen(snapshot, 0) * 100);
       const nextPenPct = Math.round(computeTeamArmorPen(snapshot, eff.armorPenetration ?? 0) * 100);
+      const execSuffix = hasExecutionWindow ? ' · 联动破壳斩势（抵消≥70%护壳减伤）' : '';
       return {
-        text: `≥75%血 +30%伤 · 全队穿甲 ${curPenPct}%→${nextPenPct}%`,
+        text: `≥75%血 +30%伤 · 全队穿甲 ${curPenPct}%→${nextPenPct}%${execSuffix}`,
         tone: 'good',
       };
     }
@@ -1502,8 +1518,9 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         (computeTeamAttackSpeedMult(snapshot, eff.attackSpeedMult ?? 0) - 1) * 100,
       );
       const shadowNote = snapshot.synergyBonuses.lowHpDamageMult > 1 ? '（叠影2斩血）' : '';
+      const execSuffix = hasExecutionWindow ? ' · 联动破壳斩势（≤45%叠+28%伤）' : '';
       return {
-        text: `≤45%血 +36%伤${shadowNote} · 全队攻速 +${curAtkPct}%→+${nextAtkPct}%`,
+        text: `≤45%血 +36%伤${shadowNote} · 全队攻速 +${curAtkPct}%→+${nextAtkPct}%${execSuffix}`,
         tone: 'good',
       };
     }
@@ -1512,7 +1529,17 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       const curCritPct = Math.round(Math.min(0.95, curCritRaw) * 100);
       const nextCritPct = Math.round(Math.min(0.95, curCritRaw + eff.critChance) * 100);
       const atCritCap = curCritRaw >= 0.95;
-      const nearCritCap = !atCritCap && (curCritRaw >= 0.85 || curCritRaw + eff.critChance > 0.95);
+      const nextCritRaw = curCritRaw + eff.critChance;
+      const nearCritCap = !atCritCap && (curCritRaw >= 0.85 || nextCritRaw > 0.95);
+      const execCritOverflow =
+        hasExecutionWindow && !atCritCap && !nearCritCap && nextCritRaw + 0.15 > 0.95;
+      const execCritSuffix = hasExecutionWindow
+        ? atCritCap || nextCritRaw >= 0.95
+          ? ' · 联动破壳斩势（≤45%血仅享+25%暴伤）'
+          : execCritOverflow || (nearCritCap && nextCritRaw + 0.15 > 0.95)
+            ? ' · 破壳斩势≤45%血+15%暴击将触95%上限'
+            : ' · 联动破壳斩势（≤45%血再+15%暴击/+25%暴伤）'
+        : '';
       const innateCritIds = snapshot.heroes
         .filter((h) => h.id === 'yingfeng' || h.id === 'moxiao')
         .map((h) => h.id);
@@ -1524,18 +1551,18 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         const nextCritMult = curCritMult + eff.critDamageBonus;
         if (atCritCap) {
           return {
-            text: `⚠全队暴击已满95%上限（仍享暴伤 ${curCritMult.toFixed(2)}×→${nextCritMult.toFixed(2)}×）${innateSuffix}`,
+            text: `⚠全队暴击已满95%上限（仍享暴伤 ${curCritMult.toFixed(2)}×→${nextCritMult.toFixed(2)}×）${innateSuffix}${execCritSuffix}`,
             tone: 'warn',
           };
         }
-        if (nearCritCap) {
+        if (nearCritCap || execCritOverflow) {
           return {
-            text: `全队暴击 ${curCritPct}%→${nextCritPct}%（近95%上限）· 暴伤 ${curCritMult.toFixed(2)}×→${nextCritMult.toFixed(2)}×${innateSuffix}`,
+            text: `全队暴击 ${curCritPct}%→${nextCritPct}%${nearCritCap ? '（近95%上限）' : ''} · 暴伤 ${curCritMult.toFixed(2)}×→${nextCritMult.toFixed(2)}×${innateSuffix}${execCritSuffix}`,
             tone: 'warn',
           };
         }
         return {
-          text: `全队暴击 ${curCritPct}%→${nextCritPct}% · 暴伤 ${curCritMult.toFixed(2)}×→${nextCritMult.toFixed(2)}×${innateSuffix}`,
+          text: `全队暴击 ${curCritPct}%→${nextCritPct}% · 暴伤 ${curCritMult.toFixed(2)}×→${nextCritMult.toFixed(2)}×${innateSuffix}${execCritSuffix}`,
           tone: 'good',
         };
       }
@@ -1549,8 +1576,8 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       const nextPenPct = Math.round(computeTeamArmorPen(snapshot, eff.armorPenetration ?? 0) * 100);
       const capWarn = atCritCap ? '（⚠暴击已满95%上限）' : nearCritCap ? '（近95%暴击上限）' : '';
       return {
-        text: `暴击 ${curCritPct}%→${nextCritPct}%${capWarn} · 攻速 +${curAtkPct}%→+${nextAtkPct}% · 穿甲 ${curPenPct}%→${nextPenPct}%${innateSuffix}`,
-        tone: atCritCap || nearCritCap ? 'warn' : 'good',
+        text: `暴击 ${curCritPct}%→${nextCritPct}%${capWarn} · 攻速 +${curAtkPct}%→+${nextAtkPct}% · 穿甲 ${curPenPct}%→${nextPenPct}%${innateSuffix}${execCritSuffix}`,
+        tone: atCritCap || nearCritCap || execCritOverflow ? 'warn' : 'good',
       };
     }
     if (eff.aoeRadiusMult) {
@@ -1646,18 +1673,12 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         const afterMax =
           snapshot.maxBaseHp > 5 ? Math.max(5, snapshot.maxBaseHp - 3) : snapshot.maxBaseHp;
         const afterHp = Math.min(snapshot.baseHp, afterMax);
-        const existingEmberStacks = snapshot.endlessPacts.filter((id) => id === 'pact_ember_frenzy').length;
-        const curCritPct = Math.round(
-          Math.min(
-            0.95,
-            snapshot.synergyBonuses.critChance +
-              snapshot.runeBonuses.critChance +
-              existingEmberStacks * 0.14,
-          ) * 100,
-        );
+        const curCritRaw = computeTeamCritChanceRaw(snapshot, 0);
+        const curCritPct = Math.round(Math.min(0.95, curCritRaw) * 100);
+        const nextCritPct = Math.round(Math.min(0.95, curCritRaw + 0.14) * 100);
         const lowCap = afterMax <= 8;
         return {
-          text: `暴击 ${curCritPct}%→${Math.min(95, curCritPct + 14)}% & 灼烧/易伤时长 +35% · 阵眼上限 ${snapshot.maxBaseHp}→${afterMax}（现 ${afterHp}）`,
+          text: `暴击 ${curCritPct}%→${nextCritPct}% & 灼烧/易伤时长 +35% · 阵眼上限 ${snapshot.maxBaseHp}→${afterMax}（现 ${afterHp}）`,
           tone: lowCap ? 'warn' : 'good',
         };
       }
@@ -1856,7 +1877,7 @@ function computeRewardFitTag(
         runeId === 'rune_kill_siphon' ||
         runeId === 'rune_ult_tri_refund' ||
         runeId === 'rune_pierce_stone' ||
-        (runeId === 'rune_pierce_afterburn' && impact.text.includes('满上限')) ||
+        (runeId === 'rune_pierce_afterburn' && !impact.text.startsWith('当前无单体')) ||
         Boolean(RUNE_DEFS[runeId].effects.bonusTag)
       ) {
         return { label: '⚠ 收益溢出', tone: 'warn' };
