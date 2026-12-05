@@ -510,6 +510,30 @@ export function scoreRuneForArchetype(
       score += 6;
     }
   }
+  if (snapshot.weeklyMutators.includes('mut_chain_detonation')) {
+    if (
+      runeId === 'rune_burn_spread' ||
+      runeId === 'rune_cinder_oil' ||
+      runeId === 'rune_burn_catalyst' ||
+      runeId === 'rune_shatter_chill' ||
+      runeId === 'rune_deep_frost' ||
+      runeId === 'rune_debuff_surge'
+    ) {
+      score += 6;
+    }
+  }
+  if (snapshot.weeklyMutators.includes('mut_execution_window')) {
+    if (
+      runeId === 'rune_mercy_cut' ||
+      runeId === 'rune_execute_seal' ||
+      runeId === 'rune_first_strike' ||
+      runeId === 'rune_crit_edge' ||
+      runeId === 'rune_keen_blade' ||
+      runeId === 'rune_pierce_afterburn'
+    ) {
+      score += 6;
+    }
+  }
 
   // Ascension map-signature leyline rune synergy (Block 8)
   const ley = snapshot.activeMapLeyline?.id;

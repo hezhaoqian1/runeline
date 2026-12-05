@@ -1105,10 +1105,10 @@ function isCanonicalFullOrLegacyPool<T>(
   return true;
 }
 
-const HISTORICAL_WEEKLY_MUTATOR_POOL_SIZES = [LEGACY_WEEKLY_MUTATOR_POOL_SIZE, 8, 10, 12] as const;
+const HISTORICAL_WEEKLY_MUTATOR_POOL_SIZES = [LEGACY_WEEKLY_MUTATOR_POOL_SIZE, 8, 10, 12, 14] as const;
 
 /**
- * Reproduces the exact historical weekly mutator pair for a prior pool size (6, 8, 10, or 12)
+ * Reproduces the exact historical weekly mutator pair for a prior pool size (6, 8, 10, 12, or 14)
  * so persisted weekly records & backups remain valid across additive mutator expansions.
  */
 export function getLegacyWeeklyMutatorsForPoolSize(
