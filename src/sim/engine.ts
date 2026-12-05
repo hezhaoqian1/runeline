@@ -129,7 +129,7 @@ const BURN_EXPLODE_CAP = 75;
 const RUNE_BURN_EXPLODE_CAP = 55;
 const COMBINED_BURN_EXPLODE_CAP = 110;
 const MAX_BURN_EXPLOSIONS_PER_TICK = 16;
-const MUT_CHAIN_DETONATION_RADIUS = 95;
+const MUT_CHAIN_DETONATION_RADIUS = 110;
 const MUT_CHAIN_DETONATION_RATIO = 0.16;
 const MUT_CHAIN_DETONATION_CAP = 95;
 const MUT_CHAIN_DETONATION_SHIELD_MULT = 1.35;
@@ -382,6 +382,7 @@ interface BurnExplosionItem {
   readonly killerHeroId: HeroId;
   readonly killerInstanceId: number;
   readonly generation: number;
+  readonly maxVictimEnemyId?: number;
 }
 
 interface SpawnEntry {
@@ -4369,10 +4370,10 @@ export class RunelineSim {
       rawHp *= 1.12;
     }
     if (this.hasWeeklyMutator('mut_chain_detonation')) {
-      rawHp *= 1.14;
+      rawHp *= 1.08;
     }
     if (this.hasWeeklyMutator('mut_execution_window')) {
-      rawHp *= 1.1;
+      rawHp *= 1.06;
     }
     if (!def.isBoss && this.hasAscensionMapLeyline('leyline_spiral_vortex')) {
       rawHp *= 1.06;
@@ -4460,7 +4461,7 @@ export class RunelineSim {
       (this.hasWeeklyMutator('mut_turbo_energy') ? 1.15 : 1) *
       (this.hasWeeklyMutator('mut_ascendant_stars') ? 1.06 : 1) *
       (this.hasWeeklyMutator('mut_aftershock_pulse') ? 1.08 : 1) *
-      (this.hasWeeklyMutator('mut_chain_detonation') ? 1.08 : 1);
+      (this.hasWeeklyMutator('mut_chain_detonation') ? 1.04 : 1);
     const leylineSpeedMult = this.hasAscensionMapLeyline('leyline_spring_echo')
       ? 1.04
       : this.hasAscensionMapLeyline('leyline_mirror_tide')
@@ -6552,20 +6553,13 @@ export class RunelineSim {
         dmg *= rBonus.vsLowHpDamageMult;
       }
 
-      // 每周奇局·破壳斩势 (mut_execution_window): direct/ult hits -18% vs >=70% HP (-10% for perfect non-conflict ults),
-      // +28% vs <=45% HP (plus +25% perfect / +15% good non-conflict ult execution payoff since ults cannot crit)
+      // 每周奇局·破壳斩势 (mut_execution_window): direct/ult hits +28% vs <=45% HP (plus +25% perfect / +15% good non-conflict ult payoff);
+      // opening shell (-12%; -6% on perfect non-conflict ults) is applied AFTER 霜(6) brittle strictly on unshielded >=70% HP targets
       const hasExecWindowMut = isDirectHit && this.hasWeeklyMutator('mut_execution_window');
-      if (hasExecWindowMut) {
-        if (hpRatio >= 0.7) {
-          dmg *=
-            isUltSource && this.activeUltCanSetup && this.activeUltTimingGrade === 'perfect'
-              ? 0.9
-              : 0.82;
-        } else if (hpRatio <= 0.45) {
-          dmg *= 1.28;
-          if (isUltSource && this.activeUltCanSetup) {
-            dmg *= this.activeUltTimingGrade === 'perfect' ? 1.25 : 1.15;
-          }
+      if (hasExecWindowMut && hpRatio <= 0.45) {
+        dmg *= 1.28;
+        if (isUltSource && this.activeUltCanSetup) {
+          dmg *= this.activeUltTimingGrade === 'perfect' ? 1.25 : 1.15;
         }
       }
 
@@ -6676,6 +6670,15 @@ export class RunelineSim {
         const scaledFrostCap =
           FROST_CURRENT_HP_BONUS_CAP * Math.max(1, Math.pow(effectiveScale, 0.72) * 0.45);
         dmg += Math.min(scaledFrostCap, enemy.hp * syn.controlledHitCurrentHpRatio);
+      }
+
+      // 每周奇局·破壳斩势 (mut_execution_window): -12% opening shell (-6% on perfect non-conflict ults) vs unshielded >=70% HP enemies
+      // Applied AFTER 霜(6) brittle so frost cannot bypass the shell, while enemy shields & burn DoT are exempt
+      if (hasExecWindowMut && enemy.shield <= 0 && hpRatio >= 0.7) {
+        dmg *=
+          isUltSource && this.activeUltCanSetup && this.activeUltTimingGrade === 'perfect'
+            ? 0.94
+            : 0.88;
       }
     }
 
@@ -6879,6 +6882,9 @@ export class RunelineSim {
       }
     }
 
+    // Snapshot nextEnemyId before ink_slime splits so mut_chain_detonation never detonates newborn tick-0 splitlings
+    const preSplitNextEnemyId = this.nextEnemyId;
+
     // Splitter (裂墨魁): spawns splitCount agile ink_runners on death
     const killedDef = ENEMY_DEFS[enemy.type];
     if (killedDef.splitCount && killedDef.splitCount > 0 && !enemy.isSummon) {
@@ -7010,6 +7016,7 @@ export class RunelineSim {
         killerHeroId,
         killerInstanceId,
         generation: nextMutGen,
+        maxVictimEnemyId: preSplitNextEnemyId,
       });
     }
 
@@ -7119,6 +7126,7 @@ export class RunelineSim {
             for (let i = 0; i < initialEnemyCount; i++) {
               const other = this.enemies[i]!;
               if (other.hp <= 0 || other.leaked) continue;
+              if (item.maxVictimEnemyId !== undefined && other.id >= item.maxVictimEnemyId) continue;
               if (distSq(other.x, other.y, item.x, item.y) <= mutRSq) {
                 const otherWasBurning = other.burnTimer > 0;
                 const otherDeathwardSealed =

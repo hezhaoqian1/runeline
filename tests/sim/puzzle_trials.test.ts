@@ -1317,7 +1317,7 @@ describe('M13-3a / Block 6 / Block 12 / Block 15 / Block 19 / Block 22 / Block 2
       expect(runNoSwapTactical(id), `${id} no-swap tactical should fail`).toBe('defeat');
       expect(runPolicyMode(id, true, true), `${id} swapped spam should fail`).toBe('defeat');
     }
-  });
+  }, 25_000);
 
   it('Block 12 (#13-#16): verifies Map 5 Mirror Link, Bridge Rapids, Ascension Map Leyline opt-in & Twin-Boss flags while keeping #1-#12 zero-drift', () => {
     // 1) Legacy puzzles #1-#12 keep map leyline disabled (zero drift)

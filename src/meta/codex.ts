@@ -804,9 +804,13 @@ function computeAchievementProgress(
   unlocked: boolean,
   summary: CodexProgressSummary,
   clearedMaps: Set<MapId>,
+  pendingRetroactive = false,
 ): { readonly text: string; readonly ratio: number } {
   if (unlocked) {
     return { text: '已达成', ratio: 1 };
+  }
+  if (pendingRetroactive) {
+    return { text: '条件已满 · 进局或完赛自动领奖', ratio: 1 };
   }
   switch (id) {
     case 'ach_first_blood':
@@ -946,9 +950,6 @@ function computeAchievementProgress(
     }
     case 'ach_mirror_crossing_abyss': {
       const keys = new Set(data.clearedDifficulties);
-      if (keys.has('mirror_crossing:abyss_seal')) {
-        return { text: '条件已满 · 进局或完赛自动领奖', ratio: 1 };
-      }
       if (keys.has('mirror_crossing:ink_tribulation')) {
         return { text: '已渡镜湖墨劫 · 待破 3 层·绝境', ratio: 0.66 };
       }
@@ -977,11 +978,19 @@ function computeAchievementProgress(
 
 export function getAchievementCodexEntries(data: MetaProgressData): AchievementCodexEntry[] {
   const unlockedSet = new Set<AchievementId>(data.unlockedAchievements);
+  const pendingRetroSet = new Set<AchievementId>(evaluateAchievements(data).map((a) => a.id));
   const summary = getCodexProgressSummary(data);
   const clearedMaps = getClearedMapSet(data);
   return ACHIEVEMENTS.map((def) => {
     const unlocked = unlockedSet.has(def.id);
-    const prog = computeAchievementProgress(def.id, data, unlocked, summary, clearedMaps);
+    const prog = computeAchievementProgress(
+      def.id,
+      data,
+      unlocked,
+      summary,
+      clearedMaps,
+      !unlocked && pendingRetroSet.has(def.id),
+    );
     return {
       def,
       unlocked,
