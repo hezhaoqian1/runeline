@@ -963,6 +963,7 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
   const hasOverchargeAmp =
     snap.runeBonuses.overchargeAmpPer10 > 0 ||
     snap.weeklyMutators.includes('mut_overcharge_tide');
+  const hasExecWindowMut = snap.weeklyMutators.includes('mut_execution_window');
   const hasReadyBurstAlly = snap.heroes.some(
     (h) => !SETUP_ULT_HEROES.has(h.id) && h.energy >= h.maxEnergy * 0.88,
   );
@@ -1033,6 +1034,35 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
         h.energy < holdTarget
       ) {
         priority = -Infinity;
+      }
+      // Under mut_execution_window, briefly wait if a safe non-Boss burst ult would only hit healthy (>=70% HP) enemies
+      if (
+        priority > -Infinity &&
+        hasExecWindowMut &&
+        !isSetup &&
+        !hasActiveBoss &&
+        !waveEmergency &&
+        !preview.willInterruptBoss &&
+        !isResonanceFollowUp &&
+        preview.maxDangerRatio < 0.56 &&
+        h.energy < h.maxOvercharge - 8
+      ) {
+        const rSq = preview.radius * preview.radius;
+        let hasLowHp = false;
+        for (let k = 0; k < snap.enemies.length; k++) {
+          const e = snap.enemies[k]!;
+          if (e.hp > 0 && e.hp <= e.maxHp * 0.68) {
+            const dx = e.x - preview.x;
+            const dy = e.y - preview.y;
+            if (dx * dx + dy * dy <= rSq) {
+              hasLowHp = true;
+              break;
+            }
+          }
+        }
+        if (!hasLowHp) {
+          priority = -Infinity;
+        }
       }
     } else if (preview.grade === 'good') {
       if (waveEmergency) {

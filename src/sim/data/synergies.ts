@@ -58,7 +58,7 @@ export const SYNERGY_DEFS: Readonly<Record<Tag, SynergyDef>> = {
     tiers: [
       { tier: 2, label: '洞微', desc: '全队隐身侦测，对半血以下目标伤害 +20%' },
       { tier: 4, label: '追魂', desc: '全队暴击率 +20%（1.6×），击杀为攻击者回复 5 能量（短时上限10）' },
-      { tier: 6, label: '断魄', desc: '全队暴击率 +40%（1.85×），直击令生命低于 18% 的非首领目标直接斩杀' },
+      { tier: 6, label: '断魄', desc: '全队暴击率 +40%（1.85×），直击令生命低于 18% 的无盾非首领直接斩杀，对 ≤30% 血首领或残血带盾目标伤害 +30%' },
     ],
   },
 };

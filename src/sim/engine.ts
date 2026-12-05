@@ -525,6 +525,7 @@ export class RunelineSim {
   private ultGateShieldGainedThisCast = 0;
   private activeUltShieldShatterMult = 1.5;
   private activeUltCanSetup = false;
+  private activeUltTimingGrade: UltTimingGrade | null = null;
   private activeUltConsumedSetup = false;
   private suppressDamageEvents = false;
   private suppressedDamageAccum = 0;
@@ -3507,8 +3508,16 @@ export class RunelineSim {
     const ultScale = baseUltScale * starUltMult * evalRes.damageMult * triUltMult;
     const kbMult = baseKbMult * evalRes.controlMult;
     const ctrlMult = baseCtrlMult * evalRes.controlMult;
-    const debuffCtrlMult = isAscension ? evalRes.controlMult : 1.0;
-    const ultBurnTimingMult = isAscension ? evalRes.damageMult : 1.0;
+    const debuffCtrlMult = isAscension
+      ? evalRes.controlMult
+      : this.weeklyMutators.length > 0 && evalRes.grade === 'early'
+        ? 0.7
+        : 1.0;
+    const ultBurnTimingMult = isAscension
+      ? evalRes.damageMult
+      : this.weeklyMutators.length > 0 && evalRes.grade === 'early'
+        ? 0.65
+        : 1.0;
 
     const rSq = radius * radius;
     let hitCount = 0;
@@ -3533,8 +3542,10 @@ export class RunelineSim {
     const initialEnemyCount = this.enemies.length;
     const prevShieldShatterMult = this.activeUltShieldShatterMult;
     const prevUltCanSetup = this.activeUltCanSetup;
+    const prevUltTimingGrade = this.activeUltTimingGrade;
     const prevUltConsumedSetup = this.activeUltConsumedSetup;
     this.activeUltCanSetup = canSetup;
+    this.activeUltTimingGrade = evalRes.grade;
     this.activeUltConsumedSetup = false;
     const baseShatterMult = this.computeBaseShieldShatterMult(evalRes);
     const xuanshuShatterBonus = hero.id === 'xuanshu' && canSetup ? 0.25 : 0;
@@ -3889,6 +3900,7 @@ export class RunelineSim {
     } finally {
       this.activeUltShieldShatterMult = prevShieldShatterMult;
       this.activeUltCanSetup = prevUltCanSetup;
+      this.activeUltTimingGrade = prevUltTimingGrade;
       this.activeUltConsumedSetup = prevUltConsumedSetup;
       if (aggregateEvents) {
         this.suppressDamageEvents = false;
@@ -4662,7 +4674,8 @@ export class RunelineSim {
     const starUltMult = this.computeStarUltDamageMult(evalRes);
     const triUltMult =
       evalRes.grade === 'perfect' && canSetup && this.isTriBalanceLeylineActive() ? 1.12 : 1.0;
-    const rawDamage = CHIZHU_ULT_DAMAGE * zone.aoeDamageMult * starUltMult * evalRes.damageMult * triUltMult;
+    const rawDamage =
+      CHIZHU_ULT_DAMAGE * zone.aoeDamageMult * starUltMult * evalRes.damageMult * triUltMult;
     let hitCount = 0;
 
     const consumesSetupCombo =
@@ -4670,8 +4683,10 @@ export class RunelineSim {
     const initialEnemyCount = this.enemies.length;
     const prevShieldShatterMult = this.activeUltShieldShatterMult;
     const prevUltCanSetup = this.activeUltCanSetup;
+    const prevUltTimingGrade = this.activeUltTimingGrade;
     const prevUltConsumedSetup = this.activeUltConsumedSetup;
     this.activeUltCanSetup = canSetup;
+    this.activeUltTimingGrade = evalRes.grade;
     this.activeUltConsumedSetup = false;
     const baseShatterMult = this.computeBaseShieldShatterMult(evalRes);
     this.activeUltShieldShatterMult =
@@ -4711,7 +4726,12 @@ export class RunelineSim {
           this.applyDamage(enemy, rawDamage, zone.heroId, zone.heroInstanceId, 'ult', false);
           this.activeUltConsumedSetup = false;
           if (enemy.hp > 0) {
-            const burnTimingMult = this.difficultyDef.ultConflictDamageMult < 1 ? evalRes.damageMult : 1.0;
+            const burnTimingMult =
+              this.difficultyDef.ultConflictDamageMult < 1
+                ? evalRes.damageMult
+                : this.weeklyMutators.length > 0 && evalRes.grade === 'early'
+                  ? 0.65
+                  : 1.0;
             this.applyBurn(
               enemy,
               'ult',
@@ -4729,6 +4749,7 @@ export class RunelineSim {
     } finally {
       this.activeUltShieldShatterMult = prevShieldShatterMult;
       this.activeUltCanSetup = prevUltCanSetup;
+      this.activeUltTimingGrade = prevUltTimingGrade;
       this.activeUltConsumedSetup = prevUltConsumedSetup;
       if (aggregateEvents) {
         this.suppressDamageEvents = false;
@@ -5100,7 +5121,10 @@ export class RunelineSim {
             (this.puzzleId === undefined || this.puzzleEnableBridgeRapids)
           ) {
             enemy.bridgeShieldApplied = true;
-            const bridgeShieldGain = Math.round(enemy.maxHp * 0.14);
+            // Calibrate Map #5 bridge shield on campaign/endless Tier-3 abyss_seal (0.08 vs 0.14 on normal/ink/puzzles)
+            const bridgeShieldRatio =
+              this.puzzleId === undefined && this.difficultyDef.id === 'abyss_seal' ? 0.08 : 0.14;
+            const bridgeShieldGain = Math.round(enemy.maxHp * bridgeShieldRatio);
             const shieldCap = Math.round(enemy.maxHp * 0.65);
             if (bridgeShieldGain > 0 && enemy.shield < shieldCap) {
               enemy.shield = Math.min(shieldCap, enemy.shield + bridgeShieldGain);
@@ -5727,8 +5751,33 @@ export class RunelineSim {
       return;
     }
 
-    const target = this.findAliveEnemyById(proj.targetId);
-    if (!target) return;
+    let target = this.findAliveEnemyById(proj.targetId);
+    if (!target) {
+      // Gate 75px mid-flight overkill retarget on active 锋(4)+ or 影(4)+ so mid/late precision comps
+      // keep 锋(4)/星刃/影 basic procs on dense packs without inflating starter 0-synergy spam_ult DPS
+      const allowOverkillRetarget =
+        this.cachedBonuses.fourthHitBonusRatio > 0 || this.cachedBonuses.killEnergyGrant > 0;
+      if (!allowOverkillRetarget) return;
+      const canDetectStealth =
+        HERO_DEFS[proj.heroId].canDetectStealth || this.cachedBonuses.teamStealthDetect;
+      const retargetRSq = 75 * 75;
+      let bestDistSq = retargetRSq + 1;
+      for (let i = 0; i < this.enemies.length; i++) {
+        const cand = this.enemies[i]!;
+        if (cand.hp <= 0 || cand.leaked) continue;
+        if (this.isEnemyStealthed(cand) && !canDetectStealth) continue;
+        const d2 = distSq(proj.x, proj.y, cand.x, cand.y);
+        if (
+          d2 <= retargetRSq &&
+          (d2 < bestDistSq - EPS ||
+            (Math.abs(d2 - bestDistSq) <= EPS && (!target || cand.progress > target.progress)))
+        ) {
+          bestDistSq = d2;
+          target = cand;
+        }
+      }
+      if (!target) return;
+    }
 
     let rawDamage = proj.damage * fourthBonus;
     let extraPen = 0;
@@ -6497,13 +6546,20 @@ export class RunelineSim {
         dmg *= rBonus.vsLowHpDamageMult;
       }
 
-      // 每周奇局·破壳斩势 (mut_execution_window): direct/ult hits -18% vs >=70% HP, +28% vs <=45% HP
+      // 每周奇局·破壳斩势 (mut_execution_window): direct/ult hits -18% vs >=70% HP (-10% for perfect non-conflict ults),
+      // +28% vs <=45% HP (plus +25% perfect / +15% good non-conflict ult execution payoff since ults cannot crit)
       const hasExecWindowMut = isDirectHit && this.hasWeeklyMutator('mut_execution_window');
       if (hasExecWindowMut) {
         if (hpRatio >= 0.7) {
-          dmg *= 0.82;
+          dmg *=
+            isUltSource && this.activeUltCanSetup && this.activeUltTimingGrade === 'perfect'
+              ? 0.9
+              : 0.82;
         } else if (hpRatio <= 0.45) {
           dmg *= 1.28;
+          if (isUltSource && this.activeUltCanSetup) {
+            dmg *= this.activeUltTimingGrade === 'perfect' ? 1.25 : 1.15;
+          }
         }
       }
 
@@ -6552,9 +6608,17 @@ export class RunelineSim {
         dmg *= gateMult;
       }
 
-      // 影(2) low-HP bonus damage
+      // 影(2) low-HP bonus damage; 影(6) adds +30% execution direct/ult damage vs <=30% HP Bosses (or shielded low-HP mobs)
       if (enemy.hp < enemy.maxHp * 0.5 && syn.lowHpDamageMult > 1) {
         dmg *= syn.lowHpDamageMult;
+      }
+      if (
+        isDirectHit &&
+        syn.executeThreshold > 0 &&
+        ((enemy.isBoss && hpRatio <= 0.3) ||
+          (!enemy.isBoss && enemy.shield > 0 && hpRatio <= syn.executeThreshold))
+      ) {
+        dmg *= 1.3;
       }
 
       // Critical strike (锋6 / 影4 / 影6 / 影锋 passive / 破锋锐符 / 绝影会心符 / 暗影纹章符 / 焚血灵引 / 镜湖双映脉)
