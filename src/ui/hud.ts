@@ -137,7 +137,9 @@ import {
   computeEffectiveOverchargeAmpPer10,
   computeMirrorLinkPreview,
   computeModalGuideOffsetPx,
+  computeOverchargeBonusPct,
   computeSlotMismatchDamageMult,
+  describeActiveMapLeylineForSlot,
   describeSlotMirrorLink,
   describeSwapFitBadge,
   evaluateLiveUltTactics,
@@ -146,6 +148,7 @@ import {
   getBossBreakerHotkeys,
   getTerrainResonanceExtraRatio,
   isSlotIdealResonant,
+  predictTriBalanceAfterMove,
   resolveLiveUnlockToastPlacement,
   type LiveUltTactics,
   type LiveUnlockToastPlacement,
@@ -454,6 +457,7 @@ export class HudController {
   private readonly bossNumbersEl: HTMLElement;
   private readonly bossHpFillEl: HTMLElement;
   private readonly bossShieldFillEl: HTMLElement;
+  private readonly bossThresholdLayerEl: HTMLElement;
   private readonly bossTelegraphEl: HTMLElement;
   private readonly resonancePillEl: HTMLElement;
   private readonly resonanceTimeEl: HTMLElement;
@@ -641,6 +645,7 @@ export class HudController {
         <div class="boss-track">
           <div class="boss-hp-fill" data-role="boss-hp"></div>
           <div class="boss-shield-fill" data-role="boss-shield"></div>
+          <div class="boss-threshold-layer" data-role="boss-thresholds"></div>
         </div>
         <div class="boss-telegraph hidden" data-role="boss-telegraph"></div>
       </div>
@@ -927,6 +932,7 @@ export class HudController {
     this.bossNumbersEl = root.querySelector('[data-role="boss-nums"]') as HTMLElement;
     this.bossHpFillEl = root.querySelector('[data-role="boss-hp"]') as HTMLElement;
     this.bossShieldFillEl = root.querySelector('[data-role="boss-shield"]') as HTMLElement;
+    this.bossThresholdLayerEl = root.querySelector('[data-role="boss-thresholds"]') as HTMLElement;
     this.bossTelegraphEl = root.querySelector('[data-role="boss-telegraph"]') as HTMLElement;
     this.resonancePillEl = root.querySelector('[data-role="resonance-pill"]') as HTMLElement;
     this.resonanceTimeEl = root.querySelector('[data-role="resonance-time"]') as HTMLElement;
@@ -1975,7 +1981,7 @@ export class HudController {
     });
     this.renderGuideBanner(effectiveGuideTip);
     this.renderLiveUnlockToast(options.liveUnlockToast, toastPlacement);
-    this.renderBossBar(options.ultPreviews, activeBoss, options.keybindings);
+    this.renderBossBar(snapshot, options.ultPreviews, activeBoss, options.keybindings);
     this.renderResonancePill(snapshot, isReplay);
     this.renderSynergies(snapshot);
     this.renderRunes(snapshot);
@@ -2045,13 +2051,24 @@ export class HudController {
                     ? '⚡断冲'
                     : p?.grade === 'perfect' && tactics?.isComboPayoff
                       ? '✦连招'
-                      : p?.grade === 'perfect'
-                        ? '★绝机'
-                        : tactics?.isSetupPrime
-                          ? '◇起手'
-                          : p?.grade === 'early'
-                            ? '(等聚怪)'
-                            : '';
+                      : p?.grade === 'perfect' && tactics?.hasExecWindowMut && tactics.execHits > 0
+                        ? '★斩势'
+                        : p?.grade === 'perfect'
+                          ? tactics?.willTriggerAftershock
+                            ? '★绝机·震波'
+                            : '★绝机'
+                          : tactics?.isSetupPrime
+                            ? '◇起手'
+                            : tactics?.hasExecWindowMut && tactics.execHits > 0 && p?.grade !== 'early'
+                              ? '⚔斩势'
+                              : tactics?.hasExecWindowMut &&
+                                  tactics.execHits === 0 &&
+                                  tactics.shellHits > 0 &&
+                                  p?.grade !== 'early'
+                                ? '(⚠硬壳)'
+                                : p?.grade === 'early'
+                                  ? '(等聚怪)'
+                                  : '';
               const slotAction = SLOT_KEY_ACTIONS[h.slotIndex] ?? 'slot1';
               const slotKeyLabel = formatKeyCodeLabel(options.keybindings[slotAction]);
               return `[${slotKeyLabel}]${HERO_DEFS[h.id].name}${mark}`;
@@ -2407,12 +2424,18 @@ export class HudController {
         options.hoveredSlot,
       );
       let selectedSlotTerrainHint = '';
+      const canHoverPointer =
+        typeof window === 'undefined' ||
+        typeof window.matchMedia !== 'function' ||
+        window.matchMedia('(hover: hover)').matches;
       if (options.selectedSlot !== null && hoverSwapHint === null && options.selectedBench === null) {
         const terrainResExtra = getTerrainResonanceExtraRatio(snapshot.endlessPacts);
         const hlDesc = getTerrainBonus('highland', snapshot.weeklyMutators, terrainResExtra).desc;
         const chDesc = getTerrainBonus('choke', snapshot.weeklyMutators, terrainResExtra).desc;
         const spDesc = getTerrainBonus('spring', snapshot.weeklyMutators, terrainResExtra).desc;
-        selectedSlotTerrainHint = `已选 ${options.selectedSlot + 1} 号符位：悬停另一符位预览射程，点标金「绝配」换位（高台${hlDesc} / 隘口${chDesc} / 泉眼${spDesc}）`;
+        selectedSlotTerrainHint = canHoverPointer
+          ? `已选 ${options.selectedSlot + 1} 号符位：悬停另一符位预览射程，点标金「绝配」换位（高台${hlDesc} / 隘口${chDesc} / 泉眼${spDesc}）`
+          : `已选 ${options.selectedSlot + 1} 号符位：点选另一符位换位，标金「绝配」最优（高台${hlDesc} / 隘口${chDesc} / 泉眼${spDesc}）`;
       }
       const showingInteractiveSwap =
         hoverSwapHint !== null || options.selectedBench !== null || options.selectedSlot !== null;
@@ -2420,7 +2443,9 @@ export class HudController {
         hoverSwapHint !== null
           ? hoverSwapHint
           : options.selectedBench !== null
-            ? '已选备战英雄：悬停预览射程，点击标金「绝配」符位上阵/替换'
+            ? canHoverPointer
+              ? '已选备战英雄：悬停预览射程，点击标金「绝配」符位上阵/替换'
+              : '已选备战英雄：点选标金「绝配」符位上阵/替换'
             : options.selectedSlot !== null
               ? selectedSlotTerrainHint
               : prepMismatchCount > 0
@@ -2605,6 +2630,7 @@ export class HudController {
   }
 
   private renderBossBar(
+    snapshot: SimSnapshot,
     ultPreviews: readonly (UltPreview | null)[],
     boss: ReturnType<HudController['getSnapshotActiveBoss']>,
     keybindings: KeyBindings,
@@ -2613,7 +2639,8 @@ export class HudController {
       if (this.lastBossKey !== '') {
         this.lastBossKey = '';
         this.bossBarEl.classList.add('hidden');
-        this.bossBarEl.classList.remove('telegraphing');
+        this.bossBarEl.classList.remove('telegraphing', 'exec-window-open');
+        this.bossThresholdLayerEl.innerHTML = '';
       }
       return;
     }
@@ -2621,6 +2648,11 @@ export class HudController {
     const hpInt = Math.ceil(boss.hp);
     const shInt = Math.ceil(boss.shield);
     const telTenths = Math.ceil(boss.bossTelegraphTimer * 10);
+    const hasExecMut = snapshot.weeklyMutators.includes('mut_execution_window');
+    const hasShadow6 = snapshot.synergyBonuses.executeThreshold >= 0.18;
+    const hpRatio = boss.maxHp > 0 ? boss.hp / boss.maxHp : 1;
+    const inExecWindow = hasExecMut && hpRatio <= 0.45;
+    const inShellWindow = hasExecMut && hpRatio >= 0.7;
     const breakerKey =
       telTenths > 0
         ? getBossBreakerHotkeys(ultPreviews)
@@ -2630,7 +2662,7 @@ export class HudController {
             })
             .join(',')
         : '';
-    const key = `${boss.id}|${hpInt}/${boss.maxHp}|${shInt}/${boss.maxShield}|${telTenths}|${breakerKey}|${boss.isStealth ? 1 : 0}`;
+    const key = `${boss.id}|${hpInt}/${boss.maxHp}|${shInt}/${boss.maxShield}|${telTenths}|${breakerKey}|${boss.isStealth ? 1 : 0}|${hasExecMut ? 1 : 0}:${hasShadow6 ? 1 : 0}:${inExecWindow ? 1 : 0}:${inShellWindow ? 1 : 0}`;
     if (key === this.lastBossKey) return;
     this.lastBossKey = key;
 
@@ -2639,18 +2671,38 @@ export class HudController {
     const tags: string[] = [];
     if (boss.isFlying) tags.push('飞行·高台防空');
     if (boss.isStealth) tags.push('隐身·影/大招破隐');
+    if (inExecWindow) tags.push('⚔斩势≤45%');
+    else if (inShellWindow) tags.push('硬壳≥70%');
     const tagStr = tags.length > 0 ? ` [${tags.join(' | ')}]` : '';
     this.bossNameEl.textContent = `首领 · ${def.name}${tagStr}`;
     this.bossNumbersEl.textContent =
       shInt > 0 ? `${hpInt} / ${boss.maxHp} (+${shInt}盾)` : `${hpInt} / ${boss.maxHp}`;
 
-    const hpPct = boss.maxHp > 0 ? Math.max(0, Math.min(100, (boss.hp / boss.maxHp) * 100)) : 0;
+    const hpPct = boss.maxHp > 0 ? Math.max(0, Math.min(100, hpRatio * 100)) : 0;
     const shPct =
       boss.maxShield > 0 && boss.shield > 0
         ? Math.max(0, Math.min(100, (boss.shield / boss.maxShield) * 100))
         : 0;
     this.bossHpFillEl.style.width = `${hpPct}%`;
     this.bossShieldFillEl.style.width = `${shPct}%`;
+    this.bossBarEl.classList.toggle('exec-window-open', inExecWindow);
+
+    const ticks: string[] = [];
+    if (hasShadow6) {
+      ticks.push(`<span class="boss-threshold-tick shadow-tick" data-threshold="30" style="left:30%"></span>`);
+    }
+    if (hasExecMut) {
+      ticks.push(
+        `<span class="boss-threshold-tick exec-tick${inExecWindow ? ' lit' : ''}" data-threshold="45" style="left:45%"></span>`,
+      );
+      ticks.push(
+        `<span class="boss-threshold-tick shell-tick${inShellWindow ? ' lit' : ''}" data-threshold="70" style="left:70%"></span>`,
+      );
+    }
+    const ticksHtml = ticks.join('');
+    if (this.bossThresholdLayerEl.innerHTML !== ticksHtml) {
+      this.bossThresholdLayerEl.innerHTML = ticksHtml;
+    }
 
     const isTelegraph = boss.bossTelegraphTimer > 0;
     this.bossBarEl.classList.toggle('telegraphing', isTelegraph);
@@ -2788,10 +2840,12 @@ export class HudController {
     const mirrorKey = mirrorInfo
       ? `${mirrorInfo.partnerSlot}:${mirrorInfo.partnerHeroId}:${mirrorInfo.leylineActive ? 1 : 0}:${mirrorInfo.sharedBonusShort}`
       : 'none';
+    const leylineInfo = describeActiveMapLeylineForSlot(snapshot, slotIndex);
+    const leylineKey = leylineInfo ? `${leylineInfo.tone}:${leylineInfo.text}` : 'none';
 
     const key = hero
-      ? `${snapshot.mapId}:${snapshot.difficulty}:${doubleTerrainBit}:${idealResMutBit}:${isResonant ? 1 : 0}:${terrainResExtra}:${slotIndex}:${hero.id}:${hero.star}:${Math.round(hero.effectiveRange)}:${canMoveBench ? 1 : 0}:${mobileActive ? 1 : 0}:${mirrorKey}`
-      : `${snapshot.mapId}:${snapshot.difficulty}:${doubleTerrainBit}:${idealResMutBit}:${terrainResExtra}:${slotIndex}:empty:${snapshot.phase}:0`;
+      ? `${snapshot.mapId}:${snapshot.difficulty}:${doubleTerrainBit}:${idealResMutBit}:${isResonant ? 1 : 0}:${terrainResExtra}:${slotIndex}:${hero.id}:${hero.star}:${Math.round(hero.effectiveRange)}:${canMoveBench ? 1 : 0}:${mobileActive ? 1 : 0}:${mirrorKey}:${leylineKey}`
+      : `${snapshot.mapId}:${snapshot.difficulty}:${doubleTerrainBit}:${idealResMutBit}:${terrainResExtra}:${slotIndex}:empty:${snapshot.phase}:0:${leylineKey}`;
     const statsText = hero
       ? `伤 ${Math.round(hero.totalDamage)} · 杀 ${hero.kills} · 招 ${hero.ultCasts}`
       : '';
@@ -2806,6 +2860,10 @@ export class HudController {
     this.inspectorEl.classList.toggle('mobile-active', mobileActive);
     this.hudRightEl.classList.toggle('has-mobile-inspector', mobileActive);
 
+    const leylineHtml = leylineInfo
+      ? `<div class="inspector-leyline-chip tone-${leylineInfo.tone}">${escapeHtml(leylineInfo.text)}</div>`
+      : '';
+
     if (!hero) {
       this.inspectorStatsEl = null;
       this.lastInspectorStatsText = '';
@@ -2813,6 +2871,7 @@ export class HudController {
         <div class="panel-heading"><span>符位 #${slotDef.hotkey}</span><span>${terrain.label}</span></div>
         <div class="inspector-title">空置符位</div>
         <div class="inspector-line">地形加成：<b>${terrain.desc}</b></div>
+        ${leylineHtml}
         <div class="inspector-meta">${snapshot.phase === 'prep' ? '备战期可将英雄移至此处' : '波次结束后可调位'}</div>
       `;
       return;
@@ -2849,6 +2908,7 @@ export class HudController {
       <div class="panel-heading"><span>${def.name}${starText} · ${def.tags.join('/')}</span><span>#${slotDef.hotkey} ${terrain.label}</span></div>
       <div class="inspector-fit fit-${fitTone}"><b>${fitLabel}</b> · ${fit.reason}</div>
       ${mirrorHtml}
+      ${leylineHtml}
       <div class="inspector-meta">${def.title} · 射程 ${Math.round(hero.effectiveRange)}</div>
       <div class="inspector-line"><b>被动·${def.passiveName}</b>：${def.passiveDesc}</div>
       <div class="inspector-line"><b>大招·${def.ultName}</b>：${def.ultDesc}</div>
@@ -3162,19 +3222,27 @@ export class HudController {
       const hasIdealResMut = snapshot.weeklyMutators.includes('mut_ideal_resonance');
       let swapBadge = null;
       if (selectedHeroId !== null && i !== selectedSlot) {
-        const destMirrorPrev = hasIdealResMut
-          ? computeMirrorLinkPreview(
-              snapshot,
-              selectedHeroId,
-              i,
-              selectedBench === null ? selectedSlot : null,
-              selectedBench === null ? (hero?.id ?? null) : null,
-            )
-          : null;
+        const destMirrorPrev =
+          snapshot.mapId === 'mirror_crossing'
+            ? computeMirrorLinkPreview(
+                snapshot,
+                selectedHeroId,
+                i,
+                selectedBench === null ? selectedSlot : null,
+                selectedBench === null ? (hero?.id ?? null) : null,
+              )
+            : null;
         const partnerMirrorPrev =
           hasIdealResMut && selectedBench === null && selectedSlot !== null && hero
             ? computeMirrorLinkPreview(snapshot, hero.id, selectedSlot, i, selectedHeroId)
             : null;
+        const triDelta = predictTriBalanceAfterMove(
+          snapshot,
+          selectedHeroId,
+          i,
+          selectedBench === null ? selectedSlot : null,
+          selectedBench === null ? (hero?.id ?? null) : null,
+        );
         swapBadge = describeSwapFitBadge(
           selectedHeroId,
           slotDef.terrain,
@@ -3185,6 +3253,8 @@ export class HudController {
           snapshot.weeklyMutators,
           destMirrorPrev?.sharedIdealTerrain ?? false,
           partnerMirrorPrev?.sharedIdealTerrain ?? false,
+          destMirrorPrev?.linkedPartnerSlot !== null && destMirrorPrev !== null,
+          triDelta,
         );
       }
       const swapKey = swapBadge ? `${swapBadge.tone}:${swapBadge.label}` : 'none';
@@ -3259,10 +3329,37 @@ export class HudController {
       const refundEnergy = tactics?.refundEnergy ?? 0;
       const isChigangDoubleShield = Boolean(tactics?.isChigangDoubleShield);
       const willHitBanner = Boolean(tactics?.willHitBanner);
+      const hasExecWindowMut = Boolean(tactics?.hasExecWindowMut);
+      const isExecPayoff = Boolean(
+        isReady &&
+          preview &&
+          !preview.ultConflict &&
+          preview.grade !== 'early' &&
+          hasExecWindowMut &&
+          (tactics?.execHits ?? 0) > 0,
+      );
+      const isShellWarn = Boolean(
+        isReady &&
+          preview &&
+          !preview.ultConflict &&
+          hasExecWindowMut &&
+          (tactics?.execHits ?? 0) === 0 &&
+          (tactics?.shellHits ?? 0) > 0 &&
+          !willInterrupt &&
+          !willBreakCharge &&
+          !isComboPerfect &&
+          !isSetupPrime &&
+          preview.grade !== 'early',
+      );
+      const willTriggerAftershock = Boolean(tactics?.willTriggerAftershock);
       const ocAmpPer10 = computeEffectiveOverchargeAmpPer10(snapshot);
+      const ocAmpPct = isReady
+        ? computeOverchargeBonusPct(snapshot, Math.max(0, hero.energy - hero.maxEnergy))
+        : 0;
+      const isAtOcCap = isReady && ocExtra > 0 && hero.energy >= hero.maxOvercharge - 2;
       const gradeKey =
         isReady && preview
-          ? `${preview.grade}:${preview.ultConflict ? 1 : 0}:${willBreakCharge ? 1 : 0}:${isComboPerfect ? 1 : 0}:${isSetupPrime ? 1 : 0}:${willHitBanner ? 1 : 0}:${isChigangDoubleShield ? 1 : 0}:${refundEnergy}:${ocAmpPer10}:${preview.hitCount}`
+          ? `${preview.grade}:${preview.ultConflict ? 1 : 0}:${willBreakCharge ? 1 : 0}:${isComboPerfect ? 1 : 0}:${isSetupPrime ? 1 : 0}:${willHitBanner ? 1 : 0}:${isChigangDoubleShield ? 1 : 0}:${isExecPayoff ? 1 : 0}:${isShellWarn ? 1 : 0}:${willTriggerAftershock ? 1 : 0}:${refundEnergy}:${ocAmpPct}:${isAtOcCap ? 1 : 0}:${preview.hitCount}`
           : 'none';
 
       const mirrorInfo = describeSlotMirrorLink(snapshot, i);
@@ -3297,8 +3394,21 @@ export class HudController {
       const interruptCls = willInterrupt ? ' timing-interrupt' : '';
       const chargeBreakCls = !willInterrupt && willBreakCharge ? ' timing-charge-break' : '';
       const comboCls = isComboPerfect ? ' timing-combo' : '';
+      const execCls =
+        !willInterrupt &&
+        !willBreakCharge &&
+        !isComboPerfect &&
+        isExecPayoff &&
+        (preview?.grade === 'perfect' || !isSetupPrime)
+          ? ' timing-exec'
+          : '';
       const perfectCls =
-        !willInterrupt && !willBreakCharge && !isComboPerfect && isReady && preview?.grade === 'perfect'
+        !willInterrupt &&
+        !willBreakCharge &&
+        !isComboPerfect &&
+        !isExecPayoff &&
+        isReady &&
+        preview?.grade === 'perfect'
           ? ' timing-perfect'
           : '';
       const setupCls = isSetupPrime ? ' timing-setup' : '';
@@ -3308,7 +3418,7 @@ export class HudController {
           ? ' timing-exempt'
           : '';
       const readyClass = isReady
-        ? ` ready-${def.color}${interruptCls}${chargeBreakCls}${comboCls}${perfectCls}${setupCls}${resonanceCls}`
+        ? ` ready-${def.color}${interruptCls}${chargeBreakCls}${comboCls}${execCls}${perfectCls}${setupCls}${resonanceCls}`
         : '';
       const prepMismatchCls = isPrepMismatch ? ' prep-mismatch' : '';
       const swapTargetCls = swapBadge ? ` swap-target-${swapBadge.tone}` : '';
@@ -3376,15 +3486,30 @@ export class HudController {
             ? `✦连招·免冲 ×${preview.hitCount}`
             : `✦连招 ×${preview.hitCount}`;
         } else if (preview.grade === 'perfect') {
-          refs.statusEl.className = 'ready-badge perfect';
+          refs.statusEl.className = isExecPayoff ? 'ready-badge exec' : 'ready-badge perfect';
           refs.statusEl.textContent = resonanceActive
             ? `★绝机·免冲 ×${preview.hitCount}`
-            : willHitBanner
-              ? `⚑断幡绝机 ×${preview.hitCount}`
-              : `★破阵绝机 ×${preview.hitCount}`;
+            : isExecPayoff
+              ? `★斩势绝机 ×${preview.hitCount}`
+              : willHitBanner
+                ? `⚑断幡绝机 ×${preview.hitCount}`
+                : isShellWarn
+                  ? `★绝机(壳) ×${preview.hitCount}`
+                  : `★破阵绝机 ×${preview.hitCount}`;
+          if (isShellWarn) {
+            refs.statusEl.title = '破壳斩势：命中含 ≥70% 血硬壳且尚无 ≤45% 斩势目标（绝机软化护壳），待压至 ≤45% 血开大可达 1.60× 斩势爆发';
+          }
         } else if (isSetupPrime) {
           refs.statusEl.className = 'ready-badge setup';
           refs.statusEl.textContent = `◇先手起手 ×${preview.hitCount}`;
+        } else if (isExecPayoff) {
+          refs.statusEl.className = 'ready-badge exec';
+          refs.statusEl.textContent = `⚔斩势 ×${preview.hitCount}`;
+          refs.statusEl.title = '破壳斩势：命中 ≤45% 血目标，大招享受高额斩势增伤！';
+        } else if (isShellWarn) {
+          refs.statusEl.className = 'ready-badge shell-warn';
+          refs.statusEl.textContent = `⚠硬壳 ×${preview.hitCount}`;
+          refs.statusEl.title = '破壳斩势：命中含 ≥70% 血硬壳且尚无 ≤45% 斩势目标，建议先以普攻/灼烧压破护壳再放';
         } else if (preview.grade === 'early') {
           refs.statusEl.className = 'ready-badge early';
           refs.statusEl.textContent = `等聚怪 ×${preview.hitCount}`;
@@ -3400,19 +3525,29 @@ export class HudController {
         refs.statusEl.textContent = isReady ? '大招就绪' : '蓄能中';
       }
 
+      refs.pctEl.title = '';
       if (isPrep && swapBadge) {
         refs.pctEl.className = '';
         refs.pctEl.textContent = '';
+      } else if (isReady && preview && !isConflict && refundEnergy >= 15 && ocAmpPct >= 8) {
+        refs.pctEl.className = isAtOcCap ? 'slot-payoff-pill oc-cap' : 'slot-payoff-pill';
+        refs.pctEl.textContent = `+${ocAmpPct}%·返`;
+        refs.pctEl.title = `蓄势大招 +${ocAmpPct}% · 施放返还 ${refundEnergy} 能量`;
       } else if (isReady && preview && !isConflict && refundEnergy >= 15) {
         refs.pctEl.className = 'slot-payoff-pill';
         refs.pctEl.textContent = `返${refundEnergy}能`;
       } else if (isReady && preview && !isConflict && isChigangDoubleShield) {
         refs.pctEl.className = 'slot-payoff-pill shield';
         refs.pctEl.textContent = '🛡+2盾';
-      } else if (isReady && !isConflict && ocExtra >= 10 && ocAmpPer10 > 0) {
-        const ampPct = Math.round(Math.floor(ocExtra / 10) * ocAmpPer10 * 100);
+      } else if (isReady && !isConflict && ocAmpPct >= 6) {
+        refs.pctEl.className = isAtOcCap ? 'slot-payoff-pill oc-cap' : 'slot-payoff-pill';
+        refs.pctEl.textContent = isAtOcCap ? `满+${ocAmpPct}%` : `+${ocAmpPct}%蓄`;
+      } else if (isReady && preview && !isConflict && willTriggerAftershock) {
         refs.pctEl.className = 'slot-payoff-pill';
-        refs.pctEl.textContent = `+${ampPct}%蓄`;
+        refs.pctEl.textContent = '⚡震波';
+      } else if (isReady && !isConflict && isAtOcCap) {
+        refs.pctEl.className = 'slot-payoff-pill oc-cap';
+        refs.pctEl.textContent = '满蓄';
       } else {
         refs.pctEl.className = '';
         refs.pctEl.textContent =
@@ -3992,7 +4127,8 @@ export class HudController {
     const rewardKeysStr = rewardKeys.join(' / ');
     const rerollKeyLabel = formatKeyCodeLabel(options.keybindings.rerollReward);
     const endlessAffixRewardKey = `${snapshot.endlessAffixes.join(',')}>${snapshot.nextEndlessAffixes.join(',')}`;
-    const key = `${snapshot.mapId}|${snapshot.difficulty}|${snapshot.wave}|${snapshot.endlessMode ? 1 : 0}|${endlessAffixRewardKey}|${rewardKeysStr}|${rerollKeyLabel}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.rerolls}|${snapshot.bench.length}|${heroStateKey}|${options.runMode}|${options.isCustomMode ? 1 : 0}|${runePoolCount}|${estRewardShards}:${perfRewardBonus}|${ownedShards}|${spotlightRunes.join(',')}|${newUnlockKey}|${snapshot.rewardChoices.map((c) => `${c.kind}:${c.heroId ?? c.runeId ?? c.pactId ?? ''}:${c.badge}`).join('|')}`;
+    const rewardMutLeyKey = `${snapshot.weeklyMutators.join(',')}|${snapshot.activeMapLeyline?.id ?? ''}:${snapshot.triBalanceLeylineActive ? 1 : 0}`;
+    const key = `${snapshot.mapId}|${snapshot.difficulty}|${snapshot.wave}|${snapshot.endlessMode ? 1 : 0}|${endlessAffixRewardKey}|${rewardMutLeyKey}|${rewardKeysStr}|${rerollKeyLabel}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.rerolls}|${snapshot.bench.length}|${heroStateKey}|${options.runMode}|${options.isCustomMode ? 1 : 0}|${runePoolCount}|${estRewardShards}:${perfRewardBonus}|${ownedShards}|${spotlightRunes.join(',')}|${newUnlockKey}|${snapshot.rewardChoices.map((c) => `${c.kind}:${c.heroId ?? c.runeId ?? c.pactId ?? ''}:${c.badge}`).join('|')}`;
     if (key === this.lastRewardKey) return;
     this.lastRewardKey = key;
 
@@ -4082,7 +4218,13 @@ export class HudController {
         const roleChipHtml = meta.roleLabel
           ? `<span class="reward-role-chip${c.kind === 'rune' ? ' is-rune' : isPact ? ' is-pact' : ''}">${escapeHtml(meta.roleLabel)}</span>`
           : '';
-        const fitTagHtml = `<span class="reward-fit-tag tone-${display.fitTag.tone}">${escapeHtml(display.fitTag.label)}</span>`;
+        // Suppress redundant fitTag when reward-badge already announces a star-up or synergy activation (always keep warn!)
+        const hideRedundantFitTag =
+          display.fitTag.tone !== 'warn' && (meta.badgeKind === 'star' || meta.badgeKind === 'syn');
+        const fitTagHtml = hideRedundantFitTag
+          ? ''
+          : `<span class="reward-fit-tag tone-${display.fitTag.tone}">${escapeHtml(display.fitTag.label)}</span>`;
+        const fitWarnCls = display.fitTag.tone === 'warn' ? ' fit-warn' : '';
 
         let detailHtml = '';
         if (c.kind === 'hero' && meta.ultShort) {
@@ -4091,13 +4233,14 @@ export class HudController {
             : '';
           detailHtml = `<div class="reward-ult-line">${escapeHtml(meta.ultShort)}</div>${passiveHtml}`;
         } else if (isPact && display.caveatLine) {
-          detailHtml = `<div class="choice-desc pact-tradeoff">${escapeHtml(display.caveatLine)}</div>`;
+          const costBody = display.caveatLine.replace(/^代价[：:]\s*/, '');
+          detailHtml = `<div class="choice-desc pact-tradeoff pact-cost-line"><span class="pact-cost-badge">代价</span><span>${escapeHtml(costBody)}</span></div>`;
         } else if (display.caveatLine) {
           detailHtml = `<div class="reward-caveat">${escapeHtml(display.caveatLine)}</div>`;
         }
 
         const escapedKeyHint = escapeHtml(keyHint);
-        return `<button class="reward-card color-${c.color}${rarityCls}${isPact ? ' pact-card' : ''}${highlightCls}${isNew ? ' new-unlock-card' : ''}" type="button" data-reward-idx="${idx}" data-new-unlock="${isNew ? '1' : '0'}" data-recommended="${isRecommended ? '1' : '0'}"${c.pactId ? ` data-pact-id="${escapeHtml(c.pactId)}"` : ''}>
+        return `<button class="reward-card color-${c.color}${rarityCls}${isPact ? ' pact-card' : ''}${highlightCls}${fitWarnCls}${isNew ? ' new-unlock-card' : ''}" type="button" data-reward-idx="${idx}" data-new-unlock="${isNew ? '1' : '0'}" data-recommended="${isRecommended ? '1' : '0'}"${c.pactId ? ` data-pact-id="${escapeHtml(c.pactId)}"` : ''}>
           <div class="choice-top-row">
             <span class="hotkey-chip">${escapedKeyHint}</span>
             <span class="choice-top-badges">

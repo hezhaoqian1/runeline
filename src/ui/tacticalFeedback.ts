@@ -56,6 +56,170 @@ export function computeEffectiveOverchargeAmpPer10(
 }
 
 /**
+ * Exact continuous overcharge ult damage bonus percentage (matches `src/sim/engine.ts`:
+ * `(overchargeAmt / 10) * ocAmpPer10`).
+ */
+export function computeOverchargeBonusPct(
+  snapshot: Pick<SimSnapshot, 'runeBonuses' | 'weeklyMutators'>,
+  overchargeAmt: number,
+): number {
+  if (overchargeAmt <= 0) return 0;
+  const ampPer10 = computeEffectiveOverchargeAmpPer10(snapshot);
+  if (ampPer10 <= 0) return 0;
+  return Math.round((overchargeAmt / 10) * ampPer10 * 100);
+}
+
+const TERRAIN_CN_LABELS: Readonly<Record<TerrainType, string>> = {
+  highland: '高台',
+  choke: '隘口',
+  spring: '泉眼',
+};
+
+/**
+ * Computes current Map #1 Ascension `leyline_tri_balance` (三才镇岳阵) activation status,
+ * strictly mirroring `RunelineSim.isTriBalanceLeylineActive()` (all 3 terrains occupied by
+ * non-mismatched `fit !== 'neutral'` heroes).
+ */
+export function getTriBalanceStatus(
+  snapshot: SimSnapshot,
+): { readonly active: boolean; readonly missing: readonly TerrainType[] } | null {
+  if (snapshot.activeMapLeyline?.id !== 'leyline_tri_balance') return null;
+  let hasHighland = false;
+  let hasChoke = false;
+  let hasSpring = false;
+  for (let i = 0; i < snapshot.slots.length; i++) {
+    const h = snapshot.slots[i];
+    if (!h) continue;
+    if (getHeroTerrainFit(h.id, h.terrain).fit === 'neutral') continue;
+    if (h.terrain === 'highland') hasHighland = true;
+    else if (h.terrain === 'choke') hasChoke = true;
+    else if (h.terrain === 'spring') hasSpring = true;
+  }
+  const missing: TerrainType[] = [];
+  if (!hasHighland) missing.push('highland');
+  if (!hasChoke) missing.push('choke');
+  if (!hasSpring) missing.push('spring');
+  return { active: missing.length === 0, missing };
+}
+
+/**
+ * Projects whether placing/moving/swapping `movingHeroId` onto `destSlot` will
+ * activate (`'activates'`) or break (`'breaks'`) Map #1 Ascension `leyline_tri_balance`.
+ */
+export function predictTriBalanceAfterMove(
+  snapshot: SimSnapshot,
+  movingHeroId: HeroId,
+  destSlot: number,
+  vacatedSlot: number | null,
+  displacedHeroId: HeroId | null,
+): 'activates' | 'breaks' | null {
+  const cur = getTriBalanceStatus(snapshot);
+  if (!cur) return null;
+  const mapSlots = getMapDef(snapshot.mapId).slots;
+  let nextH = false;
+  let nextC = false;
+  let nextS = false;
+  for (let i = 0; i < snapshot.slots.length; i++) {
+    let heroId: HeroId | null;
+    if (i === destSlot) {
+      heroId = movingHeroId;
+    } else if (vacatedSlot !== null && i === vacatedSlot) {
+      heroId = displacedHeroId;
+    } else {
+      heroId = snapshot.slots[i]?.id ?? null;
+    }
+    if (!heroId) continue;
+    const terrain = mapSlots[i]?.terrain;
+    if (!terrain || getHeroTerrainFit(heroId, terrain).fit === 'neutral') continue;
+    if (terrain === 'highland') nextH = true;
+    else if (terrain === 'choke') nextC = true;
+    else if (terrain === 'spring') nextS = true;
+  }
+  const nextActive = nextH && nextC && nextS;
+  if (!cur.active && nextActive) return 'activates';
+  if (cur.active && !nextActive) return 'breaks';
+  return null;
+}
+
+/**
+ * Concise 1-line Ascension Map Leyline status for the Slot Inspector (covers all 5 maps).
+ */
+export function describeActiveMapLeylineForSlot(
+  snapshot: SimSnapshot,
+  slotIndex: number,
+): { readonly text: string; readonly tone: 'active' | 'warn' | 'info' } | null {
+  const leyline = snapshot.activeMapLeyline;
+  if (!leyline) return null;
+  const slotDef = getMapDef(snapshot.mapId).slots[slotIndex];
+  const hero = snapshot.slots[slotIndex];
+  if (!slotDef) return null;
+
+  if (leyline.id === 'leyline_tri_balance') {
+    const tri = getTriBalanceStatus(snapshot);
+    if (tri?.active) {
+      return {
+        text: `✦ 地脉·${leyline.name}已启：全队绝机+12%/+1盾 · 持盾+8%伤(近关+16%)`,
+        tone: 'active',
+      };
+    }
+    const missText = (tri?.missing ?? []).map((t) => TERRAIN_CN_LABELS[t]).join('/');
+    return {
+      text: `⚠ 地脉·${leyline.name}未齐（缺非错配${missText || '三地形'} · 补齐即启全队绝机+12%/+1盾）`,
+      tone: 'warn',
+    };
+  }
+  if (leyline.id === 'leyline_mirror_tide') {
+    const linked = Boolean(snapshot.mirrorLinkedSlots?.includes(slotIndex));
+    return linked
+      ? {
+          text: `✦ 地脉·${leyline.name}生效：镜映直伤/大招+18% · 暴+12% · 碎盾+30% · 对岸+10能`,
+          tone: 'active',
+        }
+      : {
+          text: `地脉·${leyline.name}：与对岸放同羁绊英雄激活跨岸+18%伤/+12%暴/+30%碎盾`,
+          tone: 'info',
+        };
+  }
+  if (leyline.id === 'leyline_highland_pierce') {
+    const onTerrain = slotDef.terrain === 'highland' && Boolean(hero);
+    return onTerrain
+      ? {
+          text: `✦ 地脉·${leyline.name}生效：高台穿甲+28% · 直伤+20% · 攻速+12% · 碎盾+45%`,
+          tone: 'active',
+        }
+      : {
+          text: `地脉·${leyline.name}：换入高台位享+28%穿甲/+20%直伤/+12%攻速/+45%碎盾`,
+          tone: 'info',
+        };
+  }
+  if (leyline.id === 'leyline_spiral_vortex') {
+    const onTerrain = slotDef.terrain === 'choke' && Boolean(hero);
+    return onTerrain
+      ? {
+          text: `✦ 地脉·${leyline.name}生效：隘口群伤+15% · 击退+25% · 大招范围+12%`,
+          tone: 'active',
+        }
+      : {
+          text: `地脉·${leyline.name}：换入隘口位享群伤+15% / 击退+25% / 大招范围+12%`,
+          tone: 'info',
+        };
+  }
+  if (leyline.id === 'leyline_spring_echo') {
+    const onTerrain = slotDef.terrain === 'spring' && Boolean(hero);
+    return onTerrain
+      ? {
+          text: `✦ 地脉·${leyline.name}生效：泉眼回能+24% · 控时+15% · 受控/起手目标+22%伤`,
+          tone: 'active',
+        }
+      : {
+          text: `地脉·${leyline.name}：换入泉眼位回能+24%/控时+15%（全队对受控/起手+22%伤）`,
+          tone: 'info',
+        };
+  }
+  return { text: `地脉·${leyline.name}：${leyline.shortTag}`, tone: 'info' };
+}
+
+/**
  * Mirrors `RunelineSim.isHeroIdealResonant`: true when the deployed hero sits on its own
  * ideal terrain OR (on Map #5 `mirror_crossing`) is Mirror-Linked to a partner occupying
  * this hero's ideal terrain.
@@ -170,6 +334,10 @@ export interface LiveUltTactics {
   readonly isChigangDoubleShield: boolean;
   readonly shieldedHits: number;
   readonly refundEnergy: number;
+  readonly hasExecWindowMut: boolean;
+  readonly execHits: number;
+  readonly shellHits: number;
+  readonly willTriggerAftershock: boolean;
 }
 
 /**
@@ -223,6 +391,10 @@ export function evaluateLiveUltTactics(
   preview: UltPreview,
 ): LiveUltTactics {
   const notConflict = !preview.ultConflict;
+  const hasExecWindowMut = snapshot.weeklyMutators.includes('mut_execution_window');
+  const hasAftershockRule =
+    snapshot.weeklyMutators.includes('mut_aftershock_pulse') ||
+    snapshot.endlessPacts.includes('pact_dual_echo');
   const canBreakCharge = notConflict && CHARGE_SHATTER_ULT_HERO_IDS.has(preview.heroId);
   const canChigangDouble =
     notConflict && preview.grade !== 'early' && preview.heroId === 'chigang';
@@ -237,6 +409,8 @@ export function evaluateLiveUltTactics(
   let burningHits = 0;
   let hitBurningBoss = false;
   let shieldedHits = 0;
+  let execHits = 0;
+  let shellHits = 0;
 
   for (let i = 0; i < enemies.length; i++) {
     const e = enemies[i]!;
@@ -247,6 +421,11 @@ export function evaluateLiveUltTactics(
 
     if (e.shield > 0) {
       shieldedHits += 1;
+    }
+    if (hasExecWindowMut && e.maxHp > 0) {
+      const hpRatio = e.hp / e.maxHp;
+      if (hpRatio <= 0.45) execHits += 1;
+      else if (hpRatio >= 0.7) shellHits += 1;
     }
     if (canBreakCharge && !willBreakCharge && e.type === 'horn_charger' && e.hasteTimer > 0) {
       willBreakCharge = true;
@@ -267,6 +446,8 @@ export function evaluateLiveUltTactics(
     notConflict && (preview.comboCount >= 2 || (hasSetupBoss && preview.comboCount >= 1));
   const isSetupPrime = ultPreviewWillPrimeSetup(preview) && !isComboPayoff;
   const isChigangDoubleShield = canChigangDouble && (burningHits >= 3 || hitBurningBoss);
+  const willTriggerAftershock =
+    hasAftershockRule && notConflict && preview.grade === 'perfect' && preview.hitCount >= 3;
 
   return {
     willInterruptBoss: Boolean(preview.willInterruptBoss),
@@ -277,6 +458,10 @@ export function evaluateLiveUltTactics(
     isChigangDoubleShield,
     shieldedHits,
     refundEnergy: Math.round(preview.refundEnergy),
+    hasExecWindowMut,
+    execHits,
+    shellHits,
+    willTriggerAftershock,
   };
 }
 
@@ -416,6 +601,8 @@ export function describeSwapFitBadge(
   weeklyMutators?: readonly WeeklyMutatorId[],
   targetMirrorIdealRescued?: boolean,
   partnerMirrorIdealRescued?: boolean,
+  willMirrorLink?: boolean,
+  triBalanceDelta?: 'activates' | 'breaks' | null,
 ): SwapFitBadge {
   const fit = getHeroTerrainFit(heroId, targetTerrain).fit;
   const ascMult = getDifficultyDef(difficulty).mismatchedTerrainDamageMult;
@@ -461,12 +648,47 @@ export function describeSwapFitBadge(
     base = { tone: 'neutral', label: isFromBench ? '可上阵' : '可换位', shortLabel: '一般' };
   }
 
-  if (!partnerMismatched) return base;
-  return {
-    tone: base.tone === 'ideal' ? base.tone : 'mismatch',
-    label: `${base.label}·⚠对方失位`,
-    shortLabel: base.shortLabel,
-  };
+  if (partnerMismatched) {
+    return {
+      tone: base.tone === 'ideal' ? base.tone : 'mismatch',
+      label: `${base.label}·⚠对方失位`,
+      shortLabel: base.shortLabel,
+    };
+  }
+
+  if (triBalanceDelta === 'activates') {
+    return {
+      tone: base.tone === 'mismatch' ? 'mismatch' : 'ideal',
+      label: `${base.shortLabel === '绝配' ? '✦ 绝配' : base.shortLabel}·启三才`,
+      shortLabel: `${base.shortLabel}·启三才`,
+    };
+  }
+  if (triBalanceDelta === 'breaks') {
+    return {
+      tone: 'mismatch',
+      label: `${base.shortLabel}·⚠断三才`,
+      shortLabel: `${base.shortLabel}·断三才`,
+    };
+  }
+  if (willMirrorLink && !(hasIdealResMut && targetMirrorIdealRescued)) {
+    const compactLead =
+      base.tone === 'ideal'
+        ? hasIdealResMut
+          ? '✦同调'
+          : '✦绝配'
+        : base.tone === 'mismatch'
+          ? `⚠${base.shortLabel}`
+          : base.tone === 'good'
+            ? '适配'
+            : action;
+    return {
+      tone: base.tone === 'neutral' ? 'good' : base.tone,
+      label: `${compactLead}·⇄镜映`,
+      shortLabel: `${base.shortLabel}·镜映`,
+    };
+  }
+
+  return base;
 }
 
 function formatDestTerrainBonus(
@@ -703,6 +925,7 @@ export function formatPrepSwapHint(
     if (!benchHero) return null;
     const def = HERO_DEFS[benchHero.id];
     const mirrorInfo = computeMirrorLinkPreview(snapshot, benchHero.id, hoveredSlot, null, null);
+    const triDelta = predictTriBalanceAfterMove(snapshot, benchHero.id, hoveredSlot, null, null);
     const badge = describeSwapFitBadge(
       benchHero.id,
       targetSlot.terrain,
@@ -726,8 +949,14 @@ export function formatPrepSwapHint(
     const mirrorSuffix = mirrorInfo.linkedPartnerName
       ? ` · ✦镜映连结(${mirrorInfo.linkedPartnerName})`
       : '';
+    const triSuffix =
+      triDelta === 'activates'
+        ? ' · ✦立启三才镇岳阵'
+        : triDelta === 'breaks'
+          ? ' · ⚠将断三才镇岳阵'
+          : '';
     const replaceSuffix = targetHero ? `（替换 ${HERO_DEFS[targetHero.id].name} 入备战）` : '';
-    return `点击部署至 #${hoveredSlot + 1} ${targetSlot.label}：${def.name}「${badge.shortLabel}」· 射程 ${projRange}px${bonusPart}${mirrorSuffix}${replaceSuffix}`;
+    return `点击部署至 #${hoveredSlot + 1} ${targetSlot.label}：${def.name}「${badge.shortLabel}」· 射程 ${projRange}px${bonusPart}${mirrorSuffix}${triSuffix}${replaceSuffix}`;
   }
 
   if (selectedSlot !== null && selectedSlot !== hoveredSlot && selectedSlot >= 0 && selectedSlot < mapSlots.length) {
@@ -736,6 +965,13 @@ export function formatPrepSwapHint(
     if (!srcHero) return null;
     const srcDef = HERO_DEFS[srcHero.id];
     const mirrorInfo = computeMirrorLinkPreview(
+      snapshot,
+      srcHero.id,
+      hoveredSlot,
+      selectedSlot,
+      targetHero?.id ?? null,
+    );
+    const triDelta = predictTriBalanceAfterMove(
       snapshot,
       srcHero.id,
       hoveredSlot,
@@ -771,6 +1007,12 @@ export function formatPrepSwapHint(
     const mirrorSuffix = mirrorInfo.linkedPartnerName
       ? ` · ✦镜映(${mirrorInfo.linkedPartnerName})`
       : '';
+    const triSuffix =
+      triDelta === 'activates'
+        ? ' · ✦立启三才镇岳阵'
+        : triDelta === 'breaks'
+          ? ' · ⚠将断三才镇岳阵'
+          : '';
     if (targetHero) {
       const partnerDef = HERO_DEFS[targetHero.id];
       const partnerMirrorInfo = computeMirrorLinkPreview(
@@ -790,9 +1032,9 @@ export function formatPrepSwapHint(
         snapshot.weeklyMutators,
         partnerMirrorInfo.sharedIdealTerrain,
       );
-      return `点击互换：${srcDef.name}→#${hoveredSlot + 1}${targetSlot.label}(${srcBadge.shortLabel}${rangePart}${bonusPart}${mirrorSuffix}) ⇄ ${partnerDef.name}→#${selectedSlot + 1}${srcSlot.label}(${partnerBadge.shortLabel})`;
+      return `点击互换：${srcDef.name}→#${hoveredSlot + 1}${targetSlot.label}(${srcBadge.shortLabel}${rangePart}${bonusPart}${mirrorSuffix}${triSuffix}) ⇄ ${partnerDef.name}→#${selectedSlot + 1}${srcSlot.label}(${partnerBadge.shortLabel})`;
     }
-    return `点击移至 #${hoveredSlot + 1} ${targetSlot.label}：${srcDef.name}「${srcBadge.shortLabel}」${rangePart}${bonusPart}${mirrorSuffix}`;
+    return `点击移至 #${hoveredSlot + 1} ${targetSlot.label}：${srcDef.name}「${srcBadge.shortLabel}」${rangePart}${bonusPart}${mirrorSuffix}${triSuffix}`;
   }
 
   return null;
@@ -1282,6 +1524,14 @@ export function buildPrepWaveIntel(snapshot: SimSnapshot): PrepWaveIntel | null 
       bossSkills.length >= 2
         ? `💡 双王压境！留满能紧盯「${bossSkills.join(' / ')}」${telegraphSec}s 红警，轮流破招强晕`
         : `💡 留满能盯紧「${boss.skillName}」${telegraphSec}s 红警，按大招键立刻破招强晕`;
+  } else {
+    const triStatus = getTriBalanceStatus(snapshot);
+    if (triStatus && !triStatus.active && snapshot.heroes.length >= 3) {
+      const missStr = triStatus.missing.map((t) => TERRAIN_CN_LABELS[t]).join('/');
+      readinessHint = `💡 飞升地脉「三才镇岳阵」缺非错配${missStr}，调位补齐即可激活全队绝机+12%与+1护盾`;
+    } else if (snapshot.weeklyMutators.includes('mut_execution_window')) {
+      readinessHint = '💡 奇局「破壳斩势」：先用普攻/灼烧压破 ≥70% 硬壳，待 ≤45% 血开大享高额斩势爆发';
+    }
   }
 
   const countBoostedLabel =

@@ -20,6 +20,7 @@ import {
 } from '../sim';
 import {
   computeMirrorLinkPreview,
+  computeOverchargeBonusPct,
   evaluateLiveUltTactics,
   getMirrorCordControlOffset,
   getTerrainResonanceExtraRatio,
@@ -176,6 +177,7 @@ export class BattleScene extends Phaser.Scene {
 
   private barBgBuf: number[] = [];
   private barNormBuf: number[] = [];
+  private barExecBuf: number[] = [];
   private barBossBuf: number[] = [];
   private barDangerBuf: number[] = [];
   private barArmorBuf: number[] = [];
@@ -443,6 +445,7 @@ export class BattleScene extends Phaser.Scene {
       this.prevBannerPulseCount = 0;
       this.barBgBuf = [];
       this.barNormBuf = [];
+      this.barExecBuf = [];
       this.barBossBuf = [];
       this.barDangerBuf = [];
       this.barArmorBuf = [];
@@ -2082,6 +2085,7 @@ export class BattleScene extends Phaser.Scene {
 
     this.barBgBuf.length = 0;
     this.barNormBuf.length = 0;
+    this.barExecBuf.length = 0;
     this.barBossBuf.length = 0;
     this.barDangerBuf.length = 0;
     this.barArmorBuf.length = 0;
@@ -2102,6 +2106,7 @@ export class BattleScene extends Phaser.Scene {
     const dangerPulseAlpha = 0.65 + 0.35 * Math.sin(this.pulseTime * 14);
     const freezePulseAlpha = 0.78 + 0.2 * Math.sin(this.pulseTime * 6);
     const burnRot = this.pulseTime * 1.1;
+    const hasExecMut = snapshot.weeklyMutators.includes('mut_execution_window');
     const setupPulse = 0.62 + 0.32 * Math.sin(this.pulseTime * 10);
     const chargeWakeScale = 0.74 + 0.08 * Math.sin(this.pulseTime * 16);
     const chargeWakeAlpha = 0.78 + 0.18 * Math.sin(this.pulseTime * 16);
@@ -2258,6 +2263,8 @@ export class BattleScene extends Phaser.Scene {
           this.barDangerBuf.push(barX, barY, hpFillW, barH);
         } else if (e.isBoss) {
           this.barBossBuf.push(barX, barY, hpFillW, barH);
+        } else if (hasExecMut && hpRatio <= 0.45) {
+          this.barExecBuf.push(barX, barY, hpFillW, barH);
         } else {
           this.barNormBuf.push(barX, barY, hpFillW, barH);
         }
@@ -2281,6 +2288,7 @@ export class BattleScene extends Phaser.Scene {
     bars.clear();
     this.flushRectBatch(bars, this.barBgBuf, 0x23201d, 0.78);
     this.flushRectBatch(bars, this.barNormBuf, 0x5c5346, 1);
+    this.flushRectBatch(bars, this.barExecBuf, 0xd97a18, 1);
     this.flushRectBatch(bars, this.barBossBuf, 0xc5422c, 1);
     this.flushRectBatch(bars, this.barDangerBuf, DANGER_RED, 1);
     this.flushRectBatch(bars, this.barArmorBuf, 0xe8b84b, 0.95);
@@ -2484,8 +2492,35 @@ export class BattleScene extends Phaser.Scene {
     }
 
     const hotkeyLabel = this.slotHotkeyLabels[previewSlot] ?? String(previewSlot + 1);
+    const slotHero = snapshot.slots[previewSlot];
+    const ocAmpPct =
+      slotHero && !isConflict && !isEarly
+        ? computeOverchargeBonusPct(snapshot, Math.max(0, slotHero.energy - slotHero.maxEnergy))
+        : 0;
+    const isExecPayoff = !isConflict && !isEarly && tactics.hasExecWindowMut && tactics.execHits > 0;
+    const isShellWarn =
+      !isConflict &&
+      !isEarly &&
+      !isInterrupt &&
+      !isChargeShatter &&
+      !isComboPerfect &&
+      !isSetupPrime &&
+      tactics.hasExecWindowMut &&
+      tactics.execHits === 0 &&
+      tactics.shellHits > 0;
     const shownRefund = !isConflict && !isEarly && tactics.refundEnergy >= 15 ? tactics.refundEnergy : 0;
-    const refundSuffix = shownRefund >= 15 ? ` · 返${shownRefund}能` : '';
+    const hasOcAmpLabel = ocAmpPct >= 6;
+    const hasAftershockLabel = !isConflict && !isEarly && tactics.willTriggerAftershock;
+    let payoffSuffix = '';
+    if (shownRefund >= 15) {
+      payoffSuffix = ` · 返${shownRefund}能`;
+    }
+    if (hasOcAmpLabel) {
+      payoffSuffix += payoffSuffix ? ` +${ocAmpPct}%蓄` : ` · +${ocAmpPct}%蓄`;
+    }
+    if (hasAftershockLabel) {
+      payoffSuffix += payoffSuffix ? ' ⚡震波' : ' · ⚡震波';
+    }
     const baseLabelText = isInterrupt
       ? `[${hotkeyLabel}] ${def.name} · ⚡ 破招打断! ×${preview.hitCount}`
       : isChargeShatter
@@ -2493,15 +2528,19 @@ export class BattleScene extends Phaser.Scene {
         : isComboPerfect
           ? `[${hotkeyLabel}] ${def.name} · ✦ 连招绝机 ×${preview.hitCount}`
           : isRegularPerfect
-            ? `[${hotkeyLabel}] ${def.name} · 破阵绝机 ×${preview.hitCount}`
+            ? `[${hotkeyLabel}] ${def.name} · ${isExecPayoff ? '★斩势绝机' : isShellWarn ? '破阵绝机(硬壳)' : '破阵绝机'} ×${preview.hitCount}`
             : isSetupPrime
               ? `[${hotkeyLabel}] ${def.name} · ◇先手起手 ×${preview.hitCount}`
-              : isConflict
-                ? `[${hotkeyLabel}] ${def.name} · 灵脉冲突 ×${preview.hitCount}`
-                : isEarly
-                  ? `[${hotkeyLabel}] ${def.name} · 等聚怪(现×${preview.hitCount})·早放降伤`
-                  : `[${hotkeyLabel}] ${def.name} · 常规 ×${preview.hitCount}`;
-    const labelText = `${baseLabelText}${refundSuffix}`;
+              : isExecPayoff
+                ? `[${hotkeyLabel}] ${def.name} · ⚔斩势 ×${preview.hitCount}`
+                : isShellWarn
+                  ? `[${hotkeyLabel}] ${def.name} · ⚠硬壳 ×${preview.hitCount}`
+                  : isConflict
+                    ? `[${hotkeyLabel}] ${def.name} · 灵脉冲突 ×${preview.hitCount}`
+                    : isEarly
+                      ? `[${hotkeyLabel}] ${def.name} · 等聚怪(现×${preview.hitCount})·早放降伤`
+                      : `[${hotkeyLabel}] ${def.name} · 常规 ×${preview.hitCount}`;
+    const labelText = `${baseLabelText}${payoffSuffix}`;
 
     const labelColor = isInterrupt
       ? '#b81d18'
@@ -2509,14 +2548,20 @@ export class BattleScene extends Phaser.Scene {
         ? '#b84a00'
         : isComboPerfect
           ? '#0e6b6d'
-          : isRegularPerfect
-            ? '#8c5400'
-            : isSetupPrime
-              ? '#146d6b'
-              : isConflict || isEarly
-                ? '#6e6559'
-                : pal.css;
-    const metaKey = `${previewSlot}|${hotkeyLabel}|${preview.grade}|${isInterrupt ? 1 : 0}|${isComboPerfect ? 1 : 0}|${isConflict ? 1 : 0}|${isChargeShatter ? 1 : 0}|${isSetupPrime ? 1 : 0}|${shownRefund}`;
+          : isRegularPerfect && isExecPayoff
+            ? '#b83d14'
+            : isRegularPerfect
+              ? '#8c5400'
+              : isSetupPrime
+                ? '#146d6b'
+                : isExecPayoff
+                  ? '#b83d14'
+                  : isShellWarn
+                    ? '#8a5d1c'
+                    : isConflict || isEarly
+                      ? '#6e6559'
+                      : pal.css;
+    const metaKey = `${previewSlot}|${hotkeyLabel}|${preview.grade}|${isInterrupt ? 1 : 0}|${isComboPerfect ? 1 : 0}|${isConflict ? 1 : 0}|${isChargeShatter ? 1 : 0}|${isSetupPrime ? 1 : 0}|${isExecPayoff ? 1 : 0}|${isShellWarn ? 1 : 0}|${hasAftershockLabel ? 1 : 0}|${shownRefund}|${hasOcAmpLabel ? 1 : 0}`;
     const metaChanged = metaKey !== this.lastReticleMetaKey;
     const minReticleUploadGap = snapshot.enemies.length > 60 ? 0.25 : 0.12;
     const canUploadHitDelta =

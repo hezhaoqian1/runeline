@@ -4,15 +4,18 @@ import {
   HERO_DEFS,
   RUNE_DEFS,
   SYNERGY_DEFS,
+  WEEKLY_MUTATOR_DEFS,
   generateEndlessWave,
   getDifficultyDef,
   getEndlessCycleRange,
   getHeroTerrainFit,
   getMapDef,
+  getMapMirrorPartnerSlot,
   getPuzzleDef,
   getTerrainBonus,
   getWaveDef,
   isValidEndlessAffixId,
+  isValidWeeklyMutatorId,
   type EndlessAffixId,
   type HeroId,
   type MapId,
@@ -23,7 +26,7 @@ import {
   type TerrainType,
   type WaveDef,
 } from '../sim';
-import { computeEffectiveOverchargeAmpPer10 } from './tacticalFeedback';
+import { computeEffectiveOverchargeAmpPer10, getTriBalanceStatus } from './tacticalFeedback';
 
 export interface RewardImpactPill {
   readonly text: string;
@@ -711,6 +714,31 @@ export function formatRewardContextPills(
     }
   }
 
+  // Active Ascension Map Leyline pill (2-second map-rule anchor!)
+  if (snapshot.activeMapLeyline) {
+    if (snapshot.activeMapLeyline.id === 'leyline_tri_balance') {
+      const tri = getTriBalanceStatus(snapshot);
+      if (tri?.active) {
+        pills.push({ text: '✦ 地脉·三才阵✓', tone: 'good' });
+      } else {
+        const missText = (tri?.missing ?? [])
+          .map((t) => (t === 'highland' ? '高台' : t === 'choke' ? '隘口' : '泉眼'))
+          .join('/');
+        pills.push({ text: `⚠ 三才未齐(缺${missText || '三地形'})`, tone: 'warn' });
+      }
+    } else {
+      pills.push({ text: `地脉·${snapshot.activeMapLeyline.name}`, tone: 'normal' });
+    }
+  }
+
+  // Active Weekly/Custom Mutators pill (so players see active rules while choosing runes!)
+  const validMuts = snapshot.weeklyMutators.filter((id) => isValidWeeklyMutatorId(id));
+  if (validMuts.length > 0) {
+    const hasVermilion = validMuts.some((id) => WEEKLY_MUTATOR_DEFS[id].color === 'vermilion');
+    const mutNames = validMuts.map((id) => WEEKLY_MUTATOR_DEFS[id].name).join(' · ');
+    pills.push({ text: `奇局：${mutNames}`, tone: hasVermilion ? 'warn' : 'normal' });
+  }
+
   if (shardText) {
     pills.push({ text: shardText, tone: 'normal' });
   }
@@ -919,20 +947,24 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       const hasBoardStar1 = snapshot.heroes.some((h) => h.id === heroId && h.star === 1);
       const hasBoardStar2 = snapshot.heroes.some((h) => h.id === heroId && h.star === 2);
       const mergesOnBoard = hasBoardStar1 || (choice.willStarUp === 3 && hasBoardStar2);
+      const hasAscStars = snapshot.weeklyMutators.includes('mut_ascendant_stars');
+      const ascStarSuffix = hasAscStars
+        ? ` · 联动${WEEKLY_MUTATOR_DEFS.mut_ascendant_stars.name}`
+        : '';
       if (mergesOnBoard) {
         return {
-          text: `立即合 ${choice.willStarUp}★（原位升级，不占新人口）`,
+          text: `立即合 ${choice.willStarUp}★（原位升级，不占新人口）${ascStarSuffix}`,
           tone: 'good',
         };
       }
       if (hasEmptySlot) {
         return {
-          text: `立即合 ${choice.willStarUp}★ 并上阵（占 1 空位 · 推荐「${recTerrain}」）`,
+          text: `立即合 ${choice.willStarUp}★ 并上阵（占 1 空位 · 推荐「${recTerrain}」）${ascStarSuffix}`,
           tone: 'good',
         };
       }
       return {
-        text: `备战席立即合 ${choice.willStarUp}★（备战可换上）`,
+        text: `备战席立即合 ${choice.willStarUp}★（备战可换上）${ascStarSuffix}`,
         tone: 'good',
       };
     }
@@ -951,8 +983,65 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         tone: 'warn',
       };
     }
+    const mapSlots = getMapDef(snapshot.mapId).slots;
+    const idealTerrain: TerrainType | null =
+      getHeroTerrainFit(heroId, 'highland').fit === 'ideal'
+        ? 'highland'
+        : getHeroTerrainFit(heroId, 'choke').fit === 'ideal'
+          ? 'choke'
+          : getHeroTerrainFit(heroId, 'spring').fit === 'ideal'
+            ? 'spring'
+            : null;
+    let openIdealCount = 0;
+    let mirrorPartnerName: string | null = null;
+    for (let s = 0; s < snapshot.slots.length; s++) {
+      if (snapshot.slots[s] !== null) continue;
+      const slotDef = mapSlots[s];
+      if (!slotDef) continue;
+      if (idealTerrain && slotDef.terrain === idealTerrain) {
+        openIdealCount += 1;
+      }
+      if (snapshot.mapId === 'mirror_crossing' && !mirrorPartnerName) {
+        const pSlot = getMapMirrorPartnerSlot(snapshot.mapId, s);
+        const partner = pSlot !== null ? snapshot.slots[pSlot] : null;
+        if (
+          partner &&
+          partner.id !== heroId &&
+          HERO_DEFS[heroId].tags.some((t) => HERO_DEFS[partner.id].tags.includes(t))
+        ) {
+          mirrorPartnerName = HERO_DEFS[partner.id].name;
+        }
+      }
+    }
+    const openHint = idealTerrain
+      ? openIdealCount > 0
+        ? `(空${openIdealCount}位)`
+        : '(满,可换位)'
+      : '';
+    const extraCues: string[] = [];
+    const tri = getTriBalanceStatus(snapshot);
+    if (
+      tri &&
+      !tri.active &&
+      tri.missing.length === 1 &&
+      getHeroTerrainFit(heroId, tri.missing[0]!).fit !== 'neutral' &&
+      mapSlots.some((ms, idx) => ms.terrain === tri.missing[0]! && snapshot.slots[idx] === null)
+    ) {
+      extraCues.push('✦立启三才阵!');
+    } else if (
+      snapshot.activeMapLeyline &&
+      ((snapshot.activeMapLeyline.id === 'leyline_highland_pierce' && idealTerrain === 'highland') ||
+        (snapshot.activeMapLeyline.id === 'leyline_spiral_vortex' && idealTerrain === 'choke') ||
+        (snapshot.activeMapLeyline.id === 'leyline_spring_echo' && idealTerrain === 'spring'))
+    ) {
+      extraCues.push(`契合${snapshot.activeMapLeyline.name}`);
+    }
+    if (mirrorPartnerName) {
+      extraCues.push(`⇄可镜映(${mirrorPartnerName})`);
+    }
+    const extraStr = extraCues.length > 0 ? ` · ${extraCues.join(' · ')}` : '';
     return {
-      text: `新上阵 (${snapshot.heroes.length + 1}/${snapshot.slots.length}) · 推荐站「${recTerrain}」`,
+      text: `新上阵 (${snapshot.heroes.length + 1}/${snapshot.slots.length}) · 推荐「${recTerrain}」${openHint}${extraStr}`,
       tone: 'good',
     };
   }
@@ -1025,37 +1114,44 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
     }
     if (eff.highlandDamageBonus || eff.highlandExtraRange) {
       const ids = snapshot.heroes.filter((h) => h.terrain === 'highland').map((h) => h.id);
+      const leyNote =
+        snapshot.activeMapLeyline?.id === 'leyline_highland_pierce' ? ' · 联动孤峰裂甲势' : '';
       return ids.length > 0
-        ? { text: `当前高台受益：${ids.length} 名${formatHeroNameList(ids)}`, tone: 'good' }
-        : { text: '当前高台 0 名（备战调位即可吃满）', tone: 'warn' };
+        ? { text: `当前高台受益：${ids.length} 名${formatHeroNameList(ids)}${leyNote}`, tone: 'good' }
+        : { text: `当前高台 0 名（备战调位即可吃满）${leyNote}`, tone: 'warn' };
     }
     if (eff.chokeExtraAoe && !eff.knockbackMult) {
       const chokeHeroes = snapshot.heroes.filter((h) => h.terrain === 'choke');
       const splashIds = chokeHeroes.filter((h) => HERO_DEFS[h.id].splashRadius > 0).map((h) => h.id);
       const singleIds = chokeHeroes.filter((h) => HERO_DEFS[h.id].splashRadius <= 0).map((h) => h.id);
+      const leyNote =
+        snapshot.activeMapLeyline?.id === 'leyline_spiral_vortex' ? ' · 联动墨涡聚势流' : '';
       if (chokeHeroes.length === 0) {
-        return { text: '当前隘口 0 名（备战调位溅射将即可吃满）', tone: 'warn' };
+        return { text: `当前隘口 0 名（备战调位溅射将即可吃满）${leyNote}`, tone: 'warn' };
       }
       if (splashIds.length > 0 && singleIds.length > 0) {
         return {
-          text: `隘口溅射吃满 ${splashIds.length} 名${formatHeroNameList(splashIds)} · 仅大招受益 ${singleIds.length} 名${formatHeroNameList(singleIds)}`,
+          text: `隘口溅射吃满 ${splashIds.length} 名${formatHeroNameList(splashIds)} · 仅大招受益 ${singleIds.length} 名${formatHeroNameList(singleIds)}${leyNote}`,
           tone: 'good',
         };
       }
       if (splashIds.length > 0) {
         return {
-          text: `隘口溅射+大招吃满：${splashIds.length} 名${formatHeroNameList(splashIds)}`,
+          text: `隘口溅射+大招吃满：${splashIds.length} 名${formatHeroNameList(splashIds)}${leyNote}`,
           tone: 'good',
         };
       }
       return {
-        text: `隘口 ${singleIds.length} 名${formatHeroNameList(singleIds)}仅大招受益（换溅射将可吃满普攻）`,
+        text: `隘口 ${singleIds.length} 名${formatHeroNameList(singleIds)}仅大招受益（换溅射将可吃满普攻）${leyNote}`,
         tone: 'neutral',
       };
     }
     if (eff.springExtraEnergy) {
       const ids = snapshot.heroes.filter((h) => h.terrain === 'spring').map((h) => h.id);
-      const tideNote = snapshot.weeklyMutators.includes('mut_overcharge_tide') ? '（联动蓄势潮涌）' : '';
+      const links: string[] = [];
+      if (snapshot.weeklyMutators.includes('mut_overcharge_tide')) links.push('蓄势潮涌');
+      if (snapshot.activeMapLeyline?.id === 'leyline_spring_echo') links.push('幽泉回潮脉');
+      const tideNote = links.length > 0 ? `（联动${links.join('+')}）` : '';
       return ids.length > 0
         ? {
             text: `当前泉眼受益：${ids.length} 名${formatHeroNameList(ids)} · 蓄势上限+10${tideNote}`,
@@ -1221,9 +1317,12 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
     }
     if (eff.highStarDamageMult) {
       const ids = snapshot.heroes.filter((h) => h.star >= 2).map((h) => h.id);
+      const ascStarsNote = snapshot.weeklyMutators.includes('mut_ascendant_stars')
+        ? ` · 联动${WEEKLY_MUTATOR_DEFS.mut_ascendant_stars.name}`
+        : '';
       return ids.length > 0
-        ? { text: `当前 2★+ 英雄：${ids.length} 名${formatHeroNameList(ids)}立即吃满`, tone: 'good' }
-        : { text: '当前 2★+ 英雄 0 名（升星后即生效）', tone: 'warn' };
+        ? { text: `当前 2★+ 英雄：${ids.length} 名${formatHeroNameList(ids)}立即吃满${ascStarsNote}`, tone: 'good' }
+        : { text: `当前 2★+ 英雄 0 名（升星后即生效）${ascStarsNote}`, tone: 'warn' };
     }
     if (eff.ultTriHitRefundRatio) {
       const curBest = Math.round(snapshot.runeBonuses.ultTriHitRefundRatio * 100);
@@ -1384,15 +1483,17 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       };
     }
     if (eff.shieldDamageBonus) {
-      const curPenPct = Math.round(computeTeamArmorPen(snapshot, 0) * 100);
+      const curPen = computeTeamArmorPen(snapshot, 0);
+      const curPenPct = Math.round(curPen * 100);
       const nextPenPct = Math.round(computeTeamArmorPen(snapshot, eff.armorPenetration ?? 0) * 100);
+      const penCapNote = curPen >= 1 ? '（已满100%）' : curPen >= 0.85 ? '（上限100%）' : '';
       return threats.hasShield
         ? {
-            text: `下波含墨盾敌 · 全队碎盾 +45% · 穿甲 ${curPenPct}%→${nextPenPct}%`,
+            text: `下波含墨盾敌 · 全队碎盾 +45% · 穿甲 ${curPenPct}%→${nextPenPct}%${penCapNote}`,
             tone: 'good',
           }
         : {
-            text: `全队 ${teamCount} 名英雄对墨盾伤 +45% · 穿甲 ${curPenPct}%→${nextPenPct}%`,
+            text: `全队 ${teamCount} 名英雄对墨盾伤 +45% · 穿甲 ${curPenPct}%→${nextPenPct}%${penCapNote}`,
             tone: 'good',
           };
     }
@@ -1504,11 +1605,13 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
 
     // 8) Conditional threshold & live team stat scaling runes
     if (eff.vsHighHpDamageMult) {
-      const curPenPct = Math.round(computeTeamArmorPen(snapshot, 0) * 100);
+      const curPen = computeTeamArmorPen(snapshot, 0);
+      const curPenPct = Math.round(curPen * 100);
       const nextPenPct = Math.round(computeTeamArmorPen(snapshot, eff.armorPenetration ?? 0) * 100);
+      const penCapNote = curPen >= 1 ? '（已满100%）' : curPen >= 0.85 ? '（上限100%）' : '';
       const execSuffix = hasExecutionWindow ? ' · 联动破壳斩势（抵消≥70%护壳减伤）' : '';
       return {
-        text: `≥75%血 +30%伤 · 全队穿甲 ${curPenPct}%→${nextPenPct}%${execSuffix}`,
+        text: `≥75%血 +30%伤 · 全队穿甲 ${curPenPct}%→${nextPenPct}%${penCapNote}${execSuffix}`,
         tone: 'good',
       };
     }
@@ -1695,6 +1798,12 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         const frostHeartWarn =
           snapshot.endlessAffixes.includes('frost_heart') ||
           snapshot.nextEndlessAffixes.includes('frost_heart');
+        if (enablers === 0) {
+          return {
+            text: '⚠ 场上 0 名控场/破甲手（+25%伤暂未触发 · 代价：敌甲永久 +10）',
+            tone: 'warn',
+          };
+        }
         return {
           text: frostHeartWarn
             ? `场上有 ${enablers} 名控场/破甲手 · 注意冰心抗脉轮次（代价：敌甲永久 +10）`
@@ -1860,6 +1969,9 @@ function computeRewardFitTag(
         : { label: '⚠ 入备战席', tone: 'warn' };
     }
     if (choice.kind === 'pact') {
+      if (choice.pactId === 'pact_frost_shatter') {
+        return { label: '⚠ 缺前置', tone: 'warn' };
+      }
       return { label: '⚠ 血限告急', tone: 'warn' };
     }
     if (choice.kind === 'rune' && choice.runeId) {

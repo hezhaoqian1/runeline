@@ -1240,4 +1240,129 @@ describe('M5-2: Post-wave 3-choose-1 2-second readability preview & live impact 
     };
     expect(computeRewardImpact(emberPactChoice, fervorSnap).text).toContain('暴击 20%→34%');
   });
+
+  it('M18-10: surfaces active mutator & leyline context pills, open ideal-terrain slot counts, Tri-Balance/Mirror hero cues, armor-pen cap & 0-enabler pact_frost_shatter warn', () => {
+    // 1) Context pills include active Ascension leyline (missing Tri-Balance) + active mutators
+    const triMutSim = new RunelineSim(181010, {
+      mapId: 'qingya_trail',
+      difficulty: 'ink_tribulation',
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['jinge', 'chizhu'], // slot 0 highland, slot 1 choke -> spring missing!
+      weeklyMutators: ['mut_execution_window', 'mut_overcharge_tide'],
+    });
+    const triMutSnap = triMutSim.getSnapshot();
+    const pills = formatRewardContextPills(triMutSnap);
+    expect(pills.some((p) => p.text.includes('三才未齐') && p.text.includes('泉眼') && p.tone === 'warn')).toBe(true);
+    expect(pills.some((p) => p.text.includes('奇局：') && p.text.includes('破壳斩势') && p.text.includes('蓄势潮涌'))).toBe(
+      true,
+    );
+
+    // 2) New Spring hero card highlights open Spring slots AND ✦立启三才阵!
+    const linyanChoice: RewardChoice = {
+      index: 0,
+      kind: 'hero',
+      heroId: 'linyan',
+      title: '凛砚',
+      badge: '招募英雄',
+      color: 'cyan',
+      headline: '',
+      subline: '',
+      willStarUp: null,
+      synergyDeltas: [],
+    };
+    const linyanImpact = computeRewardImpact(linyanChoice, triMutSnap);
+    expect(linyanImpact.text).toContain('推荐「泉眼」(空2位)');
+    expect(linyanImpact.text).toContain('✦立启三才阵!');
+
+    // 3) Map #5 new hero sharing tag with opposite occupied slot surfaces ⇄可镜映
+    const map5Snap = new RunelineSim(181011, {
+      mapId: 'mirror_crossing',
+      difficulty: 'ink_tribulation',
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['jinge'], // slot 0 (锋/盾), opposite slot 7 empty!
+    }).getSnapshot();
+    const qingsuoChoice: RewardChoice = {
+      index: 0,
+      kind: 'hero',
+      heroId: 'qingsuo', // 星/盾 -> shares 盾 with jinge on opposite slot 0!
+      title: '青梭',
+      badge: '招募英雄',
+      color: 'cyan',
+      headline: '',
+      subline: '',
+      willStarUp: null,
+      synergyDeltas: [],
+    };
+    expect(computeRewardImpact(qingsuoChoice, map5Snap).text).toContain('⇄可镜映(金戈)');
+
+    // 4) pact_frost_shatter with 0 control/armor-break enablers warns ⚠ 缺前置
+    const zeroEnablerSnap = new RunelineSim(181012, {
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['chizhu', 'xingren'], // neither frost nor armor-break!
+    }).getSnapshot();
+    const frostPact: RewardChoice = {
+      index: 0,
+      kind: 'pact',
+      pactId: 'pact_frost_shatter',
+      title: '镇煞玄镜',
+      badge: '无尽奇策',
+      color: 'cyan',
+      headline: '',
+      subline: '代价：无尽敌军护甲永久 +10',
+      willStarUp: null,
+      synergyDeltas: [],
+    };
+    const frostPactImpact = computeRewardImpact(frostPact, zeroEnablerSnap);
+    expect(frostPactImpact.tone).toBe('warn');
+    expect(frostPactImpact.text).toContain('0 名控场/破甲手');
+    expect(formatRewardCardDisplay(frostPact, zeroEnablerSnap).fitTag).toEqual({
+      label: '⚠ 缺前置',
+      tone: 'warn',
+    });
+
+    // 5) mut_ascendant_stars exact mutator name ('星芒齐辉') on rune_star_resonance + armor-pen 100% cap note
+    const starMutSnap = new RunelineSim(181013, {
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['jinge', 'jinge', 'jinge'], // 2★ jinge
+      weeklyMutators: ['mut_ascendant_stars'],
+    }).getSnapshot();
+    const starResRune: RewardChoice = {
+      index: 0,
+      kind: 'rune',
+      runeId: 'rune_star_resonance',
+      title: RUNE_DEFS.rune_star_resonance.name,
+      badge: '灵品符文',
+      color: 'gold',
+      headline: RUNE_DEFS.rune_star_resonance.shortEffect,
+      subline: RUNE_DEFS.rune_star_resonance.desc,
+      willStarUp: null,
+      synergyDeltas: [],
+    };
+    expect(computeRewardImpact(starResRune, starMutSnap).text).toContain('联动星芒齐辉');
+
+    const highPenSnap = new RunelineSim(181014, {
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['jinge'],
+      bonusTagCounts: { 锋: 6 }, // 50% pen
+      starterRunes: ['rune_pierce_stone', 'rune_first_strike'], // +30% + 10% -> 90% >= 85%
+    }).getSnapshot();
+    const firstStrikeRune: RewardChoice = {
+      index: 0,
+      kind: 'rune',
+      runeId: 'rune_first_strike',
+      title: RUNE_DEFS.rune_first_strike.name,
+      badge: '凡品符文',
+      color: 'gold',
+      headline: RUNE_DEFS.rune_first_strike.shortEffect,
+      subline: RUNE_DEFS.rune_first_strike.desc,
+      willStarUp: null,
+      synergyDeltas: [],
+    };
+    expect(computeRewardImpact(firstStrikeRune, highPenSnap).text).toContain('上限100%');
+  });
 });

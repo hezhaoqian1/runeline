@@ -18,7 +18,9 @@ import {
   computeEffectiveOverchargeAmpPer10,
   computeMirrorLinkPreview,
   computeModalGuideOffsetPx,
+  computeOverchargeBonusPct,
   computeSlotMismatchDamageMult,
+  describeActiveMapLeylineForSlot,
   describeSlotMirrorLink,
   describeSwapFitBadge,
   evaluateLiveUltTactics,
@@ -26,10 +28,12 @@ import {
   formatPrepSwapHint,
   getBossBreakerHotkeys,
   getMirrorCordControlOffset,
+  getTriBalanceStatus,
   getUpcomingWaveTerrainMask,
   isCanvasPointerBlocked,
   isSlotIdealResonant,
   pickSpotlightUltSlot,
+  predictTriBalanceAfterMove,
   resolveCanvasBannerPosition,
   resolveLiveUnlockToastPlacement,
   ultPreviewWillPrimeSetup,
@@ -1150,5 +1154,104 @@ describe('M17-1: Battlefield Positioning & Manual Ult Timing Tactical Evaluators
     const ascRescueSnap = ascRescueSim.getSnapshot();
     expect(isSlotIdealResonant(ascRescueSnap, 1)).toBe(true);
     expect(computeSlotMismatchDamageMult(ascRescueSnap, 1)).toBeCloseTo(0.88, 4);
+  });
+
+  it('M18-10: evaluates mut_execution_window exec/shell/aftershock live tactics, continuous overcharge %, tri-balance move predictions, Map #5 mirror candidate badges & inspector leyline lines', () => {
+    // 1) Continuous overcharge bonus percentage matches engine.ts: (ocExtra / 10) * ocAmpPer10
+    const ocSnap = new RunelineSim(181001, {
+      waveSet: 'm1_full',
+      starterHeroes: ['jinge'],
+      starterRunes: ['rune_overcharge_amp'],
+      weeklyMutators: ['mut_overcharge_tide'],
+    }).getSnapshot();
+    expect(computeOverchargeBonusPct(ocSnap, 15)).toBe(21); // 1.5 * 14% = 21%
+    expect(computeOverchargeBonusPct(ocSnap, 65)).toBe(91); // 6.5 * 14% = 91%
+
+    // 2) LiveUltTactics tracks execHits (<=45%), shellHits (>=70%) & willTriggerAftershock
+    const baseExecSim = new RunelineSim(181002, {
+      waveSet: 'm1_full',
+      starterHeroes: ['jinge'],
+      weeklyMutators: ['mut_execution_window', 'mut_aftershock_pulse'],
+    });
+    baseExecSim.issueCommand({ type: 'start_wave' });
+    baseExecSim.step(90);
+    const baseExecSnap = baseExecSim.getSnapshot();
+    const templateEnemy = baseExecSnap.enemies[0]!;
+    const fakeEnemies: EnemyState[] = [
+      { ...templateEnemy, id: 901, x: 300, y: 300, hp: 45, maxHp: 100, shield: 0, maxShield: 0 }, // exact 0.45 boundary -> execHits
+      { ...templateEnemy, id: 902, x: 310, y: 300, hp: 70, maxHp: 100, shield: 0, maxShield: 0 }, // exact 0.70 boundary -> shellHits
+      { ...templateEnemy, id: 903, x: 305, y: 300, hp: 55, maxHp: 100, shield: 0, maxShield: 0 }, // mid-band (neither)
+    ];
+    const execSnap = { ...baseExecSnap, enemies: fakeEnemies };
+    const tBoth = evaluateLiveUltTactics(
+      execSnap,
+      makePreview({ slotIndex: 0, x: 300, y: 300, radius: 90, grade: 'perfect', hitCount: 3 }),
+    );
+    expect(tBoth.hasExecWindowMut).toBe(true);
+    expect(tBoth.execHits).toBe(1);
+    expect(tBoth.shellHits).toBe(1);
+    expect(tBoth.willTriggerAftershock).toBe(true);
+
+    // pact_dual_echo also enables willTriggerAftershock without mut_aftershock_pulse
+    const pactEchoTactics = evaluateLiveUltTactics(
+      { ...execSnap, weeklyMutators: [], endlessPacts: ['pact_dual_echo'] },
+      makePreview({ slotIndex: 0, x: 300, y: 300, radius: 90, grade: 'perfect', hitCount: 3 }),
+    );
+    expect(pactEchoTactics.willTriggerAftershock).toBe(true);
+
+    const tShellOnly = evaluateLiveUltTactics(
+      { ...baseExecSnap, enemies: [fakeEnemies[1]!] },
+      makePreview({ slotIndex: 0, x: 300, y: 300, radius: 90, grade: 'good', hitCount: 2 }),
+    );
+    expect(tShellOnly.execHits).toBe(0);
+    expect(tShellOnly.shellHits).toBe(1);
+    expect(tShellOnly.willTriggerAftershock).toBe(false);
+
+    // 3) Map #1 Ascension leyline_tri_balance: predictTriBalanceAfterMove (incl. neutral-fit negative case!) & formatPrepSwapHint & inspector chip
+    // qingya_trail slots: 0=highland, 1=choke, 2=spring, 3=highland, 4=choke, 5=spring
+    const triSim = new RunelineSim(181003, {
+      mapId: 'qingya_trail',
+      difficulty: 'ink_tribulation',
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['jinge', 'linyan', 'chizhu'], // start on 0(highland), 1(choke), 2(spring)
+    });
+    // Swap slot 1 (linyan) -> slot 5 (spring) and slot 2 (chizhu) -> slot 3 (highland), leaving choke empty!
+    expect(triSim.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 5 })).toBe(true);
+    expect(triSim.issueCommand({ type: 'swap_slot', fromSlot: 2, toSlot: 3 })).toBe(true);
+    const triMissingSnap = triSim.getSnapshot();
+    const triStat = getTriBalanceStatus(triMissingSnap)!;
+    expect(triStat.active).toBe(false);
+    expect(triStat.missing).toEqual(['choke']);
+    // Placing neutral-fit hero (jinge is single-target -> choke neutral!) onto missing choke slot 1 MUST NOT activate Tri-Balance!
+    expect(predictTriBalanceAfterMove(triMissingSnap, 'jinge', 1, null, null)).toBeNull();
+    // Moving chizhu (choke-ideal) from slot 3 (highland, jinge still holds slot 0 highland) -> slot 1 (choke) activates Tri-Balance!
+    expect(predictTriBalanceAfterMove(triMissingSnap, 'chizhu', 1, 3, null)).toBe('activates');
+    const triActivateHint = formatPrepSwapHint(triMissingSnap, 3, null, 1)!;
+    expect(triActivateHint).toContain('✦立启三才镇岳阵');
+    expect(triActivateHint).not.toContain('·启三才'); // no duplicate suffix in hint!
+    expect(describeActiveMapLeylineForSlot(triMissingSnap, 0)?.tone).toBe('warn');
+
+    // Now execute the move -> Tri-Balance active; moving slot 1 (only choke) back to empty slot 3 breaks it!
+    expect(triSim.issueCommand({ type: 'swap_slot', fromSlot: 3, toSlot: 1 })).toBe(true);
+    const triActiveSnap = triSim.getSnapshot();
+    expect(getTriBalanceStatus(triActiveSnap)?.active).toBe(true);
+    expect(predictTriBalanceAfterMove(triActiveSnap, 'chizhu', 3, 1, null)).toBe('breaks');
+    expect(formatPrepSwapHint(triActiveSnap, 1, null, 3)).toContain('⚠将断三才镇岳阵');
+    expect(describeActiveMapLeylineForSlot(triActiveSnap, 0)?.tone).toBe('active');
+
+    // 4) describeSwapFitBadge surfaces compact ⇄镜映 and 启三才 / ⚠断三才 tags
+    expect(
+      describeSwapFitBadge('jinge', 'highland', 'normal', false, undefined, undefined, [], false, false, true, null)
+        .label,
+    ).toBe('✦绝配·⇄镜映');
+    expect(
+      describeSwapFitBadge('chizhu', 'spring', 'ink_tribulation', false, undefined, undefined, [], false, false, false, 'activates')
+        .label,
+    ).toBe('适配·启三才');
+    expect(
+      describeSwapFitBadge('chizhu', 'choke', 'ink_tribulation', false, undefined, undefined, [], false, false, false, 'breaks')
+        .tone,
+    ).toBe('mismatch');
   });
 });

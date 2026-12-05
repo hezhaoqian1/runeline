@@ -831,6 +831,51 @@ body {
   transition: width 0.08s linear;
 }
 
+.boss-threshold-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.boss-threshold-tick {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 2px;
+  transform: translateX(-1px);
+  z-index: 2;
+}
+
+.boss-threshold-tick.exec-tick {
+  background: #ffd166;
+  box-shadow: 0 0 4px rgba(255, 209, 102, 0.85);
+}
+
+.boss-threshold-tick.exec-tick.lit {
+  width: 2.5px;
+  background: #fff3b0;
+  box-shadow: 0 0 7px rgba(255, 214, 102, 1);
+}
+
+.boss-threshold-tick.shell-tick {
+  background: rgba(246, 240, 224, 0.78);
+  box-shadow: 0 0 2px rgba(26, 23, 19, 0.65);
+}
+
+.boss-threshold-tick.shell-tick.lit {
+  background: #f6efe2;
+}
+
+.boss-threshold-tick.shadow-tick {
+  background: #c77dff;
+  box-shadow: 0 0 4px rgba(199, 125, 255, 0.85);
+}
+
+.boss-bar.exec-window-open:not(.telegraphing) {
+  border-color: #c84b18;
+  box-shadow: 0 0 14px rgba(217, 107, 8, 0.45);
+}
+
 .boss-telegraph {
   margin-top: 4px;
   font-size: 0.82em;
@@ -7016,9 +7061,99 @@ body {
 }
 
 .reward-fit-tag.tone-warn {
-  background: rgba(200, 138, 28, 0.18);
-  color: #7c4c00;
-  border: 1px solid rgba(200, 138, 28, 0.5);
+  background: rgba(196, 66, 28, 0.16);
+  color: #8f2d14;
+  border: 1px solid rgba(196, 66, 28, 0.55);
+}
+
+/* M18-10: 2-Second Reward Card Clarity & Tactical Ult/Leyline Feedback */
+.reward-card.fit-warn {
+  border-style: dashed;
+  border-color: rgba(176, 98, 28, 0.58);
+  background: linear-gradient(180deg, rgba(249, 243, 232, 0.9), rgba(240, 232, 216, 0.86));
+  opacity: 0.9;
+}
+
+.reward-card.fit-warn:hover,
+.reward-card.fit-warn:focus-visible {
+  opacity: 1;
+  border-style: solid;
+}
+
+.pact-cost-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  background: rgba(183, 50, 34, 0.08);
+  border-left: 3px solid #b73222;
+  border-radius: 4px;
+  padding: 4px 7px;
+  color: #7c2419;
+  font-weight: 600;
+}
+
+.pact-cost-badge {
+  flex-shrink: 0;
+  font-size: 0.88em;
+  font-weight: 800;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: #b73222;
+  color: #fff9f0;
+  line-height: 1.4;
+}
+
+.slot-card.timing-exec {
+  border-color: #c84b18;
+  background: rgba(255, 245, 236, 0.98);
+  box-shadow: 0 0 16px rgba(217, 107, 8, 0.62);
+  transform: translateY(-4px);
+}
+
+.ready-badge.exec {
+  color: #b83d14;
+  font-weight: 800;
+}
+
+.ready-badge.shell-warn {
+  color: #8a5d1c;
+  font-weight: 700;
+}
+
+.slot-payoff-pill.oc-cap {
+  color: #a64c00;
+}
+
+.slot-payoff-pill {
+  font-size: 0.94em;
+  letter-spacing: -0.2px;
+}
+
+.inspector-leyline-chip {
+  font-size: 0.78em;
+  line-height: 1.3;
+  font-weight: 700;
+  padding: 3px 7px;
+  border-radius: 4px;
+  margin-bottom: 4px;
+}
+
+.inspector-leyline-chip.tone-active {
+  background: rgba(31, 138, 140, 0.14);
+  color: #0e5f61;
+  border-left: 3px solid #1f8a8c;
+}
+
+.inspector-leyline-chip.tone-warn {
+  background: rgba(200, 120, 20, 0.14);
+  color: #854800;
+  border-left: 3px solid #c87814;
+}
+
+.inspector-leyline-chip.tone-info {
+  background: rgba(141, 128, 106, 0.12);
+  color: #5a4f40;
+  border-left: 3px solid #8d806a;
 }
 
 .reward-tier-bonus {
@@ -7099,4 +7234,72 @@ body {
   background: linear-gradient(135deg, #b82a1a, #c88a1c);
   border: 1px solid #7e1c11;
   white-space: nowrap;
+}
+
+@media (max-width: 520px) {
+  .reward-scroll {
+    padding: 10px 10px 12px;
+    gap: 6px;
+  }
+
+  .reward-scroll .choice-head {
+    gap: 6px;
+  }
+
+  .reward-scroll .choice-head h2 {
+    font-size: 1.06em;
+  }
+
+  .reward-scroll .choice-sub {
+    font-size: 0.74em;
+    line-height: 1.25;
+  }
+
+  .reward-context-strip {
+    padding: 5px 6px;
+    gap: 4px;
+  }
+
+  .reward-context-strip .ctx-pill {
+    font-size: 0.71em;
+    padding: 2px 5px;
+  }
+
+  .reward-grid {
+    gap: 7px;
+  }
+
+  .reward-card {
+    padding: 8px 9px;
+    gap: 4px;
+    min-height: 0;
+  }
+
+  .reward-title {
+    font-size: 0.96em;
+  }
+
+  .reward-headline {
+    font-size: 0.84em;
+    padding: 4px 7px;
+    line-height: 1.25;
+  }
+
+  .reward-tier-bonus,
+  .reward-impact {
+    font-size: 0.74em;
+    padding: 3px 6px;
+    line-height: 1.24;
+  }
+
+  .reward-ult-line,
+  .reward-caveat,
+  .pact-cost-line {
+    font-size: 0.72em;
+    line-height: 1.22;
+  }
+
+  .reward-foot {
+    display: none;
+  }
 }
