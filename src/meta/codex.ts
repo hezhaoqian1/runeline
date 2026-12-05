@@ -104,7 +104,11 @@ export type AchievementId =
   | 'ach_all_maps_abyss'
   | 'ach_endless_60'
   | 'ach_boss_breaker_25'
-  | 'ach_codex_80';
+  | 'ach_codex_80'
+  | 'ach_mirror_crossing_abyss'
+  | 'ach_mirror_crossing_endless_40'
+  | 'ach_weekly_veteran_3'
+  | 'ach_rune_grandmaster_50';
 
 export interface AchievementDef {
   readonly id: AchievementId;
@@ -130,6 +134,7 @@ export interface AchievementEvalContext {
   readonly liveHasSixSynergy?: boolean;
   readonly liveRunPactCount?: number;
   readonly liveEndlessWave?: number;
+  readonly liveMapId?: MapId;
 }
 
 export interface CodexBucketCount {
@@ -598,6 +603,39 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     shardReward: 80,
     icon: '典',
   },
+  // Block 27: 4 Balanced Map #5 & Mastery Hall Achievements (30 -> 34, 1720 -> 2000 ink shards)
+  {
+    id: 'ach_mirror_crossing_abyss',
+    category: 'campaign',
+    title: '镜湖破绝',
+    desc: '通关第 5 山道「镜湖双渡」3 层·绝境第 30 波',
+    shardReward: 80,
+    icon: '湖',
+  },
+  {
+    id: 'ach_mirror_crossing_endless_40',
+    category: 'endless',
+    title: '双渡余潮',
+    desc: '在第 5 山道「镜湖双渡」无尽余潮抵达第 40 波',
+    shardReward: 60,
+    icon: '澜',
+  },
+  {
+    id: 'ach_weekly_veteran_3',
+    category: 'mastery',
+    title: '三周封山',
+    desc: '累计通关 3 个不同周次的「每周挑战」第 30 波',
+    shardReward: 70,
+    icon: '勋',
+  },
+  {
+    id: 'ach_rune_grandmaster_50',
+    category: 'collection',
+    title: '半百符尊',
+    desc: '符文图鉴累计点亮达到 50 枚',
+    shardReward: 70,
+    icon: '尊',
+  },
 ];
 
 export const ALL_ACHIEVEMENT_IDS: readonly AchievementId[] = ACHIEVEMENTS.map((a) => a.id);
@@ -711,7 +749,12 @@ export function evaluateAchievements(
   const clearedMaps = getClearedMapSet(data);
   const clearedDiffKeys = new Set<string>(data.clearedDifficulties);
   const hasDailyVictory = Object.values(data.dailyRecords).some((r) => r.victory);
-  const hasWeeklyVictory = Object.values(data.weeklyRecords).some((r) => r.victory);
+  const weeklyVictoryCount = Object.values(data.weeklyRecords).filter((r) => r.victory).length;
+  const hasWeeklyVictory = weeklyVictoryCount >= 1;
+  const mirrorEndlessBest = Math.max(
+    data.bestEndlessByMap?.mirror_crossing ?? 0,
+    ctx?.liveMapId === 'mirror_crossing' ? (ctx?.liveEndlessWave ?? 0) : 0,
+  );
 
   const checks: Readonly<Record<AchievementId, boolean>> = {
     ach_first_blood: data.bestWave >= 2 || data.victories >= 1 || (ctx?.liveWaveCleared ?? 0) >= 1,
@@ -746,6 +789,10 @@ export function evaluateAchievements(
     ach_endless_60: Math.max(data.bestEndlessWave, ctx?.liveEndlessWave ?? 0) >= 60,
     ach_boss_breaker_25: data.totalBossInterrupts >= 25,
     ach_codex_80: summary.totalDiscovered >= 80,
+    ach_mirror_crossing_abyss: clearedDiffKeys.has('mirror_crossing:abyss_seal'),
+    ach_mirror_crossing_endless_40: mirrorEndlessBest >= 40,
+    ach_weekly_veteran_3: weeklyVictoryCount >= 3,
+    ach_rune_grandmaster_50: summary.runes.discovered >= 50,
   };
 
   return ACHIEVEMENTS.filter((def) => !existing.has(def.id) && checks[def.id]);
@@ -896,6 +943,34 @@ function computeAchievementProgress(
     case 'ach_codex_80': {
       const cur = Math.min(80, summary.totalDiscovered);
       return { text: `全图鉴点亮 ${cur} / 80 项`, ratio: cur / 80 };
+    }
+    case 'ach_mirror_crossing_abyss': {
+      const keys = new Set(data.clearedDifficulties);
+      if (keys.has('mirror_crossing:abyss_seal')) {
+        return { text: '已达成', ratio: 1 };
+      }
+      if (keys.has('mirror_crossing:ink_tribulation')) {
+        return { text: '已渡镜湖墨劫 · 待破 3 层·绝境', ratio: 0.66 };
+      }
+      if (keys.has('mirror_crossing:normal')) {
+        return { text: '已通镜湖寻常 · 待破 3 层·绝境', ratio: 0.33 };
+      }
+      return { text: '在「镜湖双渡」通关 3 层·绝境即可达成', ratio: 0 };
+    }
+    case 'ach_mirror_crossing_endless_40': {
+      const raw = data.bestEndlessByMap?.mirror_crossing ?? 0;
+      const cur = raw >= 31 ? Math.min(40, raw) : 0;
+      return cur > 0
+        ? { text: `镜湖无尽最高第 ${cur} / 40 波`, ratio: Math.min(0.95, (cur - 30) / 10) }
+        : { text: '在「镜湖双渡」无尽余潮抵达第 40 波', ratio: 0 };
+    }
+    case 'ach_weekly_veteran_3': {
+      const cur = Math.min(3, Object.values(data.weeklyRecords).filter((r) => r.victory).length);
+      return { text: `已通关 ${cur} / 3 周每周挑战`, ratio: cur / 3 };
+    }
+    case 'ach_rune_grandmaster_50': {
+      const cur = Math.min(50, summary.runes.discovered);
+      return { text: `已点亮 ${cur} / 50 枚符文`, ratio: cur / 50 };
     }
   }
 }

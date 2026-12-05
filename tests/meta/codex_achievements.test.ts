@@ -77,15 +77,15 @@ function makeBaseSnapshot(seed = 10101): { sim: RunelineSim; snap: SimSnapshot }
 }
 
 describe('M10-1: Full discovery codex & achievements data layer', () => {
-  it('covers all codex items (21 heroes + 52 runes + 18 enemies + 10 pacts = 101) and 30 achievements with complete metadata', () => {
+  it('covers all codex items (21 heroes + 52 runes + 18 enemies + 10 pacts = 101) and 34 achievements with complete metadata', () => {
     expect(ALL_HERO_IDS.length).toBe(21);
     expect(ALL_RUNE_IDS.length).toBe(52);
     expect(ALL_ENEMY_IDS.length).toBe(18);
     expect(REGULAR_ENEMY_IDS.length).toBe(12);
     expect(BOSS_ENEMY_IDS.length).toBe(6);
     expect(ALL_ENDLESS_PACT_IDS.length).toBe(10);
-    expect(ACHIEVEMENTS.length).toBe(30);
-    expect(new Set(ALL_ACHIEVEMENT_IDS).size).toBe(30);
+    expect(ACHIEVEMENTS.length).toBe(34);
+    expect(new Set(ALL_ACHIEVEMENT_IDS).size).toBe(34);
 
     for (const enemyId of ALL_ENEMY_IDS) {
       const meta = ENEMY_CODEX_META[enemyId];
@@ -112,7 +112,7 @@ describe('M10-1: Full discovery codex & achievements data layer', () => {
     expect(summary.totalItems).toBe(101);
     expect(summary.totalDiscovered).toBe(0);
     expect(summary.maps).toEqual({ discovered: 0, total: 5 });
-    expect(summary.achievementsTotal).toBe(30);
+    expect(summary.achievementsTotal).toBe(34);
     expect(summary.achievementsUnlocked).toBe(0);
   });
 
@@ -586,8 +586,8 @@ describe('M10-1: Full discovery codex & achievements data layer', () => {
 
     // Achievements subtab: unlocked + locked filters + ink shard summary + progress bars
     const achAllHtml = renderMetaModalBody(buildView('achievements', { achievementFilter: 'all' }));
-    expect(achAllHtml).toContain('成就殿堂：已达成 1 / 30 项');
-    expect(achAllHtml).toContain('已领成就墨晶 25 / 1720');
+    expect(achAllHtml).toContain('成就殿堂：已达成 1 / 34 项');
+    expect(achAllHtml).toContain('已领成就墨晶 25 / 2000');
     expect(achAllHtml).toContain('初试锋芒');
     expect(achAllHtml).toContain('累计破招 1 / 5 次');
 

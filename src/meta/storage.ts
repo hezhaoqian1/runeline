@@ -2316,7 +2316,10 @@ export class MetaProgressStore {
         (!this.unlockedAchievementSet.has('ach_endless_40') && liveEndlessWave >= 40) ||
         (!this.unlockedAchievementSet.has('ach_endless_50') && liveEndlessWave >= 50) ||
         (!this.unlockedAchievementSet.has('ach_endless_twin_boss') && liveEndlessWave >= 51) ||
-        (!this.unlockedAchievementSet.has('ach_endless_60') && liveEndlessWave >= 60);
+        (!this.unlockedAchievementSet.has('ach_endless_60') && liveEndlessWave >= 60) ||
+        (!this.unlockedAchievementSet.has('ach_mirror_crossing_endless_40') &&
+          snapshot.mapId === 'mirror_crossing' &&
+          liveEndlessWave >= 40);
       if (!mayUnlockLiveOnly) {
         return EMPTY_LIVE_DISCOVERY;
       }
@@ -2356,6 +2359,7 @@ export class MetaProgressStore {
       liveHasSixSynergy: hasSixSynergyNow,
       liveRunPactCount: snapshot.endlessPacts.length,
       liveEndlessWave,
+      liveMapId: snapshot.mapId,
     };
 
     const newlyUnlockedAchievements = evaluateAchievements(candidateData, evalCtx);
