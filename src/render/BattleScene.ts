@@ -183,6 +183,7 @@ export class BattleScene extends Phaser.Scene {
   private barArmorBuf: number[] = [];
   private barShieldBuf: number[] = [];
   private setupMarkBuf: number[] = [];
+  private execMarkBuf: number[] = [];
   private activeChargerBuf: number[] = [];
   private cachedPrepCueKey = '';
   private cachedPrepCueMask = 0;
@@ -451,6 +452,7 @@ export class BattleScene extends Phaser.Scene {
       this.barArmorBuf = [];
       this.barShieldBuf = [];
       this.setupMarkBuf = [];
+      this.execMarkBuf = [];
       this.activeChargerBuf = [];
       this.cachedPrepCueKey = '';
       this.cachedPrepCueMask = 0;
@@ -1894,15 +1896,18 @@ export class BattleScene extends Phaser.Scene {
       }
 
       // Outer golden overcharge arc when holding >100 energy
+      let isFullOvercharge = false;
       if (hero.energy > hero.maxEnergy + 0.5 && hero.maxOvercharge > hero.maxEnergy) {
         const ocRatio = Math.min(
           1,
           (hero.energy - hero.maxEnergy) / (hero.maxOvercharge - hero.maxEnergy),
         );
-        const isFullOc = ocRatio >= 0.999;
-        const ocSpan = isFullOc ? Math.PI * 2 : Math.PI * 2 * ocRatio;
+        isFullOvercharge = ocRatio >= 0.999 || hero.energy >= hero.maxOvercharge - 2;
+        const ocSpan = isFullOvercharge ? Math.PI * 2 : Math.PI * 2 * ocRatio;
         const fullOcSegs = this.arcSegs(28);
-        const ocSegs = isFullOc ? fullOcSegs : Math.max(4, Math.ceil((ocSpan / (Math.PI * 2)) * fullOcSegs));
+        const ocSegs = isFullOvercharge
+          ? fullOcSegs
+          : Math.max(4, Math.ceil((ocSpan / (Math.PI * 2)) * fullOcSegs));
         g.lineStyle(2.6, GOLD_PERFECT, 0.92);
         this.strokeArcPoly(
           g,
@@ -1912,7 +1917,7 @@ export class BattleScene extends Phaser.Scene {
           -Math.PI / 2,
           -Math.PI / 2 + ocSpan,
           ocSegs,
-          isFullOc,
+          isFullOvercharge,
         );
       }
 
@@ -1940,7 +1945,8 @@ export class BattleScene extends Phaser.Scene {
 
       if (snapshot.phase === 'wave' && hero.energy >= hero.maxEnergy) {
         const pulse = 40 + 5.5 * (0.5 + 0.5 * Math.sin(this.pulseTime * 7));
-        g.lineStyle(2.4, pal.hex, 0.78);
+        // Switch the single ready pulse ring to crisp warm amber-gold when at full overcharge (满蓄) — zero double-ring collision!
+        g.lineStyle(isFullOvercharge ? 2.8 : 2.4, isFullOvercharge ? 0xe88a1e : pal.hex, isFullOvercharge ? 0.88 : 0.78);
         this.strokeArcPoly(g, hero.x, hero.y, pulse, 0, Math.PI * 2, this.arcSegs(28), true);
       }
     }
@@ -2091,6 +2097,7 @@ export class BattleScene extends Phaser.Scene {
     this.barArmorBuf.length = 0;
     this.barShieldBuf.length = 0;
     this.setupMarkBuf.length = 0;
+    this.execMarkBuf.length = 0;
     this.activeChargerBuf.length = 0;
 
     let shieldRimIdx = 0;
@@ -2251,6 +2258,14 @@ export class BattleScene extends Phaser.Scene {
         this.setupMarkBuf.push(mx, my, sz);
       }
 
+      // Crisp vermilion-gold execution chevron on <=45% HP Bosses/Elites under mut_execution_window (zero-alloc)
+      if (hasExecMut && (e.isBoss || e.isElite) && e.maxHp > 0 && e.hp / e.maxHp <= 0.45) {
+        const ex = e.x - barW * 0.5 - (e.isBoss ? 10 : 7.5);
+        const ey = barY + 2;
+        const esz = e.isBoss ? 6.4 : 4.8;
+        this.execMarkBuf.push(ex, ey, esz);
+      }
+
       if (e.hp < e.maxHp || e.shield > 0 || e.isBoss || e.isElite || isBrute) {
         const hpRatio = Math.max(0, Math.min(1, e.hp / e.maxHp));
         // On dense 150+ enemy swarms, omit outer bar frames & thin armor micro-bars on regular trash mobs to cut Graphics fillRect geometry nearly in half
@@ -2293,6 +2308,22 @@ export class BattleScene extends Phaser.Scene {
     this.flushRectBatch(bars, this.barDangerBuf, DANGER_RED, 1);
     this.flushRectBatch(bars, this.barArmorBuf, 0xe8b84b, 0.95);
     this.flushRectBatch(bars, this.barShieldBuf, 0x6fe6df, 0.95);
+    if (this.execMarkBuf.length > 0) {
+      bars.fillStyle(0xd96b08, setupPulse);
+      bars.lineStyle(1.4, 0xfff3b0, 0.95);
+      for (let i = 0; i < this.execMarkBuf.length; i += 3) {
+        const mx = this.execMarkBuf[i]!;
+        const my = this.execMarkBuf[i + 1]!;
+        const sz = this.execMarkBuf[i + 2]!;
+        bars.beginPath();
+        bars.moveTo(mx - sz, my - sz * 0.65);
+        bars.lineTo(mx + sz, my - sz * 0.65);
+        bars.lineTo(mx, my + sz * 0.85);
+        bars.closePath();
+        bars.fillPath();
+        bars.strokePath();
+      }
+    }
     if (this.setupMarkBuf.length > 0) {
       bars.fillStyle(GOLD_PERFECT, setupPulse);
       bars.lineStyle(1.5, 0x1f8a8c, 0.95);

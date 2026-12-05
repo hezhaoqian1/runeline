@@ -1365,4 +1365,162 @@ describe('M5-2: Post-wave 3-choose-1 2-second readability preview & live impact 
     };
     expect(computeRewardImpact(firstStrikeRune, highPenSnap).text).toContain('上限100%');
   });
+
+  it('M18-11: completes 16/16 mutator preview parity (mut_ascendant_stars, mut_ideal_resonance, mut_status_amplify burn/debuff/frost+pact, mut_bastion_fervor)', () => {
+    const mkRune = (runeId: RuneId): RewardChoice => ({
+      index: 0,
+      kind: 'rune',
+      runeId,
+      title: RUNE_DEFS[runeId].name,
+      badge: '灵品符文',
+      color: RUNE_DEFS[runeId].color,
+      headline: RUNE_DEFS[runeId].shortEffect,
+      subline: RUNE_DEFS[runeId].desc,
+      willStarUp: null,
+      synergyDeltas: [],
+    });
+
+    // 1) mut_ascendant_stars full numerical linkage on both star-up hero & rune_star_resonance
+    const ascStarsSnap = new RunelineSim(181101, {
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['jinge', 'jinge', 'jinge'],
+      weeklyMutators: ['mut_ascendant_stars'],
+    }).getSnapshot();
+    const starUpHero: RewardChoice = {
+      index: 0,
+      kind: 'hero',
+      heroId: 'jinge',
+      title: '金戈',
+      badge: '★ 升至3星',
+      color: 'gold',
+      headline: '',
+      subline: '',
+      willStarUp: 3,
+      synergyDeltas: [],
+    };
+    expect(computeRewardImpact(starUpHero, ascStarsSnap).text).toContain(
+      '联动星芒齐辉（非散阵大招+35%/普攻+12%/攻速+10%）',
+    );
+    expect(computeRewardImpact(mkRune('rune_star_resonance'), ascStarsSnap).text).toContain(
+      '联动星芒齐辉（非散阵大招+35%/普攻+12%/攻速+10%）',
+    );
+
+    // 2) mut_ideal_resonance linkage ONLY when ideal-resonant hero occupies terrain (never on neutral/non-ideal!) + rune_tri_terrain
+    const idealResSnap = new RunelineSim(181102, {
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['jinge', 'chizhu'], // slot 0 highland (jinge ideal), slot 1 choke (chizhu ideal)
+      weeklyMutators: ['mut_ideal_resonance'],
+    }).getSnapshot();
+    const newSpringHero: RewardChoice = {
+      index: 0,
+      kind: 'hero',
+      heroId: 'linyan',
+      title: '凛砚',
+      badge: '招募英雄',
+      color: 'cyan',
+      headline: '',
+      subline: '',
+      willStarUp: null,
+      synergyDeltas: [],
+    };
+    expect(computeRewardImpact(newSpringHero, idealResSnap).text).toContain('联动地脉同调');
+    expect(computeRewardImpact(mkRune('rune_highland_crown'), idealResSnap).text).toContain(
+      '联动地脉同调（绝配+12%暴击/+15%穿甲/+10%回能）',
+    );
+    expect(computeRewardImpact(mkRune('rune_tri_terrain'), idealResSnap).text).toContain(
+      '联动地脉同调（2名绝配）',
+    );
+    const terrainPact: RewardChoice = {
+      index: 0,
+      kind: 'pact',
+      pactId: 'pact_terrain_resonance',
+      title: '山河共鸣',
+      badge: '无尽奇策',
+      color: 'gold',
+      headline: '',
+      subline: '',
+      willStarUp: null,
+      synergyDeltas: [],
+    };
+    expect(computeRewardImpact(terrainPact, idealResSnap).text).toContain('联动地脉同调');
+
+    // Negative guard: non-ideal heroes (chizhu on highland is good, jinge on choke is neutral) MUST NOT claim 联动地脉同调 or inflate fitTag!
+    const nonIdealSnap = new RunelineSim(181105, {
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['chizhu', 'jinge'], // slot 0 highland (chizhu=good), slot 1 choke (jinge=neutral!)
+      weeklyMutators: ['mut_ideal_resonance'],
+    }).getSnapshot();
+    expect(computeRewardImpact(mkRune('rune_highland_crown'), nonIdealSnap).text).not.toContain('联动地脉同调');
+    expect(formatRewardCardDisplay(mkRune('rune_highland_crown'), nonIdealSnap).fitTag.label).toBe('✓ 立即可用');
+    expect(computeRewardImpact(mkRune('rune_choke_furnace'), nonIdealSnap).text).not.toContain('联动地脉同调');
+    expect(computeRewardImpact(terrainPact, nonIdealSnap).text).not.toContain('联动地脉同调');
+
+    // 3) mut_status_amplify: burn DoT +25% (NOT rune_burn_catalyst direct-hit!), debuff +40%/+10%, frost CC resist warn & pure armor-break pact!
+    const statusAmpSnap = new RunelineSim(181103, {
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['chizhu', 'linyan', 'jinge'],
+      weeklyMutators: ['mut_status_amplify'],
+    }).getSnapshot();
+    expect(computeRewardImpact(mkRune('rune_cinder_oil'), statusAmpSnap).text).toContain(
+      '联动蚀墨烈痕（灼烧+25%）',
+    );
+    // Negative guard: rune_burn_catalyst is vsBurningDamageMult direct-hit only, MUST NOT claim 灼烧+25% or inflate fitTag!
+    const catalystImpact = computeRewardImpact(mkRune('rune_burn_catalyst'), statusAmpSnap);
+    expect(catalystImpact.text).not.toContain('联动蚀墨烈痕');
+    expect(formatRewardCardDisplay(mkRune('rune_burn_catalyst'), statusAmpSnap).fitTag.label).toBe('✓ 立即可用');
+    expect(computeRewardImpact(mkRune('rune_debuff_surge'), statusAmpSnap).text).toContain(
+      '联动蚀墨烈痕（破防时长+40%/直伤+10%）',
+    );
+    const frostImpact = computeRewardImpact(mkRune('rune_deep_frost'), statusAmpSnap);
+    expect(frostImpact.text).toContain(' · ⚠ 蚀墨烈痕敌控抗+15%');
+    expect(frostImpact.text).not.toContain('）（⚠');
+    const frostPact: RewardChoice = {
+      index: 0,
+      kind: 'pact',
+      pactId: 'pact_frost_shatter',
+      title: '镇煞玄镜',
+      badge: '无尽奇策',
+      color: 'cyan',
+      headline: '',
+      subline: '',
+      willStarUp: null,
+      synergyDeltas: [],
+    };
+    expect(computeRewardImpact(frostPact, statusAmpSnap).text).toContain('⚠ 蚀墨烈痕敌控抗+15%');
+    // Pure armor-break squad (jinge only, 0 frost) gets positive debuff linkage rather than CC-resist warning
+    const armorBreakOnlySnap = new RunelineSim(181106, {
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['jinge'],
+      weeklyMutators: ['mut_status_amplify'],
+    }).getSnapshot();
+    expect(computeRewardImpact(frostPact, armorBreakOnlySnap).text).toContain('联动蚀墨烈痕破防+40%');
+
+    // 4) mut_bastion_fervor linkage on rune_shield_bulwark (only when shield source exists) & rune_ult_shield
+    const fervorSnap = new RunelineSim(181104, {
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['luodun', 'jinge'],
+      weeklyMutators: ['mut_bastion_fervor'],
+    }).getSnapshot();
+    expect(computeRewardImpact(mkRune('rune_shield_bulwark'), fervorSnap).text).toContain(
+      '联动玄盾激锋（持盾叠攻速/暴击）',
+    );
+    expect(computeRewardImpact(mkRune('rune_ult_shield'), fervorSnap).text).toContain(
+      '联动玄盾激锋（持盾叠攻速/暴击）',
+    );
+    const noShieldFervorSnap = new RunelineSim(181107, {
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['chizhu'], // 0 shield source
+      weeklyMutators: ['mut_bastion_fervor'],
+    }).getSnapshot();
+    expect(computeRewardImpact(mkRune('rune_shield_bulwark'), noShieldFervorSnap).text).not.toContain(
+      '联动玄盾激锋',
+    );
+  });
 });

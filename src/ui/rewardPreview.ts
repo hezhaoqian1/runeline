@@ -26,7 +26,11 @@ import {
   type TerrainType,
   type WaveDef,
 } from '../sim';
-import { computeEffectiveOverchargeAmpPer10, getTriBalanceStatus } from './tacticalFeedback';
+import {
+  computeEffectiveOverchargeAmpPer10,
+  getTriBalanceStatus,
+  isSlotIdealResonant,
+} from './tacticalFeedback';
 
 export interface RewardImpactPill {
   readonly text: string;
@@ -949,7 +953,7 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       const mergesOnBoard = hasBoardStar1 || (choice.willStarUp === 3 && hasBoardStar2);
       const hasAscStars = snapshot.weeklyMutators.includes('mut_ascendant_stars');
       const ascStarSuffix = hasAscStars
-        ? ` · 联动${WEEKLY_MUTATOR_DEFS.mut_ascendant_stars.name}`
+        ? ` · 联动${WEEKLY_MUTATOR_DEFS.mut_ascendant_stars.name}（非散阵大招+35%/普攻+12%/攻速+10%）`
         : '';
       if (mergesOnBoard) {
         return {
@@ -1039,6 +1043,13 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
     if (mirrorPartnerName) {
       extraCues.push(`⇄可镜映(${mirrorPartnerName})`);
     }
+    if (snapshot.weeklyMutators.includes('mut_ideal_resonance') && openIdealCount > 0) {
+      extraCues.push(
+        extraCues.length === 0
+          ? '联动地脉同调（绝配+12%暴击/+15%穿甲/+10%回能）'
+          : '联动地脉同调',
+      );
+    }
     const extraStr = extraCues.length > 0 ? ` · ${extraCues.join(' · ')}` : '';
     return {
       text: `新上阵 (${snapshot.heroes.length + 1}/${snapshot.slots.length}) · 推荐「${recTerrain}」${openHint}${extraStr}`,
@@ -1106,38 +1117,52 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
     }
 
     // 3) Terrain-specific runes with exact hero names
+    const hasIdealResonance = snapshot.weeklyMutators.includes('mut_ideal_resonance');
+    const idealResFullNote = ' · 联动地脉同调（绝配+12%暴击/+15%穿甲/+10%回能）';
     if (runeId === 'rune_tri_terrain') {
+      const idealResCount = hasIdealResonance
+        ? snapshot.heroes.filter((h) => isSlotIdealResonant(snapshot, h.slotIndex)).length
+        : 0;
+      const triIdealNote =
+        idealResCount > 0 ? ` · 联动地脉同调（${idealResCount}名绝配）` : '';
       return {
-        text: `当前覆盖：高台 ${highland} / 隘口 ${choke} / 泉眼 ${spring}`,
+        text: `当前覆盖：高台 ${highland} / 隘口 ${choke} / 泉眼 ${spring}${triIdealNote}`,
         tone: highland + choke + spring > 0 ? 'good' : 'neutral',
       };
     }
     if (eff.highlandDamageBonus || eff.highlandExtraRange) {
-      const ids = snapshot.heroes.filter((h) => h.terrain === 'highland').map((h) => h.id);
+      const hiHeroes = snapshot.heroes.filter((h) => h.terrain === 'highland');
+      const ids = hiHeroes.map((h) => h.id);
+      const hasHiIdeal =
+        hasIdealResonance && hiHeroes.some((h) => isSlotIdealResonant(snapshot, h.slotIndex));
       const leyNote =
         snapshot.activeMapLeyline?.id === 'leyline_highland_pierce' ? ' · 联动孤峰裂甲势' : '';
+      const idealNote = hasHiIdeal ? idealResFullNote : '';
       return ids.length > 0
-        ? { text: `当前高台受益：${ids.length} 名${formatHeroNameList(ids)}${leyNote}`, tone: 'good' }
+        ? { text: `当前高台受益：${ids.length} 名${formatHeroNameList(ids)}${leyNote}${idealNote}`, tone: 'good' }
         : { text: `当前高台 0 名（备战调位即可吃满）${leyNote}`, tone: 'warn' };
     }
     if (eff.chokeExtraAoe && !eff.knockbackMult) {
       const chokeHeroes = snapshot.heroes.filter((h) => h.terrain === 'choke');
       const splashIds = chokeHeroes.filter((h) => HERO_DEFS[h.id].splashRadius > 0).map((h) => h.id);
       const singleIds = chokeHeroes.filter((h) => HERO_DEFS[h.id].splashRadius <= 0).map((h) => h.id);
+      const hasChokeIdeal =
+        hasIdealResonance && chokeHeroes.some((h) => isSlotIdealResonant(snapshot, h.slotIndex));
       const leyNote =
         snapshot.activeMapLeyline?.id === 'leyline_spiral_vortex' ? ' · 联动墨涡聚势流' : '';
+      const idealNote = hasChokeIdeal ? idealResFullNote : '';
       if (chokeHeroes.length === 0) {
         return { text: `当前隘口 0 名（备战调位溅射将即可吃满）${leyNote}`, tone: 'warn' };
       }
       if (splashIds.length > 0 && singleIds.length > 0) {
         return {
-          text: `隘口溅射吃满 ${splashIds.length} 名${formatHeroNameList(splashIds)} · 仅大招受益 ${singleIds.length} 名${formatHeroNameList(singleIds)}${leyNote}`,
+          text: `隘口溅射吃满 ${splashIds.length} 名${formatHeroNameList(splashIds)} · 仅大招受益 ${singleIds.length} 名${formatHeroNameList(singleIds)}${leyNote}${idealNote}`,
           tone: 'good',
         };
       }
       if (splashIds.length > 0) {
         return {
-          text: `隘口溅射+大招吃满：${splashIds.length} 名${formatHeroNameList(splashIds)}${leyNote}`,
+          text: `隘口溅射+大招吃满：${splashIds.length} 名${formatHeroNameList(splashIds)}${leyNote}${idealNote}`,
           tone: 'good',
         };
       }
@@ -1147,14 +1172,18 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       };
     }
     if (eff.springExtraEnergy) {
-      const ids = snapshot.heroes.filter((h) => h.terrain === 'spring').map((h) => h.id);
+      const spHeroes = snapshot.heroes.filter((h) => h.terrain === 'spring');
+      const ids = spHeroes.map((h) => h.id);
+      const hasSpIdeal =
+        hasIdealResonance && spHeroes.some((h) => isSlotIdealResonant(snapshot, h.slotIndex));
       const links: string[] = [];
       if (snapshot.weeklyMutators.includes('mut_overcharge_tide')) links.push('蓄势潮涌');
       if (snapshot.activeMapLeyline?.id === 'leyline_spring_echo') links.push('幽泉回潮脉');
       const tideNote = links.length > 0 ? `（联动${links.join('+')}）` : '';
+      const idealNote = hasSpIdeal ? idealResFullNote : '';
       return ids.length > 0
         ? {
-            text: `当前泉眼受益：${ids.length} 名${formatHeroNameList(ids)} · 蓄势上限+10${tideNote}`,
+            text: `当前泉眼受益：${ids.length} 名${formatHeroNameList(ids)} · 蓄势上限+10${tideNote}${idealNote}`,
             tone: 'good',
           }
         : { text: `当前泉眼 0 名（备战可调位）· 全队蓄势+10${tideNote}`, tone: 'warn' };
@@ -1217,6 +1246,8 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
     // 5) Archetype / mechanic squad match counters with exact hero names
     const hasChainDetonation = snapshot.weeklyMutators.includes('mut_chain_detonation');
     const hasExecutionWindow = snapshot.weeklyMutators.includes('mut_execution_window');
+    const hasStatusAmplify = snapshot.weeklyMutators.includes('mut_status_amplify');
+    const hasBastionFervor = snapshot.weeklyMutators.includes('mut_bastion_fervor');
     if (eff.burnDamageMult || eff.extraBurnExplodeRatio || eff.vsBurningDamageMult) {
       const ids = snapshot.heroes.filter((h) => BURN_HERO_IDS.has(h.id)).map((h) => h.id);
       const suffix = eff.vsBurningDamageMult
@@ -1225,8 +1256,14 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
           ? ` · 穿甲+${Math.round(eff.armorPenetration * 100)}%`
           : '';
       const chainSuffix = hasChainDetonation ? ' · 联动蚀痕殉爆' : '';
+      // mut_status_amplify +25% applies to burn DoT only (not vsBurningDamageMult direct-hit rune_burn_catalyst)
+      const statusBurnSuffix =
+        hasStatusAmplify && Boolean(eff.burnDamageMult) ? ' · 联动蚀墨烈痕（灼烧+25%）' : '';
       if (ids.length > 0) {
-        return { text: `当前灼烧英雄：${ids.length} 名${formatHeroNameList(ids)}${suffix}${chainSuffix}`, tone: 'good' };
+        return {
+          text: `当前灼烧英雄：${ids.length} 名${formatHeroNameList(ids)}${suffix}${chainSuffix}${statusBurnSuffix}`,
+          tone: 'good',
+        };
       }
       if (eff.armorPenetration) {
         return {
@@ -1244,17 +1281,18 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         snapshot.synergies.some((s) => s.tag === '盾' && s.activeTier >= 2) ||
         snapshot.runeBonuses.waveStartShield > 0 ||
         snapshot.runeBonuses.perfectUltShield > 0;
+      const fervorSuffix = hasBastionFervor ? ' · 联动玄盾激锋（持盾叠攻速/暴击）' : '';
       if (snapshot.gateShield > 0) {
         return {
-          text: `当前阵眼 ${snapshot.gateShield} 盾立刻 +10%伤${ids.length > 0 ? ` · 护盾将${formatHeroNameList(ids)}` : ''}`,
+          text: `当前阵眼 ${snapshot.gateShield} 盾立刻 +10%伤${ids.length > 0 ? ` · 护盾将${formatHeroNameList(ids)}` : ''}${fervorSuffix}`,
           tone: 'good',
         };
       }
       if (ids.length > 0) {
-        return { text: `当前护盾将：${ids.length} 名${formatHeroNameList(ids)} · 盾上限+2`, tone: 'good' };
+        return { text: `当前护盾将：${ids.length} 名${formatHeroNameList(ids)} · 盾上限+2${fervorSuffix}`, tone: 'good' };
       }
       return hasShieldSource
-        ? { text: '已具盾脉/护盾符文供盾 · 持盾全队+10%伤 · 盾上限+2', tone: 'good' }
+        ? { text: `已具盾脉/护盾符文供盾 · 持盾全队+10%伤 · 盾上限+2${fervorSuffix}`, tone: 'good' }
         : { text: '当前无护盾来源（需搭配盾脉/筑盾英雄）· 盾上限+2', tone: 'warn' };
     }
     if (eff.vsUltSetupDamageMult) {
@@ -1283,9 +1321,13 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
     if (eff.controlDurationMult || eff.vsControlledDamageMult) {
       const ids = snapshot.heroes.filter((h) => FROST_CONTROL_HERO_IDS.has(h.id)).map((h) => h.id);
       const chainSuffix = hasChainDetonation ? ' · 联动蚀痕殉爆' : '';
+      const statusCcWarn = hasStatusAmplify ? ' · ⚠ 蚀墨烈痕敌控抗+15%' : '';
       return ids.length > 0
-        ? { text: `当前冰控英雄：${ids.length} 名${formatHeroNameList(ids)}（全队吃受控伤）${chainSuffix}`, tone: 'good' }
-        : { text: '当前冰控英雄 0 名（需搭配霜将）', tone: 'warn' };
+        ? {
+            text: `当前冰控英雄：${ids.length} 名${formatHeroNameList(ids)}（全队吃受控伤）${chainSuffix}${statusCcWarn}`,
+            tone: 'good',
+          }
+        : { text: `当前冰控英雄 0 名（需搭配霜将）${statusCcWarn}`, tone: 'warn' };
     }
     if (eff.knockbackMult) {
       const kbIds = snapshot.heroes.filter((h) => KNOCKBACK_HERO_IDS.has(h.id)).map((h) => h.id);
@@ -1318,7 +1360,7 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
     if (eff.highStarDamageMult) {
       const ids = snapshot.heroes.filter((h) => h.star >= 2).map((h) => h.id);
       const ascStarsNote = snapshot.weeklyMutators.includes('mut_ascendant_stars')
-        ? ` · 联动${WEEKLY_MUTATOR_DEFS.mut_ascendant_stars.name}`
+        ? ` · 联动${WEEKLY_MUTATOR_DEFS.mut_ascendant_stars.name}（非散阵大招+35%/普攻+12%/攻速+10%）`
         : '';
       return ids.length > 0
         ? { text: `当前 2★+ 英雄：${ids.length} 名${formatHeroNameList(ids)}立即吃满${ascStarsNote}`, tone: 'good' }
@@ -1412,8 +1454,9 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       } else if (hasBulwark) {
         synergyNote = '联动玄垣反震+10%伤';
       }
+      const fervorSuffix = hasBastionFervor ? ' · 联动玄盾激锋（持盾叠攻速/暴击）' : '';
       return {
-        text: `当前 ${snapshot.gateShield}/${curCap} 盾 · 护盾上限 ${curCap}→${nextCap} · ${synergyNote}`,
+        text: `当前 ${snapshot.gateShield}/${curCap} 盾 · 护盾上限 ${curCap}→${nextCap} · ${synergyNote}${fervorSuffix}`,
         tone: 'good',
       };
     }
@@ -1500,8 +1543,14 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
     if (eff.vsDebuffedDamageMult) {
       const ids = snapshot.heroes.filter((h) => DEBUFF_HERO_IDS.has(h.id)).map((h) => h.id);
       const chainSuffix = hasChainDetonation ? ' · 联动蚀痕殉爆' : '';
+      const statusDebuffSuffix = hasStatusAmplify
+        ? ' · 联动蚀墨烈痕（破防时长+40%/直伤+10%）'
+        : '';
       return ids.length > 0
-        ? { text: `当前破甲/易伤手：${ids.length} 名${formatHeroNameList(ids)}（追击+14%）${chainSuffix}`, tone: 'good' }
+        ? {
+            text: `当前破甲/易伤手：${ids.length} 名${formatHeroNameList(ids)}（追击+14%）${chainSuffix}${statusDebuffSuffix}`,
+            tone: 'good',
+          }
         : { text: '当前无破甲/易伤英雄（需搭配起手破防将）', tone: 'warn' };
     }
     if (eff.perfectUltEchoBuffSec) {
@@ -1798,6 +1847,15 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         const frostHeartWarn =
           snapshot.endlessAffixes.includes('frost_heart') ||
           snapshot.nextEndlessAffixes.includes('frost_heart');
+        const hasFrostEnabler = snapshot.heroes.some((h) => FROST_CONTROL_HERO_IDS.has(h.id));
+        const hasStatusAmp = snapshot.weeklyMutators.includes('mut_status_amplify');
+        const statusPactNote = hasStatusAmp
+          ? hasFrostEnabler
+            ? ' · ⚠ 蚀墨烈痕敌控抗+15%'
+            : enablers > 0
+              ? ' · 联动蚀墨烈痕破防+40%'
+              : ''
+          : '';
         if (enablers === 0) {
           return {
             text: '⚠ 场上 0 名控场/破甲手（+25%伤暂未触发 · 代价：敌甲永久 +10）',
@@ -1806,17 +1864,21 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         }
         return {
           text: frostHeartWarn
-            ? `场上有 ${enablers} 名控场/破甲手 · 注意冰心抗脉轮次（代价：敌甲永久 +10）`
-            : `场上有 ${enablers} 名控场/破甲手享 +25% 伤 & 破招返 35% 能（代价：敌甲 +10）`,
+            ? `场上有 ${enablers} 名控场/破甲手 · 注意冰心抗脉轮次（代价：敌甲永久 +10）${statusPactNote}`
+            : `场上有 ${enablers} 名控场/破甲手享 +25% 伤 & 破招返 35% 能（代价：敌甲 +10）${statusPactNote}`,
           tone: enablers >= 2 && !frostHeartWarn ? 'good' : 'neutral',
         };
       }
       case 'pact_terrain_resonance': {
-        const idealCount = snapshot.heroes.filter(
-          (h) => getHeroTerrainFit(h.id, h.terrain).fit === 'ideal',
+        const idealCount = snapshot.heroes.filter((h) =>
+          isSlotIdealResonant(snapshot, h.slotIndex),
         ).length;
+        const idealResPactNote =
+          snapshot.weeklyMutators.includes('mut_ideal_resonance') && idealCount > 0
+            ? ' · 联动地脉同调（绝配+12%暴击/+15%穿甲/+10%回能）'
+            : '';
         return {
-          text: `当前 ${idealCount}/${snapshot.heroes.length} 名英雄处绝配地形 · 攻速 +15% & 地形加成 +50%（代价：敌血 +10%）`,
+          text: `当前 ${idealCount}/${snapshot.heroes.length} 名英雄处绝配地形 · 攻速 +15% & 地形加成 +50%${idealResPactNote}（代价：敌血 +10%）`,
           tone: idealCount >= 3 ? 'good' : 'neutral',
         };
       }
