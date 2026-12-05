@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ALL_RUNE_IDS, RunelineSim, type SimSnapshot } from '../../src/sim';
+import { ALL_MAP_IDS, ALL_RUNE_IDS, RunelineSim, type SimSnapshot } from '../../src/sim';
 import {
   ACHIEVEMENTS,
   ACHIEVEMENT_BY_ID,
@@ -365,23 +365,61 @@ describe('Block 27: Map #5 & Mastery Hall Achievements Expansion (30 -> 34, 1720
     });
     expect(upgraded).toBe(true);
 
-    // Before live entry, ach_mirror_crossing_abyss is still locked and MUST NOT say '已达成' (no UI contradiction!)
-    const preEntry = getAchievementCodexEntries(seedStore.getData()).find(
-      (e) => e.def.id === 'ach_mirror_crossing_abyss',
-    )!;
-    expect(preEntry.unlocked).toBe(false);
-    expect(preEntry.progressText).not.toBe('已达成');
-    expect(preEntry.progressText).toContain('条件已满');
+    // Before live entry, ALL satisfied-yet-locked veteran achievements display unified '条件已满 · 进局或完赛自动领奖' (ratio 1, never '已达成'!)
+    const preEntries = getAchievementCodexEntries(seedStore.getData());
+    for (const id of block27Ids) {
+      const entry = preEntries.find((e) => e.def.id === id)!;
+      expect(entry.unlocked).toBe(false);
+      expect(entry.progressText).toBe('条件已满 · 进局或完赛自动领奖');
+      expect(entry.progressRatio).toBe(1);
+    }
 
-    // Immediately upon entering any run (recordLiveDiscovery with baseStateChanged === false), ALL 4 Block 27 achievements unlock & award +280 shards ONCE!
+    // Also verify pre-Block-27 achievements (e.g. ach_endless_twin_boss, ach_all_maps_ink) inherit the SAME unified retroactive upgrade path!
+    const legacyTwinStorage = new MemoryStorage();
+    const legacyTwinStore = new MetaProgressStore(legacyTwinStorage);
+    legacyTwinStore.replaceDataStrict({
+      ...legacyTwinStore.getData(),
+      discoveredHeroes: ['jinge'],
+      bestEndlessWave: 52,
+      clearedDifficulties: ALL_MAP_IDS.map((m) => `${m}:ink_tribulation`),
+      unlockedAchievements: ALL_ACHIEVEMENT_IDS.filter(
+        (id) => id !== 'ach_endless_twin_boss' && id !== 'ach_all_maps_ink',
+      ),
+    });
+    const twinPre = getAchievementCodexEntries(legacyTwinStore.getData()).find(
+      (e) => e.def.id === 'ach_endless_twin_boss',
+    )!;
+    const allInkPre = getAchievementCodexEntries(legacyTwinStore.getData()).find(
+      (e) => e.def.id === 'ach_all_maps_ink',
+    )!;
+    expect(twinPre.progressText).toBe('条件已满 · 进局或完赛自动领奖');
+    expect(twinPre.progressRatio).toBe(1);
+    expect(allInkPre.progressText).toBe('条件已满 · 进局或完赛自动领奖');
+    expect(allInkPre.progressRatio).toBe(1);
+
+    // Immediately upon entering any run (recordLiveDiscovery with baseStateChanged === false), ALL pending veteran achievements unlock & award shards ONCE!
     const liveSim = new RunelineSim(270901, {
       mapId: 'qingya_trail',
       waveSet: 'm1_full',
       enableDraft: false,
       starterHeroes: ['jinge'],
     });
-    const preShards = seedStore.getData().inkShards;
     const liveSnap = liveSim.getSnapshot();
+    const legacyShardsBefore = legacyTwinStore.getData().inkShards;
+    const legacyOut = legacyTwinStore.recordLiveDiscovery(liveSnap);
+    expect(legacyOut.changed).toBe(true);
+    expect(legacyOut.newlyUnlockedAchievements.map((a) => a.id)).toEqual([
+      'ach_endless_twin_boss',
+      'ach_all_maps_ink',
+    ]);
+    expect(legacyTwinStore.getData().inkShards).toBe(
+      legacyShardsBefore +
+        ACHIEVEMENT_BY_ID.ach_endless_twin_boss.shardReward +
+        ACHIEVEMENT_BY_ID.ach_all_maps_ink.shardReward,
+    );
+    expect(legacyTwinStore.recordLiveDiscovery(liveSnap).changed).toBe(false);
+
+    const preShards = seedStore.getData().inkShards;
     // Pre-mark jinge discovered so baseStateChanged === false on the upgrade tick!
     seedStore.replaceDataStrict({
       ...seedStore.getData(),

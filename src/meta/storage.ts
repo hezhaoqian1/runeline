@@ -1918,8 +1918,7 @@ export class MetaProgressStore {
   private discoveredEnemySet = new Set<EnemyId>();
   private discoveredPactSet = new Set<EndlessPactId>();
   private unlockedAchievementSet = new Set<AchievementId>();
-  private hasMirrorAbyssClear = false;
-  private cachedWeeklyVictoryCount = 0;
+  private hasPendingRetroactiveAchievement = false;
   private cachedUnlockedForData: MetaProgressData | null = null;
   private cachedUnlockedHeroCount = 0;
   private cachedUnlockedRuneCount = 0;
@@ -1936,12 +1935,7 @@ export class MetaProgressStore {
     this.discoveredEnemySet = new Set<EnemyId>(this.data.discoveredEnemies);
     this.discoveredPactSet = new Set<EndlessPactId>(this.data.discoveredPacts);
     this.unlockedAchievementSet = new Set<AchievementId>(this.data.unlockedAchievements);
-    this.hasMirrorAbyssClear = this.data.clearedDifficulties.includes('mirror_crossing:abyss_seal');
-    let weeklyWins = 0;
-    for (const key in this.data.weeklyRecords) {
-      if (this.data.weeklyRecords[key]?.victory) weeklyWins += 1;
-    }
-    this.cachedWeeklyVictoryCount = weeklyWins;
+    this.hasPendingRetroactiveAchievement = evaluateAchievements(this.data).length > 0;
   }
 
   getData(): MetaProgressData {
@@ -2316,6 +2310,7 @@ export class MetaProgressStore {
     // state mutated or one of the live-only achievement thresholds is newly met.
     if (!baseStateChanged) {
       const mayUnlockLiveOnly =
+        this.hasPendingRetroactiveAchievement ||
         (!this.unlockedAchievementSet.has('ach_first_blood') && liveWaveCleared >= 1) ||
         (!this.unlockedAchievementSet.has('ach_perfect_15_run') &&
           snapshot.stats.perfectUlts >= 15) ||
@@ -2325,15 +2320,9 @@ export class MetaProgressStore {
         (!this.unlockedAchievementSet.has('ach_endless_50') && liveEndlessWave >= 50) ||
         (!this.unlockedAchievementSet.has('ach_endless_twin_boss') && liveEndlessWave >= 51) ||
         (!this.unlockedAchievementSet.has('ach_endless_60') && liveEndlessWave >= 60) ||
-        (!this.unlockedAchievementSet.has('ach_mirror_crossing_abyss') &&
-          this.hasMirrorAbyssClear) ||
         (!this.unlockedAchievementSet.has('ach_mirror_crossing_endless_40') &&
-          ((this.data.bestEndlessByMap?.mirror_crossing ?? 0) >= 40 ||
-            (snapshot.mapId === 'mirror_crossing' && liveEndlessWave >= 40))) ||
-        (!this.unlockedAchievementSet.has('ach_weekly_veteran_3') &&
-          this.cachedWeeklyVictoryCount >= 3) ||
-        (!this.unlockedAchievementSet.has('ach_rune_grandmaster_50') &&
-          this.discoveredRuneSet.size >= 50);
+          snapshot.mapId === 'mirror_crossing' &&
+          liveEndlessWave >= 40);
       if (!mayUnlockLiveOnly) {
         return EMPTY_LIVE_DISCOVERY;
       }
@@ -2377,6 +2366,7 @@ export class MetaProgressStore {
     };
 
     const newlyUnlockedAchievements = evaluateAchievements(candidateData, evalCtx);
+    this.hasPendingRetroactiveAchievement = false;
     if (!baseStateChanged && newlyUnlockedAchievements.length === 0) {
       return EMPTY_LIVE_DISCOVERY;
     }
@@ -2914,6 +2904,7 @@ export class MetaProgressStore {
     const isNewBest = isBetterPuzzleScore(candidate, prevRecord);
     if (alreadyCleared && !isNewBest) {
       const backfillAchievements = evaluateAchievements(this.data);
+      this.hasPendingRetroactiveAchievement = false;
       if (backfillAchievements.length === 0) {
         return {
           ok: true,
@@ -2962,6 +2953,7 @@ export class MetaProgressStore {
       puzzleRecords: nextRecords,
     };
     const newlyUnlockedAchievements = evaluateAchievements(candidateMeta);
+    this.hasPendingRetroactiveAchievement = false;
     const achievementShardsEarned = newlyUnlockedAchievements.reduce(
       (sum, a) => sum + a.shardReward,
       0,
