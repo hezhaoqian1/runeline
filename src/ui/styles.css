@@ -1145,7 +1145,7 @@ body {
   bottom: 10px;
   height: 92px;
   display: grid;
-  grid-template-columns: repeat(8, 1fr);
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 7px;
   pointer-events: none;
   contain: layout style;
@@ -1417,9 +1417,21 @@ body {
   justify-content: space-between;
   align-items: center;
   gap: 3px;
+  min-width: 0;
+  overflow: hidden;
   font-size: 0.72em;
   color: var(--ink-muted);
   white-space: nowrap;
+}
+
+.slot-foot > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.slot-foot > span:last-child {
+  flex-shrink: 0;
 }
 
 .ready-badge {

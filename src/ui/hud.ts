@@ -134,7 +134,10 @@ import {
   CHARGE_SHATTER_ULT_HERO_IDS,
   SHIELD_ULT_HERO_IDS,
   buildPrepWaveIntel,
+  computeEffectiveOverchargeAmpPer10,
+  computeMirrorLinkPreview,
   computeModalGuideOffsetPx,
+  computeSlotMismatchDamageMult,
   describeSlotMirrorLink,
   describeSwapFitBadge,
   evaluateLiveUltTactics,
@@ -142,6 +145,7 @@ import {
   formatPrepSwapHint,
   getBossBreakerHotkeys,
   getTerrainResonanceExtraRatio,
+  isSlotIdealResonant,
   resolveLiveUnlockToastPlacement,
   type LiveUnlockToastPlacement,
 } from './tacticalFeedback';
@@ -2037,13 +2041,15 @@ export class HudController {
     const skyGuideActive = options.guideTip !== null && options.guideTip.placement === 'sky';
     const diffDef = getDifficultyDef(snapshot.difficulty);
     let prepMismatchCount = 0;
-    if (snapshot.phase === 'prep' && diffDef.mismatchedTerrainDamageMult < 1) {
-      const mapSlots = getMapDef(snapshot.mapId).slots;
+    let prepMismatchMaxPct = 0;
+    if (snapshot.phase === 'prep') {
       for (let i = 0; i < snapshot.heroes.length; i++) {
         const h = snapshot.heroes[i]!;
-        const slotDef = mapSlots[h.slotIndex];
-        if (slotDef && getHeroTerrainFit(h.id, slotDef.terrain).fit === 'neutral') {
+        const slotMisMult = computeSlotMismatchDamageMult(snapshot, h.slotIndex);
+        if (slotMisMult < 1) {
           prepMismatchCount += 1;
+          const penPct = Math.round((1 - slotMisMult) * 100);
+          if (penPct > prepMismatchMaxPct) prepMismatchMaxPct = penPct;
         }
       }
     }
@@ -2101,7 +2107,7 @@ export class HudController {
     const puzzleIsCompleted =
       snapshot.puzzleId !== undefined && metaData.completedPuzzles.includes(snapshot.puzzleId);
     const leylineKey = `${snapshot.activeMapLeyline?.id ?? ''}:${snapshot.triBalanceLeylineActive ? 1 : 0}`;
-    const topKey = `${isReplay ? 1 : 0}|${snapshot.phase}|${snapshot.mapId}|${leylineKey}|${snapshot.puzzleId ?? ''}:${puzzleIsCompleted ? 1 : 0}:${puzzleCompletedCount}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}:${snapshot.isTwinBossWave ? 1 : 0}|${endlessAffixKey}|${weeklyMutKey}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.welcomeOpen ? 1 : 0}|${options.runMode}|${customTopKey}|${options.activeRunDailyDate}|${options.activeRunWeeklyKey}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${startKeyLabel}|${speedKeyLabel}|${slotKeysSig}|${options.selectedSlot}|${options.selectedBench}|${prepHoverKey}|${prepMismatchCount}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
+    const topKey = `${isReplay ? 1 : 0}|${snapshot.phase}|${snapshot.mapId}|${leylineKey}|${snapshot.puzzleId ?? ''}:${puzzleIsCompleted ? 1 : 0}:${puzzleCompletedCount}|${snapshot.wave}/${snapshot.totalWaves}|${snapshot.endlessMode ? 1 : 0}:${snapshot.isTwinBossWave ? 1 : 0}|${endlessAffixKey}|${weeklyMutKey}|${snapshot.difficulty}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.anyLeakDanger ? 1 : 0}|${snapshot.anyBossTelegraph ? 1 : 0}|${hasActiveBoss ? 1 : 0}|${skyGuideActive ? 1 : 0}|${options.guideEnabled ? 1 : 0}|${options.welcomeOpen ? 1 : 0}|${options.runMode}|${customTopKey}|${options.activeRunDailyDate}|${options.activeRunWeeklyKey}|${snapshot.enemies.length}/${remainingEnemies}|${snapshot.seed}|${options.speedMultiplier}|${options.muted ? 1 : 0}|${startKeyLabel}|${speedKeyLabel}|${slotKeysSig}|${options.selectedSlot}|${options.selectedBench}|${prepHoverKey}|${prepMismatchCount}:${prepMismatchMaxPct}|${estShards}:${perfShardCapped ? 1 : 0}|${prepSpotlightRunes}:${prepSpotlightCount}|${canAffordMetaUnlock ? metaData.inkShards : 0}|${hasPendingPoolRestart ? 1 : 0}|${readySummary}`;
     if (topKey === this.lastTopKey) return;
     this.lastTopKey = topKey;
 
@@ -2375,7 +2381,9 @@ export class HudController {
         !puzzleDef && !options.isCustomMode && !snapshot.endlessMode
           ? `本局预计墨晶 +${estShards}（${perfShardCapped ? `过波+15 / 绝机满+${MAX_CAMPAIGN_PERFECT_ULT_SHARDS}` : `过波+15 / 绝机+5，单局绝机上限 ${MAX_CAMPAIGN_PERFECT_ULT_SHARDS}`}${ascTag}）`
           : '';
-      const misPct = Math.round((1 - diffDef.mismatchedTerrainDamageMult) * 100);
+      const misPct = prepMismatchMaxPct > 0
+        ? prepMismatchMaxPct
+        : Math.round((1 - diffDef.mismatchedTerrainDamageMult) * 100);
       const hoverSwapHint = formatPrepSwapHint(
         snapshot,
         options.selectedSlot,
@@ -2758,14 +2766,16 @@ export class HudController {
       !isReplay && snapshot.phase === 'prep' && snapshot.heroes.length > 1 && snapshot.bench.length < 6;
     const mobileActive = Boolean(explicitSelect && hero && !isReplay);
     const doubleTerrainBit = snapshot.weeklyMutators.includes('mut_choke_mastery') ? 1 : 0;
+    const idealResMutBit = snapshot.weeklyMutators.includes('mut_ideal_resonance') ? 1 : 0;
+    const isResonant = hero ? isSlotIdealResonant(snapshot, slotIndex) : false;
     const mirrorInfo = hero ? describeSlotMirrorLink(snapshot, slotIndex) : null;
     const mirrorKey = mirrorInfo
-      ? `${mirrorInfo.partnerSlot}:${mirrorInfo.partnerHeroId}:${mirrorInfo.leylineActive ? 1 : 0}`
+      ? `${mirrorInfo.partnerSlot}:${mirrorInfo.partnerHeroId}:${mirrorInfo.leylineActive ? 1 : 0}:${mirrorInfo.sharedBonusShort}`
       : 'none';
 
     const key = hero
-      ? `${snapshot.mapId}:${snapshot.difficulty}:${doubleTerrainBit}:${terrainResExtra}:${slotIndex}:${hero.id}:${hero.star}:${Math.round(hero.effectiveRange)}:${canMoveBench ? 1 : 0}:${mobileActive ? 1 : 0}:${mirrorKey}`
-      : `${snapshot.mapId}:${snapshot.difficulty}:${doubleTerrainBit}:${terrainResExtra}:${slotIndex}:empty:${snapshot.phase}:0`;
+      ? `${snapshot.mapId}:${snapshot.difficulty}:${doubleTerrainBit}:${idealResMutBit}:${isResonant ? 1 : 0}:${terrainResExtra}:${slotIndex}:${hero.id}:${hero.star}:${Math.round(hero.effectiveRange)}:${canMoveBench ? 1 : 0}:${mobileActive ? 1 : 0}:${mirrorKey}`
+      : `${snapshot.mapId}:${snapshot.difficulty}:${doubleTerrainBit}:${idealResMutBit}:${terrainResExtra}:${slotIndex}:empty:${snapshot.phase}:0`;
     const statsText = hero
       ? `伤 ${Math.round(hero.totalDamage)} · 杀 ${hero.kills} · 招 ${hero.ultCasts}`
       : '';
@@ -2794,11 +2804,23 @@ export class HudController {
 
     const def = HERO_DEFS[hero.id];
     const fit = getHeroTerrainFit(hero.id, slotDef.terrain);
-    const misMult = getDifficultyDef(snapshot.difficulty).mismatchedTerrainDamageMult;
+    const slotMisMult = computeSlotMismatchDamageMult(snapshot, slotIndex);
     const misPenaltyTag =
-      fit.fit === 'neutral' && misMult < 1 ? ` · 失位 -${Math.round((1 - misMult) * 100)}%伤` : '';
+      slotMisMult < 1 ? ` · 失位 -${Math.round((1 - slotMisMult) * 100)}%伤` : '';
+    const idealResTag =
+      idealResMutBit === 1 && isResonant ? ' · 地脉同调 (+12%暴/+15%穿/+10%能)' : '';
+    const fitTone =
+      fit.fit === 'ideal' || (idealResMutBit === 1 && isResonant && slotMisMult >= 1)
+        ? 'ideal'
+        : fit.fit;
     const fitLabel =
-      fit.fit === 'ideal' ? '地形绝配' : fit.fit === 'good' ? '地形良好' : `可换位${misPenaltyTag}`;
+      fit.fit === 'ideal'
+        ? `地形绝配${idealResTag}`
+        : idealResMutBit === 1 && isResonant
+          ? `跨岸同调${idealResTag}${misPenaltyTag}`
+          : fit.fit === 'good'
+            ? '地形良好'
+            : `可换位${misPenaltyTag}`;
     const starText = hero.star > 1 ? ` ${'★'.repeat(hero.star)}` : '';
     const benchBtn = canMoveBench
       ? `<button class="hud-btn mini-btn" type="button" data-move-bench="${slotIndex}">移入备战席</button>`
@@ -2809,7 +2831,7 @@ export class HudController {
 
     this.inspectorEl.innerHTML = `
       <div class="panel-heading"><span>${def.name}${starText} · ${def.tags.join('/')}</span><span>#${slotDef.hotkey} ${terrain.label}</span></div>
-      <div class="inspector-fit fit-${fit.fit}"><b>${fitLabel}</b> · ${fit.reason}</div>
+      <div class="inspector-fit fit-${fitTone}"><b>${fitLabel}</b> · ${fit.reason}</div>
       ${mirrorHtml}
       <div class="inspector-meta">${def.title} · 射程 ${Math.round(hero.effectiveRange)}</div>
       <div class="inspector-line"><b>被动·${def.passiveName}</b>：${def.passiveDesc}</div>
@@ -3120,17 +3142,34 @@ export class HudController {
       const refs = this.slotCards[i]!;
       const isSelected = selectedSlot === i;
       const preview = ultPreviews[i] ?? null;
-      const swapBadge =
-        selectedHeroId !== null && i !== selectedSlot
-          ? describeSwapFitBadge(
+      const hasIdealResMut = snapshot.weeklyMutators.includes('mut_ideal_resonance');
+      let swapBadge = null;
+      if (selectedHeroId !== null && i !== selectedSlot) {
+        const destMirrorPrev = hasIdealResMut
+          ? computeMirrorLinkPreview(
+              snapshot,
               selectedHeroId,
-              slotDef.terrain,
-              snapshot.difficulty,
-              selectedBench !== null,
-              selectedBench === null ? hero?.id : undefined,
-              selectedSourceTerrain,
+              i,
+              selectedBench === null ? selectedSlot : null,
+              selectedBench === null ? (hero?.id ?? null) : null,
             )
           : null;
+        const partnerMirrorPrev =
+          hasIdealResMut && selectedBench === null && selectedSlot !== null && hero
+            ? computeMirrorLinkPreview(snapshot, hero.id, selectedSlot, i, selectedHeroId)
+            : null;
+        swapBadge = describeSwapFitBadge(
+          selectedHeroId,
+          slotDef.terrain,
+          snapshot.difficulty,
+          selectedBench !== null,
+          selectedBench === null ? hero?.id : undefined,
+          selectedSourceTerrain,
+          snapshot.weeklyMutators,
+          destMirrorPrev?.sharedIdealTerrain ?? false,
+          partnerMirrorPrev?.sharedIdealTerrain ?? false,
+        );
+      }
       const swapKey = swapBadge ? `${swapBadge.tone}:${swapBadge.label}` : 'none';
 
       if (!hero) {
@@ -3200,7 +3239,7 @@ export class HudController {
       const refundEnergy = tactics?.refundEnergy ?? 0;
       const isChigangDoubleShield = Boolean(tactics?.isChigangDoubleShield);
       const willHitBanner = Boolean(tactics?.willHitBanner);
-      const ocAmpPer10 = snapshot.runeBonuses.overchargeAmpPer10;
+      const ocAmpPer10 = computeEffectiveOverchargeAmpPer10(snapshot);
       const gradeKey =
         isReady && preview
           ? `${preview.grade}:${preview.ultConflict ? 1 : 0}:${willBreakCharge ? 1 : 0}:${isComboPerfect ? 1 : 0}:${isSetupPrime ? 1 : 0}:${willHitBanner ? 1 : 0}:${isChigangDoubleShield ? 1 : 0}:${refundEnergy}:${ocAmpPer10}:${preview.hitCount}`
@@ -3210,8 +3249,10 @@ export class HudController {
       const mirrorKey = mirrorInfo
         ? `${mirrorInfo.partnerSlot}:${mirrorInfo.partnerHeroId}:${mirrorInfo.leylineActive ? 1 : 0}:${mirrorInfo.sharedBonusShort}`
         : 'none';
+      const isResonant = isSlotIdealResonant(snapshot, i);
+      const slotMisMult = isPrep ? computeSlotMismatchDamageMult(snapshot, i) : 1;
 
-      const slotKey = `${snapshot.mapId}|${slotKeyLabel}|${snapshot.phase}|${isReplay ? 1 : 0}|${snapshot.difficulty}|${hero.id}|${hero.star}|${isSelected ? 1 : 0}|${swapKey}|${mirrorKey}|${pct}|${ocExtra}|${isReady ? 1 : 0}|${resonanceActive ? 1 : 0}|${willInterrupt ? 1 : 0}|${gradeKey}`;
+      const slotKey = `${snapshot.mapId}|${slotKeyLabel}|${snapshot.phase}|${isReplay ? 1 : 0}|${snapshot.difficulty}|${hasIdealResMut ? 1 : 0}:${isResonant ? 1 : 0}:${Math.round(slotMisMult * 100)}|${hero.id}|${hero.star}|${isSelected ? 1 : 0}|${swapKey}|${mirrorKey}|${pct}|${ocExtra}|${ocAmpPer10}|${isReady ? 1 : 0}|${resonanceActive ? 1 : 0}|${willInterrupt ? 1 : 0}|${gradeKey}`;
       if (slotKey === refs.lastRenderKey) continue;
       refs.lastRenderKey = slotKey;
 
@@ -3229,8 +3270,7 @@ export class HudController {
       refs.terrainEl.textContent = slotDef.label;
 
       const fit = isPrep ? getHeroTerrainFit(hero.id, slotDef.terrain) : null;
-      const misMult = isPrep ? getDifficultyDef(snapshot.difficulty).mismatchedTerrainDamageMult : 1;
-      const isPrepMismatch = isPrep && !swapBadge && fit?.fit === 'neutral' && misMult < 1;
+      const isPrepMismatch = isPrep && !swapBadge && slotMisMult < 1;
 
       const isConflict = isReady && Boolean(preview?.ultConflict);
       const isResonanceExempt = isReady && resonanceActive && Boolean(preview) && !isConflict;
@@ -3273,16 +3313,24 @@ export class HudController {
       if (isPrep && swapBadge) {
         refs.statusEl.className = `prep-fit-badge ${swapBadge.tone}`;
         refs.statusEl.textContent = swapBadge.label;
+        refs.statusEl.title = swapBadge.label;
       } else if (isPrep && fit) {
         if (fit.fit === 'ideal') {
           refs.statusEl.className = 'prep-fit-badge ideal';
-          refs.statusEl.textContent = '✦ 地形绝配';
+          refs.statusEl.textContent = hasIdealResMut ? '✦ 绝配·同调' : '✦ 地形绝配';
+          if (hasIdealResMut) {
+            refs.statusEl.title = '奇局「地脉同调」生效：+12% 暴击 · +15% 穿甲 · +10% 回能';
+          }
+        } else if (hasIdealResMut && isResonant && slotMisMult >= 1) {
+          refs.statusEl.className = 'prep-fit-badge ideal';
+          refs.statusEl.textContent = '⇄ 跨岸同调';
+          refs.statusEl.title = '借镜湖跨岸镜映继承理想地形，激活「地脉同调」+12% 暴击 / +15% 穿甲 / +10% 回能';
+        } else if (slotMisMult < 1) {
+          refs.statusEl.className = 'prep-fit-badge mismatch';
+          refs.statusEl.textContent = `⚠ 失位-${Math.round((1 - slotMisMult) * 100)}%`;
         } else if (fit.fit === 'good') {
           refs.statusEl.className = 'prep-fit-badge good';
           refs.statusEl.textContent = '地形良好';
-        } else if (misMult < 1) {
-          refs.statusEl.className = 'prep-fit-badge mismatch';
-          refs.statusEl.textContent = `⚠ 失位-${Math.round((1 - misMult) * 100)}%`;
         } else {
           refs.statusEl.className = 'prep-fit-badge neutral';
           refs.statusEl.textContent = `⇄ 宜${recommendedTerrainLabel(hero.id)}`;
@@ -3332,7 +3380,10 @@ export class HudController {
         refs.statusEl.textContent = isReady ? '大招就绪' : '蓄能中';
       }
 
-      if (isReady && preview && !isConflict && refundEnergy >= 15) {
+      if (isPrep && swapBadge) {
+        refs.pctEl.className = '';
+        refs.pctEl.textContent = '';
+      } else if (isReady && preview && !isConflict && refundEnergy >= 15) {
         refs.pctEl.className = 'slot-payoff-pill';
         refs.pctEl.textContent = `返${refundEnergy}能`;
       } else if (isReady && preview && !isConflict && isChigangDoubleShield) {
@@ -3344,7 +3395,8 @@ export class HudController {
         refs.pctEl.textContent = `+${ampPct}%蓄`;
       } else {
         refs.pctEl.className = '';
-        refs.pctEl.textContent = ocExtra > 0 ? `100%+${ocExtra}` : `${pct}%`;
+        refs.pctEl.textContent =
+          ocExtra > 0 ? (isPrep ? `${100 + ocExtra}%` : `100%+${ocExtra}`) : `${pct}%`;
       }
     }
   }

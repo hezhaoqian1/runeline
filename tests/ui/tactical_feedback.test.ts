@@ -15,8 +15,10 @@ import {
   SETUP_ULT_HERO_IDS,
   SHIELD_ULT_HERO_IDS,
   buildPrepWaveIntel,
+  computeEffectiveOverchargeAmpPer10,
   computeMirrorLinkPreview,
   computeModalGuideOffsetPx,
+  computeSlotMismatchDamageMult,
   describeSlotMirrorLink,
   describeSwapFitBadge,
   evaluateLiveUltTactics,
@@ -26,6 +28,7 @@ import {
   getMirrorCordControlOffset,
   getUpcomingWaveTerrainMask,
   isCanvasPointerBlocked,
+  isSlotIdealResonant,
   pickSpotlightUltSlot,
   resolveCanvasBannerPosition,
   resolveLiveUnlockToastPlacement,
@@ -1035,5 +1038,117 @@ describe('M17-1: Battlefield Positioning & Manual Ult Timing Tactical Evaluators
 
     const pulseSnap = { ...baseSnap, weeklyMutators: ['mut_aftershock_pulse' as const] };
     expect(buildPrepWaveIntel(pulseSnap)?.traits.some((t) => t.key === 'shield')).toBe(true);
+  });
+
+  it('M18-9 / Block 20 UI: surfaces mut_overcharge_tide amp & mut_ideal_resonance penalties / Map #5 cross-bank rescue', () => {
+    // 1) computeEffectiveOverchargeAmpPer10 stacks rune_overcharge_amp (+0.06) and mut_overcharge_tide (+0.08 -> +0.14)
+    const pz28Sim = new RunelineSim(132828, { puzzleId: 'pz_28_mirror_dual_resonance_finale' });
+    const pz28Snap = pz28Sim.getSnapshot();
+    expect(computeEffectiveOverchargeAmpPer10(pz28Snap)).toBeCloseTo(0.14, 6);
+    expect(
+      computeEffectiveOverchargeAmpPer10({
+        ...pz28Snap,
+        runeBonuses: { ...pz28Snap.runeBonuses, overchargeAmpPer10: 0 },
+      }),
+    ).toBeCloseTo(0.08, 6);
+
+    // 2) Puzzle #28 (abyss_seal + mut_ideal_resonance): slot #6 (index 5, choke) linyan is neutral & unrescued -> 0.80 * 0.85 = 0.68 (-32%)
+    expect(isSlotIdealResonant(pz28Snap, 5)).toBe(false);
+    expect(computeSlotMismatchDamageMult(pz28Snap, 5)).toBeCloseTo(0.68, 4);
+    // Own-ideal slot #8 (index 7, spring) qingsuo is resonant -> 1.0x
+    expect(isSlotIdealResonant(pz28Snap, 7)).toBe(true);
+    expect(computeSlotMismatchDamageMult(pz28Snap, 7)).toBe(1);
+
+    // 3) Puzzle #26 (ink_tribulation + mut_ideal_resonance on Map #5): swapping jinge->#1 & xingren->#8 activates 1<->8 cross-bank ideal resonance!
+    const pz26Sim = new RunelineSim(132626, { puzzleId: 'pz_26_mirror_ideal_rescue' });
+    const pz26Before = pz26Sim.getSnapshot();
+    // Initial slot #2 (index 1, choke) jinge is neutral -> 0.88 * 0.85 = 0.748 (-25%)
+    expect(computeSlotMismatchDamageMult(pz26Before, 1)).toBeCloseTo(0.748, 4);
+    // Perform #2->#1 and #3->#8 swaps -> xingren (highland-ideal) on #8 spring inherits highland via #1 jinge (锋 link)
+    expect(pz26Sim.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 0 })).toBe(true);
+    const pz26Mid = pz26Sim.getSnapshot();
+    const prevXingrenTo8 = computeMirrorLinkPreview(pz26Mid, 'xingren', 7, 2, null);
+    expect(prevXingrenTo8.sharedIdealTerrain).toBe(true);
+    const swapBadge = describeSwapFitBadge(
+      'xingren',
+      'spring',
+      'ink_tribulation',
+      false,
+      undefined,
+      undefined,
+      pz26Mid.weeklyMutators,
+      prevXingrenTo8.sharedIdealTerrain,
+    );
+    expect(swapBadge.tone).toBe('ideal');
+    expect(swapBadge.label).toBe('✦ 换此跨岸同调');
+
+    expect(pz26Sim.issueCommand({ type: 'swap_slot', fromSlot: 2, toSlot: 7 })).toBe(true);
+    const pz26After = pz26Sim.getSnapshot();
+    expect(isSlotIdealResonant(pz26After, 7)).toBe(true);
+    expect(computeSlotMismatchDamageMult(pz26After, 7)).toBe(1);
+    const mirror8 = describeSlotMirrorLink(pz26After, 7)!;
+    expect(mirror8.inspectorSummary).toContain('跨岸同调✓');
+    expect(mirror8.tooltip).toContain('地脉同调');
+
+    // 4) Normal difficulty + mut_ideal_resonance warns -15% on unrescued neutral swap
+    const normalIdealSwap = describeSwapFitBadge(
+      'jinge',
+      'choke',
+      'normal',
+      false,
+      undefined,
+      undefined,
+      ['mut_ideal_resonance'],
+      false,
+    );
+    expect(normalIdealSwap.tone).toBe('mismatch');
+    expect(normalIdealSwap.label).toBe('⚠ 换此失位-15%');
+
+    // 5) Ascension + mut_ideal_resonance on Map #5: own-neutral slot rescued by cross-bank mirror
+    // still retains Ascension mismatch penalty (0.88 Ink / 0.80 Abyss) while avoiding the 0.85x mutator penalty
+    const ascRescuedInk = describeSwapFitBadge(
+      'linyan',
+      'choke',
+      'ink_tribulation',
+      false,
+      undefined,
+      undefined,
+      ['mut_ideal_resonance'],
+      true,
+    );
+    expect(ascRescuedInk.tone).toBe('mismatch');
+    expect(ascRescuedInk.label).toBe('⚠ 换此失位-12%');
+
+    const ascRescuedAbyss = describeSwapFitBadge(
+      'linyan',
+      'choke',
+      'abyss_seal',
+      false,
+      undefined,
+      undefined,
+      ['mut_ideal_resonance'],
+      true,
+    );
+    expect(ascRescuedAbyss.tone).toBe('mismatch');
+    expect(ascRescuedAbyss.label).toBe('⚠ 换此失位-20%');
+
+    const ascRescueSim = new RunelineSim(18955, {
+      mapId: 'mirror_crossing',
+      difficulty: 'ink_tribulation',
+      waveSet: 'm1_full',
+      startWave: 1,
+      enableDraft: false,
+      starterHeroes: ['linyan', 'xueya'],
+      weeklyMutators: ['mut_ideal_resonance'],
+    });
+    // Place linyan (spring-ideal, choke-neutral) on #2 choke (index 1) and xueya (霜-partner) on #7 spring (index 6)
+    const initSlots = ascRescueSim.getSnapshot().slots;
+    const linyanSlot = initSlots.findIndex((s) => s?.id === 'linyan');
+    if (linyanSlot !== 1) expect(ascRescueSim.issueCommand({ type: 'swap_slot', fromSlot: linyanSlot, toSlot: 1 })).toBe(true);
+    const xueyaSlot = ascRescueSim.getSnapshot().slots.findIndex((s) => s?.id === 'xueya');
+    if (xueyaSlot !== 6) expect(ascRescueSim.issueCommand({ type: 'swap_slot', fromSlot: xueyaSlot, toSlot: 6 })).toBe(true);
+    const ascRescueSnap = ascRescueSim.getSnapshot();
+    expect(isSlotIdealResonant(ascRescueSnap, 1)).toBe(true);
+    expect(computeSlotMismatchDamageMult(ascRescueSnap, 1)).toBeCloseTo(0.88, 4);
   });
 });

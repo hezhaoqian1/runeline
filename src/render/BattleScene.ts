@@ -1722,13 +1722,26 @@ export class BattleScene extends Phaser.Scene {
 
     if (activePrepHeroId !== null) {
       const pulse = 0.5 + 0.5 * Math.sin(this.pulseTime * 5.5);
-      const misMult = getDifficultyDef(snapshot.difficulty).mismatchedTerrainDamageMult;
+      const ascMisMult = getDifficultyDef(snapshot.difficulty).mismatchedTerrainDamageMult;
+      const hasIdealResMut = snapshot.weeklyMutators.includes('mut_ideal_resonance');
       for (let i = 0; i < mapSlots.length; i++) {
         if (i === this.selectedSlot) continue;
         const s = mapSlots[i]!;
         const fit = getHeroTerrainFit(activePrepHeroId, s.terrain).fit;
         const isHovered = i === this.hoveredSlot;
-        if (fit === 'ideal') {
+        const candMirrorPrev = hasIdealResMut
+          ? computeMirrorLinkPreview(
+              snapshot,
+              activePrepHeroId,
+              i,
+              this.selectedSlot,
+              this.selectedSlot !== null ? (snapshot.slots[i]?.id ?? null) : null,
+            )
+          : null;
+        const mirrorRescued = Boolean(candMirrorPrev?.sharedIdealTerrain);
+        const effMisMult =
+          fit === 'neutral' ? ascMisMult * (hasIdealResMut && !mirrorRescued ? 0.85 : 1) : 1;
+        if (fit === 'ideal' || (hasIdealResMut && mirrorRescued && effMisMult >= 1)) {
           g.fillStyle(GOLD_PERFECT, isHovered ? 0.16 : 0.08 + 0.04 * pulse);
           this.fillDiscPoly(g, s.x, s.y, 38, 24);
           g.lineStyle(isHovered ? 3.2 : 2.3, GOLD_PERFECT, 0.72 + 0.24 * pulse);
@@ -1743,8 +1756,8 @@ export class BattleScene extends Phaser.Scene {
           g.lineStyle(isHovered ? 2.6 : 1.7, 0x1f8a8c, isHovered ? 0.88 : 0.46 + 0.16 * pulse);
           this.strokeArcPoly(g, s.x, s.y, 39, 0, Math.PI * 2, 28, true);
         } else {
-          const ringCol = misMult < 1 ? DANGER_RED : 0x8b7e68;
-          g.lineStyle(isHovered ? 2.3 : 1.5, ringCol, isHovered ? 0.8 : misMult < 1 ? 0.58 : 0.36);
+          const ringCol = effMisMult < 1 ? DANGER_RED : 0x8b7e68;
+          g.lineStyle(isHovered ? 2.3 : 1.5, ringCol, isHovered ? 0.8 : effMisMult < 1 ? 0.58 : 0.36);
           const dashCount = 10;
           const step = (Math.PI * 2) / dashCount;
           for (let d = 0; d < dashCount; d++) {
@@ -1757,12 +1770,17 @@ export class BattleScene extends Phaser.Scene {
       if (isHoveringSwapTarget && this.hoveredSlot !== null) {
         const targetSlot = mapSlots[this.hoveredSlot]!;
         const targetFit = getHeroTerrainFit(activePrepHeroId, targetSlot.terrain).fit;
+        const targetMirrorRescued = Boolean(destMirrorPreview?.sharedIdealTerrain);
+        const targetEffMisMult =
+          targetFit === 'neutral'
+            ? ascMisMult * (hasIdealResMut && !targetMirrorRescued ? 0.85 : 1)
+            : 1;
         const projColor =
-          targetFit === 'ideal'
+          targetFit === 'ideal' || (hasIdealResMut && targetMirrorRescued && targetEffMisMult >= 1)
             ? GOLD_PERFECT
             : targetFit === 'good'
               ? 0x1f8a8c
-              : misMult < 1
+              : targetEffMisMult < 1
                 ? DANGER_RED
                 : 0x7c705d;
         const sharedHighland = Boolean(destMirrorPreview?.sharedHighland);

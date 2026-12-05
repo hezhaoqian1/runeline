@@ -19,6 +19,7 @@ import {
   type TerrainType,
   type UltPreview,
   type WaveDef,
+  type WeeklyMutatorId,
 } from '../sim';
 import {
   SLOT_KEY_ACTIONS,
@@ -39,6 +40,65 @@ export function getTerrainResonanceExtraRatio(
     if (endlessPacts[i] === 'pact_terrain_resonance') stacks += 1;
   }
   return stacks * 0.5;
+}
+
+/**
+ * Total ult damage bonus per 10 overcharge energy above 100 (matches `src/sim/engine.ts`:
+ * `rune_overcharge_amp` +6%/10 + `mut_overcharge_tide` +8%/10).
+ */
+export function computeEffectiveOverchargeAmpPer10(
+  snapshot: Pick<SimSnapshot, 'runeBonuses' | 'weeklyMutators'>,
+): number {
+  return (
+    snapshot.runeBonuses.overchargeAmpPer10 +
+    (snapshot.weeklyMutators.includes('mut_overcharge_tide') ? 0.08 : 0)
+  );
+}
+
+/**
+ * Mirrors `RunelineSim.isHeroIdealResonant`: true when the deployed hero sits on its own
+ * ideal terrain OR (on Map #5 `mirror_crossing`) is Mirror-Linked to a partner occupying
+ * this hero's ideal terrain.
+ */
+export function isSlotIdealResonant(snapshot: SimSnapshot, slotIndex: number): boolean {
+  const hero = snapshot.slots[slotIndex];
+  if (!hero) return false;
+  if (getHeroTerrainFit(hero.id, hero.terrain).fit === 'ideal') return true;
+  if (
+    snapshot.mapId === 'mirror_crossing' &&
+    snapshot.mirrorLinkedSlots &&
+    snapshot.mirrorLinkedSlots.includes(slotIndex)
+  ) {
+    const partnerSlot = getMapMirrorPartnerSlot(snapshot.mapId, slotIndex);
+    const partner = partnerSlot !== null ? snapshot.slots[partnerSlot] : null;
+    if (
+      partner &&
+      partner.id !== hero.id &&
+      getHeroTerrainFit(hero.id, partner.terrain).fit === 'ideal'
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Effective neutral-terrain damage multiplier on a deployed slot (matches `src/sim/engine.ts`):
+ * - Ascension `mismatchedTerrainDamageMult` (0.88 Ink / 0.80 Abyss) applies on own `neutral` slot.
+ * - `mut_ideal_resonance` (`0.85×`) stacks multiplicatively on own `neutral` slot unless rescued
+ *   via Map #5 Mirror Link cross-bank ideal resonance (`isSlotIdealResonant`).
+ */
+export function computeSlotMismatchDamageMult(snapshot: SimSnapshot, slotIndex: number): number {
+  const hero = snapshot.slots[slotIndex];
+  if (!hero) return 1;
+  if (getHeroTerrainFit(hero.id, hero.terrain).fit !== 'neutral') return 1;
+  const ascMult = getDifficultyDef(snapshot.difficulty).mismatchedTerrainDamageMult;
+  const mutMult =
+    snapshot.weeklyMutators.includes('mut_ideal_resonance') &&
+    !isSlotIdealResonant(snapshot, slotIndex)
+      ? 0.85
+      : 1;
+  return ascMult * mutMult;
 }
 
 export type SwapFitTone = 'ideal' | 'good' | 'mismatch' | 'neutral';
@@ -353,32 +413,57 @@ export function describeSwapFitBadge(
   isFromBench: boolean,
   partnerHeroId?: HeroId,
   sourceTerrain?: TerrainType,
+  weeklyMutators?: readonly WeeklyMutatorId[],
+  targetMirrorIdealRescued?: boolean,
+  partnerMirrorIdealRescued?: boolean,
 ): SwapFitBadge {
   const fit = getHeroTerrainFit(heroId, targetTerrain).fit;
-  const misMult = getDifficultyDef(difficulty).mismatchedTerrainDamageMult;
+  const ascMult = getDifficultyDef(difficulty).mismatchedTerrainDamageMult;
+  const hasIdealResMut = Boolean(weeklyMutators?.includes('mut_ideal_resonance'));
+  const targetMisMult =
+    fit === 'neutral'
+      ? ascMult * (hasIdealResMut && !targetMirrorIdealRescued ? 0.85 : 1)
+      : 1;
+  const partnerFit =
+    !isFromBench && partnerHeroId !== undefined && sourceTerrain !== undefined
+      ? getHeroTerrainFit(partnerHeroId, sourceTerrain).fit
+      : null;
+  const partnerMisMult =
+    partnerFit === 'neutral'
+      ? ascMult * (hasIdealResMut && !partnerMirrorIdealRescued ? 0.85 : 1)
+      : 1;
   const action = isFromBench ? '上阵' : '换此';
-  const partnerMismatched =
-    !isFromBench &&
-    partnerHeroId !== undefined &&
-    sourceTerrain !== undefined &&
-    misMult < 1 &&
-    getHeroTerrainFit(partnerHeroId, sourceTerrain).fit === 'neutral';
+  const partnerMismatched = partnerMisMult < 1;
 
   let base: SwapFitBadge;
   if (fit === 'ideal') {
-    base = { tone: 'ideal', label: `✦ ${action}绝配`, shortLabel: '绝配' };
+    base = {
+      tone: 'ideal',
+      label: hasIdealResMut ? `✦ ${action}绝配·同调` : `✦ ${action}绝配`,
+      shortLabel: hasIdealResMut ? '绝配·同调' : '绝配',
+    };
+  } else if (hasIdealResMut && targetMirrorIdealRescued && targetMisMult >= 1) {
+    base = {
+      tone: 'ideal',
+      label: `✦ ${action}跨岸同调`,
+      shortLabel: '跨岸同调',
+    };
+  } else if (targetMisMult < 1) {
+    const pen = Math.round((1 - targetMisMult) * 100);
+    base = {
+      tone: 'mismatch',
+      label: `⚠ ${action}失位-${pen}%`,
+      shortLabel: `失位-${pen}%`,
+    };
   } else if (fit === 'good') {
     base = { tone: 'good', label: `${action}适配`, shortLabel: '适配' };
-  } else if (misMult < 1) {
-    const pen = Math.round((1 - misMult) * 100);
-    base = { tone: 'mismatch', label: `⚠ ${action}失位-${pen}%`, shortLabel: `失位-${pen}%` };
   } else {
     base = { tone: 'neutral', label: isFromBench ? '可上阵' : '可换位', shortLabel: '一般' };
   }
 
   if (!partnerMismatched) return base;
   return {
-    tone: fit === 'ideal' ? base.tone : 'mismatch',
+    tone: base.tone === 'ideal' ? base.tone : 'mismatch',
     label: `${base.label}·⚠对方失位`,
     shortLabel: base.shortLabel,
   };
@@ -409,6 +494,7 @@ export interface MirrorLinkPreview {
   readonly linkedPartnerName: string | null;
   readonly sharedTags: readonly Tag[];
   readonly sharedHighland: boolean;
+  readonly sharedIdealTerrain: boolean;
 }
 
 export interface SlotMirrorLinkInfo {
@@ -465,16 +551,34 @@ export function computeMirrorLinkPreview(
 ): MirrorLinkPreview {
   const partnerSlot = getMapMirrorPartnerSlot(snapshot.mapId, destSlot);
   if (partnerSlot === null) {
-    return { linkedPartnerSlot: null, linkedPartnerName: null, sharedTags: [], sharedHighland: false };
+    return {
+      linkedPartnerSlot: null,
+      linkedPartnerName: null,
+      sharedTags: [],
+      sharedHighland: false,
+      sharedIdealTerrain: false,
+    };
   }
   const partnerId =
     partnerSlot === vacatedSlot ? displacedHeroId : (snapshot.slots[partnerSlot]?.id ?? null);
   if (!partnerId || partnerId === heroId) {
-    return { linkedPartnerSlot: null, linkedPartnerName: null, sharedTags: [], sharedHighland: false };
+    return {
+      linkedPartnerSlot: null,
+      linkedPartnerName: null,
+      sharedTags: [],
+      sharedHighland: false,
+      sharedIdealTerrain: false,
+    };
   }
   const sharedTags = collectSharedHeroTags(heroId, partnerId);
   if (sharedTags.length === 0) {
-    return { linkedPartnerSlot: null, linkedPartnerName: null, sharedTags: [], sharedHighland: false };
+    return {
+      linkedPartnerSlot: null,
+      linkedPartnerName: null,
+      sharedTags: [],
+      sharedHighland: false,
+      sharedIdealTerrain: false,
+    };
   }
   const mapSlots = getMapDef(snapshot.mapId).slots;
   const destTerrain = mapSlots[destSlot]?.terrain;
@@ -484,6 +588,11 @@ export function computeMirrorLinkPreview(
     linkedPartnerName: HERO_DEFS[partnerId].name,
     sharedTags,
     sharedHighland: partnerTerrain === 'highland' && destTerrain !== 'highland',
+    sharedIdealTerrain:
+      destTerrain !== undefined &&
+      partnerTerrain !== undefined &&
+      getHeroTerrainFit(heroId, destTerrain).fit !== 'ideal' &&
+      getHeroTerrainFit(heroId, partnerTerrain).fit === 'ideal',
   };
 }
 
@@ -531,22 +640,28 @@ export function describeSlotMirrorLink(
   }
 
   const leylineActive = snapshot.activeMapLeyline?.id === 'leyline_mirror_tide';
+  const idealRescued =
+    snapshot.weeklyMutators.includes('mut_ideal_resonance') &&
+    getHeroTerrainFit(hero.id, selfSlotDef.terrain).fit !== 'ideal' &&
+    getHeroTerrainFit(hero.id, partnerSlotDef.terrain).fit === 'ideal';
   const ultEnergyShare = leylineActive ? 10 : 6;
   const partnerName = HERO_DEFS[partner.id].name;
   const tagText = sharedTags.join('/');
   const combinedShort = [
     sharedBonusShort,
     leylineActive ? '脉直伤+18%/暴+12%/碎盾+30%' : '',
+    idealRescued ? '跨岸同调+12%暴/+15%穿/+10%能' : '',
   ]
     .filter(Boolean)
     .join(' · ');
   const bonusPart = sharedBonusShort ? ` · ${sharedBonusShort}` : '';
-  const inspectorSummary = `⇄ 镜映 #${partnerSlotDef.hotkey}${partnerName}(${tagText})${bonusPart} · 绝机回对岸+${ultEnergyShare}能${leylineActive ? ' · 双映脉✓' : ''}`;
+  const inspectorSummary = `⇄ 镜映 #${partnerSlotDef.hotkey}${partnerName}(${tagText})${bonusPart} · 绝机回对岸+${ultEnergyShare}能${leylineActive ? ' · 双映脉✓' : ''}${idealRescued ? ' · 跨岸同调✓' : ''}`;
   const tooltip = [
     `镜湖双渡 · 跨岸镜映连结：#${selfSlotDef.hotkey} ${HERO_DEFS[hero.id].name} ⇄ #${partnerSlotDef.hotkey} ${partnerName}（共鸣标签：${tagText}）`,
     sharedBonusDetail ? `• ${sharedBonusDetail}` : null,
     `• 破阵绝机命中时为对岸搭档回复 +${ultEnergyShare} 能量（2秒防刷上限保护）`,
     leylineActive ? `• 飞升地脉「镜湖双映脉」生效：直伤/大招 +18% · 暴击 +12% · 对盾直伤 +30%` : null,
+    idealRescued ? `• 奇局「地脉同调」跨岸激活：+12% 暴击 · +15% 穿甲 · +10% 回能（免奇局错配减伤）` : null,
   ]
     .filter((line): line is string => line !== null)
     .join('\n');
@@ -587,8 +702,17 @@ export function formatPrepSwapHint(
     const benchHero = snapshot.bench[selectedBench];
     if (!benchHero) return null;
     const def = HERO_DEFS[benchHero.id];
-    const badge = describeSwapFitBadge(benchHero.id, targetSlot.terrain, snapshot.difficulty, true);
     const mirrorInfo = computeMirrorLinkPreview(snapshot, benchHero.id, hoveredSlot, null, null);
+    const badge = describeSwapFitBadge(
+      benchHero.id,
+      targetSlot.terrain,
+      snapshot.difficulty,
+      true,
+      undefined,
+      undefined,
+      snapshot.weeklyMutators,
+      mirrorInfo.sharedIdealTerrain,
+    );
     const projRange = Math.round(
       computeProjectedHeroRange(
         benchHero.id,
@@ -611,13 +735,22 @@ export function formatPrepSwapHint(
     const srcHero = snapshot.slots[selectedSlot];
     if (!srcHero) return null;
     const srcDef = HERO_DEFS[srcHero.id];
-    const srcBadge = describeSwapFitBadge(srcHero.id, targetSlot.terrain, snapshot.difficulty, false);
     const mirrorInfo = computeMirrorLinkPreview(
       snapshot,
       srcHero.id,
       hoveredSlot,
       selectedSlot,
       targetHero?.id ?? null,
+    );
+    const srcBadge = describeSwapFitBadge(
+      srcHero.id,
+      targetSlot.terrain,
+      snapshot.difficulty,
+      false,
+      undefined,
+      undefined,
+      snapshot.weeklyMutators,
+      mirrorInfo.sharedIdealTerrain,
     );
     const curRange = Math.round(srcHero.effectiveRange);
     const nextRange = Math.round(
@@ -640,11 +773,22 @@ export function formatPrepSwapHint(
       : '';
     if (targetHero) {
       const partnerDef = HERO_DEFS[targetHero.id];
+      const partnerMirrorInfo = computeMirrorLinkPreview(
+        snapshot,
+        targetHero.id,
+        selectedSlot,
+        hoveredSlot,
+        srcHero.id,
+      );
       const partnerBadge = describeSwapFitBadge(
         targetHero.id,
         srcSlot.terrain,
         snapshot.difficulty,
         false,
+        undefined,
+        undefined,
+        snapshot.weeklyMutators,
+        partnerMirrorInfo.sharedIdealTerrain,
       );
       return `点击互换：${srcDef.name}→#${hoveredSlot + 1}${targetSlot.label}(${srcBadge.shortLabel}${rangePart}${bonusPart}${mirrorSuffix}) ⇄ ${partnerDef.name}→#${selectedSlot + 1}${srcSlot.label}(${partnerBadge.shortLabel})`;
     }

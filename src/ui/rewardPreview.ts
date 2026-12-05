@@ -23,6 +23,7 @@ import {
   type TerrainType,
   type WaveDef,
 } from '../sim';
+import { computeEffectiveOverchargeAmpPer10 } from './tacticalFeedback';
 
 export interface RewardImpactPill {
   readonly text: string;
@@ -1054,9 +1055,13 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
     }
     if (eff.springExtraEnergy) {
       const ids = snapshot.heroes.filter((h) => h.terrain === 'spring').map((h) => h.id);
+      const tideNote = snapshot.weeklyMutators.includes('mut_overcharge_tide') ? '（联动蓄势潮涌）' : '';
       return ids.length > 0
-        ? { text: `当前泉眼受益：${ids.length} 名${formatHeroNameList(ids)} · 蓄势上限+10`, tone: 'good' }
-        : { text: '当前泉眼 0 名（备战可调位）· 全队蓄势+10', tone: 'warn' };
+        ? {
+            text: `当前泉眼受益：${ids.length} 名${formatHeroNameList(ids)} · 蓄势上限+10${tideNote}`,
+            tone: 'good',
+          }
+        : { text: `当前泉眼 0 名（备战可调位）· 全队蓄势+10${tideNote}`, tone: 'warn' };
     }
 
     // 4) Economy & scaling ledger: heal / reroll / rune-count immediate preview
@@ -1239,23 +1244,20 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
           };
     }
     if (eff.overchargeAmpPer10) {
+      const hasOverchargeTide = snapshot.weeklyMutators.includes('mut_overcharge_tide');
       const overchargeBuffer = snapshot.heroes[0]
         ? Math.max(0, snapshot.heroes[0].maxOvercharge - snapshot.heroes[0].maxEnergy)
-        : 40 + snapshot.runeBonuses.extraOvercharge;
-      const afterAmpPer10 = snapshot.runeBonuses.overchargeAmpPer10 + eff.overchargeAmpPer10;
+        : 40 + snapshot.runeBonuses.extraOvercharge + (hasOverchargeTide ? 25 : 0);
+      const afterAmpPer10 = computeEffectiveOverchargeAmpPer10(snapshot) + eff.overchargeAmpPer10;
       const maxBonusPct = Math.round((overchargeBuffer / 10) * afterAmpPer10 * 100);
-      const hasSpringSurge = snapshot.runes.includes('rune_spring_surge');
-      const hasEchoReservoir = snapshot.runes.includes('rune_echo_reservoir');
+      const linkedSources: string[] = [];
+      if (snapshot.runes.includes('rune_spring_surge')) linkedSources.push('泉眼涌流');
+      if (snapshot.runes.includes('rune_echo_reservoir')) linkedSources.push('余韵蓄灵');
+      if (hasOverchargeTide) linkedSources.push('蓄势潮涌');
       const springIds = snapshot.heroes.filter((h) => h.terrain === 'spring').map((h) => h.id);
-      if (hasSpringSurge || hasEchoReservoir) {
-        const linkedLabel =
-          hasSpringSurge && hasEchoReservoir
-            ? '泉眼涌流+余韵蓄灵'
-            : hasSpringSurge
-              ? '泉眼涌流'
-              : '余韵蓄灵';
+      if (linkedSources.length > 0) {
         return {
-          text: `蓄势上限 +${overchargeBuffer}能（最高大招 +${maxBonusPct}%）· 已联动${linkedLabel}${springIds.length > 0 ? ` · 泉眼${springIds.length}名` : ''}`,
+          text: `蓄势上限 +${overchargeBuffer}能（最高大招 +${maxBonusPct}%）· 已联动${linkedSources.join('+')}${springIds.length > 0 ? ` · 泉眼${springIds.length}名` : ''}`,
           tone: 'good',
         };
       }
@@ -1397,11 +1399,17 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         : { text: '当前无破甲/易伤英雄（需搭配起手破防将）', tone: 'warn' };
     }
     if (eff.perfectUltEchoBuffSec) {
+      const hasOverchargeTide = snapshot.weeklyMutators.includes('mut_overcharge_tide');
       const curBuf = snapshot.heroes[0]
         ? Math.max(0, snapshot.heroes[0].maxOvercharge - snapshot.heroes[0].maxEnergy)
-        : 40 + snapshot.runeBonuses.extraOvercharge;
+        : 40 + snapshot.runeBonuses.extraOvercharge + (hasOverchargeTide ? 25 : 0);
       const nextBuf = curBuf + (eff.extraOvercharge ?? 0);
-      const ampNote = snapshot.runeBonuses.overchargeAmpPer10 > 0 ? '（联动蓄势增伤）' : '';
+      const ampNote =
+        computeEffectiveOverchargeAmpPer10(snapshot) > 0
+          ? hasOverchargeTide && snapshot.runeBonuses.overchargeAmpPer10 === 0
+            ? '（联动蓄势潮涌）'
+            : '（联动蓄势增伤）'
+          : '';
       return {
         text: `溢出上限 +${curBuf}→+${nextBuf}${ampNote} · 绝机连携/≥4敌全队 3s +16%攻速/+20%回能`,
         tone: 'good',
@@ -1770,10 +1778,11 @@ function getRuneCaveatLine(runeId: RuneId, snapshot: SimSnapshot): string {
     case 'rune_ult_tri_refund':
       return '仅非散阵触发；与绝机22%返能取高值不叠加';
     case 'rune_overcharge_amp': {
+      const hasOverchargeTide = snapshot.weeklyMutators.includes('mut_overcharge_tide');
       const overchargeBuffer = snapshot.heroes[0]
         ? Math.max(0, snapshot.heroes[0].maxOvercharge - snapshot.heroes[0].maxEnergy)
-        : 40 + snapshot.runeBonuses.extraOvercharge;
-      const afterAmpPer10 = snapshot.runeBonuses.overchargeAmpPer10 + 0.06;
+        : 40 + snapshot.runeBonuses.extraOvercharge + (hasOverchargeTide ? 25 : 0);
+      const afterAmpPer10 = computeEffectiveOverchargeAmpPer10(snapshot) + 0.06;
       const maxPct = Math.round((overchargeBuffer / 10) * afterAmpPer10 * 100);
       return `满能继续蓄势按0.8×积攒，满蓄最高+${maxPct}%`;
     }

@@ -1081,4 +1081,52 @@ describe('M5-2: Post-wave 3-choose-1 2-second readability preview & live impact 
     expect(critCapWarn.tone).toBe('warn');
     expect(critCapWarn.text).toContain('86%→95%');
   });
+
+  it('M18-9 / Block 20 UI: surfaces mut_overcharge_tide +25 cap & +8%/10 amp in overcharge rune previews', () => {
+    const mkRune = (runeId: RuneId): RewardChoice => ({
+      index: 0,
+      kind: 'rune',
+      runeId,
+      title: RUNE_DEFS[runeId].name,
+      badge: '灵品符文',
+      color: RUNE_DEFS[runeId].color,
+      headline: RUNE_DEFS[runeId].shortEffect,
+      subline: RUNE_DEFS[runeId].desc,
+      willStarUp: null,
+      synergyDeltas: [],
+    });
+    const tideSim = new RunelineSim(18901, {
+      mapId: 'qingya_trail',
+      waveSet: 'm1_full',
+      startWave: 1,
+      enableDraft: false,
+      starterHeroes: ['jinge'],
+      weeklyMutators: ['mut_overcharge_tide'],
+    });
+    const tideSnap = tideSim.getSnapshot();
+    // Overcharge buffer = 65 (40 + 25), amp = 0.08 + 0.06 = 0.14/10 -> 6.5 * 14% = +91% max!
+    const ampImpact = computeRewardImpact(mkRune('rune_overcharge_amp'), tideSnap);
+    expect(ampImpact.text).toContain('+65能');
+    expect(ampImpact.text).toContain('最高大招 +91%');
+    expect(ampImpact.text).toContain('蓄势潮涌');
+
+    const ampDisplay = formatRewardCardDisplay(mkRune('rune_overcharge_amp'), tideSnap);
+    expect(ampDisplay.caveatLine).toContain('+91%');
+
+    // rune_echo_reservoir shows +65->+80 and notes linkage with mut_overcharge_tide
+    const echoImpact = computeRewardImpact(mkRune('rune_echo_reservoir'), tideSnap);
+    expect(echoImpact.text).toContain('+65→+80（联动蓄势潮涌）');
+
+    // rune_spring_surge notes linkage with mut_overcharge_tide
+    const surgeImpact = computeRewardImpact(mkRune('rune_spring_surge'), tideSnap);
+    expect(surgeImpact.text).toContain('联动蓄势潮涌');
+
+    // Empty-board fallback (`heroes: []`) still includes mut_overcharge_tide +25 buffer & +8%/10 amp
+    const emptyTideSnap: SimSnapshot = { ...tideSnap, heroes: [] };
+    const emptyAmpImpact = computeRewardImpact(mkRune('rune_overcharge_amp'), emptyTideSnap);
+    expect(emptyAmpImpact.text).toContain('+65能');
+    expect(emptyAmpImpact.text).toContain('最高大招 +91%');
+    expect(formatRewardCardDisplay(mkRune('rune_overcharge_amp'), emptyTideSnap).caveatLine).toContain('+91%');
+    expect(computeRewardImpact(mkRune('rune_echo_reservoir'), emptyTideSnap).text).toContain('+65→+80（联动蓄势潮涌）');
+  });
 });
