@@ -686,7 +686,16 @@ export function sanitizeReplayOptions(
     }
     out.puzzleId = o.puzzleId;
   }
-  if (out.puzzleId !== undefined && Object.keys(out).length > 1) {
+  if (o.balanceVersion !== undefined) {
+    if (!isValidBalanceVersion(o.balanceVersion)) {
+      return { ok: false, error: '回放配置含无效平衡版本号' };
+    }
+    out.balanceVersion = o.balanceVersion;
+  }
+  if (
+    out.puzzleId !== undefined &&
+    Object.keys(out).some((k) => k !== 'puzzleId' && k !== 'balanceVersion')
+  ) {
     return { ok: false, error: '残局回放不允许混入其他自定义规则字段' };
   }
   const opts = out as RunelineSimOptions;
@@ -1449,15 +1458,25 @@ function readBinaryCommand(
 export function encodeReplayShareCode(
   replay: SimReplay,
   stateHash: string,
-  balanceVersion = CURRENT_BALANCE_VERSION,
+  balanceVersion?: number,
 ): string {
   const cleanHash = typeof stateHash === 'string' ? stateHash.trim() : '';
   if (cleanHash.length === 0 || cleanHash.length > 64) {
     throw new RangeError('stateHash must be a non-empty string (<= 64 chars)');
   }
-  if (!isValidBalanceVersion(balanceVersion)) {
+  const innerBv = replay.options?.balanceVersion;
+  if (innerBv !== undefined && !isValidBalanceVersion(innerBv)) {
+    throw new RangeError(`Invalid replay options.balanceVersion: ${String(innerBv)}`);
+  }
+  if (balanceVersion !== undefined && !isValidBalanceVersion(balanceVersion)) {
     throw new RangeError(`Invalid replay balanceVersion: ${String(balanceVersion)}`);
   }
+  if (balanceVersion !== undefined && innerBv !== undefined && balanceVersion !== innerBv) {
+    throw new RangeError(
+      `Conflicting replay balanceVersion (${balanceVersion}) vs options.balanceVersion (${innerBv})`,
+    );
+  }
+  const effectiveBalanceVersion = balanceVersion ?? innerBv ?? CURRENT_BALANCE_VERSION;
   if (typeof replay.seed !== 'number' || !Number.isFinite(replay.seed)) {
     throw new RangeError(`Invalid replay seed: ${String(replay.seed)}`);
   }
@@ -1480,7 +1499,7 @@ export function encodeReplayShareCode(
 
   const w = new BinaryWriter();
   w.writeByte(flags);
-  w.writeVarint(balanceVersion);
+  w.writeVarint(effectiveBalanceVersion);
 
   if (hashIsU32) {
     for (let i = 0; i < 8; i += 2) {
@@ -1753,7 +1772,6 @@ export function decodeReplayShareInput(rawInput: string): DecodeReplayShareResul
     ) {
       return { ok: false, error: '回放 JSON 平衡版本号无效' };
     }
-    const balanceVersion = parsed.balanceVersion ?? LEGACY_BALANCE_VERSION;
     if (
       typeof parsed.stateHash !== 'string' ||
       parsed.stateHash.trim().length === 0 ||
@@ -1773,6 +1791,15 @@ export function decodeReplayShareInput(rawInput: string): DecodeReplayShareResul
     }
     const optRes = sanitizeReplayOptions(rep.options);
     if (!optRes.ok) return optRes;
+    if (
+      parsed.balanceVersion !== undefined &&
+      optRes.options?.balanceVersion !== undefined &&
+      parsed.balanceVersion !== optRes.options.balanceVersion
+    ) {
+      return { ok: false, error: '回放包与 options 中的平衡版本号不一致' };
+    }
+    const balanceVersion =
+      parsed.balanceVersion ?? optRes.options?.balanceVersion ?? LEGACY_BALANCE_VERSION;
 
     const cleanCommands: RecordedCommand[] = [];
     for (let i = 0; i < rep.commands.length; i++) {

@@ -16,6 +16,10 @@ import {
 } from '../sim';
 import type { StorageLike } from '../ui/onboarding';
 import {
+  CURRENT_BALANCE_VERSION,
+  isValidBalanceVersion,
+} from './balanceVersion';
+import {
   getDailyChallengeConfig,
   validateDailyReplayConfig,
   validateWeeklyReplayConfig,
@@ -53,6 +57,7 @@ export interface ActiveRunSaveSummary {
 
 export interface ActiveRunSaveRecord {
   readonly version: 1;
+  readonly balanceVersion?: number;
   readonly mode: RunMode;
   readonly dailyDate?: string;
   readonly weeklyKey?: string;
@@ -64,6 +69,7 @@ export interface ActiveRunSaveRecord {
 
 export interface SaveActiveRunInput {
   readonly mode: RunMode;
+  readonly balanceVersion?: number;
   readonly dailyDate?: string;
   readonly weeklyKey?: string;
   readonly snapshot: SimSnapshot;
@@ -267,8 +273,24 @@ export class ActiveRunSaveStore {
 
     const heroes: RunCompHero[] = snapshot.heroes.map((h) => ({ id: h.id, star: h.star }));
     const savedAt = input.nowMs ?? Date.now();
+    const innerSaveBv = replay.options?.balanceVersion;
+    if (innerSaveBv !== undefined && !isValidBalanceVersion(innerSaveBv)) {
+      return null;
+    }
+    if (input.balanceVersion !== undefined && !isValidBalanceVersion(input.balanceVersion)) {
+      return null;
+    }
+    if (
+      input.balanceVersion !== undefined &&
+      innerSaveBv !== undefined &&
+      input.balanceVersion !== innerSaveBv
+    ) {
+      return null;
+    }
+    const resolvedSaveBv = input.balanceVersion ?? innerSaveBv ?? CURRENT_BALANCE_VERSION;
     const record: ActiveRunSaveRecord = {
       version: 1,
+      balanceVersion: resolvedSaveBv,
       mode,
       ...(validDailyDate ? { dailyDate: validDailyDate } : {}),
       ...(validWeeklyKey ? { weeklyKey: validWeeklyKey } : {}),
@@ -321,11 +343,31 @@ export class ActiveRunSaveStore {
     try {
       const parsed = JSON.parse(raw) as Partial<ActiveRunSaveRecord>;
       if (!parsed || typeof parsed !== 'object' || parsed.version !== 1) return dropInvalid();
+      if (parsed.balanceVersion !== undefined && !isValidBalanceVersion(parsed.balanceVersion)) {
+        return dropInvalid();
+      }
       if (parsed.mode !== 'standard' && parsed.mode !== 'daily' && parsed.mode !== 'weekly') {
         return dropInvalid();
       }
       if (typeof parsed.stateHash !== 'string' || parsed.stateHash.length === 0) return dropInvalid();
-      if (!parsed.replay || typeof parsed.replay !== 'object') return dropInvalid();
+      if (!parsed.replay || typeof parsed.replay !== 'object' || Array.isArray(parsed.replay)) {
+        return dropInvalid();
+      }
+      const rawReplayOpts = (parsed.replay as Partial<SimReplay>).options;
+      const innerReplayBv =
+        rawReplayOpts && typeof rawReplayOpts === 'object' && !Array.isArray(rawReplayOpts)
+          ? rawReplayOpts.balanceVersion
+          : undefined;
+      if (innerReplayBv !== undefined && !isValidBalanceVersion(innerReplayBv)) {
+        return dropInvalid();
+      }
+      if (
+        parsed.balanceVersion !== undefined &&
+        innerReplayBv !== undefined &&
+        parsed.balanceVersion !== innerReplayBv
+      ) {
+        return dropInvalid();
+      }
       if (!isValidSummary(parsed.summary)) return dropInvalid();
       if (parsed.summary.mode !== parsed.mode) return dropInvalid();
       if (
@@ -379,6 +421,7 @@ export class ActiveRunSaveStore {
 
       return {
         version: 1,
+        ...(parsed.balanceVersion !== undefined ? { balanceVersion: parsed.balanceVersion } : {}),
         mode: parsed.mode,
         ...(parsed.dailyDate ? { dailyDate: parsed.dailyDate } : {}),
         ...(parsed.weeklyKey ? { weeklyKey: parsed.weeklyKey } : {}),
@@ -432,7 +475,31 @@ export class ActiveRunSaveStore {
         return { ok: false, error: `每周挑战存档校验失败：${cfgCheck.error}` };
       }
     }
-    const res = RunelineSim.restoreFromReplay(record.replay, record.stateHash);
+    const innerRestoreBv = record.replay.options?.balanceVersion;
+    if (
+      record.balanceVersion !== undefined &&
+      innerRestoreBv !== undefined &&
+      record.balanceVersion !== innerRestoreBv
+    ) {
+      return { ok: false, error: '存档与回放配置中的平衡版本号不一致' };
+    }
+    let resolvedRecord = record;
+    let res = RunelineSim.restoreFromReplay(record.replay, record.stateHash, record.balanceVersion);
+    // Seamless upgrade path: untagged pre-v14 standard mid-run saves on Map #2 Ascension retry under v13 rules
+    if (
+      !res.ok &&
+      record.mode === 'standard' &&
+      record.balanceVersion === undefined &&
+      record.replay.options?.balanceVersion === undefined &&
+      record.replay.options?.mapId === 'youjian_ravine' &&
+      (record.replay.options?.difficulty ?? DEFAULT_DIFFICULTY_ID) !== DEFAULT_DIFFICULTY_ID
+    ) {
+      const legacyV13 = RunelineSim.restoreFromReplay(record.replay, record.stateHash, 13);
+      if (legacyV13.ok) {
+        res = legacyV13;
+        resolvedRecord = { ...record, balanceVersion: 13 };
+      }
+    }
     if (!res.ok) {
       return { ok: false, error: res.error };
     }
@@ -443,7 +510,7 @@ export class ActiveRunSaveStore {
     return {
       ok: true,
       sim: res.sim,
-      record,
+      record: resolvedRecord,
     };
   }
 }

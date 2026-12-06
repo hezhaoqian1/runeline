@@ -809,7 +809,7 @@ const PUZZLE_SOLUTIONS: Readonly<Record<PuzzleTrialId, PuzzleSolutionPolicy>> = 
         if (p.ultConflict && p.maxDangerRatio < 0.85) continue;
         if (
           (h.energy >= 115 && p.grade === 'perfect') ||
-          (p.maxDangerRatio >= 0.78 && p.grade !== 'early')
+          (p.maxDangerRatio >= 0.75 && p.grade !== 'early')
         ) {
           return slot;
         }
@@ -1043,13 +1043,13 @@ const PUZZLE_SOLUTIONS: Readonly<Record<PuzzleTrialId, PuzzleSolutionPolicy>> = 
       const bossAlive = snap.activeBoss !== null && snap.activeBoss !== undefined;
       const readyCount = snap.heroes.filter((h) => h.energy >= h.maxEnergy).length;
       if (bossAlive && readyCount <= 1) return null;
-      for (const id of ['qingsuo', 'jinge', 'xuanpan', 'luodun', 'chizhu'] as const) {
+      for (const id of ['qingsuo', 'xuanpan', 'jinge', 'luodun', 'chizhu'] as const) {
         const h = snap.heroes.find((x) => x.id === id);
         if (!h || h.energy < h.maxEnergy) continue;
         const p = sim.previewUlt(h.slotIndex);
         if (!p) continue;
         if (p.ultConflict && p.maxDangerRatio < 0.86) continue;
-        if (p.maxDangerRatio >= 0.6 && (p.grade === 'perfect' || p.comboCount >= 2)) {
+        if (p.maxDangerRatio >= 0.62 && (p.grade === 'perfect' || p.comboCount >= 2)) {
           return h.slotIndex;
         }
         if (p.maxDangerRatio >= 0.82 && p.grade !== 'early') return h.slotIndex;

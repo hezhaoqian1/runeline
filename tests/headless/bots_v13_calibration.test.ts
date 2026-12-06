@@ -17,6 +17,7 @@ import {
   scoreRewardChoice,
   scoreRuneForArchetype,
 } from '../../src/headless';
+import { scoreHeroForArchetype } from '../../src/headless/bots';
 
 function makeHeroChoice(
   heroId: RewardChoice['heroId'],
@@ -593,5 +594,61 @@ describe('Block 32: v13 Headless Bot Calibration (Frost/Bastion Boss DPS, Rune-E
         6,
       );
     }
+  });
+
+  it('Block 35: caps non-Frost spring/setup draft bias at < 3 on leyline_spring_echo while keeping frost_shatter uncapped', () => {
+    const makeSnap = (
+      mapId: 'youjian_ravine' | 'star_summit' | 'qingya_trail',
+      starterHeroes: readonly ('linyan' | 'bingzhang' | 'jinge' | 'qingsuo')[],
+    ) =>
+      new RunelineSim(20261409, {
+        mapId,
+        difficulty: 'ink_tribulation',
+        waveSet: 'm1_full',
+        startWave: 5,
+        enableDraft: false,
+        enableRewards: false,
+        starterHeroes: [...starterHeroes],
+      }).getSnapshot();
+
+    const snap2Setup = makeSnap('youjian_ravine', ['linyan', 'bingzhang']);
+    const snap3Setup = makeSnap('youjian_ravine', ['linyan', 'bingzhang', 'jinge']);
+    const refSnap2 = makeSnap('star_summit', ['linyan', 'bingzhang']);
+    const refSnap3 = makeSnap('star_summit', ['linyan', 'bingzhang', 'jinge']);
+
+    const blade = BUILD_ARCHETYPES.blade_highland;
+    const frost = BUILD_ARCHETYPES.frost_shatter;
+    const bladeCarryDelta2 =
+      scoreHeroForArchetype('xingren', blade, snap2Setup) -
+      scoreHeroForArchetype('xingren', blade, refSnap2);
+    const bladeCarryDelta3 =
+      scoreHeroForArchetype('xingren', blade, snap3Setup) -
+      scoreHeroForArchetype('xingren', blade, refSnap3);
+    expect(bladeCarryDelta3 - bladeCarryDelta2).toBeCloseTo(6, 6);
+
+    const snap3SpringSetup = makeSnap('youjian_ravine', ['linyan', 'bingzhang', 'qingsuo']);
+    const refSnap3SpringSetup = makeSnap('star_summit', ['linyan', 'bingzhang', 'qingsuo']);
+    expect(
+      scoreHeroForArchetype('shuangxing', blade, snap3SpringSetup) -
+        scoreHeroForArchetype('shuangxing', blade, refSnap3SpringSetup),
+    ).toBeCloseTo(0, 6);
+    expect(
+      scoreHeroForArchetype('shuangxing', frost, snap3SpringSetup) -
+        scoreHeroForArchetype('shuangxing', frost, refSnap3SpringSetup),
+    ).toBeGreaterThanOrEqual(6);
+
+    const qySnap2 = makeSnap('qingya_trail', ['linyan', 'bingzhang']);
+    expect(
+      scoreRuneForArchetype('rune_ink_breaker', blade, snap2Setup) -
+        scoreRuneForArchetype('rune_ink_breaker', blade, qySnap2),
+    ).toBeCloseTo(7, 6);
+    expect(
+      scoreRuneForArchetype('rune_debuff_surge', blade, snap2Setup) -
+        scoreRuneForArchetype('rune_debuff_surge', blade, qySnap2),
+    ).toBeCloseTo(7, 6);
+    expect(
+      scoreRuneForArchetype('rune_spring_surge', blade, snap2Setup) -
+        scoreRuneForArchetype('rune_spring_surge', blade, qySnap2),
+    ).toBeCloseTo(0, 6);
   });
 });

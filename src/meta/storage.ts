@@ -1220,6 +1220,13 @@ export function validateDailyReplayConfig(
   ) {
     return { ok: false, error: '每日挑战回放含非标准调试配置' };
   }
+  if (
+    !allowLegacyRuleset &&
+    opt?.balanceVersion !== undefined &&
+    opt.balanceVersion !== CURRENT_BALANCE_VERSION
+  ) {
+    return { ok: false, error: '每日挑战新成绩须在当前平衡版本下提交' };
+  }
   if (opt.weeklyMutators !== undefined && opt.weeklyMutators.length > 0) {
     return { ok: false, error: '每日挑战不允许携带每周特殊规则' };
   }
@@ -1299,6 +1306,13 @@ export function validateWeeklyReplayConfig(
     opt?.bonusTagCounts !== undefined
   ) {
     return { ok: false, error: '回放含非标准调试配置，不计入周赛最佳' };
+  }
+  if (
+    !allowLegacyRuleset &&
+    opt?.balanceVersion !== undefined &&
+    opt.balanceVersion !== CURRENT_BALANCE_VERSION
+  ) {
+    return { ok: false, error: '周赛新成绩须在当前平衡版本下提交' };
   }
   if (!isValidWeeklyMutatorPairForWeek(weekKey, opt.weeklyMutators, allowLegacyRuleset)) {
     return { ok: false, error: '周赛特殊规则与本周官方题面不符' };
@@ -1392,11 +1406,21 @@ export function verifyWeeklyRunSubmission(
 export function serializeReplayBundle(
   replay: SimReplay,
   stateHash: string,
-  balanceVersion = CURRENT_BALANCE_VERSION,
+  balanceVersion?: number,
 ): string {
+  const innerBv = replay.options?.balanceVersion;
+  if (innerBv !== undefined && !isValidBalanceVersion(innerBv)) {
+    throw new RangeError(`Invalid replay options.balanceVersion: ${String(innerBv)}`);
+  }
+  const resolvedBv = resolveBalanceVersion(balanceVersion ?? innerBv ?? CURRENT_BALANCE_VERSION);
+  if (innerBv !== undefined && resolvedBv !== innerBv) {
+    throw new RangeError(
+      `Conflicting replay balanceVersion (${String(balanceVersion)}) vs options.balanceVersion (${innerBv})`,
+    );
+  }
   const bundle: ReplayBundle = {
     version: 1,
-    balanceVersion: resolveBalanceVersion(balanceVersion),
+    balanceVersion: resolvedBv,
     stateHash,
     replay,
   };
@@ -1457,9 +1481,10 @@ export function parseAndVerifyReplayJson(
       }
       const expected =
         overrideExpectedHash !== undefined ? overrideExpectedHash.trim() : decoded.bundle.stateHash;
+      const decodedBv = decoded.bundle.balanceVersion ?? LEGACY_BALANCE_VERSION;
       return attachBalanceVersionMeta(
-        RunelineSim.verifyReplay(decoded.bundle.replay, expected),
-        decoded.bundle.balanceVersion ?? LEGACY_BALANCE_VERSION,
+        RunelineSim.verifyReplay(decoded.bundle.replay, expected, decodedBv),
+        decodedBv,
       );
     }
 
@@ -1547,11 +1572,31 @@ export function parseAndVerifyReplayJson(
         commands: parsed.replay.commands,
         ...(optRes.options ? { options: optRes.options } : {}),
       };
+      if (
+        parsed.balanceVersion !== undefined &&
+        optRes.options?.balanceVersion !== undefined &&
+        parsed.balanceVersion !== optRes.options.balanceVersion
+      ) {
+        return {
+          ok: false,
+          stateHash: '',
+          phase: 'prep',
+          wave: 0,
+          totalWaves: 0,
+          baseHp: 0,
+          victory: false,
+          hashMatched: false,
+          isStandardRules: false,
+          error: '回放包与 options 中的平衡版本号不一致',
+        };
+      }
       const expected =
         overrideExpectedHash !== undefined ? overrideExpectedHash.trim() : parsed.stateHash!.trim();
+      const bundleBv =
+        parsed.balanceVersion ?? optRes.options?.balanceVersion ?? LEGACY_BALANCE_VERSION;
       return attachBalanceVersionMeta(
-        RunelineSim.verifyReplay(cleanReplay, expected),
-        parsed.balanceVersion ?? LEGACY_BALANCE_VERSION,
+        RunelineSim.verifyReplay(cleanReplay, expected, bundleBv),
+        bundleBv,
       );
     }
 
@@ -1591,7 +1636,10 @@ export function parseAndVerifyReplayJson(
       commands: (parsed as SimReplay).commands,
       ...(rawOptRes.options ? { options: rawOptRes.options } : {}),
     };
-    return RunelineSim.verifyReplay(cleanRawReplay, overrideExpectedHash.trim());
+    const rawVerify = RunelineSim.verifyReplay(cleanRawReplay, overrideExpectedHash.trim());
+    return cleanRawReplay.options?.balanceVersion !== undefined
+      ? attachBalanceVersionMeta(rawVerify, cleanRawReplay.options.balanceVersion)
+      : rawVerify;
   } catch (err) {
     return {
       ok: false,
@@ -2449,7 +2497,9 @@ export class MetaProgressStore {
       runes: [...snap.runes],
       synergies: activeSynergies,
       stateHash: input.stateHash,
-      balanceVersion: CURRENT_BALANCE_VERSION,
+      balanceVersion: isValidBalanceVersion(input.replay.options?.balanceVersion)
+        ? input.replay.options.balanceVersion
+        : CURRENT_BALANCE_VERSION,
       replay: input.replay,
     };
 
@@ -2582,7 +2632,8 @@ export class MetaProgressStore {
         snap.weeklyMutators.length === 0 &&
         (!repOpt?.weeklyMutators || repOpt.weeklyMutators.length === 0) &&
         snap.puzzleId === undefined &&
-        repOpt?.puzzleId === undefined;
+        repOpt?.puzzleId === undefined &&
+        (repOpt?.balanceVersion === undefined || repOpt.balanceVersion === CURRENT_BALANCE_VERSION);
       if (dailyMatchesRules) {
         const candidate: DailyBestRecord = {
           dateKey: input.dailyDate,
@@ -2861,6 +2912,21 @@ export class MetaProgressStore {
         completedCount,
         totalPuzzles,
         error: '缺少残局校验哈希',
+      };
+    }
+    if (
+      replay.options?.balanceVersion !== undefined &&
+      replay.options.balanceVersion !== CURRENT_BALANCE_VERSION
+    ) {
+      return {
+        ok: false,
+        puzzleId,
+        firstClear: false,
+        isNewBest: false,
+        shardsEarned: 0,
+        completedCount,
+        totalPuzzles,
+        error: '残局新成绩须使用当前平衡版本校验',
       };
     }
     const ver = RunelineSim.verifyReplay(replay, stateHash.trim());

@@ -357,8 +357,25 @@ export function scoreHeroForArchetype(
   if (ley === 'leyline_highland_pierce') {
     if (getHeroTerrainFit(heroId, 'highland').fit === 'ideal') score += 8;
   } else if (ley === 'leyline_spring_echo') {
-    if (getHeroTerrainFit(heroId, 'spring').fit === 'ideal') score += 7;
-    if (SETUP_ULT_HEROES.has(heroId) || def.tags.includes('霜')) score += 6;
+    if (archetype.primaryTags.includes('霜')) {
+      if (getHeroTerrainFit(heroId, 'spring').fit === 'ideal') score += 7;
+      if (SETUP_ULT_HEROES.has(heroId) || def.tags.includes('霜')) score += 6;
+    } else {
+      // Non-Frost builds fill up to 3 spring/setup controllers on youjian_ravine, then favor
+      // burst/AoE payoff carries to exploit +22% dmg & +30% shield shatter vs controlled targets.
+      const springIdealCount = snapshot.heroes.filter(
+        (h) => getHeroTerrainFit(h.id, 'spring').fit === 'ideal',
+      ).length;
+      const setupCount = snapshot.heroes.filter((h) => SETUP_ULT_HEROES.has(h.id)).length;
+      if (getHeroTerrainFit(heroId, 'spring').fit === 'ideal' && springIdealCount < 3) {
+        score += 7;
+      }
+      if ((SETUP_ULT_HEROES.has(heroId) || def.tags.includes('霜')) && setupCount < 3) {
+        score += 6;
+      } else if (!SETUP_ULT_HEROES.has(heroId) && setupCount >= 3) {
+        score += 6;
+      }
+    }
   } else if (ley === 'leyline_spiral_vortex') {
     if (getHeroTerrainFit(heroId, 'choke').fit === 'ideal') score += 8;
     if (def.splashRadius > 0) score += 5;
@@ -606,8 +623,13 @@ export function scoreRuneForArchetype(
       score += 8;
     }
   } else if (ley === 'leyline_spring_echo') {
-    if (runeId === 'rune_spring_surge' || runeId === 'rune_combo_tempo' || runeId === 'rune_shatter_chill') {
-      score += 8;
+    if (
+      runeId === 'rune_debuff_surge' ||
+      runeId === 'rune_combo_tempo' ||
+      runeId === 'rune_shatter_chill' ||
+      runeId === 'rune_ink_breaker'
+    ) {
+      score += 7;
     }
   } else if (ley === 'leyline_spiral_vortex') {
     if (runeId === 'rune_choke_furnace' || runeId === 'rune_splash_edge' || runeId === 'rune_choke_knock') {
