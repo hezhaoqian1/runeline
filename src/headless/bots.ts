@@ -869,14 +869,29 @@ export function arrangeBoardPlacement(
   archetype: BuildArchetype,
   policy: PlacementPolicy,
 ): void {
-  // First deploy bench units into any empty board slots
+  // First deploy bench units into any empty board slots (preferring higher star, then unique heroId for synergy count)
   let snap = sim.getSnapshot();
   if (snap.phase !== 'prep') return;
 
   while (snap.bench.length > 0) {
     const emptyIdx = snap.slots.findIndex((s) => s === null);
     if (emptyIdx === -1) break;
-    if (sim.issueCommand({ type: 'deploy_bench', benchIndex: 0, slotIndex: emptyIdx })) {
+    const deployedIds = new Set<HeroId>();
+    for (let i = 0; i < snap.slots.length; i++) {
+      const h = snap.slots[i];
+      if (h) deployedIds.add(h.id);
+    }
+    let pickBenchIdx = 0;
+    let pickRank = -Infinity;
+    for (let b = 0; b < snap.bench.length; b++) {
+      const unit = snap.bench[b]!;
+      const rank = unit.star * 100 + (deployedIds.has(unit.id) ? 0 : 20);
+      if (rank > pickRank) {
+        pickRank = rank;
+        pickBenchIdx = b;
+      }
+    }
+    if (sim.issueCommand({ type: 'deploy_bench', benchIndex: pickBenchIdx, slotIndex: emptyIdx })) {
       snap = sim.getSnapshot();
     } else {
       break;
@@ -884,23 +899,36 @@ export function arrangeBoardPlacement(
   }
 
   // If the board is full, swap any higher-star bench hero over the lowest-star board hero
+  // (preferring to replace a duplicate board copy when tied on star).
   for (let guard = 0; guard < snap.bench.length; guard++) {
+    const deployedCounts = new Map<HeroId, number>();
+    for (let i = 0; i < snap.slots.length; i++) {
+      const h = snap.slots[i];
+      if (h) deployedCounts.set(h.id, (deployedCounts.get(h.id) ?? 0) + 1);
+    }
     let bestBenchIdx = -1;
     let bestBenchStar = 0;
+    let bestBenchUnique = false;
     for (let b = 0; b < snap.bench.length; b++) {
-      const st = snap.bench[b]!.star;
-      if (st > bestBenchStar) {
-        bestBenchStar = st;
+      const unit = snap.bench[b]!;
+      const isUnique = !deployedCounts.has(unit.id);
+      if (unit.star > bestBenchStar || (unit.star === bestBenchStar && isUnique && !bestBenchUnique)) {
+        bestBenchStar = unit.star;
+        bestBenchUnique = isUnique;
         bestBenchIdx = b;
       }
     }
     if (bestBenchIdx < 0) break;
     let worstSlot = -1;
     let worstStar = bestBenchStar;
+    let worstIsDup = false;
     for (let i = 0; i < snap.slots.length; i++) {
       const h = snap.slots[i];
-      if (h && h.star < worstStar) {
+      if (!h || h.star >= bestBenchStar) continue;
+      const isDup = (deployedCounts.get(h.id) ?? 0) >= 2;
+      if (h.star < worstStar || (h.star === worstStar && isDup && !worstIsDup)) {
         worstStar = h.star;
+        worstIsDup = isDup;
         worstSlot = i;
       }
     }
@@ -909,6 +937,43 @@ export function arrangeBoardPlacement(
       snap = sim.getSnapshot();
     } else {
       break;
+    }
+  }
+
+  // Also replace any 1★ duplicate board copy with a unique bench hero (synergies only count distinct heroIds)
+  if (policy === 'optimal') {
+    for (let guard = 0; guard < snap.bench.length; guard++) {
+      const deployedCounts = new Map<HeroId, number>();
+      for (let i = 0; i < snap.slots.length; i++) {
+        const h = snap.slots[i];
+        if (h) deployedCounts.set(h.id, (deployedCounts.get(h.id) ?? 0) + 1);
+      }
+      let dupOneStarSlot = -1;
+      for (let i = 0; i < snap.slots.length; i++) {
+        const h = snap.slots[i];
+        if (h && h.star === 1 && (deployedCounts.get(h.id) ?? 0) >= 2) {
+          dupOneStarSlot = i;
+          break;
+        }
+      }
+      if (dupOneStarSlot < 0) break;
+      let uniqueBenchIdx = -1;
+      let uniqueBenchScore = -Infinity;
+      for (let b = 0; b < snap.bench.length; b++) {
+        const unit = snap.bench[b]!;
+        if (deployedCounts.has(unit.id)) continue;
+        const sc = unit.star * 100 + scoreHeroForArchetype(unit.id, archetype, snap);
+        if (sc > uniqueBenchScore) {
+          uniqueBenchScore = sc;
+          uniqueBenchIdx = b;
+        }
+      }
+      if (uniqueBenchIdx < 0) break;
+      if (sim.issueCommand({ type: 'deploy_bench', benchIndex: uniqueBenchIdx, slotIndex: dupOneStarSlot })) {
+        snap = sim.getSnapshot();
+      } else {
+        break;
+      }
     }
   }
 

@@ -755,6 +755,8 @@ export function formatSuiteMarkdown(report: SuiteReport): string {
   return lines.join('\n');
 }
 
+export type MatrixSeedMode = 'paired' | 'independent';
+
 export interface BalanceMatrixOptions {
   readonly baseSeed?: number;
   readonly runsPerCell?: number;
@@ -765,6 +767,12 @@ export interface BalanceMatrixOptions {
   readonly maps?: readonly MapId[];
   readonly archetypes?: readonly BuildArchetypeId[];
   readonly weeklyMutators?: readonly WeeklyMutatorId[];
+  /**
+   * 'paired' (default): reuses identical seeds across maps for paired map-vs-map comparison.
+   * 'independent': offsets each map's seed stream by its canonical ALL_MAP_IDS index so
+   * multi-map audits avoid small-sample correlated-seed amplification.
+   */
+  readonly seedMode?: MatrixSeedMode;
 }
 
 export interface BalanceMatrixCell {
@@ -796,6 +804,7 @@ export interface BalanceMatrixSummaryRow {
 export interface BalanceMatrixReport {
   readonly baseSeed: number;
   readonly runsPerCell: number;
+  readonly seedMode: MatrixSeedMode;
   readonly difficulty: DifficultyId;
   readonly ultPolicy: UltPolicy;
   readonly placementPolicy: PlacementPolicy;
@@ -848,12 +857,32 @@ function summarizeRuns(id: string, name: string, results: readonly SimRunResult[
 }
 
 /**
+ * Builds the deterministic seed list for a single map row in a balance matrix.
+ * Under 'independent', offsets by canonical ALL_MAP_IDS index so single-map
+ * reproductions match full 5-map runs bit-for-bit.
+ */
+export function makeMatrixMapSeeds(
+  baseSeed: number,
+  mapId: MapId,
+  runsPerCell: number,
+  seedMode: MatrixSeedMode = 'paired',
+): number[] {
+  if (seedMode === 'independent') {
+    const canonicalIdx = Math.max(0, ALL_MAP_IDS.indexOf(mapId));
+    const mapBase = (baseSeed + canonicalIdx * 100003) >>> 0;
+    return makeSeedList(mapBase, runsPerCell);
+  }
+  return makeSeedList(baseSeed, runsPerCell);
+}
+
+/**
  * Runs a deterministic cross-map × archetype balance matrix on the chosen difficulty and ult policy.
  */
 export function runBalanceMatrix(opts: BalanceMatrixOptions = {}): BalanceMatrixReport {
   const baseSeed = opts.baseSeed ?? 202611;
   const rawRuns = opts.runsPerCell ?? 10;
   const runsPerCell = Number.isFinite(rawRuns) ? Math.max(1, Math.floor(rawRuns)) : 10;
+  const seedMode: MatrixSeedMode = opts.seedMode ?? 'paired';
   const difficulty: DifficultyId = opts.difficulty ?? 'normal';
   const ultPolicy: UltPolicy = opts.ultPolicy ?? 'smart_ult';
   const placementPolicy: PlacementPolicy = opts.placementPolicy ?? 'optimal';
@@ -865,7 +894,6 @@ export function runBalanceMatrix(opts: BalanceMatrixOptions = {}): BalanceMatrix
       ? Array.from(new Set(opts.archetypes))
       : [...ALL_ARCHETYPE_IDS];
   const weeklyMutators: readonly WeeklyMutatorId[] = normalizeWeeklyMutators(opts.weeklyMutators);
-  const seeds = makeSeedList(baseSeed, runsPerCell);
 
   const cells: BalanceMatrixCell[] = [];
   const allResults: SimRunResult[] = [];
@@ -883,6 +911,7 @@ export function runBalanceMatrix(opts: BalanceMatrixOptions = {}): BalanceMatrix
 
   for (let m = 0; m < maps.length; m++) {
     const mapId = maps[m]!;
+    const seeds = makeMatrixMapSeeds(baseSeed, mapId, runsPerCell, seedMode);
     for (let a = 0; a < archetypes.length; a++) {
       const arch = archetypes[a]!;
       const batch = runBatchSimulation({
@@ -929,6 +958,7 @@ export function runBalanceMatrix(opts: BalanceMatrixOptions = {}): BalanceMatrix
   return {
     baseSeed,
     runsPerCell,
+    seedMode,
     difficulty,
     ultPolicy,
     placementPolicy,
@@ -957,9 +987,10 @@ export function formatBalanceMatrixMarkdown(report: BalanceMatrixReport): string
     report.weeklyMutators.length > 0
       ? ` · mut=${report.weeklyMutators.map((id) => WEEKLY_MUTATOR_DEFS[id].name).join('+')}`
       : '';
+  const seedSuffix = report.seedMode === 'independent' ? ' · independent-seeds' : '';
   const lines: string[] = [];
   lines.push(
-    `# Runeline Balance Matrix (${diffLabel} / ${report.difficulty} · ${report.ultPolicy} · ${report.waveSet}${mutSuffix} · n=${report.runsPerCell}/cell · total=${report.totalRuns})`,
+    `# Runeline Balance Matrix (${diffLabel} / ${report.difficulty} · ${report.ultPolicy} · ${report.waveSet}${mutSuffix}${seedSuffix} · n=${report.runsPerCell}/cell · total=${report.totalRuns})`,
   );
   lines.push('');
   lines.push(
@@ -2350,12 +2381,13 @@ export function formatBalanceHealthMarkdown(report: BalanceHealthReport): string
     m.weeklyMutators.length > 0
       ? ` · mut=${m.weeklyMutators.map((id) => WEEKLY_MUTATOR_DEFS[id].name).join('+')}`
       : '';
+  const seedSuffix = m.seedMode === 'independent' ? ' · independent-seeds' : '';
   const statusBadge =
     report.status === 'ok' ? 'OK' : report.status === 'warn' ? 'WARN' : 'ALERT';
   const lines: string[] = [];
 
   lines.push(
-    `# Runeline Balance Health Audit [${statusBadge}] (${diffLabel} / ${m.difficulty} · ${m.ultPolicy} · ${m.waveSet}${mutSuffix} · n=${m.runsPerCell}/cell · total=${m.totalRuns})`,
+    `# Runeline Balance Health Audit [${statusBadge}] (${diffLabel} / ${m.difficulty} · ${m.ultPolicy} · ${m.waveSet}${mutSuffix}${seedSuffix} · n=${m.runsPerCell}/cell · total=${m.totalRuns})`,
   );
   lines.push('');
   lines.push(

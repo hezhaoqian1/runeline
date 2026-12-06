@@ -11,6 +11,7 @@ import {
 import {
   ALL_ARCHETYPE_IDS,
   BUILD_ARCHETYPES,
+  arrangeBoardPlacement,
   decideAndCastUlt,
   runSingleSimulation,
   scoreRewardChoice,
@@ -430,5 +431,55 @@ describe('Block 32: v13 Headless Bot Calibration (Frost/Bastion Boss DPS, Rune-E
     expect(res.finalWave).toBe(30);
     expect(res.baseHp).toBe(20);
     expect(res.finalRunes.length).toBeGreaterThanOrEqual(12);
+  });
+
+  it('Block 33: arrangeBoardPlacement prefers unique bench heroes into empty slots and replaces 1-star duplicate board copies to activate synergies', () => {
+    // 1) Empty-slot preference: bench[0] is duplicate 1★ jinge, bench[1] is unique 1★ linyan
+    //    (board has 7 heroes, 1 empty slot) -> MUST deploy unique linyan instead of duplicate bench[0]!
+    const simEmpty = new RunelineSim(330101, {
+      mapId: 'qingya_trail',
+      waveSet: 'm1_full',
+      difficulty: 'normal',
+      enableDraft: false,
+      starterHeroes: ['jinge', 'chizhu', 'yanzhui', 'luodun', 'jinsha', 'hanfeng', 'xingren'],
+    });
+    expect(simEmpty.issueCommand({ type: 'recruit_hero', heroId: 'jinge' })).toBe(true);
+    // Deploy the recruited jinge? recruit_hero fills empty slot 7, so first move slot 7 back to bench
+    // then recruit linyan onto bench[1], leaving slot 7 empty!
+    expect(simEmpty.issueCommand({ type: 'move_to_bench', slotIndex: 7 })).toBe(true);
+    expect(simEmpty.issueCommand({ type: 'recruit_hero', heroId: 'linyan' })).toBe(true);
+    // recruit_hero fills empty slot 7 with linyan -> move slot 7 to bench too so bench=[jinge(dup), linyan(unique)] and slot 7 is empty
+    expect(simEmpty.issueCommand({ type: 'move_to_bench', slotIndex: 7 })).toBe(true);
+    const beforeEmpty = simEmpty.getSnapshot();
+    expect(beforeEmpty.heroes).toHaveLength(7);
+    expect(beforeEmpty.bench.map((b) => b.id)).toEqual(['jinge', 'linyan']);
+
+    arrangeBoardPlacement(simEmpty, BUILD_ARCHETYPES.frost_shatter, 'optimal');
+    const afterEmpty = simEmpty.getSnapshot();
+    expect(afterEmpty.heroes).toHaveLength(8);
+    expect(afterEmpty.heroes.map((h) => h.id)).toContain('linyan');
+    expect(afterEmpty.heroes.filter((h) => h.id === 'jinge')).toHaveLength(1);
+
+    // 2) Full 8-slot board with duplicate 1★ jinge on board + unique 1★ linyan on bench ->
+    //    arrangeBoardPlacement('optimal') MUST swap unique linyan onto the board over duplicate jinge!
+    const simFull = new RunelineSim(330102, {
+      mapId: 'qingya_trail',
+      waveSet: 'm1_full',
+      difficulty: 'normal',
+      enableDraft: false,
+      starterHeroes: ['jinge', 'chizhu', 'yanzhui', 'luodun', 'jinsha', 'hanfeng', 'xingren', 'jinge'],
+    });
+    expect(simFull.issueCommand({ type: 'recruit_hero', heroId: 'linyan' })).toBe(true);
+    const beforeFull = simFull.getSnapshot();
+    expect(beforeFull.heroes).toHaveLength(8);
+    expect(beforeFull.heroes.filter((h) => h.id === 'jinge')).toHaveLength(2);
+    expect(beforeFull.bench.map((b) => b.id)).toEqual(['linyan']);
+
+    arrangeBoardPlacement(simFull, BUILD_ARCHETYPES.frost_shatter, 'optimal');
+    const afterFull = simFull.getSnapshot();
+    expect(afterFull.heroes).toHaveLength(8);
+    expect(afterFull.heroes.map((h) => h.id)).toContain('linyan');
+    expect(afterFull.heroes.filter((h) => h.id === 'jinge')).toHaveLength(1);
+    expect(afterFull.bench.map((b) => b.id)).toEqual(['jinge']);
   });
 });

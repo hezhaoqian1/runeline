@@ -25,6 +25,7 @@ import {
   runMapSpotlight,
   runMutatorMatrix,
   type BalanceHealthThresholds,
+  type MatrixSeedMode,
 } from './runner';
 
 export type CliMode =
@@ -55,6 +56,7 @@ export type ParsedCliCommand =
       readonly maps?: readonly MapId[];
       readonly archetypes?: readonly BuildArchetypeId[];
       readonly weeklyMutators?: readonly WeeklyMutatorId[];
+      readonly seedMode: MatrixSeedMode;
       readonly asJson: boolean;
     }
   | {
@@ -67,6 +69,7 @@ export type ParsedCliCommand =
       readonly maps?: readonly MapId[];
       readonly archetypes?: readonly BuildArchetypeId[];
       readonly weeklyMutators?: readonly WeeklyMutatorId[];
+      readonly seedMode: MatrixSeedMode;
       readonly includeSkillGap: boolean;
       readonly thresholds?: BalanceHealthThresholds;
       readonly asJson: boolean;
@@ -123,7 +126,7 @@ const MODE_ALLOWED_FLAGS: Readonly<
     prefixes: ['--seed=', '--runs=', '--waves='],
   },
   matrix: {
-    bools: ['--matrix', '--json'],
+    bools: ['--matrix', '--json', '--independent-seeds'],
     prefixes: [
       '--seed=',
       '--runs=',
@@ -136,7 +139,7 @@ const MODE_ALLOWED_FLAGS: Readonly<
     ],
   },
   audit: {
-    bools: ['--audit', '--json', '--skill-gap'],
+    bools: ['--audit', '--json', '--skill-gap', '--independent-seeds'],
     prefixes: [
       '--seed=',
       '--runs=',
@@ -363,7 +366,7 @@ export function formatCliHelp(): string {
     '  (default)           runFullSuite (--seed=202611 --runs=30 --waves=m1_trial --json)',
     '  --matrix            runBalanceMatrix across maps x archetypes',
     '                      [--difficulty=normal|ink_tribulation|abyss_seal] [--policy=smart_ult]',
-    '                      [--waves=m1_full] [--maps=a,b] [--archetypes=a,b] [--mutators=a,b]',
+    '                      [--waves=m1_full] [--maps=a,b] [--archetypes=a,b] [--mutators=a,b] [--independent-seeds]',
     '  --audit             runBalanceHealthAudit (all 21 heroes, 5 archetypes, 5 maps, runes + outlier flags)',
     '                      [all --matrix flags] [--skill-gap] [--min-picks=6] [--hero-delta=0.18]',
     '  --endless           runEndlessMatrix (W31..max-wave + 10 Endless Pacts telemetry)',
@@ -421,6 +424,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliCommand {
       maps: parseMapsList(argv),
       archetypes: parseArchetypesList(argv),
       weeklyMutators: parseMutatorsList(argv),
+      seedMode: argv.includes('--independent-seeds') ? 'independent' : 'paired',
       asJson,
     };
   }
@@ -447,6 +451,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliCommand {
       maps: parseMapsList(argv),
       archetypes: parseArchetypesList(argv),
       weeklyMutators: parseMutatorsList(argv),
+      seedMode: argv.includes('--independent-seeds') ? 'independent' : 'paired',
       includeSkillGap: argv.includes('--skill-gap'),
       thresholds,
       asJson,
@@ -526,6 +531,7 @@ export function executeCli(argv: readonly string[]): string {
       maps: cmd.maps,
       archetypes: cmd.archetypes,
       weeklyMutators: cmd.weeklyMutators,
+      seedMode: cmd.seedMode,
     });
     return cmd.asJson ? JSON.stringify(report, null, 2) : formatBalanceMatrixMarkdown(report);
   }
@@ -539,6 +545,7 @@ export function executeCli(argv: readonly string[]): string {
       maps: cmd.maps,
       archetypes: cmd.archetypes,
       weeklyMutators: cmd.weeklyMutators,
+      seedMode: cmd.seedMode,
       includeSkillGap: cmd.includeSkillGap,
       thresholds: cmd.thresholds,
     });
