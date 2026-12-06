@@ -142,6 +142,7 @@ export class BattleScene extends Phaser.Scene {
     31: [],
     32: [],
   };
+  private enemyEntryFreePool: PooledSpriteEntry[] = [];
   private projectileMap = new Map<number, PooledSpriteEntry>();
   private projectileFreePool: Phaser.GameObjects.Image[] = [];
 
@@ -367,16 +368,17 @@ export class BattleScene extends Phaser.Scene {
     this.bannerText.setText('⚡符');
     this.lastBannerText = '⚡符';
 
-    // Pre-allocate high-density status & burst pools at fixed depths so first AoE ult triggers 0 DisplayList allocations/sorts
+    // Pre-allocate enemy & high-density status/burst pools at fixed depths so waves & AoE ults trigger 0 DisplayList cliffs
+    this.prewarmImagePool(this.enemyFreePools[30], 160, 'enemy_ink_runner', 30);
     this.prewarmImagePool(this.heroStarAuraPool, 8, 'hero_star2_aura', 16);
     this.prewarmImagePool(this.bannerAuraPool, 4, 'vfx_banner_aura', 21);
     this.prewarmImagePool(this.bannerPulsePool, 4, 'vfx_ring', 21);
-    this.prewarmImagePool(this.shieldRimPool, 48, 'vfx_shield_rim', 33);
+    this.prewarmImagePool(this.shieldRimPool, 96, 'vfx_shield_rim', 33);
     this.prewarmImagePool(this.chargeWakePool, 6, 'vfx_charge_wake', 34);
     this.prewarmImagePool(this.burstSpritePool, MAX_BURSTS, 'vfx_ring', 37);
-    this.prewarmImagePool(this.freezeRimPool, 48, 'vfx_freeze_rim', 38);
-    this.prewarmImagePool(this.burnRimPool, 48, 'vfx_burn_rim', 39);
-    this.prewarmImagePool(this.dangerRingPool, 48, 'vfx_danger_ring', 40);
+    this.prewarmImagePool(this.freezeRimPool, 96, 'vfx_freeze_rim', 38);
+    this.prewarmImagePool(this.burnRimPool, 96, 'vfx_burn_rim', 39);
+    this.prewarmImagePool(this.dangerRingPool, 96, 'vfx_danger_ring', 40);
     this.prewarmImagePool(this.armorBreakRingPool, 96, 'vfx_armor_break_ring', 41);
     this.prewarmImagePool(this.vulnTriPool, 96, 'vfx_vuln_tri', 44);
     this.prewarmImagePool(this.stampPool, MAX_SEAL_STAMPS, 'vfx_seal_perfect', 52);
@@ -414,6 +416,7 @@ export class BattleScene extends Phaser.Scene {
       this.heroAttackKick.clear();
       this.enemyMap.clear();
       this.enemyFreePools = { 30: [], 31: [], 32: [] };
+      this.enemyEntryFreePool = [];
       this.projectileMap.clear();
       this.projectileFreePool = [];
       this.heroStarAuraPool = [];
@@ -1219,7 +1222,16 @@ export class BattleScene extends Phaser.Scene {
         sprite.setVisible(true);
         sprite.x = enemy.x;
         sprite.y = drawY;
-        entry = { sprite, lastSeen: stamp, lastAngle: Number.NaN, kindKey: enemy.type };
+        const recycled = this.enemyEntryFreePool.pop();
+        if (recycled) {
+          recycled.sprite = sprite;
+          recycled.lastSeen = stamp;
+          recycled.lastAngle = Number.NaN;
+          recycled.kindKey = enemy.type;
+          entry = recycled;
+        } else {
+          entry = { sprite, lastSeen: stamp, lastAngle: Number.NaN, kindKey: enemy.type };
+        }
         this.enemyMap.set(enemy.id, entry);
       } else {
         if (entry.kindKey !== enemy.type) {
@@ -1297,6 +1309,9 @@ export class BattleScene extends Phaser.Scene {
           const bucket: 30 | 31 | 32 = spr.depth === 32 ? 32 : spr.depth === 31 ? 31 : 30;
           this.enemyFreePools[bucket].push(spr);
           this.enemyMap.delete(id);
+          if (this.enemyEntryFreePool.length < 512) {
+            this.enemyEntryFreePool.push(entry);
+          }
         }
       }
     }
@@ -2126,7 +2141,7 @@ export class BattleScene extends Phaser.Scene {
     const highDensity = enemyCount > 150;
     const denseLow = isLow && enemyCount > 80;
     const ultraLow = isLow && enemyCount > 150;
-    const maxStatusSprites = isLow ? 16 : isMed ? 48 : highDensity ? 96 : 400;
+    const maxStatusSprites = isLow ? 16 : isMed ? 48 : 96;
     const maxEffectRims = computeEnemyRimBudget(this.quality, enemyCount);
     const maxSetupMarks = isLow ? 6 : isMed ? 14 : 24;
     const maxRegularBars = highDensity ? (isLow ? 50 : isMed ? 80 : 120) : enemyCount;

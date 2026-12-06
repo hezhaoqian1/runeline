@@ -273,6 +273,7 @@ class RunelineApp {
   private hudDirtyCounter = 0;
   private ultPreviewDirtyCounter = 0;
   private ultPreviewSliceCursor = 0;
+  private lastUltPreviewTick = -1;
   private lastUltPreviews: (UltPreview | null)[] = new Array(RUNE_SLOTS.length).fill(null);
   private lastUltTactics: (LiveUltTactics | null)[] = new Array(RUNE_SLOTS.length).fill(null);
   private lastNonWaveSnap: SimSnapshot | null = null;
@@ -321,13 +322,14 @@ class RunelineApp {
           if (this.hoveredSlot !== null) {
             this.hoveredSlot = null;
             this.syncSceneSelection();
-            this.renderHudNow();
+            this.renderHudNow(true);
           }
           return;
         }
+        if (this.hoveredSlot === slotIndex) return;
         this.hoveredSlot = slotIndex;
         this.syncSceneSelection();
-        this.renderHudNow();
+        this.renderHudNow(true);
       },
     });
 
@@ -795,9 +797,10 @@ class RunelineApp {
       onRestart: (newSeed) => this.restart(newSeed),
       onSlotButtonClick: (slotIndex) => this.handleSlotButtonClick(slotIndex),
       onSlotButtonHover: (slotIndex) => {
+        if (this.hoveredSlot === slotIndex) return;
         this.hoveredSlot = slotIndex;
         this.syncSceneSelection();
-        this.renderHudNow();
+        this.renderHudNow(true);
       },
       onPickDraftHero: (heroId) => this.pickDraftHero(heroId),
       onPickReward: (choiceIndex) => this.pickReward(choiceIndex),
@@ -1295,6 +1298,7 @@ class RunelineApp {
     this.accumulator = 0;
     this.hudDirtyCounter = 0;
     this.ultPreviewDirtyCounter = 0;
+    this.lastUltPreviewTick = -1;
     this.activeSaveWaveTimer = 0;
     this.lastWaveSnap = snap.phase === 'wave' ? snap : null;
     this.forceWaveRefresh = false;
@@ -2385,6 +2389,7 @@ class RunelineApp {
       this.selectedBench = null;
       this.hudDirtyCounter = 0;
       this.ultPreviewDirtyCounter = 0;
+      this.lastUltPreviewTick = -1;
       this.lastFrameMs = performance.now();
       this.scene.resetEffects();
       this.scene.setSelection(null, this.hoveredSlot, null);
@@ -2437,6 +2442,7 @@ class RunelineApp {
     this.lastWaveSnap = null;
     this.hudDirtyCounter = 0;
     this.ultPreviewDirtyCounter = 0;
+    this.lastUltPreviewTick = -1;
     this.lastFrameMs = performance.now();
     this.scene.resetEffects();
     this.scene.setSelection(null, this.hoveredSlot, null);
@@ -3073,7 +3079,7 @@ class RunelineApp {
     const curSnap =
       snap ??
       (this.replayPlayer
-        ? this.replayPlayer.getSnapshot()
+        ? (this.lastReplaySnap ?? this.replayPlayer.getSim().getRenderSnapshot())
         : (this.lastWaveSnap ?? this.lastNonWaveSnap ?? this.sim.getSnapshot()));
     const selectedHeroId: HeroId | null =
       this.selectedSlot !== null
@@ -3131,7 +3137,7 @@ class RunelineApp {
         this.selectedSlot = this.selectedSlot === slotIndex ? null : slotIndex;
       }
       this.syncSceneSelection();
-      this.renderHudNow();
+      this.renderHudNow(true);
       return;
     }
     if (this.resumeWavePaused) return;
@@ -3140,24 +3146,30 @@ class RunelineApp {
       this.selectedSlot = null;
       this.selectedBench = null;
       this.scene.setSelection(null, this.hoveredSlot, null);
-      this.renderHudNow();
+      this.renderHudNow(true);
       return;
     }
 
-    const snap = this.sim.getSnapshot();
-    if (snap.phase === 'prep') {
+    const phase = this.sim.getPhase();
+    if (phase === 'prep') {
       this.handlePrepSlotSelect(slotIndex);
       return;
     }
 
-    if (snap.phase === 'wave') {
+    if (phase === 'wave') {
+      const snap =
+        !this.forceWaveRefresh &&
+        this.lastWaveSnap !== null &&
+        this.lastWaveSnap.tick === this.sim.getTick()
+          ? this.lastWaveSnap
+          : this.sim.getRenderSnapshot();
       const hero = snap.slots[slotIndex];
       if (hero && hero.energy >= hero.maxEnergy) {
         this.tryCastUlt(slotIndex);
       } else {
         this.selectedSlot = this.selectedSlot === slotIndex ? null : slotIndex;
         this.syncSceneSelection(snap);
-        this.renderHudNow();
+        this.renderHudNow(true);
       }
     }
   }
@@ -3167,15 +3179,15 @@ class RunelineApp {
     if (this.replayPlayer !== null) {
       this.selectedSlot = this.selectedSlot === slotIndex ? null : slotIndex;
       this.syncSceneSelection();
-      this.renderHudNow();
+      this.renderHudNow(true);
       return;
     }
     if (this.resumeWavePaused) return;
     this.audio.unlock();
-    const snap = this.sim.getSnapshot();
-    if (snap.phase === 'prep') {
+    const phase = this.sim.getPhase();
+    if (phase === 'prep') {
       this.handlePrepSlotSelect(slotIndex);
-    } else if (snap.phase === 'wave') {
+    } else if (phase === 'wave') {
       this.tryCastUlt(slotIndex);
     }
   }
@@ -3250,6 +3262,7 @@ class RunelineApp {
     if (this.replayPlayer !== null) return;
     const ok = this.sim.issueCommand({ type: 'cast_ult', slotIndex });
     if (ok) {
+      this.lastUltPreviewTick = -1;
       if (slotIndex >= 0 && slotIndex < this.lastUltPreviews.length) {
         this.lastUltPreviews[slotIndex] = null;
         this.lastUltTactics[slotIndex] = null;
@@ -3350,6 +3363,7 @@ class RunelineApp {
     this.accumulator = 0;
     this.hudDirtyCounter = 0;
     this.ultPreviewDirtyCounter = 0;
+    this.lastUltPreviewTick = -1;
     this.lastWaveSnap = null;
     this.forceWaveRefresh = false;
     this.lastFrameMs = performance.now();
@@ -3366,6 +3380,7 @@ class RunelineApp {
     if (snap.phase !== 'wave' || snap.enemies.length === 0) {
       this.lastUltPreviews = new Array(RUNE_SLOTS.length).fill(null);
       this.lastUltTactics = new Array(RUNE_SLOTS.length).fill(null);
+      this.lastUltPreviewTick = -1;
       return this.lastUltPreviews;
     }
 
@@ -3418,6 +3433,7 @@ class RunelineApp {
       }
       this.lastUltPreviews = previews;
       this.lastUltTactics = tactics;
+      this.lastUltPreviewTick = snap.tick;
       return previews;
     }
 
@@ -3433,6 +3449,7 @@ class RunelineApp {
     }
     this.lastUltPreviews = previews;
     this.lastUltTactics = tactics;
+    this.lastUltPreviewTick = snap.tick;
     return previews;
   }
 
@@ -3468,33 +3485,83 @@ class RunelineApp {
     this.persistActiveRunNow(snap);
   }
 
-  private renderHudNow(): void {
+  private renderHudNow(isHoverOnly = false): void {
     if (this.replayPlayer !== null) {
       const rSim = this.replayPlayer.getSim();
-      const snap = this.lastReplaySnap ?? (this.lastReplaySnap = rSim.getSnapshot());
-      const ultPreviews = this.computeUltPreviewsForSim(rSim, snap);
-      this.ultPreviewDirtyCounter = 0;
+      const snap = this.lastReplaySnap ?? (this.lastReplaySnap = rSim.getRenderSnapshot());
+      let ultPreviews: (UltPreview | null)[];
+      if (
+        isHoverOnly &&
+        snap.phase === 'wave' &&
+        this.lastUltPreviewTick === snap.tick &&
+        this.lastUltPreviews.length === RUNE_SLOTS.length
+      ) {
+        ultPreviews = this.lastUltPreviews;
+        const focus = this.hoveredSlot;
+        if (
+          focus !== null &&
+          snap.enemies.length > 0 &&
+          ultPreviews[focus] === null &&
+          snap.slots[focus] &&
+          snap.slots[focus]!.energy >= snap.slots[focus]!.maxEnergy
+        ) {
+          const p = rSim.previewUlt(focus);
+          ultPreviews[focus] = p;
+          this.lastUltTactics[focus] = p ? evaluateLiveUltTactics(snap, p) : null;
+        }
+      } else {
+        ultPreviews = this.computeUltPreviewsForSim(rSim, snap, snap.phase === 'wave');
+        this.ultPreviewDirtyCounter = 0;
+      }
       this.hud.render(snap, this.hudOptions(snap, ultPreviews));
       this.syncLowFpsBanner();
       return;
     }
+    const livePhase = this.sim.getPhase();
     const snap =
       !this.forceWaveRefresh &&
-      this.sim.getPhase() === 'wave' &&
+      livePhase === 'wave' &&
       this.lastWaveSnap !== null &&
       this.lastWaveSnap.tick === this.sim.getTick()
         ? this.lastWaveSnap
-        : this.sim.getSnapshot();
+        : livePhase === 'wave'
+          ? this.sim.getRenderSnapshot()
+          : this.sim.getSnapshot();
     this.lastNonWaveSnap = snap.phase === 'wave' ? null : snap;
     this.lastWaveSnap = snap.phase === 'wave' ? snap : null;
-    this.maybeRecordFinishedRun(snap);
-    this.syncLiveDiscoveries(snap, RunelineApp.EMPTY_EVENTS);
-    this.checkLiveMilestoneToast(snap);
-    if (!isOnboardingIsolated(this.getModeIsolationState(), snap)) {
-      this.onboarding.syncFromSnapshot(snap);
+    if (!isHoverOnly) {
+      this.maybeRecordFinishedRun(snap);
+      this.syncLiveDiscoveries(snap, RunelineApp.EMPTY_EVENTS);
+      this.checkLiveMilestoneToast(snap);
+      if (!isOnboardingIsolated(this.getModeIsolationState(), snap)) {
+        this.onboarding.syncFromSnapshot(snap);
+      }
     }
-    const ultPreviews = this.computeUltPreviews(snap, snap.phase === 'wave');
-    this.ultPreviewDirtyCounter = 0;
+    let ultPreviews: (UltPreview | null)[];
+    if (
+      isHoverOnly &&
+      !this.forceWaveRefresh &&
+      snap.phase === 'wave' &&
+      this.lastUltPreviewTick === snap.tick &&
+      this.lastUltPreviews.length === RUNE_SLOTS.length
+    ) {
+      ultPreviews = this.lastUltPreviews;
+      const focus = this.hoveredSlot;
+      if (
+        focus !== null &&
+        snap.enemies.length > 0 &&
+        ultPreviews[focus] === null &&
+        snap.slots[focus] &&
+        snap.slots[focus]!.energy >= snap.slots[focus]!.maxEnergy
+      ) {
+        const p = this.sim.previewUlt(focus);
+        ultPreviews[focus] = p;
+        this.lastUltTactics[focus] = p ? evaluateLiveUltTactics(snap, p) : null;
+      }
+    } else {
+      ultPreviews = this.computeUltPreviews(snap, snap.phase === 'wave');
+      this.ultPreviewDirtyCounter = 0;
+    }
     this.hud.render(snap, this.hudOptions(snap, ultPreviews));
     this.syncLowFpsBanner();
   }
@@ -3695,7 +3762,7 @@ class RunelineApp {
       if (wantedSteps <= 0) {
         if (curSettings.quality !== 'low') {
           const rSnap =
-            this.lastReplaySnap ?? (this.lastReplaySnap = this.replayPlayer.getSnapshot());
+            this.lastReplaySnap ?? (this.lastReplaySnap = this.replayPlayer.getSim().getRenderSnapshot());
           this.scene.syncState(rSnap, RunelineApp.EMPTY_EVENTS, rawDt, this.lastUltPreviews, this.lastUltTactics);
         }
         this.rafId = requestAnimationFrame(this.loop);
@@ -3708,7 +3775,7 @@ class RunelineApp {
 
       const res = this.replayPlayer.advanceTicks(wantedSteps);
       const rSim = this.replayPlayer.getSim();
-      const rSnap = rSim.getSnapshot();
+      const rSnap = rSim.getRenderSnapshot();
       this.lastReplaySnap = rSnap;
       const periodicTicks = getPeriodicUpdateTicks(curSettings.quality);
       this.hudDirtyCounter += Math.max(1, res.stepsRun);

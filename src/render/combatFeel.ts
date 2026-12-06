@@ -96,6 +96,7 @@ export function computeSealStampTransform(
 export function computeEnemyRimBudget(quality: GraphicsQuality, enemyCount: number): number {
   if (quality === 'low') return 0;
   if (quality === 'medium') return enemyCount > 120 ? 12 : 24;
-  if (enemyCount > 150) return 48;
-  return 160;
+  // Stay strictly within BattleScene prewarmed rim pool (96) and drop to 48 past 90 enemies to avoid mid-wave GameObject cliffs
+  if (enemyCount > 90) return 48;
+  return 96;
 }

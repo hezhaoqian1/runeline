@@ -174,7 +174,8 @@ describe('M14-2: Combat feel helpers & procedural audio cues', () => {
     expect(computeEnemyRimBudget('low', 10)).toBe(0);
     expect(computeEnemyRimBudget('medium', 40)).toBe(24);
     expect(computeEnemyRimBudget('medium', 200)).toBe(12);
-    expect(computeEnemyRimBudget('high', 40)).toBe(160);
+    expect(computeEnemyRimBudget('high', 40)).toBe(96);
+    expect(computeEnemyRimBudget('high', 120)).toBe(48);
     expect(computeEnemyRimBudget('high', 400)).toBe(48);
   });
 
