@@ -32,9 +32,11 @@ describe('Block 24: Single-Map Full-Spectrum Spotlight Report (runMapSpotlight)'
       expect(report.endless!.maxEndlessWave).toBe(35);
       expect(report.mutatorMatrix).not.toBeNull();
       expect(report.mutatorMatrix!.rows).toHaveLength(2);
-      expect(DEFAULT_SPOTLIGHT_MUTATORS).toHaveLength(6);
+      expect(DEFAULT_SPOTLIGHT_MUTATORS).toHaveLength(8);
       expect(DEFAULT_SPOTLIGHT_MUTATORS).toContain('mut_chain_detonation');
       expect(DEFAULT_SPOTLIGHT_MUTATORS).toContain('mut_execution_window');
+      expect(DEFAULT_SPOTLIGHT_MUTATORS).toContain('mut_crossfire_tempo');
+      expect(DEFAULT_SPOTLIGHT_MUTATORS).toContain('mut_gate_crescendo');
 
       const md = formatMapSpotlightMarkdown(report);
       expect(md).toContain('# Runeline Map Spotlight: 镜湖双渡 (mirror_crossing');

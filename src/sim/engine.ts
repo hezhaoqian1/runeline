@@ -133,6 +133,18 @@ const MUT_CHAIN_DETONATION_RADIUS = 110;
 const MUT_CHAIN_DETONATION_RATIO = 0.16;
 const MUT_CHAIN_DETONATION_CAP = 95;
 const MUT_CHAIN_DETONATION_SHIELD_MULT = 1.35;
+const MUT_CROSSFIRE_WINDOW_SEC = 4.5;
+const MUT_CROSSFIRE_ULT_DMG_MULT = 1.22;
+const MUT_CROSSFIRE_NON_RELAY_MULT = 0.85;
+const MUT_CROSSFIRE_REFUND = 10;
+const MUT_CROSSFIRE_AS_BUFF_SEC = 3.0;
+const MUT_CROSSFIRE_AS_MULT = 1.12;
+const MUT_CROSSFIRE_ENERGY_RATE_MULT = 0.94;
+const MUT_GATE_CRESCENDO_INNER_RATIO = 0.55;
+const MUT_GATE_CRESCENDO_OUTER_RATIO = 0.35;
+const MUT_GATE_CRESCENDO_INNER_MULT = 1.28;
+const MUT_GATE_CRESCENDO_OUTER_MULT = 0.86;
+const MUT_GATE_CRESCENDO_INNER_SHIELD_MULT = 1.25;
 const BLADE_FOURTH_CLEAVE_RADIUS = 92;
 const BLADE_FOURTH_CLEAVE_RATIO = 0.7;
 const BLADE_CRIT_CLEAVE_RADIUS = 84;
@@ -557,6 +569,9 @@ export class RunelineSim {
   private activeUltConsumedSetup = false;
   private activeUltTargetEnemyId = -1;
   private activeUltTargetBaseDmg = 0;
+  private mutCrossfireWindowTimer = 0;
+  private mutCrossfireLastHeroId: HeroId | null = null;
+  private mutCrossfireAsBuffTimer = 0;
   private suppressDamageEvents = false;
   private suppressedDamageAccum = 0;
   private suppressedDamageFirstEnemyId = -1;
@@ -1145,6 +1160,13 @@ export class RunelineSim {
       maxBaseHp: this.maxBaseHp,
       gateShield: this.gateShield,
       ultResonanceTimer: this.ultResonanceTimer,
+      ...(this.hasWeeklyMutator('mut_crossfire_tempo')
+        ? {
+            mutCrossfireWindowTimer: this.mutCrossfireWindowTimer,
+            mutCrossfireLastHeroId: this.mutCrossfireLastHeroId,
+            mutCrossfireAsBuffTimer: this.mutCrossfireAsBuffTimer,
+          }
+        : {}),
       anyLeakDanger,
       anyBossTelegraph,
       activeBoss,
@@ -1464,6 +1486,13 @@ export class RunelineSim {
         maxBaseHp: this.maxBaseHp,
         gateShield: this.gateShield,
         ultResonanceTimer: this.ultResonanceTimer,
+        ...(this.hasWeeklyMutator('mut_crossfire_tempo')
+          ? {
+              mutCrossfireWindowTimer: this.mutCrossfireWindowTimer,
+              mutCrossfireLastHeroId: this.mutCrossfireLastHeroId,
+              mutCrossfireAsBuffTimer: this.mutCrossfireAsBuffTimer,
+            }
+          : {}),
         anyLeakDanger,
         anyBossTelegraph,
         activeBoss,
@@ -1502,6 +1531,11 @@ export class RunelineSim {
       snap.maxBaseHp = this.maxBaseHp;
       snap.gateShield = this.gateShield;
       snap.ultResonanceTimer = this.ultResonanceTimer;
+      if (this.hasWeeklyMutator('mut_crossfire_tempo')) {
+        snap.mutCrossfireWindowTimer = this.mutCrossfireWindowTimer;
+        snap.mutCrossfireLastHeroId = this.mutCrossfireLastHeroId;
+        snap.mutCrossfireAsBuffTimer = this.mutCrossfireAsBuffTimer;
+      }
       snap.anyLeakDanger = anyLeakDanger;
       snap.anyBossTelegraph = anyBossTelegraph;
       snap.activeBoss = activeBoss;
@@ -1935,6 +1969,17 @@ export class RunelineSim {
       if (this.mutAftershockShieldTimer > 0) {
         h = mixFnvInt(h, 0x4d53484c);
         h = mixFnvFloat(h, this.mutAftershockShieldTimer);
+      }
+      if (this.mutCrossfireWindowTimer > 0) {
+        h = mixFnvInt(h, 0x4d434657);
+        h = mixFnvFloat(h, this.mutCrossfireWindowTimer);
+        if (this.mutCrossfireLastHeroId !== null) {
+          h = mixFnvStr(h, this.mutCrossfireLastHeroId);
+        }
+      }
+      if (this.mutCrossfireAsBuffTimer > 0) {
+        h = mixFnvInt(h, 0x4d434641);
+        h = mixFnvFloat(h, this.mutCrossfireAsBuffTimer);
       }
     }
     if (this.echoReservoirTimer > 0) {
@@ -3140,6 +3185,9 @@ export class RunelineSim {
     this.endlessRallyTimer = this.hasEndlessAffix('banner_vanguard') ? 7.0 : 0;
     this.mutAftershockShieldTimer = this.hasWeeklyMutator('mut_aftershock_pulse') ? 8.0 : 0;
     this.echoReservoirTimer = 0;
+    this.mutCrossfireWindowTimer = 0;
+    this.mutCrossfireLastHeroId = null;
+    this.mutCrossfireAsBuffTimer = 0;
     this.waveTime = 0;
     this.phase = 'wave';
     this.renderWaveSnap = null;
@@ -3318,6 +3366,19 @@ export class RunelineSim {
     const isTriPerfectPreview =
       evalRes.grade === 'perfect' && canSetup && this.isTriBalanceLeylineActive();
     const triUltMult = isTriPerfectPreview ? 1.12 : 1.0;
+    const isPerfectCleanPreview = evalRes.grade === 'perfect' && !evalRes.ultConflict;
+    const minCrossfireSec = hero.id === 'chizhu' ? CHIZHU_ULT_TELEGRAPH_SEC + EPS : 0;
+    const isCrossfirePreview = this.isCrossfireRelayReadyFor(
+      hero.id,
+      isPerfectCleanPreview,
+      minCrossfireSec,
+    );
+    const crossfireUltMult = isCrossfirePreview
+      ? MUT_CROSSFIRE_ULT_DMG_MULT
+      : this.hasWeeklyMutator('mut_crossfire_tempo') && !isPerfectCleanPreview
+        ? MUT_CROSSFIRE_NON_RELAY_MULT
+        : 1.0;
+    const crossfireRefund = isCrossfirePreview ? MUT_CROSSFIRE_REFUND : 0;
     const baseRawRefund = this.computeUltSelfRefund(
       hero.id,
       evalRes.effectiveHitCount,
@@ -3329,7 +3390,7 @@ export class RunelineSim {
     const bossInterruptRefund = evalRes.hasBossTelegraph
       ? this.computeBossInterruptRefundBonus(hero.maxEnergy)
       : 0;
-    const rawRefund = baseRawRefund + bossInterruptRefund;
+    const rawRefund = baseRawRefund + crossfireRefund + bossInterruptRefund;
     const caps = this.getPostCastRefundCaps(hero);
     const postCastCap = evalRes.hasBossTelegraph ? caps.hardCap : caps.refundCap;
     const postCastBase = canSetup ? Math.min(caps.baseCap, overchargeAmt) : 0;
@@ -3345,12 +3406,55 @@ export class RunelineSim {
       comboCount: evalRes.comboCount,
       maxDangerRatio: evalRes.maxDangerRatio,
       grade: evalRes.grade,
-      damageMult: evalRes.damageMult * starUltMult * overchargeMult * triUltMult,
+      damageMult:
+        evalRes.damageMult * starUltMult * overchargeMult * triUltMult * crossfireUltMult,
       refundEnergy,
       label: evalRes.label,
       ...(evalRes.ultConflict ? { ultConflict: true } : {}),
       ...(evalRes.hasBossTelegraph ? { willInterruptBoss: true } : {}),
+      ...(isCrossfirePreview ? { crossfireRelay: true } : {}),
     };
+  }
+
+  private isCrossfireRelayReadyFor(
+    heroId: HeroId,
+    isPerfectClean: boolean,
+    minWindowSec = 0,
+  ): boolean {
+    return (
+      isPerfectClean &&
+      this.hasWeeklyMutator('mut_crossfire_tempo') &&
+      this.mutCrossfireWindowTimer > minWindowSec &&
+      this.mutCrossfireLastHeroId !== null &&
+      this.mutCrossfireLastHeroId !== heroId
+    );
+  }
+
+  private consumeCrossfireUltState(
+    heroId: HeroId,
+    canSetup: boolean,
+    grade: UltTimingGrade,
+  ): boolean {
+    if (!this.hasWeeklyMutator('mut_crossfire_tempo')) return false;
+    const isPerfectClean = grade === 'perfect' && canSetup;
+    if (!isPerfectClean) {
+      this.mutCrossfireWindowTimer = 0;
+      this.mutCrossfireLastHeroId = null;
+      return false;
+    }
+    const triggered =
+      this.mutCrossfireWindowTimer > 0 &&
+      this.mutCrossfireLastHeroId !== null &&
+      this.mutCrossfireLastHeroId !== heroId;
+    if (triggered) {
+      this.mutCrossfireAsBuffTimer = Math.max(
+        this.mutCrossfireAsBuffTimer,
+        MUT_CROSSFIRE_AS_BUFF_SEC,
+      );
+    }
+    this.mutCrossfireWindowTimer = MUT_CROSSFIRE_WINDOW_SEC;
+    this.mutCrossfireLastHeroId = heroId;
+    return triggered;
   }
 
   private addUltGateShield(amount: number): void {
@@ -3921,10 +4025,21 @@ export class RunelineSim {
     if (!canSetup && (postCastEnergyBase ?? 0) > 0) {
       hero.energy = 0;
     }
+    const crossfireRelay = this.consumeCrossfireUltState(hero.id, canSetup, evalRes.grade);
+    const crossfireUltMult = crossfireRelay
+      ? MUT_CROSSFIRE_ULT_DMG_MULT
+      : this.hasWeeklyMutator('mut_crossfire_tempo') && !(evalRes.grade === 'perfect' && canSetup)
+        ? MUT_CROSSFIRE_NON_RELAY_MULT
+        : 1.0;
     const triUltMult =
       evalRes.grade === 'perfect' && canSetup && this.isTriBalanceLeylineActive() ? 1.12 : 1.0;
     const ultScale =
-      baseUltScale * effectiveOverchargeMult * starUltMult * evalRes.damageMult * triUltMult;
+      baseUltScale *
+      effectiveOverchargeMult *
+      starUltMult *
+      evalRes.damageMult *
+      triUltMult *
+      crossfireUltMult;
     const kbMult = baseKbMult * evalRes.controlMult;
     const ctrlMult = baseCtrlMult * evalRes.controlMult;
     const debuffCtrlMult = isAscension
@@ -4437,12 +4552,13 @@ export class RunelineSim {
       evalRes.grade,
       xuanshuControlledHits >= 3 || xuanshuHitControlledBoss,
     );
+    const crossfireRefundBonus = crossfireRelay ? MUT_CROSSFIRE_REFUND : 0;
     const bossRefundBonus = interruptedBossTelegraph
       ? this.computeBossInterruptRefundBonus(hero.maxEnergy)
       : 0;
     const actualRefund = this.applyPostCastRefund(
       hero,
-      baseRawRefund + bossRefundBonus,
+      baseRawRefund + crossfireRefundBonus + bossRefundBonus,
       effectivePostCastEnergyBase,
       interruptedBossTelegraph,
     );
@@ -4765,6 +4881,19 @@ export class RunelineSim {
         this.echoReservoirTimer = 0;
       }
     }
+    if (this.mutCrossfireWindowTimer > 0) {
+      this.mutCrossfireWindowTimer = Math.max(0, this.mutCrossfireWindowTimer - DT);
+      if (this.mutCrossfireWindowTimer <= EPS) {
+        this.mutCrossfireWindowTimer = 0;
+        this.mutCrossfireLastHeroId = null;
+      }
+    }
+    if (this.mutCrossfireAsBuffTimer > 0) {
+      this.mutCrossfireAsBuffTimer = Math.max(0, this.mutCrossfireAsBuffTimer - DT);
+      if (this.mutCrossfireAsBuffTimer <= EPS) {
+        this.mutCrossfireAsBuffTimer = 0;
+      }
+    }
 
     this.updateTimedZones();
     this.pruneEnemies();
@@ -4849,6 +4978,12 @@ export class RunelineSim {
     }
     if (this.hasWeeklyMutator('mut_execution_window')) {
       rawHp *= 1.06;
+    }
+    if (this.hasWeeklyMutator('mut_crossfire_tempo')) {
+      rawHp *= 1.14;
+    }
+    if (this.hasWeeklyMutator('mut_gate_crescendo')) {
+      rawHp *= 1.09;
     }
     if (!def.isBoss && this.hasAscensionMapLeyline('leyline_spiral_vortex')) {
       rawHp *= 1.06;
@@ -4936,7 +5071,9 @@ export class RunelineSim {
       (this.hasWeeklyMutator('mut_turbo_energy') ? 1.15 : 1) *
       (this.hasWeeklyMutator('mut_ascendant_stars') ? 1.06 : 1) *
       (this.hasWeeklyMutator('mut_aftershock_pulse') ? 1.08 : 1) *
-      (this.hasWeeklyMutator('mut_chain_detonation') ? 1.04 : 1);
+      (this.hasWeeklyMutator('mut_chain_detonation') ? 1.04 : 1) *
+      (this.hasWeeklyMutator('mut_crossfire_tempo') ? 1.05 : 1) *
+      (this.hasWeeklyMutator('mut_gate_crescendo') ? 1.05 : 1);
     const leylineSpeedMult = this.hasAscensionMapLeyline('leyline_spring_echo')
       ? 1.04
       : this.hasAscensionMapLeyline('leyline_mirror_tide')
@@ -5190,6 +5327,12 @@ export class RunelineSim {
         caster.energy = Math.max(0, caster.energy - zone.postCastEnergyBase!);
       }
     }
+    const crossfireRelay = this.consumeCrossfireUltState(zone.heroId, canSetup, evalRes.grade);
+    const crossfireUltMult = crossfireRelay
+      ? MUT_CROSSFIRE_ULT_DMG_MULT
+      : this.hasWeeklyMutator('mut_crossfire_tempo') && !(evalRes.grade === 'perfect' && canSetup)
+        ? MUT_CROSSFIRE_NON_RELAY_MULT
+        : 1.0;
     const triUltMult =
       evalRes.grade === 'perfect' && canSetup && this.isTriBalanceLeylineActive() ? 1.12 : 1.0;
     const rawDamage =
@@ -5198,7 +5341,8 @@ export class RunelineSim {
       effectiveOverchargeMult *
       starUltMult *
       evalRes.damageMult *
-      triUltMult;
+      triUltMult *
+      crossfireUltMult;
     let hitCount = 0;
 
     const consumesSetupCombo =
@@ -5346,10 +5490,11 @@ export class RunelineSim {
       HERO_DEFS[zone.heroId].maxEnergy,
       evalRes.grade,
     );
+    const crossfireRefundBonus = crossfireRelay ? MUT_CROSSFIRE_REFUND : 0;
     const bossRefundBonus = interruptedBossTelegraph
       ? this.computeBossInterruptRefundBonus(HERO_DEFS[zone.heroId].maxEnergy)
       : 0;
-    const totalRawRefund = baseRawRefund + bossRefundBonus;
+    const totalRawRefund = baseRawRefund + crossfireRefundBonus + bossRefundBonus;
     let actualRefund = 0;
     if (totalRawRefund > 0) {
       const caster = this.findHeroByInstance(zone.heroInstanceId, zone.heroId);
@@ -6243,7 +6388,9 @@ export class RunelineSim {
             caster.terrain === 'spring'
               ? casterBonus.energyRateMult + this.cachedRuneBonuses.springExtraEnergy + springLeylineBonus
               : casterBonus.energyRateMult;
-          const weeklyEnergyMult = this.hasWeeklyMutator('mut_turbo_energy') ? 1.35 : 1;
+          const weeklyEnergyMult =
+            (this.hasWeeklyMutator('mut_turbo_energy') ? 1.35 : 1) *
+            (this.hasWeeklyMutator('mut_crossfire_tempo') ? MUT_CROSSFIRE_ENERGY_RATE_MULT : 1);
           const echoEnergyMult = this.echoReservoirTimer > 0 ? 1.2 : 1;
           const idealResEnergyMult =
             this.hasWeeklyMutator('mut_ideal_resonance') && this.isHeroIdealResonant(caster)
@@ -6271,7 +6418,9 @@ export class RunelineSim {
             caster.terrain === 'spring'
               ? casterBonus.energyRateMult + this.cachedRuneBonuses.springExtraEnergy + springLeylineBonus
               : casterBonus.energyRateMult;
-          const weeklyEnergyMult = this.hasWeeklyMutator('mut_turbo_energy') ? 1.35 : 1;
+          const weeklyEnergyMult =
+            (this.hasWeeklyMutator('mut_turbo_energy') ? 1.35 : 1) *
+            (this.hasWeeklyMutator('mut_crossfire_tempo') ? MUT_CROSSFIRE_ENERGY_RATE_MULT : 1);
           const echoEnergyMult = this.echoReservoirTimer > 0 ? 1.2 : 1;
           const idealResEnergyMult =
             this.hasWeeklyMutator('mut_ideal_resonance') && this.isHeroIdealResonant(caster)
@@ -6620,13 +6769,17 @@ export class RunelineSim {
     const highSynAtkSpeed =
       highSynStacks > 0 ? 1 + highSynStacks * rBonus.highSynergyAtkSpdBonus : 1;
     const echoAtkSpeed = this.echoReservoirTimer > 0 ? 1.16 : 1;
+    const crossfireAtkSpeed = this.mutCrossfireAsBuffTimer > 0 ? MUT_CROSSFIRE_AS_MULT : 1;
     const teamAtkSpeedMult =
       this.cachedBonuses.attackSpeedMult *
       rBonus.attackSpeedMult *
       terrainResonanceAtkSpeed *
       highSynAtkSpeed *
-      echoAtkSpeed;
-    const weeklyEnergyMult = this.hasWeeklyMutator('mut_turbo_energy') ? 1.35 : 1;
+      echoAtkSpeed *
+      crossfireAtkSpeed;
+    const weeklyEnergyMult =
+      (this.hasWeeklyMutator('mut_turbo_energy') ? 1.35 : 1) *
+      (this.hasWeeklyMutator('mut_crossfire_tempo') ? MUT_CROSSFIRE_ENERGY_RATE_MULT : 1);
     const echoEnergyMult = this.echoReservoirTimer > 0 ? 1.2 : 1;
     const teamEnergyRateMult =
       this.cachedBonuses.energyRateMult *
@@ -7225,6 +7378,16 @@ export class RunelineSim {
             ? 0.94
             : 0.88;
       }
+
+      // 每周奇局·临关绝斩 (mut_gate_crescendo): direct/ult +28% in inner kill-zone (>=55% path), -14% in outer entry (<35% path);
+      // applied AFTER 霜(6) brittle so frost obeys both bands cleanly, while burn DoT is exempt
+      if (isDirectHit && this.hasWeeklyMutator('mut_gate_crescendo')) {
+        if (enemy.dangerRatio >= MUT_GATE_CRESCENDO_INNER_RATIO) {
+          dmg *= MUT_GATE_CRESCENDO_INNER_MULT;
+        } else if (enemy.dangerRatio < MUT_GATE_CRESCENDO_OUTER_RATIO) {
+          dmg *= MUT_GATE_CRESCENDO_OUTER_MULT;
+        }
+      }
     }
 
     // Armor mitigation with armor penetration
@@ -7314,7 +7477,18 @@ export class RunelineSim {
         this.getMirrorLinkedPartner(hero.slotIndex) !== null
           ? 1.3
           : 1;
-      const shieldFactor = baseShieldFactor * runeShatterMult * leylineHighlandShatter * leylineMirrorShatter;
+      const mutGateShatter =
+        isDirectHit &&
+        this.hasWeeklyMutator('mut_gate_crescendo') &&
+        enemy.dangerRatio >= MUT_GATE_CRESCENDO_INNER_RATIO
+          ? MUT_GATE_CRESCENDO_INNER_SHIELD_MULT
+          : 1;
+      const shieldFactor =
+        baseShieldFactor *
+        runeShatterMult *
+        leylineHighlandShatter *
+        leylineMirrorShatter *
+        mutGateShatter;
       const effectiveShieldDmg = remainingDmg * shieldFactor;
       if (effectiveShieldDmg <= enemy.shield) {
         enemy.shield -= effectiveShieldDmg;

@@ -37,6 +37,8 @@ export const ALL_WEEKLY_MUTATOR_IDS: readonly WeeklyMutatorId[] = [
   'mut_ideal_resonance',
   'mut_chain_detonation',
   'mut_execution_window',
+  'mut_crossfire_tempo',
+  'mut_gate_crescendo',
 ];
 
 export const WEEKLY_MUTATOR_DEFS: Readonly<Record<WeeklyMutatorId, WeeklyMutatorDef>> = {
@@ -167,6 +169,22 @@ export const WEEKLY_MUTATOR_DEFS: Readonly<Record<WeeklyMutatorId, WeeklyMutator
     color: 'vermilion',
     desc: '对生命 ≤45% 目标的直伤与大招 +28%（非散阵常规/绝机大招再 +15%/+25%），普攻/溅射额外 +15% 暴击率（上限 95%）与 +25% 暴击伤害；对无盾且生命 ≥70% 目标直伤与大招 -12%（破阵绝机大招减为 -6%，墨盾与灼烧持续伤不受减伤），且全敌血量 +6%',
     counterHint: '前段善用灼烧持续伤或集火压穿无盾目标 70% 护壳，压入 45% 斩杀线后以高暴击与爆发大招一举清场',
+  },
+  mut_crossfire_tempo: {
+    id: 'mut_crossfire_tempo',
+    name: '连阵交锋',
+    shortTag: '4.5秒异将接力绝机+22%/返10能/全队速+12% · 非绝机-15%断窗/回能-6%/敌血+14%速+5%',
+    color: 'cyan',
+    desc: '任意无冲撞破阵绝机开启 4.5 秒接力窗，另一英雄在窗内续打无冲撞破阵绝机即触发连阵交锋：伤害 +22%、返还 10 能量并令全队攻速 +12%（持续 3 秒）；非绝机或冲撞大招伤害 -15% 且立刻中断接力窗，全队回能速度 -6%，全敌血量 +14%、移速 +5%',
+    counterHint: '严禁非绝机大招打断连环！先手打出破阵绝机铺窗，4.5 秒内由另一主力续接破阵绝机以返能反超回能税并吃满全队攻速',
+  },
+  mut_gate_crescendo: {
+    id: 'mut_gate_crescendo',
+    name: '临关绝斩',
+    shortTag: '后段≥55%路程直伤+28%(1.25×碎盾) · 前段<35%-14%/敌血+9%速+5%',
+    color: 'vermilion',
+    desc: '敌军推进至后半段（路程 ≥55%）时所受直伤与大招 +28% 且碎盾倍率 ×1.25；但刚入场前段（路程 <35%）所受直伤与大招 -14%（灼烧持续伤不受减伤），且全敌血量 +9%、移速 +5%',
+    counterHint: '前段善用灼烧持续伤无视 -14% 减伤压血，避免过早击退或前段硬控把敌群拖死在 <35% 区；将爆发与碎盾大招留到后半段（≥55% 路程）一举收割',
   },
 };
 

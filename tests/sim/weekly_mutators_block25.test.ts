@@ -30,11 +30,11 @@ const BLOCK25_MUTATORS: readonly WeeklyMutatorId[] = [
 
 describe('Block 25: 2 New Vermilion Weekly/Custom Mutators (14 -> 16, clean 8x2 grid)', () => {
   it('appends the 2 vermilion mutators strictly at indices 14..15 with balanced palette & customModal rendering', () => {
-    expect(ALL_WEEKLY_MUTATOR_IDS).toHaveLength(16);
+    expect(ALL_WEEKLY_MUTATOR_IDS.length).toBeGreaterThanOrEqual(16);
     expect(ALL_WEEKLY_MUTATOR_IDS.slice(14, 16)).toEqual(BLOCK25_MUTATORS);
 
     const colorCounts = { cyan: 0, gold: 0, vermilion: 0 };
-    for (const id of ALL_WEEKLY_MUTATOR_IDS) {
+    for (const id of ALL_WEEKLY_MUTATOR_IDS.slice(0, 16)) {
       colorCounts[WEEKLY_MUTATOR_DEFS[id].color] += 1;
     }
     expect(colorCounts).toEqual({ cyan: 5, gold: 6, vermilion: 5 });

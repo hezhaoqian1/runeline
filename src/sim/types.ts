@@ -311,6 +311,7 @@ export interface UltPreview {
   readonly label: string;
   readonly ultConflict?: boolean;
   readonly willInterruptBoss?: boolean;
+  readonly crossfireRelay?: boolean;
 }
 
 export interface HeroTerrainFit {
@@ -584,7 +585,9 @@ export type WeeklyMutatorId =
   | 'mut_overcharge_tide'
   | 'mut_ideal_resonance'
   | 'mut_chain_detonation'
-  | 'mut_execution_window';
+  | 'mut_execution_window'
+  | 'mut_crossfire_tempo'
+  | 'mut_gate_crescendo';
 
 export type PuzzleTrialId =
   | 'pz_01_highland_antiair'
@@ -966,6 +969,9 @@ export interface SimSnapshot {
   readonly maxBaseHp: number;
   readonly gateShield: number;
   readonly ultResonanceTimer: number;
+  readonly mutCrossfireWindowTimer?: number;
+  readonly mutCrossfireLastHeroId?: HeroId | null;
+  readonly mutCrossfireAsBuffTimer?: number;
   readonly anyLeakDanger: boolean;
   readonly anyBossTelegraph: boolean;
   readonly activeBoss?: EnemyState | null;

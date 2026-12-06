@@ -568,6 +568,30 @@ export function scoreRuneForArchetype(
       score += 6;
     }
   }
+  if (snapshot.weeklyMutators.includes('mut_crossfire_tempo')) {
+    if (
+      runeId === 'rune_combo_chain' ||
+      runeId === 'rune_perfect_echo' ||
+      runeId === 'rune_ult_tri_refund' ||
+      runeId === 'rune_echo_reservoir' ||
+      runeId === 'rune_wave_charge' ||
+      runeId === 'rune_spring_surge'
+    ) {
+      score += 6;
+    }
+  }
+  if (snapshot.weeklyMutators.includes('mut_gate_crescendo')) {
+    if (
+      runeId === 'rune_gate_bastion' ||
+      runeId === 'rune_vanguard_oath' ||
+      runeId === 'rune_ink_breaker' ||
+      runeId === 'rune_burn_spread' ||
+      runeId === 'rune_cinder_oil' ||
+      runeId === 'rune_mercy_cut'
+    ) {
+      score += 6;
+    }
+  }
 
   // Ascension map-signature leyline rune synergy (Block 8)
   const ley = snapshot.activeMapLeyline?.id;
@@ -1001,6 +1025,8 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
     snap.runeBonuses.overchargeAmpPer10 > 0 ||
     snap.weeklyMutators.includes('mut_overcharge_tide');
   const hasExecWindowMut = snap.weeklyMutators.includes('mut_execution_window');
+  const hasCrossfireTempoMut = snap.weeklyMutators.includes('mut_crossfire_tempo');
+  const hasGateCrescendoMut = snap.weeklyMutators.includes('mut_gate_crescendo');
   const hasReadyBurstAlly = snap.heroes.some(
     (h) => !SETUP_ULT_HEROES.has(h.id) && h.energy >= h.maxEnergy * 0.88,
   );
@@ -1052,6 +1078,17 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
       if (!isSetup && preview.comboCount > 0) {
         priority += 20;
       }
+      // Under mut_crossfire_tempo, strictly cash in armed 4.5s crossfire relays (via preview.crossfireRelay)
+      // and avoid back-to-back casts by the same heroId while a relay window is active
+      if (preview.crossfireRelay) {
+        priority += 24;
+      } else if (
+        hasCrossfireTempoMut &&
+        (snap.mutCrossfireWindowTimer ?? 0) > 0 &&
+        snap.mutCrossfireLastHeroId === h.id
+      ) {
+        priority -= 14;
+      }
       // Fire control/vuln/armor-break setup ults first so burst allies immediately hit frozen/debuffed packs
       if (isSetup && hasReadyBurstAlly) priority += 30;
       // When holding 蓄势待发符, let burst ults build overcharge briefly on safe non-Boss packs;
@@ -1101,9 +1138,26 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
           priority = -Infinity;
         }
       }
+      // Under mut_gate_crescendo, briefly wait if a safe non-Boss burst ult would fire before the >=55% inner ambush zone
+      if (
+        priority > -Infinity &&
+        hasGateCrescendoMut &&
+        !isSetup &&
+        !hasActiveBoss &&
+        !waveEmergency &&
+        !preview.willInterruptBoss &&
+        !isResonanceFollowUp &&
+        preview.maxDangerRatio < 0.52 &&
+        h.energy < h.maxOvercharge - 8
+      ) {
+        priority = -Infinity;
+      }
     } else if (preview.grade === 'good') {
       if (waveEmergency) {
         priority = 92 + (isSetup ? 12 : 0) + preview.maxDangerRatio * 22;
+      } else if (hasCrossfireTempoMut) {
+        // Under mut_crossfire_tempo, non-perfect ults suffer -15% tax and break any active relay window
+        priority = -Infinity;
       } else if (
         snap.gateShield <= 0 &&
         (hasShieldTier6 || snap.runeBonuses.shieldedDamageMult > 1) &&
