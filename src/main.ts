@@ -6,6 +6,7 @@ import {
   ALL_HERO_IDS,
   ALL_PUZZLE_IDS,
   ALL_RUNE_IDS,
+  ALL_WEEKLY_MUTATOR_IDS,
   DEFAULT_DIFFICULTY_ID,
   DEFAULT_MAP_ID,
   DIFFICULTY_DEFS,
@@ -17,6 +18,7 @@ import {
   RUNE_DEFS,
   RUNE_SLOTS,
   RunelineSim,
+  WEEKLY_MUTATOR_DEFS,
   WEEK_KEY_PATTERN,
   WORLD_HEIGHT,
   WORLD_WIDTH,
@@ -537,6 +539,38 @@ class RunelineApp {
           mutators: next,
         });
         this.customModalStatus = '';
+        this.renderHudNow();
+      },
+      onCustomRandomMutators: () => {
+        this.audio.unlock();
+        this.audio.playSwap();
+        const pool = [...ALL_WEEKLY_MUTATOR_IDS];
+        const curKey = this.customDraftConfig.mutators.join(',');
+        let picked: WeeklyMutatorId[] = [];
+        for (let attempt = 0; attempt < 6; attempt++) {
+          const idxA = Math.floor(Math.random() * pool.length);
+          let idxB = Math.floor(Math.random() * (pool.length - 1));
+          if (idxB >= idxA) idxB += 1;
+          picked = normalizeWeeklyMutators([pool[idxA]!, pool[idxB]!]);
+          if (picked.join(',') !== curKey) break;
+        }
+        this.customDraftConfig = normalizeCustomChallengeConfig({
+          ...this.customDraftConfig,
+          mutators: picked,
+        });
+        const names = picked.map((id) => WEEKLY_MUTATOR_DEFS[id].name).join(' + ');
+        this.customModalStatus = `🎲 已随机抽取双规：${names}`;
+        this.renderHudNow();
+      },
+      onCustomClearMutators: () => {
+        if (this.customDraftConfig.mutators.length === 0) return;
+        this.audio.unlock();
+        this.audio.playSwap();
+        this.customDraftConfig = normalizeCustomChallengeConfig({
+          ...this.customDraftConfig,
+          mutators: [],
+        });
+        this.customModalStatus = '已清空特殊规则';
         this.renderHudNow();
       },
       onCustomSetSeed: (seed) => {

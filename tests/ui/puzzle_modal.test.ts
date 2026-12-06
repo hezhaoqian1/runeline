@@ -3,6 +3,8 @@ import { ALL_PUZZLE_IDS, PUZZLE_TRIAL_DEFS } from '../../src/sim';
 import { MetaProgressStore } from '../../src/meta/storage';
 import { renderMetaModalBody } from '../../src/ui/metaModal';
 import { renderPuzzleModalBody } from '../../src/ui/puzzleModal';
+import { renderCustomModalBody } from '../../src/ui/customModal';
+import { defaultCustomChallengeConfig } from '../../src/meta/customChallenge';
 import { resolveTopModeStripKind, shouldRenderPuzzleStripTag } from '../../src/ui/hud';
 
 describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15 / Block 19 / Block 22 / Block 26: Puzzle Trials Gallery & MetaModal Integration (残局演武)', () => {
@@ -263,5 +265,86 @@ describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15 / Block 19 / Block 22 /
     expect(mapsHtml).toContain('山河踏遍');
     expect(mapsHtml).toContain('五岭渡劫');
     expect(mapsHtml).toContain('五岳绝顶');
+  });
+
+  it('M18-13: Puzzle Gallery filters, next-uncleared CTA & anti-spoiler hint disclosure + Custom Workshop color filters, selected tray & bottom launch bar', () => {
+    // 1) Puzzle Gallery: next-uncleared CTA skips #1/#2 and targets #3; spoiler hint sits inside <details>
+    const pzAll = renderPuzzleModalBody({
+      open: true,
+      activePuzzleId: null,
+      completedPuzzles: ['pz_01_highland_antiair', 'pz_02_frost_flame_combo'],
+      puzzleRecords: {},
+      inkShards: 300,
+    });
+    expect(pzAll).toContain('data-role="puzzle-next-cta"');
+    expect(pzAll).toContain('▶ 挑战下一关：#3 红警破招');
+    expect(pzAll).toContain('data-role="puzzle-filter-bar"');
+    expect(pzAll).toContain('未破阵 (28)');
+    expect(pzAll).toContain('已破阵 (2)');
+    expect(pzAll).toContain('<details class="puzzle-hint-disclosure">');
+    expect(pzAll).toContain('💡 查看破阵提示');
+
+    // Filter to cleared -> strictly 2 cards rendered
+    const pzCleared = renderPuzzleModalBody({
+      open: true,
+      activePuzzleId: null,
+      completedPuzzles: ['pz_01_highland_antiair', 'pz_02_frost_flame_combo'],
+      puzzleRecords: {},
+      inkShards: 300,
+      filter: 'cleared',
+    });
+    expect(pzCleared.match(/data-puzzle-card="/g)?.length).toBe(2);
+    expect(pzCleared).toContain('data-puzzle-card="pz_01_highland_antiair"');
+    expect(pzCleared).not.toContain('data-puzzle-card="pz_03_boss_interrupt"');
+
+    // Filter to mutators -> only mutator-enabled puzzles rendered
+    const pzMut = renderPuzzleModalBody({
+      open: true,
+      activePuzzleId: null,
+      completedPuzzles: [],
+      puzzleRecords: {},
+      inkShards: 0,
+      filter: 'mutators',
+    });
+    const expectedMutCount = ALL_PUZZLE_IDS.filter(
+      (id) => (PUZZLE_TRIAL_DEFS[id].weeklyMutators?.length ?? 0) > 0,
+    ).length;
+    expect(pzMut.match(/data-puzzle-card="/g)?.length).toBe(expectedMutCount);
+
+    // All 30 cleared -> omits next-uncleared CTA and shows empty state under 'todo'
+    const pzDoneTodo = renderPuzzleModalBody({
+      open: true,
+      activePuzzleId: null,
+      completedPuzzles: [...ALL_PUZZLE_IDS],
+      puzzleRecords: {},
+      inkShards: 500,
+      filter: 'todo',
+    });
+    expect(pzDoneTodo).not.toContain('data-role="puzzle-next-cta"');
+    expect(pzDoneTodo).toContain('当前筛选下暂无残局');
+
+    // 2) Custom Challenge Workshop: selected-rules tray, intensity badge, color filter & sticky bottom launch
+    const customAsc = renderCustomModalBody({
+      open: true,
+      draftConfig: {
+        ...defaultCustomChallengeConfig(20261212),
+        mapId: 'mirror_crossing',
+        difficulty: 'ink_tribulation',
+        mutators: ['mut_execution_window', 'mut_ideal_resonance'],
+      },
+      statusMessage: '',
+      mutatorFilter: 'selected',
+    });
+    expect(customAsc).toContain('data-role="custom-mut-filter"');
+    expect(customAsc).toContain('data-role="custom-selected-tray"');
+    expect(customAsc).toContain('高难试炼'); // tier 2 (+1) + 2 muts = 3 -> 高难试炼
+    expect(customAsc).toContain('激活地脉「镜湖双映脉」');
+    expect(customAsc).toContain('data-action="custom-random-mutators"');
+    expect(customAsc).toContain('data-action="custom-clear-mutators"');
+    expect(customAsc).toContain('data-role="custom-bottom-bar"');
+    expect(customAsc).toContain('data-action="custom-start-run-bottom"');
+    // Under mutatorFilter: 'selected', strictly 2 mutator cards render (each showing counterHint)
+    expect(customAsc.match(/class="custom-mutator-btn /g)?.length).toBe(2);
+    expect(customAsc).toContain('class="custom-mutator-counter"');
   });
 });

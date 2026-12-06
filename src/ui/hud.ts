@@ -99,11 +99,15 @@ import {
   type HotkeyCheatsheetViewState,
 } from './hotkeyCheatsheet';
 import {
+  isValidCustomMutatorFilter,
   renderCustomModalBody,
   type CustomModalViewState,
+  type CustomMutatorFilter,
 } from './customModal';
 import {
+  isValidPuzzleGalleryFilter,
   renderPuzzleModalBody,
+  type PuzzleGalleryFilter,
   type PuzzleModalViewState,
 } from './puzzleModal';
 import {
@@ -190,6 +194,8 @@ export interface HudCallbacks {
   readonly onCustomSelectMap: (mapId: MapId) => void;
   readonly onCustomSelectDiff: (difficulty: DifficultyId) => void;
   readonly onCustomToggleMutator: (mutatorId: string) => void;
+  readonly onCustomRandomMutators: () => void;
+  readonly onCustomClearMutators: () => void;
   readonly onCustomSetSeed: (seed: number) => void;
   readonly onCustomRandomSeed: () => void;
   readonly onCustomCopyCode: () => void;
@@ -568,6 +574,10 @@ export class HudController {
   private lastWelcomeKey = '';
   private lastDraftKey = '';
   private discardConfirmSaveAt: number | null = null;
+  private puzzleGalleryFilter: PuzzleGalleryFilter = 'all';
+  private lastPuzzleState: PuzzleModalViewState | null = null;
+  private customMutatorFilter: CustomMutatorFilter = 'all';
+  private lastCustomState: CustomModalViewState | null = null;
   private lastResumePauseKey = '';
   private lastRewardKey = '';
   private lastModalKey = '';
@@ -1171,6 +1181,14 @@ export class HudController {
           callbacks.onCustomSelectDiff(diffBtn.dataset.customDiff);
           return;
         }
+        const mutFilterBtn = target.closest<HTMLButtonElement>('[data-custom-mut-filter]');
+        if (mutFilterBtn && isValidCustomMutatorFilter(mutFilterBtn.dataset.customMutFilter)) {
+          this.customMutatorFilter = mutFilterBtn.dataset.customMutFilter;
+          if (this.lastCustomState) {
+            this.renderCustomModal(this.lastCustomState);
+          }
+          return;
+        }
         const mutBtn = target.closest<HTMLButtonElement>('[data-custom-mutator]');
         if (mutBtn && !mutBtn.disabled && mutBtn.dataset.customMutator) {
           callbacks.onCustomToggleMutator(mutBtn.dataset.customMutator);
@@ -1181,6 +1199,15 @@ export class HudController {
         switch (actionBtn.dataset.action) {
           case 'custom-random-seed':
             callbacks.onCustomRandomSeed();
+            break;
+          case 'custom-random-mutators':
+            callbacks.onCustomRandomMutators();
+            break;
+          case 'custom-clear-mutators':
+            callbacks.onCustomClearMutators();
+            break;
+          case 'custom-start-run-bottom':
+            callbacks.onStartCustomChallenge();
             break;
           case 'custom-copy-code':
             callbacks.onCustomCopyCode();
@@ -1300,6 +1327,14 @@ export class HudController {
       'click',
       (e) => {
         const target = e.target as HTMLElement;
+        const filterBtn = target.closest<HTMLButtonElement>('[data-puzzle-filter]');
+        if (filterBtn && isValidPuzzleGalleryFilter(filterBtn.dataset.puzzleFilter)) {
+          this.puzzleGalleryFilter = filterBtn.dataset.puzzleFilter;
+          if (this.lastPuzzleState) {
+            this.renderPuzzleModal(this.lastPuzzleState);
+          }
+          return;
+        }
         const startBtn = target.closest<HTMLButtonElement>('[data-puzzle-start]');
         if (startBtn && isValidPuzzleId(startBtn.dataset.puzzleStart)) {
           callbacks.onStartPuzzleTrial(startBtn.dataset.puzzleStart);
@@ -4742,10 +4777,12 @@ export class HudController {
     if (!state.open) {
       this.lastCustomKey = '';
       this.lastCustomStructKey = '';
+      this.lastCustomState = null;
       return;
     }
+    this.lastCustomState = state;
     const cfg = state.draftConfig;
-    const structKey = `${cfg.mapId}|${cfg.difficulty}|${cfg.mutators.join(',')}`;
+    const structKey = `${cfg.mapId}|${cfg.difficulty}|${cfg.mutators.join(',')}|${this.customMutatorFilter}`;
     const fullKey = `${structKey}|${cfg.seed}|${state.statusMessage}`;
     if (fullKey === this.lastCustomKey) return;
     this.lastCustomKey = fullKey;
@@ -4753,12 +4790,15 @@ export class HudController {
     if (structKey === this.lastCustomStructKey) {
       const seedEl = this.customBodyEl.querySelector<HTMLInputElement>('[data-role="custom-seed-input"]');
       const badgeEl = this.customBodyEl.querySelector<HTMLElement>('[data-role="custom-code-badge"]');
+      const badgeBottomEl = this.customBodyEl.querySelector<HTMLElement>('[data-role="custom-code-badge-bottom"]');
       const statusEl = this.customBodyEl.querySelector<HTMLElement>('[data-role="custom-status"]');
       if (seedEl && badgeEl && statusEl) {
         if (document.activeElement !== seedEl) {
           seedEl.value = String(cfg.seed);
         }
-        badgeEl.textContent = encodeCustomChallengeCode(cfg);
+        const encoded = encodeCustomChallengeCode(cfg);
+        badgeEl.textContent = encoded;
+        if (badgeBottomEl) badgeBottomEl.textContent = encoded;
         statusEl.textContent = state.statusMessage;
         statusEl.classList.toggle('hidden', state.statusMessage.length === 0);
         return;
@@ -4768,7 +4808,10 @@ export class HudController {
     const prevCodeInput =
       this.customBodyEl.querySelector<HTMLInputElement>('[data-role="custom-code-input"]')?.value ?? '';
     this.lastCustomStructKey = structKey;
-    this.customBodyEl.innerHTML = renderCustomModalBody(state);
+    this.customBodyEl.innerHTML = renderCustomModalBody({
+      ...state,
+      mutatorFilter: this.customMutatorFilter,
+    });
     if (prevCodeInput) {
       const nextCodeInput = this.customBodyEl.querySelector<HTMLInputElement>(
         '[data-role="custom-code-input"]',
@@ -4781,16 +4824,21 @@ export class HudController {
     this.puzzleBackdropEl.classList.toggle('hidden', !state.open);
     if (!state.open) {
       this.lastPuzzleKey = '';
+      this.lastPuzzleState = null;
       return;
     }
+    this.lastPuzzleState = state;
     const recSig = ALL_PUZZLE_IDS.map((id) => {
       const r = state.puzzleRecords[id];
       return r ? `${id}:${r.baseHp}:${r.perfectUlts}:${r.totalTicks}:${r.stateHash}` : '';
     }).join(',');
-    const key = `${state.activePuzzleId ?? ''}|${state.completedPuzzles.join(',')}|${recSig}|${state.inkShards}|${state.statusNotice ?? ''}`;
+    const key = `${state.activePuzzleId ?? ''}|${state.completedPuzzles.join(',')}|${recSig}|${state.inkShards}|${state.statusNotice ?? ''}|${this.puzzleGalleryFilter}`;
     if (key === this.lastPuzzleKey) return;
     this.lastPuzzleKey = key;
-    this.puzzleBodyEl.innerHTML = renderPuzzleModalBody(state);
+    this.puzzleBodyEl.innerHTML = renderPuzzleModalBody({
+      ...state,
+      filter: this.puzzleGalleryFilter,
+    });
   }
 
   private renderCheatsheetModal(state: HotkeyCheatsheetViewState): void {
