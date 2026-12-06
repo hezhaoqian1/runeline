@@ -3222,8 +3222,8 @@ export class BattleScene extends Phaser.Scene {
       hasOcAmpLabel,
       hasAftershockLabel,
     } = reticleDisp;
-    const resTenths = isConflict && combo.resonanceTimer > 0 ? Math.ceil(combo.resonanceTimer * 10) : 0;
-    const metaKey = `${previewSlot}|${hotkeyLabel}|${preview.grade}|${isInterrupt ? 1 : 0}|${isComboPerfect ? 1 : 0}|${crossfire.state}:${crossfire.willClearOpenWindow ? 1 : 0}|${isConflict ? 1 : 0}:${resTenths}|${isBossReserveHold ? 1 : 0}|${isRecommendedPrimer ? 1 : 0}|${urgency.multLabel}|${isChargeShatter ? 1 : 0}|${isSetupPrime ? 1 : 0}|${isExecPayoff ? 1 : 0}|${isShellWarn ? 1 : 0}|${isGateInnerPayoff ? 1 : 0}:${isGateInnerShatter ? 1 : 0}:${isGateOuterWarn ? 1 : 0}|${isClutchSave ? 1 : 0}|${hasAftershockLabel ? 1 : 0}|${shownRefund}|${hasOcAmpLabel ? 1 : 0}|${lostOc}|${mirrorShare?.ultEnergyShare ?? 0}`;
+    // Keep resonance countdown updates subject to minReticleUploadGap (4Hz cap on dense >60-enemy waves)
+    const metaKey = `${previewSlot}|${hotkeyLabel}|${preview.grade}|${isInterrupt ? 1 : 0}|${isComboPerfect ? 1 : 0}|${crossfire.state}:${crossfire.willClearOpenWindow ? 1 : 0}|${isConflict ? 1 : 0}|${isBossReserveHold ? 1 : 0}|${isRecommendedPrimer ? 1 : 0}|${urgency.multLabel}|${isChargeShatter ? 1 : 0}|${isSetupPrime ? 1 : 0}|${isExecPayoff ? 1 : 0}|${isShellWarn ? 1 : 0}|${isGateInnerPayoff ? 1 : 0}:${isGateInnerShatter ? 1 : 0}:${isGateOuterWarn ? 1 : 0}|${isClutchSave ? 1 : 0}|${hasAftershockLabel ? 1 : 0}|${shownRefund}|${hasOcAmpLabel ? 1 : 0}|${lostOc}|${mirrorShare?.ultEnergyShare ?? 0}`;
     const metaChanged = metaKey !== this.lastReticleMetaKey;
     const minReticleUploadGap = snapshot.enemies.length > 60 ? 0.25 : 0.12;
     const canUploadHitDelta =
