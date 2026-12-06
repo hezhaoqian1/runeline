@@ -1412,7 +1412,10 @@ export function serializeReplayBundle(
   if (innerBv !== undefined && !isValidBalanceVersion(innerBv)) {
     throw new RangeError(`Invalid replay options.balanceVersion: ${String(innerBv)}`);
   }
-  const resolvedBv = resolveBalanceVersion(balanceVersion ?? innerBv ?? CURRENT_BALANCE_VERSION);
+  if (balanceVersion !== undefined && !isValidBalanceVersion(balanceVersion)) {
+    throw new RangeError(`Invalid replay balanceVersion: ${String(balanceVersion)}`);
+  }
+  const resolvedBv = balanceVersion ?? innerBv ?? CURRENT_BALANCE_VERSION;
   if (innerBv !== undefined && resolvedBv !== innerBv) {
     throw new RangeError(
       `Conflicting replay balanceVersion (${String(balanceVersion)}) vs options.balanceVersion (${innerBv})`,

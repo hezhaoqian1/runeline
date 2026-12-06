@@ -11,6 +11,7 @@ import {
   type SimReplay,
 } from '../../src/sim';
 import { CURRENT_BALANCE_VERSION } from '../../src/meta/balanceVersion';
+import { MAP_CODEX_META } from '../../src/meta/codex';
 import { ActiveRunSaveStore, type ActiveRunStorageLike } from '../../src/meta/activeRunSave';
 import { decodeReplayShareInput, encodeReplayShareCode } from '../../src/meta/replayCode';
 import { ReplayPlayer } from '../../src/meta/replayPlayer';
@@ -94,6 +95,8 @@ describe('Block 35 (v14): youjian_ravine leyline_spring_echo calibration & bit-e
     expect(ley.shortTag).toContain('非首领敌速+4%');
     expect(ley.desc).toContain('破墨盾 +30%');
     expect(ley.desc).toContain('非首领敌军移速 +4%');
+    expect(MAP_CODEX_META.youjian_ravine.terrainFeature).toContain('直伤碎盾');
+    expect(MAP_CODEX_META.youjian_ravine.terrainFeature).toContain('豁免首领');
   });
 
   it('v14 leyline_spring_echo exempts Bosses from +4% speed while keeping non-Boss +4%, and v13 keeps 1.04x on Bosses', () => {
@@ -629,6 +632,12 @@ describe('Block 35 (v14): youjian_ravine leyline_spring_echo calibration & bit-e
       expect(RunelineSim.verifyReplay(V13_BOSS_SPEED_REPLAY, V13_BOSS_SPEED_HASH, bv).ok).toBe(false);
       expect(RunelineSim.restoreFromReplay(V13_BOSS_SPEED_REPLAY, V13_BOSS_SPEED_HASH, bv).ok).toBe(false);
       expect(() => RunelineSim.replay(V13_BOSS_SPEED_REPLAY, bv)).toThrow(RangeError);
+      expect(() => serializeReplayBundle(V13_BOSS_SPEED_REPLAY, V13_BOSS_SPEED_HASH, bv)).toThrow(
+        RangeError,
+      );
+      expect(() => encodeReplayShareCode(V13_BOSS_SPEED_REPLAY, V13_BOSS_SPEED_HASH, bv)).toThrow(
+        RangeError,
+      );
     }
 
     // Forged v13 weekly submission rejected when !allowLegacyRuleset

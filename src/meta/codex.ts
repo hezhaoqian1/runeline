@@ -338,7 +338,8 @@ export const MAP_CODEX_META: Readonly<Record<MapId, MapCodexMeta>> = {
   },
   youjian_ravine: {
     layoutStyle: '四岛竖峡回廊 · 多泉快转阵',
-    terrainFeature: '三处泉眼贯通双廊回折（2/3/3），飞升「幽泉回潮脉」强化泉眼回能、控场时长与受控增伤。',
+    terrainFeature:
+      '三处泉眼贯通双廊回折（2/3/3），飞升「幽泉回潮脉」强化泉眼回能、控场时长、受控/起手增伤与直伤碎盾（峡风 +4% 移速豁免首领）。',
     recommendedPlaystyle: '玄霜控杀、绝机连环与高频双大招循环阵容表现极佳。',
   },
   star_summit: {
