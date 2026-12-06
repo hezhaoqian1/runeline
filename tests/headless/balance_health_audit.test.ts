@@ -16,6 +16,7 @@ import {
   formatBalanceHealthMarkdown,
   formatBalanceMatrixMarkdown,
   formatCliHelp,
+  makeMatrixMapSeeds,
   parseCliArgs,
   resolveBalanceHealthThresholds,
   runBalanceHealthAudit,
@@ -107,6 +108,7 @@ function makeSyntheticMatrix(overrides?: {
   return {
     baseSeed: 202630,
     runsPerCell: Math.max(1, Math.round(totalRuns / 25)),
+    seedMode: 'paired',
     difficulty: 'normal',
     ultPolicy: 'smart_ult',
     placementPolicy: 'optimal',
@@ -541,4 +543,105 @@ describe('Block 30: Balance Health & Outlier Diagnostic Engine + Unified Headles
     expect(parsed.matrix.totalRuns).toBe(1);
     expect(parsed.heroRows).toHaveLength(ALL_HERO_IDS.length);
   }, 20_000);
+
+  it('Block 33: supports --independent-seeds canonical per-map seed streams in matrix/audit/CLI while preserving paired default', () => {
+    // 1) makeMatrixMapSeeds: paired shares identical seeds across maps; independent produces
+    //    canonical map-index-keyed streams with zero overlap across all 5 maps
+    const pairedA = makeMatrixMapSeeds(202633, 'qingya_trail', 6, 'paired');
+    const pairedB = makeMatrixMapSeeds(202633, 'mirror_crossing', 6, 'paired');
+    expect(pairedA).toEqual(pairedB);
+
+    const seenIndependent = new Set<number>();
+    for (const mapId of ALL_MAP_IDS) {
+      const seeds = makeMatrixMapSeeds(202633, mapId, 6, 'independent');
+      expect(seeds).toHaveLength(6);
+      for (const s of seeds) {
+        expect(seenIndependent.has(s)).toBe(false);
+        seenIndependent.add(s);
+      }
+    }
+    expect(seenIndependent.size).toBe(ALL_MAP_IDS.length * 6);
+
+    // 2) Single-map subset matches full-map order bit-for-bit under seedMode='independent'
+    const singleMirror = runBalanceMatrix({
+      baseSeed: 202633,
+      runsPerCell: 1,
+      waveSet: 'm0',
+      maps: ['mirror_crossing'],
+      archetypes: ['flame_choke'],
+      seedMode: 'independent',
+    });
+    const multiMirror = runBalanceMatrix({
+      baseSeed: 202633,
+      runsPerCell: 1,
+      waveSet: 'm0',
+      maps: ['qingya_trail', 'mirror_crossing'],
+      archetypes: ['flame_choke'],
+      seedMode: 'independent',
+    });
+    expect(singleMirror.seedMode).toBe('independent');
+    expect(multiMirror.seedMode).toBe('independent');
+    const mirrorFromSingle = singleMirror.cells.find((c) => c.mapId === 'mirror_crossing')!;
+    const mirrorFromMulti = multiMirror.cells.find((c) => c.mapId === 'mirror_crossing')!;
+    expect(mirrorFromMulti).toEqual(mirrorFromSingle);
+
+    // 3) Markdown tags independent-seeds only when active (default paired stays unchanged)
+    expect(formatBalanceMatrixMarkdown(singleMirror)).toContain('independent-seeds');
+    const pairedSingle = runBalanceMatrix({
+      baseSeed: 202633,
+      runsPerCell: 1,
+      waveSet: 'm0',
+      maps: ['mirror_crossing'],
+      archetypes: ['flame_choke'],
+    });
+    expect(pairedSingle.seedMode).toBe('paired');
+    expect(formatBalanceMatrixMarkdown(pairedSingle)).not.toContain('independent-seeds');
+
+    // 4) runBalanceHealthAudit + includeSkillGap forwards seedMode='independent' consistently
+    const indAudit = runBalanceHealthAudit({
+      baseSeed: 202633,
+      runsPerCell: 1,
+      waveSet: 'm0',
+      maps: ['qingya_trail', 'mirror_crossing'],
+      archetypes: ['flame_choke'],
+      seedMode: 'independent',
+      includeSkillGap: true,
+    });
+    expect(indAudit.matrix.seedMode).toBe('independent');
+    expect(indAudit.skillGap).not.toBeNull();
+    expect(indAudit.skillGap!.totalRunsPerPolicy).toBe(2);
+    expect(formatBalanceHealthMarkdown(indAudit)).toContain('independent-seeds');
+
+    // 5) Strict CLI parsing, mode guards, duplicate rejection & end-to-end execution
+    expect(formatCliHelp()).toContain('--independent-seeds');
+    expect(parseCliArgs(['--matrix'])).toMatchObject({ mode: 'matrix', seedMode: 'paired' });
+    expect(parseCliArgs(['--matrix', '--independent-seeds'])).toMatchObject({
+      mode: 'matrix',
+      seedMode: 'independent',
+    });
+    expect(parseCliArgs(['--audit', '--independent-seeds'])).toMatchObject({
+      mode: 'audit',
+      seedMode: 'independent',
+    });
+    expect(() => parseCliArgs(['--independent-seeds'])).toThrow(RangeError);
+    expect(() => parseCliArgs(['--endless', '--independent-seeds'])).toThrow(RangeError);
+    expect(() => parseCliArgs(['--mutators-matrix', '--independent-seeds'])).toThrow(RangeError);
+    expect(() => parseCliArgs(['--spotlight', '--independent-seeds'])).toThrow(RangeError);
+    expect(() =>
+      parseCliArgs(['--audit', '--independent-seeds', '--independent-seeds']),
+    ).toThrow(RangeError);
+
+    const cliJson = executeCli([
+      '--audit',
+      '--seed=202633',
+      '--runs=1',
+      '--waves=m0',
+      '--maps=mirror_crossing',
+      '--archetypes=flame_choke',
+      '--independent-seeds',
+      '--json',
+    ]);
+    const cliParsed = JSON.parse(cliJson) as { matrix: { seedMode: string } };
+    expect(cliParsed.matrix.seedMode).toBe('independent');
+  }, 30_000);
 });
