@@ -26,13 +26,20 @@
  *   single 16/tick budget & anti-double-Gen0 state machine, dynamic overcharge post-cast refund headroom,
  *   mut_execution_window/mut_bastion_fervor & Normal early-ult timing parity, single-target overkill
  *   75px retarget, 影(6) Boss <=30% HP payoff, and Map #5 abyss_seal bridge shield calibration (0.14->0.08).
- * - v11 (CURRENT_BALANCE_VERSION): Strict 4-axis audit R5 fix pass —
+ * - v11: Strict 4-axis audit R5 fix pass —
  *   triggerDualEchoAftershock keys off pre-shatter direct ult damage (no 2.0x-4.63x shield-shatter or
  *   collateral death-explosion double-dip), interruptBossTelegraph routes caster interrupt energy through
  *   capped applyPostCastRefund (<100) with once-per-cast team energy, leyline_mirror_tide preserves its
  *   +4 cross-bank cap delta under 星(4)/ally-chargers, leading-style hasArmored requires heavy armor (>=40)
  *   / elite / boss & >=2 hits at 0.58 danger (0.78 clutch save kept), and early/ultConflict casts forfeit
  *   overcharge amp & retained overcharge energy.
+ * - v12 (CURRENT_BALANCE_VERSION): Strict 4-axis audit R6 fix pass —
+ *   yanzhui ult burn detonation normalizes baked Ascension ultBurnTimingScale (no evalRes.damageMult^2
+ *   quadratic double-dip), excludes detonation from Dual Echo & mut_ascendant_stars ult direct-hit bonus,
+ *   caps detonation burn timer (4.5s) & pact_ember_frenzy duration (+105% / excluded once maxBaseHp<=5),
+ *   fixes 霜(4) mid-flight splash 60%->100% phantom damage bug, disables re-arming aura zone canSetup once
+ *   consumed by a combo payoff ult, adds frost-control solo-Boss/elite 0.78 clutch-save 破阵绝机 window,
+ *   and caps pact_blood_forge Twin-Boss heal/energy per cast.
  *
  * Bumping policy:
  * - DO increment (+1) when changes alter existing deterministic replays: existing hero/rune/synergy/enemy/boss
@@ -43,7 +50,7 @@
  *   and `weeklyMutators` in `replay.options` / `RL2-v3` bitmasks), or UI/render/audio/meta changes.
  */
 export const LEGACY_BALANCE_VERSION = 1;
-export const CURRENT_BALANCE_VERSION = 11;
+export const CURRENT_BALANCE_VERSION = 12;
 export const MAX_BALANCE_VERSION = 65535;
 
 export type BalanceVersionRelation = 'match' | 'older' | 'newer';

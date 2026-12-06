@@ -569,14 +569,14 @@ const PUZZLE_SOLUTIONS: Readonly<Record<PuzzleTrialId, PuzzleSolutionPolicy>> = 
     ],
     decideUltSlot: (sim) => {
       const snap = sim.getSnapshot();
-      // Lead with yexing (#5) vuln setup, then xuanshu (#3) / chizhu (#2) / chiwei (#7) >=3-hit perfect ults for 30% true-dmg 1.5x shatter aftershock!
-      for (const slot of [5, 3, 2, 7]) {
+      // Lead with yexing (#5) vuln setup, then xuanshu (#3) / chiwei (#7) / chizhu (#2) >=3-hit perfect ults for 30% true-dmg 1.5x shatter aftershock!
+      for (const slot of [5, 3, 7, 2]) {
         const h = snap.slots[slot];
         if (!h || h.energy < h.maxEnergy) continue;
         const p = sim.previewUlt(slot);
         if (!p) continue;
         if (p.ultConflict && p.maxDangerRatio < 0.85) continue;
-        if ((p.grade === 'perfect' && p.hitCount >= 3) || p.comboCount >= 2 || p.maxDangerRatio >= 0.72) {
+        if ((p.grade === 'perfect' && p.hitCount >= 3) || p.comboCount >= 2 || p.maxDangerRatio >= 0.78) {
           return slot;
         }
       }
@@ -799,16 +799,16 @@ const PUZZLE_SOLUTIONS: Readonly<Record<PuzzleTrialId, PuzzleSolutionPolicy>> = 
     ],
     decideUltSlot: (sim) => {
       const snap = sim.getSnapshot();
-      // Setup linyan (#4) / yexing (#0), payoff chizhu (#2) / xingren (#3) once overcharged or at high danger
-      for (const slot of [4, 0, 2, 3]) {
+      // Setup linyan (#4) / yexing (#0), payoff xingren (#3) / chizhu (#2) once overcharged or at high danger
+      for (const slot of [4, 0, 3, 2]) {
         const h = snap.slots[slot];
         if (!h || h.energy < h.maxEnergy) continue;
         const p = sim.previewUlt(slot);
         if (!p) continue;
         if (p.ultConflict && p.maxDangerRatio < 0.85) continue;
         if (
-          (h.energy >= 125 && (p.grade === 'perfect' || p.comboCount >= 2)) ||
-          p.maxDangerRatio >= 0.72
+          (h.energy >= 115 && p.grade === 'perfect') ||
+          (p.maxDangerRatio >= 0.78 && p.grade !== 'early')
         ) {
           return slot;
         }

@@ -217,7 +217,7 @@ export const HERO_DEFS: Readonly<Record<HeroId, HeroDef>> = {
     passiveEnergyPerSec: 1.25,
     canDetectStealth: false,
     passiveName: '星霜映照',
-    passiveDesc: '溅射减速25%，施放大招时为所有友军回复4点能量',
+    passiveDesc: '溅射减速25%，施放大招时为其余友军回复4点能量',
     ultName: '镜霜回潮',
     ultDesc: '凝结140范围寒星阵，造成80点范围伤、冻结1.2秒并留下3.2秒冰印（30%减速与+20%易伤）',
     ultRadius: 140,

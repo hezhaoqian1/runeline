@@ -1184,13 +1184,23 @@ describe('RunelineSim M0 engine', () => {
         for (const hero of ordered) {
           if (hero.energy < hero.maxEnergy) continue;
           // Reserve Jinge only when the wave is nearly finished
-          if (w === M0_WAVES.length && hero.id === 'jinge' && snap.pendingSpawns === 0 && snap.enemies.length <= 4) continue;
+          if (w === M0_WAVES.length && hero.id === 'jinge' && snap.pendingSpawns === 0 && snap.enemies.length <= 1) continue;
           const preview = winByUltSim.previewUlt(hero.slotIndex);
           if (!preview) continue;
           const shouldCast = preview.grade === 'perfect' || (emergency && preview.grade !== 'early');
-          if (shouldCast && winByUltSim.issueCommand({ type: 'cast_ult', slotIndex: hero.slotIndex })) {
-            lastUltTick = snap.tick;
-            break;
+          if (shouldCast) {
+            winByUltSim.drainEvents();
+            const castTick = snap.tick;
+            if (winByUltSim.issueCommand({ type: 'cast_ult', slotIndex: hero.slotIndex })) {
+              lastUltTick = castTick;
+              if (w === M0_WAVES.length && winByUltSim.getSnapshot().phase === 'victory') {
+                const vicEvents = winByUltSim.drainEvents();
+                expect(winByUltSim.getSnapshot().tick).toBe(castTick);
+                expect(vicEvents.some((e) => e.type === 'game_over' && e.victory && e.tick === castTick)).toBe(true);
+                finishedW5ByUlt = true;
+              }
+              break;
+            }
           }
         }
         if (winByUltSim.getSnapshot().phase !== 'wave') break;

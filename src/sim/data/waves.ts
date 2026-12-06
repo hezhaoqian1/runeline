@@ -54,10 +54,10 @@ export const M0_WAVES: readonly WaveDef[] = [
     groups: [
       { enemyId: 'stone_brute', count: 5, startTime: 0, interval: 1.0, hpScale: 3.35 },
       { enemyId: 'ink_runner', count: 18, startTime: 0.7, interval: 0.2, hpScale: 3.1 },
-      { enemyId: 'stone_brute', count: 6, startTime: 8.8, interval: 0.95, hpScale: 3.6 },
+      { enemyId: 'stone_brute', count: 6, startTime: 8.4, interval: 0.95, hpScale: 3.6 },
       { enemyId: 'ink_runner', count: 22, startTime: 10.0, interval: 0.18, hpScale: 3.25 },
       { enemyId: 'stone_brute', count: 6, startTime: 18.0, interval: 0.9, hpScale: 3.85 },
-      { enemyId: 'ink_runner', count: 20, startTime: 19.8, interval: 0.18, hpScale: 3.35 },
+      { enemyId: 'ink_runner', count: 20, startTime: 19.0, interval: 0.18, hpScale: 3.35 },
     ],
   },
 ];
