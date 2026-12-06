@@ -1,6 +1,7 @@
 import {
   ALL_DIFFICULTY_IDS,
   ALL_ENDLESS_PACT_IDS,
+  ALL_HERO_IDS,
   ALL_MAP_IDS,
   ALL_RUNE_IDS,
   ALL_WEEKLY_MUTATOR_IDS,
@@ -12,6 +13,7 @@ import {
   RunelineSim,
   TICK_RATE,
   WEEKLY_MUTATOR_DEFS,
+  normalizeWeeklyMutators,
   type DifficultyId,
   type EndlessPactId,
   type HeroId,
@@ -350,7 +352,7 @@ function aggregateTelemetry(results: readonly SimRunResult[]): {
   const runePairMap = new Map<string, { name: string; picks: number; wins: number }>();
   const synPairMap = new Map<string, { name: string; picks: number; wins: number }>();
 
-  // Pre-seed all 40 runes so even 0-pick runes appear transparently in the audit table
+  // Pre-seed all registered runes so even 0-pick runes appear transparently in the audit table
   for (let i = 0; i < ALL_RUNE_IDS.length; i++) {
     const id = ALL_RUNE_IDS[i]!;
     runeMap.set(id, { name: RUNE_DEFS[id].name, picks: 0, wins: 0 });
@@ -762,6 +764,7 @@ export interface BalanceMatrixOptions {
   readonly waveSet?: WaveSetId;
   readonly maps?: readonly MapId[];
   readonly archetypes?: readonly BuildArchetypeId[];
+  readonly weeklyMutators?: readonly WeeklyMutatorId[];
 }
 
 export interface BalanceMatrixCell {
@@ -799,6 +802,7 @@ export interface BalanceMatrixReport {
   readonly waveSet: WaveSetId;
   readonly maps: readonly MapId[];
   readonly archetypes: readonly BuildArchetypeId[];
+  readonly weeklyMutators: readonly WeeklyMutatorId[];
   readonly totalRuns: number;
   readonly totalWins: number;
   readonly overallWinRate: number;
@@ -860,6 +864,7 @@ export function runBalanceMatrix(opts: BalanceMatrixOptions = {}): BalanceMatrix
     opts.archetypes && opts.archetypes.length > 0
       ? Array.from(new Set(opts.archetypes))
       : [...ALL_ARCHETYPE_IDS];
+  const weeklyMutators: readonly WeeklyMutatorId[] = normalizeWeeklyMutators(opts.weeklyMutators);
   const seeds = makeSeedList(baseSeed, runsPerCell);
 
   const cells: BalanceMatrixCell[] = [];
@@ -892,6 +897,7 @@ export function runBalanceMatrix(opts: BalanceMatrixOptions = {}): BalanceMatrix
           waveSet,
           mapId,
           difficulty,
+          ...(weeklyMutators.length > 0 ? { weeklyMutators } : {}),
         },
       });
       cells.push({
@@ -929,6 +935,7 @@ export function runBalanceMatrix(opts: BalanceMatrixOptions = {}): BalanceMatrix
     waveSet,
     maps,
     archetypes,
+    weeklyMutators,
     totalRuns: overall.runs,
     totalWins: overall.wins,
     overallWinRate: overall.winRate,
@@ -946,9 +953,13 @@ export function runBalanceMatrix(opts: BalanceMatrixOptions = {}): BalanceMatrix
 
 export function formatBalanceMatrixMarkdown(report: BalanceMatrixReport): string {
   const diffLabel = DIFFICULTY_DEFS[report.difficulty].name;
+  const mutSuffix =
+    report.weeklyMutators.length > 0
+      ? ` · mut=${report.weeklyMutators.map((id) => WEEKLY_MUTATOR_DEFS[id].name).join('+')}`
+      : '';
   const lines: string[] = [];
   lines.push(
-    `# Runeline Balance Matrix (${diffLabel} / ${report.difficulty} · ${report.ultPolicy} · ${report.waveSet} · n=${report.runsPerCell}/cell · total=${report.totalRuns})`,
+    `# Runeline Balance Matrix (${diffLabel} / ${report.difficulty} · ${report.ultPolicy} · ${report.waveSet}${mutSuffix} · n=${report.runsPerCell}/cell · total=${report.totalRuns})`,
   );
   lines.push('');
   lines.push(
@@ -1797,6 +1808,627 @@ export function formatMapSpotlightMarkdown(report: MapSpotlightReport): string {
       const r = m.rows[i]!;
       lines.push(
         `| ${r.name} | ${pct(r.winRate)} | ${fmtSignedPp(r.winRateDelta)} | ${r.avgFinalWave.toFixed(2)} | ${fmtSignedWave(r.avgWaveDelta)} | ${r.avgPerfectUlts.toFixed(1)} |`,
+      );
+    }
+  }
+
+  return lines.join('\n');
+}
+
+// ============================================================================
+// Block 30: Balance Health & Outlier Diagnostic Engine (Hero / Archetype / Map / Rune / Skill Gap)
+// ============================================================================
+
+export type BalanceOutlierSeverity = 'ok' | 'warn' | 'alert';
+
+export type BalanceOutlierKind =
+  | 'overpowered'
+  | 'underpowered'
+  | 'low_pick'
+  | 'wide_spread'
+  | 'skill_gap_inverted';
+
+export interface BalanceHealthThresholds {
+  /** Minimum hero picks before evaluating overpowered / underpowered WR delta (default: 6) */
+  readonly minHeroPicks?: number;
+  /** Minimum hero pick rate before flagging low_pick (default: 0.04 = 4%) */
+  readonly minHeroPickRate?: number;
+  /** Hero win-rate delta vs overall mean for warn (alert at 1.5x; default: 0.18 = +-18pp) */
+  readonly heroDeltaThreshold?: number;
+  /** Archetype win-rate delta vs overall mean for warn (alert at 1.5x; default: 0.18 = +-18pp) */
+  readonly archetypeDeltaThreshold?: number;
+  /** Archetype win-rate spread (max - min) threshold for warn (alert at 1.5x; default: 0.30 = 30pp) */
+  readonly archetypeSpreadThreshold?: number;
+  /** Map win-rate delta vs overall mean for warn (alert at 1.5x; default: 0.18 = +-18pp) */
+  readonly mapDeltaThreshold?: number;
+  /** Map win-rate spread (max - min) threshold for warn (alert at 1.5x; default: 0.30 = 30pp) */
+  readonly mapSpreadThreshold?: number;
+  /** Minimum rune picks before evaluating overpowered / underpowered WR delta (default: 6) */
+  readonly minRunePicks?: number;
+  /** Rune win-rate delta vs overall mean for warn (alert at 1.5x; default: 0.22 = +-22pp) */
+  readonly runeDeltaThreshold?: number;
+  /** Minimum manual ult skill gap (smart_ult - spam_ult) when skill-gap probe is enabled (default: 0.05 = +5pp) */
+  readonly minSkillGap?: number;
+}
+
+export const DEFAULT_BALANCE_HEALTH_THRESHOLDS: Readonly<Required<BalanceHealthThresholds>> = {
+  minHeroPicks: 6,
+  minHeroPickRate: 0.04,
+  heroDeltaThreshold: 0.18,
+  archetypeDeltaThreshold: 0.18,
+  archetypeSpreadThreshold: 0.3,
+  mapDeltaThreshold: 0.18,
+  mapSpreadThreshold: 0.3,
+  minRunePicks: 6,
+  runeDeltaThreshold: 0.22,
+  minSkillGap: 0.05,
+};
+
+export interface BalanceOutlierFinding {
+  readonly scope: 'hero' | 'archetype' | 'map' | 'rune' | 'skill_gap';
+  readonly id: string;
+  readonly name: string;
+  readonly kind: BalanceOutlierKind;
+  readonly severity: 'warn' | 'alert';
+  readonly value: number;
+  readonly baseline: number;
+  readonly delta: number;
+  readonly sampleSize: number;
+  readonly message: string;
+}
+
+export interface HeroBalanceHealthRow {
+  readonly id: HeroId;
+  readonly name: string;
+  readonly picks: number;
+  readonly pickRate: number;
+  readonly wins: number;
+  readonly winRate: number;
+  readonly deltaVsMean: number;
+  readonly status: 'ok' | 'overpowered' | 'underpowered' | 'low_pick';
+}
+
+export interface SkillGapComparison {
+  readonly smartWinRate: number;
+  readonly spamWinRate: number;
+  readonly winRateGap: number;
+  readonly smartAvgWave: number;
+  readonly spamAvgWave: number;
+  readonly avgWaveGap: number;
+  readonly totalRunsPerPolicy: number;
+}
+
+export interface BalanceHealthReport {
+  readonly matrix: BalanceMatrixReport;
+  readonly thresholds: Readonly<Required<BalanceHealthThresholds>>;
+  readonly status: BalanceOutlierSeverity;
+  readonly heroRows: readonly HeroBalanceHealthRow[];
+  readonly archetypeSpread: number;
+  readonly mapSpread: number;
+  readonly topRunes: readonly StatBucket[];
+  readonly bottomRunes: readonly StatBucket[];
+  readonly skillGap: SkillGapComparison | null;
+  readonly findings: readonly BalanceOutlierFinding[];
+}
+
+export interface BalanceHealthAuditOptions extends BalanceMatrixOptions {
+  readonly thresholds?: BalanceHealthThresholds;
+  /** When true, also runs a paired spam_ult matrix (same seeds/maps/archetypes/mutators) to verify manual ult skill gap */
+  readonly includeSkillGap?: boolean;
+}
+
+function clampPositiveInt(val: number | undefined, fallback: number): number {
+  if (val === undefined || !Number.isFinite(val)) return fallback;
+  return Math.max(1, Math.floor(val));
+}
+
+function clampUnitRatio(val: number | undefined, fallback: number, min = 0): number {
+  if (val === undefined || !Number.isFinite(val)) return fallback;
+  return Math.max(min, Math.min(1, val));
+}
+
+export function resolveBalanceHealthThresholds(
+  overrides?: BalanceHealthThresholds,
+): Readonly<Required<BalanceHealthThresholds>> {
+  const d = DEFAULT_BALANCE_HEALTH_THRESHOLDS;
+  if (!overrides) return { ...d };
+  return {
+    minHeroPicks: clampPositiveInt(overrides.minHeroPicks, d.minHeroPicks),
+    minHeroPickRate: clampUnitRatio(overrides.minHeroPickRate, d.minHeroPickRate, 0),
+    heroDeltaThreshold: clampUnitRatio(overrides.heroDeltaThreshold, d.heroDeltaThreshold, 0.01),
+    archetypeDeltaThreshold: clampUnitRatio(
+      overrides.archetypeDeltaThreshold,
+      d.archetypeDeltaThreshold,
+      0.01,
+    ),
+    archetypeSpreadThreshold: clampUnitRatio(
+      overrides.archetypeSpreadThreshold,
+      d.archetypeSpreadThreshold,
+      0.01,
+    ),
+    mapDeltaThreshold: clampUnitRatio(overrides.mapDeltaThreshold, d.mapDeltaThreshold, 0.01),
+    mapSpreadThreshold: clampUnitRatio(overrides.mapSpreadThreshold, d.mapSpreadThreshold, 0.01),
+    minRunePicks: clampPositiveInt(overrides.minRunePicks, d.minRunePicks),
+    runeDeltaThreshold: clampUnitRatio(overrides.runeDeltaThreshold, d.runeDeltaThreshold, 0.01),
+    minSkillGap: clampUnitRatio(overrides.minSkillGap, d.minSkillGap, 0),
+  };
+}
+
+const BALANCE_FLOAT_EPS = 1e-9;
+
+const FINDING_SCOPE_ORDER: Readonly<Record<BalanceOutlierFinding['scope'], number>> = {
+  skill_gap: 0,
+  archetype: 1,
+  map: 2,
+  hero: 3,
+  rune: 4,
+};
+
+/**
+ * Pure diagnostic evaluator for any BalanceMatrixReport:
+ * inspects all 21 registered heroes, archetypes, maps, runes, and optional skill-gap probe
+ * to surface overpowered/underpowered/low-pick outliers and wide balance spreads deterministically.
+ */
+export function analyzeBalanceHealth(
+  matrix: BalanceMatrixReport,
+  thresholdsOverride?: BalanceHealthThresholds,
+  skillGap: SkillGapComparison | null = null,
+): BalanceHealthReport {
+  const thresholds = resolveBalanceHealthThresholds(thresholdsOverride);
+  const findings: BalanceOutlierFinding[] = [];
+  const baseline = matrix.overallWinRate;
+  const totalRuns = matrix.totalRuns;
+
+  // 1) All 21 registered heroes (including 0-pick heroes so dead picks never slip through)
+  const heroBucketById = new Map<string, StatBucket>();
+  for (let i = 0; i < matrix.heroStats.length; i++) {
+    const b = matrix.heroStats[i]!;
+    heroBucketById.set(b.id, b);
+  }
+
+  const heroRows: HeroBalanceHealthRow[] = [];
+  for (let i = 0; i < ALL_HERO_IDS.length; i++) {
+    const heroId = ALL_HERO_IDS[i]!;
+    const bucket = heroBucketById.get(heroId);
+    const picks = bucket?.picks ?? 0;
+    const wins = bucket?.wins ?? 0;
+    const pickRate = totalRuns > 0 ? picks / totalRuns : 0;
+    const winRate = picks > 0 ? wins / picks : 0;
+    const deltaVsMean = picks > 0 ? winRate - baseline : 0;
+    const name = HERO_DEFS[heroId].name;
+
+    let status: HeroBalanceHealthRow['status'] = 'ok';
+    if (totalRuns > 0 && pickRate < thresholds.minHeroPickRate - BALANCE_FLOAT_EPS) {
+      status = 'low_pick';
+      findings.push({
+        scope: 'hero',
+        id: heroId,
+        name,
+        kind: 'low_pick',
+        severity: picks === 0 ? 'alert' : 'warn',
+        value: pickRate,
+        baseline: thresholds.minHeroPickRate,
+        delta: pickRate - thresholds.minHeroPickRate,
+        sampleSize: picks,
+        message:
+          picks === 0
+            ? `英雄「${name}」在 ${totalRuns} 局中 0 次登场（出场率 0.0% < ${pct(thresholds.minHeroPickRate)}）`
+            : `英雄「${name}」出场率偏低：${pct(pickRate)}（${picks}/${totalRuns} < ${pct(thresholds.minHeroPickRate)}）`,
+      });
+    }
+    if (totalRuns > 0 && picks >= thresholds.minHeroPicks) {
+      if (deltaVsMean >= thresholds.heroDeltaThreshold - BALANCE_FLOAT_EPS) {
+        status = 'overpowered';
+        const severity =
+          deltaVsMean >= thresholds.heroDeltaThreshold * 1.5 - BALANCE_FLOAT_EPS ? 'alert' : 'warn';
+        findings.push({
+          scope: 'hero',
+          id: heroId,
+          name,
+          kind: 'overpowered',
+          severity,
+          value: winRate,
+          baseline,
+          delta: deltaVsMean,
+          sampleSize: picks,
+          message: `英雄「${name}」胜率偏高：${pct(winRate)}（${fmtSignedPp(deltaVsMean)} vs 均值 ${pct(baseline)}，n=${picks}）`,
+        });
+      } else if (deltaVsMean <= -thresholds.heroDeltaThreshold + BALANCE_FLOAT_EPS) {
+        status = 'underpowered';
+        const severity =
+          deltaVsMean <= -thresholds.heroDeltaThreshold * 1.5 + BALANCE_FLOAT_EPS ? 'alert' : 'warn';
+        findings.push({
+          scope: 'hero',
+          id: heroId,
+          name,
+          kind: 'underpowered',
+          severity,
+          value: winRate,
+          baseline,
+          delta: deltaVsMean,
+          sampleSize: picks,
+          message: `英雄「${name}」胜率垫底：${pct(winRate)}（${fmtSignedPp(deltaVsMean)} vs 均值 ${pct(baseline)}，n=${picks}）`,
+        });
+      }
+    }
+
+    heroRows.push({
+      id: heroId,
+      name,
+      picks,
+      pickRate,
+      wins,
+      winRate,
+      deltaVsMean,
+      status,
+    });
+  }
+
+  heroRows.sort((a, b) => {
+    const aPicked = a.picks > 0 ? 1 : 0;
+    const bPicked = b.picks > 0 ? 1 : 0;
+    if (aPicked !== bPicked) return bPicked - aPicked;
+    return (
+      b.deltaVsMean - a.deltaVsMean ||
+      b.picks - a.picks ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+    );
+  });
+
+  // 2) Archetypes spread & per-archetype outliers (ignore 0-run rows)
+  let archetypeSpread = 0;
+  const activeArchetypes = matrix.byArchetype.filter((r) => r.runs > 0);
+  if (totalRuns > 0 && activeArchetypes.length > 0) {
+    let minRow = activeArchetypes[0]!;
+    let maxRow = activeArchetypes[0]!;
+    for (let i = 0; i < activeArchetypes.length; i++) {
+      const row = activeArchetypes[i]!;
+      if (row.winRate < minRow.winRate) minRow = row;
+      if (row.winRate > maxRow.winRate) maxRow = row;
+      const delta = row.winRate - baseline;
+      if (delta >= thresholds.archetypeDeltaThreshold - BALANCE_FLOAT_EPS) {
+        findings.push({
+          scope: 'archetype',
+          id: row.id,
+          name: row.name,
+          kind: 'overpowered',
+          severity:
+            delta >= thresholds.archetypeDeltaThreshold * 1.5 - BALANCE_FLOAT_EPS ? 'alert' : 'warn',
+          value: row.winRate,
+          baseline,
+          delta,
+          sampleSize: row.runs,
+          message: `流派「${row.name}」胜率超模：${pct(row.winRate)}（${fmtSignedPp(delta)} vs 均值 ${pct(baseline)}，n=${row.runs}）`,
+        });
+      } else if (delta <= -thresholds.archetypeDeltaThreshold + BALANCE_FLOAT_EPS) {
+        findings.push({
+          scope: 'archetype',
+          id: row.id,
+          name: row.name,
+          kind: 'underpowered',
+          severity:
+            delta <= -thresholds.archetypeDeltaThreshold * 1.5 + BALANCE_FLOAT_EPS ? 'alert' : 'warn',
+          value: row.winRate,
+          baseline,
+          delta,
+          sampleSize: row.runs,
+          message: `流派「${row.name}」胜率垫底：${pct(row.winRate)}（${fmtSignedPp(delta)} vs 均值 ${pct(baseline)}，n=${row.runs}）`,
+        });
+      }
+    }
+    if (activeArchetypes.length >= 2) {
+      archetypeSpread = Math.max(0, maxRow.winRate - minRow.winRate);
+      if (archetypeSpread > thresholds.archetypeSpreadThreshold + BALANCE_FLOAT_EPS) {
+        findings.push({
+          scope: 'archetype',
+          id: 'archetype_spread',
+          name: '流派极差',
+          kind: 'wide_spread',
+          severity:
+            archetypeSpread >= thresholds.archetypeSpreadThreshold * 1.5 - BALANCE_FLOAT_EPS
+              ? 'alert'
+              : 'warn',
+          value: archetypeSpread,
+          baseline: thresholds.archetypeSpreadThreshold,
+          delta: archetypeSpread - thresholds.archetypeSpreadThreshold,
+          sampleSize: totalRuns,
+          message: `流派极差过大：${(archetypeSpread * 100).toFixed(1)}pp（最高 ${maxRow.name} ${pct(maxRow.winRate)} vs 最低 ${minRow.name} ${pct(minRow.winRate)}）`,
+        });
+      }
+    }
+  }
+
+  // 3) Maps spread & per-map outliers (ignore 0-run rows)
+  let mapSpread = 0;
+  const activeMaps = matrix.byMap.filter((r) => r.runs > 0);
+  if (totalRuns > 0 && activeMaps.length > 0) {
+    let minRow = activeMaps[0]!;
+    let maxRow = activeMaps[0]!;
+    for (let i = 0; i < activeMaps.length; i++) {
+      const row = activeMaps[i]!;
+      if (row.winRate < minRow.winRate) minRow = row;
+      if (row.winRate > maxRow.winRate) maxRow = row;
+      const delta = row.winRate - baseline;
+      if (delta >= thresholds.mapDeltaThreshold - BALANCE_FLOAT_EPS) {
+        findings.push({
+          scope: 'map',
+          id: row.id,
+          name: row.name,
+          kind: 'overpowered',
+          severity: delta >= thresholds.mapDeltaThreshold * 1.5 - BALANCE_FLOAT_EPS ? 'alert' : 'warn',
+          value: row.winRate,
+          baseline,
+          delta,
+          sampleSize: row.runs,
+          message: `山道「${row.name}」偏易：${pct(row.winRate)}（${fmtSignedPp(delta)} vs 均值 ${pct(baseline)}，n=${row.runs}）`,
+        });
+      } else if (delta <= -thresholds.mapDeltaThreshold + BALANCE_FLOAT_EPS) {
+        findings.push({
+          scope: 'map',
+          id: row.id,
+          name: row.name,
+          kind: 'underpowered',
+          severity:
+            delta <= -thresholds.mapDeltaThreshold * 1.5 + BALANCE_FLOAT_EPS ? 'alert' : 'warn',
+          value: row.winRate,
+          baseline,
+          delta,
+          sampleSize: row.runs,
+          message: `山道「${row.name}」偏难：${pct(row.winRate)}（${fmtSignedPp(delta)} vs 均值 ${pct(baseline)}，n=${row.runs}）`,
+        });
+      }
+    }
+    if (activeMaps.length >= 2) {
+      mapSpread = Math.max(0, maxRow.winRate - minRow.winRate);
+      if (mapSpread > thresholds.mapSpreadThreshold + BALANCE_FLOAT_EPS) {
+        findings.push({
+          scope: 'map',
+          id: 'map_spread',
+          name: '山道极差',
+          kind: 'wide_spread',
+          severity:
+            mapSpread >= thresholds.mapSpreadThreshold * 1.5 - BALANCE_FLOAT_EPS ? 'alert' : 'warn',
+          value: mapSpread,
+          baseline: thresholds.mapSpreadThreshold,
+          delta: mapSpread - thresholds.mapSpreadThreshold,
+          sampleSize: totalRuns,
+          message: `山道极差过大：${(mapSpread * 100).toFixed(1)}pp（最高 ${maxRow.name} ${pct(maxRow.winRate)} vs 最低 ${minRow.name} ${pct(minRow.winRate)}）`,
+        });
+      }
+    }
+  }
+
+  // 4) Runes (qualified by minRunePicks)
+  const qualifiedRunes = matrix.runeStats
+    .filter((r) => r.picks >= thresholds.minRunePicks)
+    .sort(
+      (a, b) =>
+        b.winRate - a.winRate ||
+        b.picks - a.picks ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    );
+  const displayRunes =
+    qualifiedRunes.length > 0
+      ? qualifiedRunes
+      : matrix.runeStats
+          .filter((r) => r.picks > 0)
+          .sort(
+            (a, b) =>
+              b.winRate - a.winRate ||
+              b.picks - a.picks ||
+              (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+          );
+
+  if (totalRuns > 0) {
+    for (let i = 0; i < qualifiedRunes.length; i++) {
+      const r = qualifiedRunes[i]!;
+      const delta = r.winRate - baseline;
+      if (delta >= thresholds.runeDeltaThreshold - BALANCE_FLOAT_EPS) {
+        findings.push({
+          scope: 'rune',
+          id: r.id,
+          name: r.name,
+          kind: 'overpowered',
+          severity: delta >= thresholds.runeDeltaThreshold * 1.5 - BALANCE_FLOAT_EPS ? 'alert' : 'warn',
+          value: r.winRate,
+          baseline,
+          delta,
+          sampleSize: r.picks,
+          message: `符文「${r.name}」胜率偏高：${pct(r.winRate)}（${fmtSignedPp(delta)} vs 均值 ${pct(baseline)}，n=${r.picks}）`,
+        });
+      } else if (delta <= -thresholds.runeDeltaThreshold + BALANCE_FLOAT_EPS) {
+        findings.push({
+          scope: 'rune',
+          id: r.id,
+          name: r.name,
+          kind: 'underpowered',
+          severity:
+            delta <= -thresholds.runeDeltaThreshold * 1.5 + BALANCE_FLOAT_EPS ? 'alert' : 'warn',
+          value: r.winRate,
+          baseline,
+          delta,
+          sampleSize: r.picks,
+          message: `符文「${r.name}」胜率偏低：${pct(r.winRate)}（${fmtSignedPp(delta)} vs 均值 ${pct(baseline)}，n=${r.picks}）`,
+        });
+      }
+    }
+  }
+
+  const topRunes = displayRunes.slice(0, 8);
+  const remainingCount = Math.max(0, displayRunes.length - topRunes.length);
+  const bottomRunes =
+    remainingCount > 0 ? displayRunes.slice(-Math.min(8, remainingCount)).reverse() : [];
+
+  // 5) Optional manual skill-gap check (smart_ult vs spam_ult)
+  if (skillGap && skillGap.totalRunsPerPolicy > 0) {
+    if (skillGap.winRateGap < thresholds.minSkillGap - BALANCE_FLOAT_EPS) {
+      findings.push({
+        scope: 'skill_gap',
+        id: 'manual_skill_gap',
+        name: '手操大招差',
+        kind: 'skill_gap_inverted',
+        severity: skillGap.winRateGap < -BALANCE_FLOAT_EPS ? 'alert' : 'warn',
+        value: skillGap.winRateGap,
+        baseline: thresholds.minSkillGap,
+        delta: skillGap.winRateGap - thresholds.minSkillGap,
+        sampleSize: skillGap.totalRunsPerPolicy,
+        message: `手操大招差不足：smart ${pct(skillGap.smartWinRate)} vs spam ${pct(skillGap.spamWinRate)}（${fmtSignedPp(skillGap.winRateGap)} < 目标 ${fmtSignedPp(thresholds.minSkillGap)}）`,
+      });
+    }
+  }
+
+  findings.sort((a, b) => {
+    const sevDiff = (a.severity === 'alert' ? 0 : 1) - (b.severity === 'alert' ? 0 : 1);
+    if (sevDiff !== 0) return sevDiff;
+    const scopeDiff = FINDING_SCOPE_ORDER[a.scope] - FINDING_SCOPE_ORDER[b.scope];
+    if (scopeDiff !== 0) return scopeDiff;
+    return (
+      Math.abs(b.delta) - Math.abs(a.delta) ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+    );
+  });
+
+  const status: BalanceOutlierSeverity = findings.some((f) => f.severity === 'alert')
+    ? 'alert'
+    : findings.length > 0
+      ? 'warn'
+      : 'ok';
+
+  return {
+    matrix,
+    thresholds,
+    status,
+    heroRows,
+    archetypeSpread,
+    mapSpread,
+    topRunes,
+    bottomRunes,
+    skillGap,
+    findings,
+  };
+}
+
+/**
+ * Runs a full deterministic Balance Health & Outlier Audit across maps, archetypes,
+ * all 21 heroes, and runes, with optional paired smart_ult vs spam_ult skill-gap verification.
+ */
+export function runBalanceHealthAudit(opts: BalanceHealthAuditOptions = {}): BalanceHealthReport {
+  const matrix = runBalanceMatrix(opts);
+  let skillGap: SkillGapComparison | null = null;
+  if (opts.includeSkillGap) {
+    const smartMatrix =
+      matrix.ultPolicy === 'smart_ult'
+        ? matrix
+        : runBalanceMatrix({
+            ...opts,
+            ultPolicy: 'smart_ult',
+          });
+    const spamMatrix =
+      matrix.ultPolicy === 'spam_ult'
+        ? matrix
+        : runBalanceMatrix({
+            ...opts,
+            ultPolicy: 'spam_ult',
+          });
+    skillGap = {
+      smartWinRate: smartMatrix.overallWinRate,
+      spamWinRate: spamMatrix.overallWinRate,
+      winRateGap: smartMatrix.overallWinRate - spamMatrix.overallWinRate,
+      smartAvgWave: smartMatrix.avgWave,
+      spamAvgWave: spamMatrix.avgWave,
+      avgWaveGap: smartMatrix.avgWave - spamMatrix.avgWave,
+      totalRunsPerPolicy: smartMatrix.totalRuns,
+    };
+  }
+  return analyzeBalanceHealth(matrix, opts.thresholds, skillGap);
+}
+
+export function formatBalanceHealthMarkdown(report: BalanceHealthReport): string {
+  const m = report.matrix;
+  const diffLabel = DIFFICULTY_DEFS[m.difficulty].name;
+  const mutSuffix =
+    m.weeklyMutators.length > 0
+      ? ` · mut=${m.weeklyMutators.map((id) => WEEKLY_MUTATOR_DEFS[id].name).join('+')}`
+      : '';
+  const statusBadge =
+    report.status === 'ok' ? 'OK' : report.status === 'warn' ? 'WARN' : 'ALERT';
+  const lines: string[] = [];
+
+  lines.push(
+    `# Runeline Balance Health Audit [${statusBadge}] (${diffLabel} / ${m.difficulty} · ${m.ultPolicy} · ${m.waveSet}${mutSuffix} · n=${m.runsPerCell}/cell · total=${m.totalRuns})`,
+  );
+  lines.push('');
+  lines.push(
+    `Overall WR: **${pct(m.overallWinRate)}** (${m.totalWins}/${m.totalRuns}) | AvgW: **W${m.avgWave.toFixed(2)}** | Archetype Spread: **${(report.archetypeSpread * 100).toFixed(1)}pp** | Map Spread: **${(report.mapSpread * 100).toFixed(1)}pp** | Findings: **${report.findings.length}**`,
+  );
+  if (report.skillGap) {
+    const sg = report.skillGap;
+    lines.push(
+      `Manual Skill Gap (n=${sg.totalRunsPerPolicy}/policy): smart_ult **${pct(sg.smartWinRate)}** (W${sg.smartAvgWave.toFixed(2)}) vs spam_ult **${pct(sg.spamWinRate)}** (W${sg.spamAvgWave.toFixed(2)}) => **${fmtSignedPp(sg.winRateGap)}** (${fmtSignedWave(sg.avgWaveGap)})`,
+    );
+  }
+
+  lines.push('');
+  lines.push('## 1. 异常告警汇总 (Outlier Findings)');
+  if (report.findings.length === 0) {
+    lines.push('- 无超模、垫底或极差异常，全项处于健康阈值内。');
+  } else {
+    for (let i = 0; i < report.findings.length; i++) {
+      const f = report.findings[i]!;
+      lines.push(`- [${f.severity.toUpperCase()}][${f.scope}/${f.kind}] ${f.message}`);
+    }
+  }
+
+  lines.push('');
+  lines.push(`## 2. 全 ${report.heroRows.length} 英雄胜率与出场健康度`);
+  lines.push('| 英雄 | 登场 | 出场率 | 胜率 | 均值差 | 状态 |');
+  lines.push('|---|---:|---:|---:|---:|---|');
+  for (let i = 0; i < report.heroRows.length; i++) {
+    const h = report.heroRows[i]!;
+    const deltaStr = h.picks > 0 ? fmtSignedPp(h.deltaVsMean) : '-';
+    lines.push(
+      `| ${h.name} | ${h.picks} | ${pct(h.pickRate)} | ${h.picks > 0 ? pct(h.winRate) : '-'} | ${deltaStr} | ${h.status} |`,
+    );
+  }
+
+  lines.push('');
+  lines.push('## 3. 流派与山道汇总');
+  lines.push('| 维度 | 名称 | 局数 | 胜率 | 均值差 | 均波 | 绝机率 |');
+  lines.push('|---|---|---:|---:|---:|---:|---:|');
+  for (let i = 0; i < m.byArchetype.length; i++) {
+    const a = m.byArchetype[i]!;
+    lines.push(
+      `| 流派 | ${a.name} | ${a.runs} | ${pct(a.winRate)} | ${fmtSignedPp(a.winRate - m.overallWinRate)} | W${a.avgWave.toFixed(2)} | ${pct(a.perfectUltRate)} |`,
+    );
+  }
+  for (let i = 0; i < m.byMap.length; i++) {
+    const row = m.byMap[i]!;
+    lines.push(
+      `| 山道 | ${row.name} | ${row.runs} | ${pct(row.winRate)} | ${fmtSignedPp(row.winRate - m.overallWinRate)} | W${row.avgWave.toFixed(2)} | ${pct(row.perfectUltRate)} |`,
+    );
+  }
+
+  if (report.topRunes.length > 0) {
+    const hasQualifiedRunes = report.topRunes.some(
+      (r) => r.picks >= report.thresholds.minRunePicks,
+    );
+    const runeHeadingSuffix = hasQualifiedRunes
+      ? `（门槛 n≥${report.thresholds.minRunePicks}）`
+      : `（暂无达标 n≥${report.thresholds.minRunePicks}，回退展示全部已选符文）`;
+    lines.push('');
+    lines.push(`## 4. 符文表现 Top / Bottom${runeHeadingSuffix}`);
+    lines.push('| 区间 | 符文 | 选取 | 出场率 | 胜率 | 均值差 |');
+    lines.push('|---|---|---:|---:|---:|---:|');
+    for (let i = 0; i < report.topRunes.length; i++) {
+      const r = report.topRunes[i]!;
+      lines.push(
+        `| Top | ${r.name} | ${r.picks} | ${pct(r.pickRate)} | ${pct(r.winRate)} | ${fmtSignedPp(r.winRate - m.overallWinRate)} |`,
+      );
+    }
+    for (let i = 0; i < report.bottomRunes.length; i++) {
+      const r = report.bottomRunes[i]!;
+      lines.push(
+        `| Bottom | ${r.name} | ${r.picks} | ${pct(r.pickRate)} | ${pct(r.winRate)} | ${fmtSignedPp(r.winRate - m.overallWinRate)} |`,
       );
     }
   }
