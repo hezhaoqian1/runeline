@@ -719,7 +719,9 @@ class RunelineApp {
       onVerifyRecordedRun: (runId) => {
         const run = this.meta.getData().recentRuns.find((r) => r.id === runId);
         if (!run) return;
-        const runBalanceVersion = resolveBalanceVersion(run.balanceVersion);
+        const runBalanceVersion = resolveBalanceVersion(
+          run.balanceVersion ?? run.replay.options?.balanceVersion,
+        );
         const res = RunelineSim.verifyReplay(run.replay, run.stateHash, runBalanceVersion);
         const versionNotice = formatBalanceVersionNotice(runBalanceVersion);
         const pruned: Record<string, VerifiedRunBadge> = {};
@@ -743,8 +745,7 @@ class RunelineApp {
           : versionNotice && res.ok
             ? {
                 ok: true,
-                warn: true,
-                text: `⚠ ${versionNotice}`,
+                text: `✓ 兼容一致 #${res.stateHash.slice(0, 8)} (v${runBalanceVersion})`,
               }
             : {
                 ok: res.ok,
@@ -1676,7 +1677,7 @@ class RunelineApp {
       rec.replay,
       rec.stateHash,
       label,
-      resolveBalanceVersion(rec.balanceVersion),
+      resolveBalanceVersion(rec.balanceVersion ?? rec.replay.options?.balanceVersion),
     );
   }
 
@@ -1690,7 +1691,7 @@ class RunelineApp {
     const encoded = this.tryEncodeShareCode(
       rec.replay,
       rec.stateHash,
-      resolveBalanceVersion(rec.balanceVersion),
+      resolveBalanceVersion(rec.balanceVersion ?? rec.replay.options?.balanceVersion),
     );
     if (!encoded.ok) {
       this.audio.playInvalid();
@@ -1725,7 +1726,7 @@ class RunelineApp {
       rec.replay,
       rec.stateHash,
       label,
-      resolveBalanceVersion(rec.balanceVersion),
+      resolveBalanceVersion(rec.balanceVersion ?? rec.replay.options?.balanceVersion),
     );
   }
 
@@ -1739,7 +1740,7 @@ class RunelineApp {
     const encoded = this.tryEncodeShareCode(
       rec.replay,
       rec.stateHash,
-      resolveBalanceVersion(rec.balanceVersion),
+      resolveBalanceVersion(rec.balanceVersion ?? rec.replay.options?.balanceVersion),
     );
     if (!encoded.ok) {
       this.audio.playInvalid();
@@ -2206,7 +2207,7 @@ class RunelineApp {
     const encoded = this.tryEncodeShareCode(
       run.replay,
       run.stateHash,
-      resolveBalanceVersion(run.balanceVersion),
+      resolveBalanceVersion(run.balanceVersion ?? run.replay.options?.balanceVersion),
     );
     if (!encoded.ok) {
       this.audio.playInvalid();
@@ -2338,7 +2339,7 @@ class RunelineApp {
       run.replay,
       run.stateHash,
       label,
-      resolveBalanceVersion(run.balanceVersion),
+      resolveBalanceVersion(run.balanceVersion ?? run.replay.options?.balanceVersion),
     );
   }
 
@@ -2589,7 +2590,7 @@ class RunelineApp {
     if (events.length > 0) {
       this.audio.playEvents(events);
     }
-    this.scene.syncState(snap, events, dtSec, ultPreviews);
+    this.scene.syncState(snap, events, dtSec, ultPreviews, this.lastUltTactics);
     this.hud.render(snap, this.hudOptions(snap, ultPreviews));
     this.syncLowFpsBanner();
   }

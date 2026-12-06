@@ -1026,6 +1026,7 @@ body {
   color: #544634;
   white-space: nowrap;
   flex-shrink: 0;
+  pointer-events: auto;
 }
 
 .boss-reserve-chip.hidden {
@@ -2406,7 +2407,7 @@ body {
 
 .draft-grid {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -2590,6 +2591,10 @@ body {
   flex-wrap: nowrap;
   justify-content: flex-end;
   min-width: 0;
+}
+
+.draft-card .choice-top-badges {
+  flex-wrap: wrap;
 }
 
 .choice-top-badges > * {

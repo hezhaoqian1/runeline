@@ -1349,17 +1349,18 @@ export function classifyUltVisualUrgency(
     return { tier: 'reserve_hold', isHold: true, ringColorHex: 0xb88628, summaryMark: '🛡留断', multLabel };
   }
   if (tactics.isSetupPrime) {
+    const setupTaxTag = isGateOuterWarn
+      ? isCrossfireNonPerfectTax
+        ? '(-20%/-15%)'
+        : '(-20%)'
+      : isCrossfireNonPerfectTax
+        ? '(-15%)'
+        : '';
     return {
       tier: 'setup',
       isHold: false,
-      ringColorHex: isGateOuterWarn ? 0xa67424 : 0x229995,
-      summaryMark: options?.isRecommendedPrimer
-        ? isGateOuterWarn
-          ? '①起手(-20%)'
-          : '①起手'
-        : isGateOuterWarn
-          ? '◇起手(-20%)'
-          : '◇起手',
+      ringColorHex: isGateOuterWarn || isCrossfireNonPerfectTax ? 0xa67424 : 0x229995,
+      summaryMark: `${options?.isRecommendedPrimer ? '①起手' : '◇起手'}${setupTaxTag}`,
       multLabel,
     };
   }
@@ -1696,7 +1697,7 @@ export function formatUltReticleDisplay(input: UltReticleDisplayInput): UltRetic
               : isReserveHold
                 ? `[${hotkeyLabel}] ${heroName} · 🛡留招断技 ×${preview.hitCount}`
                 : isSetupPrime
-                  ? `[${hotkeyLabel}] ${heroName} · ${isRecommendedPrimer ? (isGateOuterWarn ? '①先手(-20%)' : '①先手起手') : isGateOuterWarn ? '◇先手(前段-20%)' : '◇先手起手'} ×${preview.hitCount}`
+                  ? `[${hotkeyLabel}] ${heroName} · ${isRecommendedPrimer ? (isGateOuterWarn ? (isCrossfireNonPerfectTax ? '①先手(-20%/-15%)' : '①先手(-20%)') : isCrossfireNonPerfectTax ? '①先手(-15%)' : '①先手起手') : isGateOuterWarn ? (isCrossfireNonPerfectTax ? '◇先手(-20%/-15%)' : '◇先手(前段-20%)') : isCrossfireNonPerfectTax ? '◇先手(-15%)' : '◇先手起手'} ×${preview.hitCount}`
                   : isGateInnerPayoff
                     ? `[${hotkeyLabel}] ${heroName} · ${isGateInnerShatter ? '⚔临关碎盾' : '⚔临关+20%'} ×${preview.hitCount}`
                     : isExecPayoff

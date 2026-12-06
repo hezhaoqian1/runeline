@@ -4415,17 +4415,24 @@ export class HudController {
           refs.statusEl.title = `首领断技储备吃紧（${bossReserve.readyCount}/${bossReserve.neededReserve}）：建议留作打断「${bossReserve.primarySkillName}」红警读条，除非触发破阵绝机或近关救场`;
         } else if (isSetupPrime) {
           refs.statusEl.className = 'ready-badge setup';
-          refs.statusEl.textContent = isRecommendedPrimer
-            ? isGateOuterWarn
-              ? `①先手(-20%) ×${preview.hitCount}`
-              : `①先手起手 ×${preview.hitCount}`
-            : isGateOuterWarn
-              ? `◇先手(-20%) ×${preview.hitCount}`
-              : `◇先手起手 ×${preview.hitCount}`;
-          if (isGateOuterWarn) {
+          const setupTaxTag = isGateOuterWarn
+            ? isCrossfireNonPerfectTax
+              ? '(-20%/-15%)'
+              : '(-20%)'
+            : isCrossfireNonPerfectTax
+              ? '(-15%)'
+              : '';
+          refs.statusEl.textContent = `${isRecommendedPrimer ? '①先手' : '◇先手'}${setupTaxTag || '起手'} ×${preview.hitCount}`;
+          if (isGateOuterWarn && isCrossfireNonPerfectTax) {
+            refs.statusEl.title =
+              '临关前段 <42%（-20%）且连阵交锋非绝机直伤另乘 -15%，建议等破阵绝机或入后段再起手';
+          } else if (isGateOuterWarn) {
             refs.statusEl.title = BURN_ULT_HERO_IDS.has(hero.id)
               ? '临关绝斩：起手挂阵但目标处前段 <42%，大招直击 -20%（后续灼烧持续伤免减伤）'
               : '临关绝斩：目标处前段 <42%（直伤/大招 -20%），可等敌过 42%/60% 再起手连招';
+          } else if (isCrossfireNonPerfectTax) {
+            refs.statusEl.title =
+              '奇局「连阵交锋」：非破阵绝机起手大招直伤 -15% 且不开接力窗，建议尽量以破阵绝机起手';
           }
         } else if (isGateInnerPayoff) {
           refs.statusEl.className = 'ready-badge exec';

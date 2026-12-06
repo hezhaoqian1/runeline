@@ -1586,9 +1586,11 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
   );
   const resultHtml = v
     ? v.ok
-      ? versionWarnText
-        ? `<div class="verify-box warn" data-role="replay-verify-box">⚠ ${escapeHtml(versionWarnText)} · 当前重放阶段：${phaseText} · ${waveText} · 剩余阵眼 ${v.baseHp} · 哈希 <code>${escapeHtml(v.stateHash)}</code></div>`
-        : `<div class="verify-box ok" data-role="replay-verify-box">✓ 比特级确定性重放一致${rulesTag}！阶段：${phaseText} · ${waveText} · 剩余阵眼 ${v.baseHp} · 哈希 <code>${escapeHtml(v.stateHash)}</code></div>`
+      ? versionWarnText && v.hashMatched === true
+        ? `<div class="verify-box ok" data-role="replay-verify-box">✓ 兼容验真一致（平衡 v${v.balanceVersion ?? '?'}）${rulesTag}！阶段：${phaseText} · ${waveText} · 剩余阵眼 ${v.baseHp} · 哈希 <code>${escapeHtml(v.stateHash)}</code></div>`
+        : versionWarnText
+          ? `<div class="verify-box warn" data-role="replay-verify-box">⚠ ${escapeHtml(versionWarnText)} · 当前重放阶段：${phaseText} · ${waveText} · 剩余阵眼 ${v.baseHp} · 哈希 <code>${escapeHtml(v.stateHash)}</code></div>`
+          : `<div class="verify-box ok" data-role="replay-verify-box">✓ 比特级确定性重放一致${rulesTag}！阶段：${phaseText} · ${waveText} · 剩余阵眼 ${v.baseHp} · 哈希 <code>${escapeHtml(v.stateHash)}</code></div>`
       : isVersionHashDivergence
         ? `<div class="verify-box warn" data-role="replay-verify-box">⚠ ${escapeHtml(versionWarnText)} · 当前版本重演至 ${waveText}（剩余阵眼 ${v.baseHp}），非程序故障，仍可点击「▶ 立即观看回放」观战。</div>`
         : `<div class="verify-box fail" data-role="replay-verify-box">✗ 校验失败：${escapeHtml(v.error ?? '哈希不一致或数据损坏')}</div>`

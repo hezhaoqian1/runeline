@@ -9,10 +9,17 @@ import {
   type SimSnapshot,
   type UltPreview,
 } from '../../src/sim';
+import { MetaProgressStore } from '../../src/meta/storage';
+import { formatBalanceVersionNotice } from '../../src/meta/balanceVersion';
+import { renderMetaModalBody } from '../../src/ui/metaModal';
 import { pickRecommendedReward } from '../../src/ui/rewardPreview';
 import {
+  classifyUltVisualUrgency,
   evaluateLiveUltTactics,
+  formatUltReticleDisplay,
   summarizeComboAndResonanceWindow,
+  type LiveCrossfireVerdict,
+  type LiveUltTactics,
 } from '../../src/ui/tacticalFeedback';
 
 function makeEnemy(overrides: Partial<EnemyState> = {}): EnemyState {
@@ -305,6 +312,101 @@ describe('R10 Quality Audit Regressions (5 P1s + P2 parity)', () => {
       comboCount: 0,
     });
     expect(summarizeComboAndResonanceWindow(noSetupSummonsSnap, summonPrimerPreviews).recommendedPrimerSlot).toBeNull();
+  });
+
+  it('[R10 P2] surfaces mut_crossfire_tempo -15% penalty on non-perfect setup ults and positive legacy-compat verify badge for bit-exact v13 replays', () => {
+    // 1) mut_crossfire_tempo non-perfect setup ult surfaces (-15%) on urgency & reticle
+    const cfTax: LiveCrossfireVerdict = {
+      state: 'break',
+      willClearOpenWindow: false,
+      chizhuWindowExpired: false,
+      lastHeroId: null,
+      liveRefundEnergy: 0,
+    };
+    const setupTaxTactics: LiveUltTactics = {
+      willInterruptBoss: false,
+      willBreakCharge: false,
+      willHitBanner: false,
+      isComboPayoff: false,
+      isSetupPrime: true,
+      isChigangDoubleShield: false,
+      shieldedHits: 0,
+      refundEnergy: 0,
+      hasExecWindowMut: false,
+      execHits: 0,
+      shellHits: 0,
+      hasGateCrescendoMut: false,
+      gateInnerHits: 0,
+      gateInnerShieldedHits: 0,
+      gateOuterHits: 0,
+      gateMidHits: 0,
+      hasCrossfireMut: true,
+      crossfire: cfTax,
+      willTriggerAftershock: false,
+    };
+    const urg = classifyUltVisualUrgency(
+      makePreview({ slotIndex: 0, heroId: 'jinge', grade: 'good', damageMult: 0.85 }),
+      setupTaxTactics,
+      0xd99b26,
+      { isRecommendedPrimer: true, liveCrossfire: cfTax },
+    );
+    expect(urg.summaryMark).toContain('-15%');
+    const disp = formatUltReticleDisplay({
+      hotkeyLabel: '1',
+      heroName: '金戈',
+      palCss: '#a46c12',
+      preview: { grade: 'good', hitCount: 3, maxDangerRatio: 0.3, ultConflict: false, damageMult: 0.85 },
+      tactics: setupTaxTactics,
+      crossfire: cfTax,
+      rawOcAmpPct: 0,
+      lostOc: 0,
+      mirrorShare: null,
+      isRecommendedPrimer: true,
+    });
+    expect(disp.labelText).toContain('-15%');
+
+    // 2) Bit-exact legacy v13 replay verification renders positive `.verify-box.ok` compatibility badge
+    const memMap = new Map<string, string>();
+    const meta = new MetaProgressStore({
+      getItem: (k: string) => memMap.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        memMap.set(k, v);
+      },
+    });
+    const html = renderMetaModalBody({
+      open: true,
+      activeTab: 'replay',
+      codexSubTab: 'heroes',
+      runeFilter: 'all',
+      runMode: 'standard',
+      todayDailyDate: '2026-12-07',
+      dailySeed: 12345,
+      metaData: meta.getData(),
+      unlockedHeroCount: 16,
+      unlockedRuneCount: 40,
+      activeHeroPoolCount: 16,
+      activeRunePoolCount: 40,
+      replayActionNotice: '',
+      verifiedRunStatuses: {},
+      replayVerifyResult: {
+        ok: true,
+        hashMatched: true,
+        stateHash: '7789f493',
+        phase: 'victory',
+        wave: 30,
+        totalWaves: 30,
+        baseHp: 17,
+        victory: true,
+        endlessMode: false,
+        balanceVersion: 13,
+        balanceMismatch: true,
+        balanceNotice: formatBalanceVersionNotice(13) ?? undefined,
+      },
+    });
+    expect(html).toContain('verify-box ok');
+    expect(html).toContain('兼容验真一致');
+    expect(html).toContain('v13');
+    expect(html).not.toContain('verify-box warn');
   });
 
   it('[R10 Observability] live RunelineSim populates read-only ultResonanceComboUsed, EnemyState.isSummon, and UltPreview.effectiveComboCount', () => {
