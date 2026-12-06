@@ -69,6 +69,20 @@ export function computeOverchargeBonusPct(
   return Math.round((overchargeAmt / 10) * ampPer10 * 100);
 }
 
+/**
+ * Exact stored overcharge energy forfeited if `hero` casts during 过早散阵 or 灵脉冲突
+ * (mirrors `RunelineSim.getPostCastRefundCaps` & `handleCastUlt` in `src/sim/engine.ts`).
+ */
+export function computeForfeitedOverchargeEnergy(
+  hero: Pick<SimSnapshot['heroes'][number], 'energy' | 'maxEnergy' | 'maxOvercharge'>,
+): number {
+  const ocExtra = Math.max(0, hero.energy - hero.maxEnergy);
+  if (ocExtra <= 0) return 0;
+  const buffer = Math.max(40, hero.maxOvercharge - hero.maxEnergy);
+  const baseCap = buffer <= 50 ? 65 : Math.min(82, Math.max(65, buffer));
+  return Math.floor(Math.min(baseCap, ocExtra));
+}
+
 const TERRAIN_CN_LABELS: Readonly<Record<TerrainType, string>> = {
   highland: '高台',
   choke: '隘口',
@@ -606,6 +620,7 @@ export function describeSwapFitBadge(
   partnerMirrorIdealRescued?: boolean,
   willMirrorLink?: boolean,
   triBalanceDelta?: 'activates' | 'breaks' | null,
+  breaksMirrorLink = false,
 ): SwapFitBadge {
   const fit = getHeroTerrainFit(heroId, targetTerrain).fit;
   const ascMult = getDifficultyDef(difficulty).mismatchedTerrainDamageMult;
@@ -690,6 +705,13 @@ export function describeSwapFitBadge(
       shortLabel: `${base.shortLabel}·镜映`,
     };
   }
+  if (breaksMirrorLink) {
+    return {
+      tone: 'mismatch',
+      label: `${base.shortLabel}·⚠断镜映`,
+      shortLabel: `${base.shortLabel}·断镜映`,
+    };
+  }
 
   return base;
 }
@@ -703,13 +725,26 @@ function formatDestTerrainBonus(
   const bonus = getTerrainBonus(terrain, snapshot.weeklyMutators, terrainResExtra);
   const fmtPct = (mult: number): string => `${Math.round((mult - 1) * 1000) / 10}%`;
   if (terrain === 'choke') {
-    return ` · +${fmtPct(bonus.aoeDamageMult + snapshot.runeBonuses.chokeExtraAoe)}范围伤`;
+    const spiralChoke = snapshot.activeMapLeyline?.id === 'leyline_spiral_vortex' ? 0.15 : 0;
+    return ` · +${fmtPct(bonus.aoeDamageMult + snapshot.runeBonuses.chokeExtraAoe + spiralChoke)}范围伤`;
   }
   if (terrain === 'spring') {
-    return ` · +${fmtPct(bonus.energyRateMult + snapshot.runeBonuses.springExtraEnergy)}回能`;
+    const springEcho = snapshot.activeMapLeyline?.id === 'leyline_spring_echo' ? 0.24 : 0;
+    return ` · +${fmtPct(bonus.energyRateMult + snapshot.runeBonuses.springExtraEnergy + springEcho)}回能`;
   }
-  if (terrain === 'highland' && hasFlyingWave) {
-    return ' · ✈对空+25%';
+  if (terrain === 'highland') {
+    const parts: string[] = [];
+    const hasHighlandPierce = snapshot.activeMapLeyline?.id === 'leyline_highland_pierce';
+    const hiMult = (1 + snapshot.runeBonuses.highlandDamageBonus) * (hasHighlandPierce ? 1.2 : 1);
+    if (hasHighlandPierce) {
+      parts.push(`+${fmtPct(hiMult)}伤/+28%穿/+12%速`);
+    } else if (snapshot.runeBonuses.highlandDamageBonus > 0) {
+      parts.push(`+${fmtPct(hiMult)}伤`);
+    }
+    if (hasFlyingWave) {
+      parts.push('✈对空+25%');
+    }
+    return parts.length > 0 ? ` · ${parts.join(' · ')}` : '';
   }
   return '';
 }
@@ -822,6 +857,65 @@ export function computeMirrorLinkPreview(
 }
 
 /**
+ * Predicts names of currently active Map 5 (`mirror_crossing`) opposite-bank partners whose
+ * Mirror Link would be severed by moving/deploying `movingHeroId` into `destSlot`
+ * (vacating `vacatedSlot` with `displacedHeroId`, if any). Swapping a linked pair directly
+ * preserves the link and returns `[]`.
+ */
+export function predictMirrorLinkBreaksAfterMove(
+  snapshot: SimSnapshot,
+  movingHeroId: HeroId,
+  destSlot: number,
+  vacatedSlot: number | null,
+  displacedHeroId: HeroId | null,
+): string[] {
+  if (
+    snapshot.mapId !== 'mirror_crossing' ||
+    !snapshot.mirrorLinkedSlots ||
+    snapshot.mirrorLinkedSlots.length === 0
+  ) {
+    return [];
+  }
+  const brokenNames: string[] = [];
+  const nextIdAt = (idx: number): HeroId | null =>
+    idx === destSlot
+      ? movingHeroId
+      : idx === vacatedSlot
+        ? displacedHeroId
+        : (snapshot.slots[idx]?.id ?? null);
+
+  for (let i = 0; i < snapshot.mirrorLinkedSlots.length; i++) {
+    const slotA = snapshot.mirrorLinkedSlots[i]!;
+    const slotB = getMapMirrorPartnerSlot(snapshot.mapId, slotA);
+    if (slotB === null || slotA >= slotB) continue;
+    const oldA = snapshot.slots[slotA];
+    const oldB = snapshot.slots[slotB];
+    if (!oldA || !oldB) continue;
+
+    const nextA = nextIdAt(slotA);
+    const nextB = nextIdAt(slotB);
+    const stillLinked =
+      nextA !== null &&
+      nextB !== null &&
+      nextA !== nextB &&
+      collectSharedHeroTags(nextA, nextB).length > 0;
+    if (stillLinked) continue;
+
+    const strandedHero =
+      slotA !== destSlot && slotA !== vacatedSlot
+        ? oldA
+        : slotB !== destSlot && slotB !== vacatedSlot
+          ? oldB
+          : oldB;
+    const name = HERO_DEFS[strandedHero.id].name;
+    if (!brokenNames.includes(name)) {
+      brokenNames.push(name);
+    }
+  }
+  return brokenNames;
+}
+
+/**
  * Describes an active cross-bank Mirror Link on Map 5 (`mirror_crossing`) for bottom slot cards
  * and the right-hand hero inspector (mirrors `src/sim/engine.ts` terrain & leyline formulas).
  */
@@ -884,7 +978,7 @@ export function describeSlotMirrorLink(
   const tooltip = [
     `镜湖双渡 · 跨岸镜映连结：#${selfSlotDef.hotkey} ${HERO_DEFS[hero.id].name} ⇄ #${partnerSlotDef.hotkey} ${partnerName}（共鸣标签：${tagText}）`,
     sharedBonusDetail ? `• ${sharedBonusDetail}` : null,
-    `• 破阵绝机命中时为对岸搭档回复 +${ultEnergyShare} 能量（2秒防刷上限保护）`,
+    `• 破阵绝机命中时为对岸搭档回复 +${ultEnergyShare} 能量（${leylineActive ? '双映脉2秒上限扩至14能' : '2秒防刷上限10能'}）`,
     leylineActive ? `• 飞升地脉「镜湖双映脉」生效：直伤/大招 +18% · 暴击 +12% · 对盾直伤 +30%` : null,
     idealRescued ? `• 奇局「地脉同调」跨岸激活：+12% 暴击 · +15% 穿甲 · +10% 回能（免奇局错配减伤）` : null,
   ]
@@ -928,6 +1022,13 @@ export function formatPrepSwapHint(
     if (!benchHero) return null;
     const def = HERO_DEFS[benchHero.id];
     const mirrorInfo = computeMirrorLinkPreview(snapshot, benchHero.id, hoveredSlot, null, null);
+    const brokenMirrorPartners = predictMirrorLinkBreaksAfterMove(
+      snapshot,
+      benchHero.id,
+      hoveredSlot,
+      null,
+      null,
+    );
     const triDelta = predictTriBalanceAfterMove(snapshot, benchHero.id, hoveredSlot, null, null);
     const badge = describeSwapFitBadge(
       benchHero.id,
@@ -952,6 +1053,10 @@ export function formatPrepSwapHint(
     const mirrorSuffix = mirrorInfo.linkedPartnerName
       ? ` · ✦镜映连结(${mirrorInfo.linkedPartnerName})`
       : '';
+    const brokenMirrorSuffix =
+      brokenMirrorPartners.length > 0
+        ? ` · ⚠将断镜映(${brokenMirrorPartners.join('、')})`
+        : '';
     const triSuffix =
       triDelta === 'activates'
         ? ' · ✦立启三才镇岳阵'
@@ -959,7 +1064,7 @@ export function formatPrepSwapHint(
           ? ' · ⚠将断三才镇岳阵'
           : '';
     const replaceSuffix = targetHero ? `（替换 ${HERO_DEFS[targetHero.id].name} 入备战）` : '';
-    return `点击部署至 #${hoveredSlot + 1} ${targetSlot.label}：${def.name}「${badge.shortLabel}」· 射程 ${projRange}px${bonusPart}${mirrorSuffix}${triSuffix}${replaceSuffix}`;
+    return `点击部署至 #${hoveredSlot + 1} ${targetSlot.label}：${def.name}「${badge.shortLabel}」· 射程 ${projRange}px${bonusPart}${mirrorSuffix}${brokenMirrorSuffix}${triSuffix}${replaceSuffix}`;
   }
 
   if (selectedSlot !== null && selectedSlot !== hoveredSlot && selectedSlot >= 0 && selectedSlot < mapSlots.length) {
@@ -968,6 +1073,13 @@ export function formatPrepSwapHint(
     if (!srcHero) return null;
     const srcDef = HERO_DEFS[srcHero.id];
     const mirrorInfo = computeMirrorLinkPreview(
+      snapshot,
+      srcHero.id,
+      hoveredSlot,
+      selectedSlot,
+      targetHero?.id ?? null,
+    );
+    const brokenMirrorPartners = predictMirrorLinkBreaksAfterMove(
       snapshot,
       srcHero.id,
       hoveredSlot,
@@ -1006,10 +1118,16 @@ export function formatPrepSwapHint(
     const rangePart =
       Math.abs(rangeDiff) >= 2
         ? ` · 射程 ${curRange}→${nextRange}px (${rangeDiff > 0 ? `+${rangeDiff}` : rangeDiff})`
-        : ` · 射程 ${nextRange}px`;
+        : targetHero
+          ? ''
+          : ` · 射程 ${nextRange}px`;
     const mirrorSuffix = mirrorInfo.linkedPartnerName
       ? ` · ✦镜映(${mirrorInfo.linkedPartnerName})`
       : '';
+    const brokenMirrorSuffix =
+      brokenMirrorPartners.length > 0
+        ? ` · ⚠将断镜映(${brokenMirrorPartners.join('、')})`
+        : '';
     const triSuffix =
       triDelta === 'activates'
         ? ' · ✦立启三才镇岳阵'
@@ -1035,9 +1153,9 @@ export function formatPrepSwapHint(
         snapshot.weeklyMutators,
         partnerMirrorInfo.sharedIdealTerrain,
       );
-      return `点击互换：${srcDef.name}→#${hoveredSlot + 1}${targetSlot.label}(${srcBadge.shortLabel}${rangePart}${bonusPart}${mirrorSuffix}${triSuffix}) ⇄ ${partnerDef.name}→#${selectedSlot + 1}${srcSlot.label}(${partnerBadge.shortLabel})`;
+      return `点击互换：${srcDef.name}→#${hoveredSlot + 1}${targetSlot.label}(${srcBadge.shortLabel}${rangePart}${bonusPart}${mirrorSuffix}${brokenMirrorSuffix}${triSuffix}) ⇄ ${partnerDef.name}→#${selectedSlot + 1}${srcSlot.label}(${partnerBadge.shortLabel})`;
     }
-    return `点击移至 #${hoveredSlot + 1} ${targetSlot.label}：${srcDef.name}「${srcBadge.shortLabel}」${rangePart}${bonusPart}${mirrorSuffix}${triSuffix}`;
+    return `点击移至 #${hoveredSlot + 1} ${targetSlot.label}：${srcDef.name}「${srcBadge.shortLabel}」${rangePart}${bonusPart}${mirrorSuffix}${brokenMirrorSuffix}${triSuffix}`;
   }
 
   return null;
@@ -1533,7 +1651,7 @@ export function buildPrepWaveIntel(snapshot: SimSnapshot): PrepWaveIntel | null 
       const missStr = triStatus.missing.map((t) => TERRAIN_CN_LABELS[t]).join('/');
       readinessHint = `💡 飞升地脉「三才镇岳阵」缺非错配${missStr}，调位补齐即可激活全队绝机+12%与+1护盾`;
     } else if (snapshot.weeklyMutators.includes('mut_execution_window')) {
-      readinessHint = '💡 奇局「破壳斩势」：先用普攻/灼烧压破 ≥70% 硬壳，待 ≤45% 血开大享高额斩势爆发';
+      readinessHint = '💡 奇局「破壳斩势」：先用普攻/灼烧压破 ≥70% 无盾硬壳，待 ≤45% 血开大享高额斩势爆发';
     }
   }
 

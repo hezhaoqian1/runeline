@@ -10,6 +10,7 @@ import {
   RunelineSim,
   SYNERGY_DEFS,
   TICK_RATE,
+  type HeroId,
   type RewardChoice,
   type RuneId,
   type SimSnapshot,
@@ -1757,5 +1758,168 @@ describe('M5-2: Post-wave 3-choose-1 2-second readability preview & live impact 
     });
     expect(xuanpanMeta.ultShort).toContain('友军回能8');
     expect(xuanpanMeta.ultShort).not.toContain('全队回能8');
+  });
+
+  it('M18-15: surfaces Ascension/heavy-armor threats in context pills, hero counter & saturation cues, emblem live stats, effective shield caps & overcharge caveat', () => {
+    const mkRuneChoice = (runeId: RuneId, activatesTier: 0 | 2 | 4 | 6 = 0): RewardChoice => ({
+      index: 0,
+      kind: 'rune',
+      runeId,
+      title: RUNE_DEFS[runeId].name,
+      badge: '符文',
+      color: RUNE_DEFS[runeId].color,
+      headline: RUNE_DEFS[runeId].shortEffect,
+      subline: RUNE_DEFS[runeId].desc,
+      willStarUp: null,
+      synergyDeltas: RUNE_DEFS[runeId].effects.bonusTag
+        ? [
+            {
+              tag: RUNE_DEFS[runeId].effects.bonusTag!,
+              fromCount: 1,
+              toCount: 2,
+              activatesTier,
+              missingForNext: activatesTier > 0 ? 2 : 1,
+            },
+          ]
+        : [],
+    });
+    const mkHeroChoice = (heroId: HeroId): RewardChoice => ({
+      index: 0,
+      kind: 'hero',
+      heroId,
+      title: HERO_DEFS[heroId].name,
+      badge: '招募英雄',
+      color: HERO_DEFS[heroId].color,
+      headline: '',
+      subline: '',
+      willStarUp: null,
+      synergyDeltas: [],
+    });
+
+    // 1) Context pills mirror analyzeUpcomingWaveThreats (heavy armor + Ascension vanguard shield + veiled stealth)
+    const w2TribPills = formatRewardContextPills(
+      new RunelineSim(181511, {
+        waveSet: 'm1_full',
+        difficulty: 'ink_tribulation',
+        startWave: 2,
+        starterHeroes: ['jinge'],
+      }).getSnapshot(),
+    );
+    const w2TraitPill = w2TribPills.find((p) => p.text.includes('下波第2波'));
+    expect(w2TraitPill?.text).toContain('护盾');
+    expect(w2TraitPill?.text).toContain('重甲');
+
+    const w7AbyssPills = formatRewardContextPills(
+      new RunelineSim(181512, {
+        waveSet: 'm1_full',
+        difficulty: 'abyss_seal',
+        startWave: 7,
+        starterHeroes: ['jinge'],
+      }).getSnapshot(),
+    );
+    expect(w7AbyssPills.some((p) => p.text.includes('隐身'))).toBe(true);
+
+    // 2) Hero missing-counter cues (anti-stealth, charge-breaker, anti-air) & Ascension ideal-terrain saturation
+    const w7AbyssSnap = new RunelineSim(181513, {
+      waveSet: 'm1_full',
+      difficulty: 'abyss_seal',
+      startWave: 7,
+      starterHeroes: ['jinge'], // no anti-stealth
+    }).getSnapshot();
+    expect(computeRewardImpact(mkHeroChoice('linyan'), w7AbyssSnap).text).toContain('下波含隐身·补反隐');
+
+    const w12NoBreakerSnap = new RunelineSim(181514, {
+      waveSet: 'm1_full',
+      startWave: 12,
+      starterHeroes: ['xingren', 'hanfeng'], // hanfeng is slow-only (no knockback/freeze), NOT a charge breaker!
+    }).getSnapshot();
+    expect(computeRewardImpact(mkHeroChoice('jinge'), w12NoBreakerSnap).text).toContain('下波含冲阵·补断冲');
+    expect(computeRewardImpact(mkHeroChoice('xueya'), w12NoBreakerSnap).text).not.toContain('补断冲');
+    expect(computeRewardImpact(mkHeroChoice('xuanshu'), w12NoBreakerSnap).text).not.toContain('补断冲');
+
+    const w15NoAirSnap = new RunelineSim(181515, {
+      waveSet: 'm1_full',
+      startWave: 15, // gale_moth flying
+      starterHeroes: ['chizhu'],
+    });
+    expect(w15NoAirSnap.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 1 })).toBe(true); // move chizhu off highland
+    expect(computeRewardImpact(mkHeroChoice('jinge'), w15NoAirSnap.getSnapshot()).text).toContain(
+      '下波含飞行·补防空',
+    );
+
+    // Map 5 (mirror_crossing) has 2 highland slots (#0 and #4); fill both with highland-ideal heroes on ink_tribulation
+    const satSim = new RunelineSim(181516, {
+      mapId: 'mirror_crossing',
+      difficulty: 'ink_tribulation',
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['jinge', 'xingren'],
+    });
+    expect(satSim.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 4 })).toBe(true);
+    const satImpact = computeRewardImpact(mkHeroChoice('xueya'), satSim.getSnapshot());
+    expect(satImpact.text).toContain('⚠绝配位已满');
+    expect(satImpact.tone).toBe('warn');
+
+    // 3) All 6 Synergy Emblems surface live secondary stat/cap deltas (incl. newly activated tier bonuses!)
+    const embSnap = new RunelineSim(181517, {
+      waveSet: 'm1_full',
+      starterHeroes: ['jinge', 'chizhu', 'linyan'],
+    }).getSnapshot();
+    expect(computeRewardImpact(mkRuneChoice('rune_emblem_shadow', 2), embSnap).text).toContain('暴击 0%→12%');
+    expect(computeRewardImpact(mkRuneChoice('rune_emblem_shadow', 4), embSnap).text).toContain('暴击 0%→32%');
+    expect(computeRewardImpact(mkRuneChoice('rune_emblem_blade'), embSnap).text).toContain('穿甲 0%→15%');
+    expect(computeRewardImpact(mkRuneChoice('rune_emblem_blade', 2), embSnap).text).toContain('穿甲 0%→40%');
+    expect(computeRewardImpact(mkRuneChoice('rune_emblem_shield'), embSnap).text).toContain('每波盾 0→2');
+    expect(computeRewardImpact(mkRuneChoice('rune_emblem_shield', 2), embSnap).text).toContain('每波盾 0→5');
+    expect(computeRewardImpact(mkRuneChoice('rune_emblem_flame'), embSnap).text).toContain('灼烧伤+18%(1名)');
+    expect(computeRewardImpact(mkRuneChoice('rune_emblem_frost'), embSnap).text).toContain('控时+8%(1名)');
+    expect(computeRewardImpact(mkRuneChoice('rune_emblem_star'), embSnap).text).toContain('回能+5%');
+
+    // 4) Effective shield caps under mut_iron_vanguard (2x) in rune_shield_bulwark & pact_gate_fortify
+    const ironSnap = new RunelineSim(181518, {
+      waveSet: 'm1_full',
+      starterHeroes: ['luodun'],
+      weeklyMutators: ['mut_iron_vanguard'],
+    }).getSnapshot();
+    expect(computeRewardImpact(mkRuneChoice('rune_shield_bulwark'), ironSnap).text).toContain('盾上限 8→12');
+    const fortifyChoice: RewardChoice = {
+      index: 0,
+      kind: 'pact',
+      pactId: 'pact_gate_fortify',
+      title: ENDLESS_PACT_DEFS.pact_gate_fortify.name,
+      badge: '无尽奇策',
+      color: 'gold',
+      headline: ENDLESS_PACT_DEFS.pact_gate_fortify.headline,
+      subline: ENDLESS_PACT_DEFS.pact_gate_fortify.subline,
+      willStarUp: null,
+      synergyDeltas: [],
+    };
+    expect(computeRewardImpact(fortifyChoice, ironSnap).text).toContain('每波盾 0→4 / 上限 8→16');
+
+    // 5) pact_ember_frenzy warns when crit chance is already capped at 95%
+    const critCappedSnap: SimSnapshot = {
+      ...embSnap,
+      synergyBonuses: { ...embSnap.synergyBonuses, critChance: 0.95 },
+    };
+    const emberChoice: RewardChoice = {
+      index: 0,
+      kind: 'pact',
+      pactId: 'pact_ember_frenzy',
+      title: ENDLESS_PACT_DEFS.pact_ember_frenzy.name,
+      badge: '无尽奇策',
+      color: 'vermilion',
+      headline: ENDLESS_PACT_DEFS.pact_ember_frenzy.headline,
+      subline: ENDLESS_PACT_DEFS.pact_ember_frenzy.subline,
+      willStarUp: null,
+      synergyDeltas: [],
+    };
+    const emberImpact = computeRewardImpact(emberChoice, critCappedSnap);
+    expect(emberImpact.tone).toBe('warn');
+    expect(emberImpact.text).toContain('暴击 95%（满上限）');
+
+    // 6) rune_overcharge_amp caveat warns about early/conflict forfeiture
+    expect(formatRewardCardDisplay(mkRuneChoice('rune_overcharge_amp'), embSnap).caveatLine).toContain(
+      '早放/冲突清空蓄势',
+    );
   });
 });

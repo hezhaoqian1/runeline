@@ -16,6 +16,7 @@ import {
   SHIELD_ULT_HERO_IDS,
   buildPrepWaveIntel,
   computeEffectiveOverchargeAmpPer10,
+  computeForfeitedOverchargeEnergy,
   computeMirrorLinkPreview,
   computeModalGuideOffsetPx,
   computeOverchargeBonusPct,
@@ -33,6 +34,7 @@ import {
   isCanvasPointerBlocked,
   isSlotIdealResonant,
   pickSpotlightUltSlot,
+  predictMirrorLinkBreaksAfterMove,
   predictTriBalanceAfterMove,
   resolveCanvasBannerPosition,
   resolveLiveUnlockToastPlacement,
@@ -1283,5 +1285,115 @@ describe('M17-1: Battlefield Positioning & Manual Ult Timing Tactical Evaluators
       }),
     );
     expect(summonQualified.willTriggerAftershock).toBe(true);
+  });
+
+  it('M18-15: computes forfeited overcharge energy, Map #5 Mirror Link break warnings, leyline terrain bonuses & shieldless exec copy', () => {
+    // 1) computeForfeitedOverchargeEnergy mirrors engine.ts getPostCastRefundCaps
+    expect(computeForfeitedOverchargeEnergy({ energy: 100, maxEnergy: 100, maxOvercharge: 140 })).toBe(0);
+    expect(computeForfeitedOverchargeEnergy({ energy: 138.9, maxEnergy: 100, maxOvercharge: 140 })).toBe(38);
+    expect(computeForfeitedOverchargeEnergy({ energy: 170, maxEnergy: 100, maxOvercharge: 150 })).toBe(65);
+    expect(computeForfeitedOverchargeEnergy({ energy: 188, maxEnergy: 100, maxOvercharge: 190 })).toBe(82);
+    expect(computeForfeitedOverchargeEnergy({ energy: 170, maxEnergy: 100, maxOvercharge: 190 })).toBe(70);
+
+    // 2) Map 5 (mirror_crossing) Mirror Link break prediction & tooltip cap differentiation
+    const mirrorSim = new RunelineSim(181501, {
+      mapId: 'mirror_crossing',
+      difficulty: 'normal',
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['jinge', 'yingfeng'], // slots 0 & 1 initially; move yingfeng to slot 7 (mirror of 0)
+    });
+    expect(mirrorSim.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 7 })).toBe(true);
+    const mirrorSnap = mirrorSim.getSnapshot();
+    expect(mirrorSnap.mirrorLinkedSlots).toContain(0);
+    expect(mirrorSnap.mirrorLinkedSlots).toContain(7);
+    expect(describeSlotMirrorLink(mirrorSnap, 0)?.tooltip).toContain('2秒防刷上限10能');
+
+    // Moving slot 0 (jinge) to empty slot 1 breaks #0<->#7 with yingfeng!
+    expect(predictMirrorLinkBreaksAfterMove(mirrorSnap, 'jinge', 1, 0, null)).toEqual(['影锋']);
+    const breakHint = formatPrepSwapHint(mirrorSnap, 0, null, 1)!;
+    expect(breakHint).toContain('⚠将断镜映(影锋)');
+    expect(breakHint).not.toContain('·断镜映');
+
+    // Swapping slot 0 (jinge) directly with mirror partner slot 7 (yingfeng) preserves the link
+    expect(predictMirrorLinkBreaksAfterMove(mirrorSnap, 'jinge', 7, 0, 'yingfeng')).toEqual([]);
+    const selfSwapHint = formatPrepSwapHint(mirrorSnap, 0, null, 7)!;
+    expect(selfSwapHint).not.toContain('⚠将断镜映');
+
+    const breakBadge = describeSwapFitBadge(
+      'jinge',
+      'highland',
+      'normal',
+      false,
+      undefined,
+      undefined,
+      [],
+      false,
+      false,
+      false,
+      null,
+      true,
+    );
+    expect(breakBadge).toEqual({
+      tone: 'mismatch',
+      label: '绝配·⚠断镜映',
+      shortLabel: '绝配·断镜映',
+    });
+
+    // Ascension Mirror Tide expands 2s cap to 14
+    const mirrorAscSim = new RunelineSim(181502, {
+      mapId: 'mirror_crossing',
+      difficulty: 'ink_tribulation',
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['jinge', 'yingfeng'],
+    });
+    expect(mirrorAscSim.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 7 })).toBe(true);
+    expect(describeSlotMirrorLink(mirrorAscSim.getSnapshot(), 0)?.tooltip).toContain(
+      '双映脉2秒上限扩至14能',
+    );
+
+    // 3) formatDestTerrainBonus reflects Ascension map leylines & rune_highland_crown
+    const summitSim = new RunelineSim(181503, {
+      mapId: 'star_summit',
+      difficulty: 'ink_tribulation',
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['jinge'],
+      starterRunes: ['rune_highland_crown'],
+    });
+    expect(summitSim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 3 })).toBe(true);
+    const summitHint = formatPrepSwapHint(summitSim.getSnapshot(), 3, null, 0)!;
+    expect(summitHint).toContain('+44%伤/+28%穿/+12%速');
+
+    const spiralSim = new RunelineSim(181504, {
+      mapId: 'ink_spiral',
+      difficulty: 'ink_tribulation',
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['chizhu'], // slot 0 highland -> hover slot 1 choke (+25% base + 15% spiral = +40%)
+    });
+    expect(formatPrepSwapHint(spiralSim.getSnapshot(), 0, null, 1)!).toContain('+40%范围伤');
+
+    const ravineSim = new RunelineSim(181505, {
+      mapId: 'youjian_ravine',
+      difficulty: 'ink_tribulation',
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['linyan'], // slot 0 spring -> hover slot 4 spring (+30% base + 24% spring echo = +54%)
+    });
+    expect(formatPrepSwapHint(ravineSim.getSnapshot(), 0, null, 4)!).toContain('+54%回能');
+
+    // 4) mut_execution_window readiness hint explicitly says 无盾硬壳
+    const execIntel = buildPrepWaveIntel(
+      new RunelineSim(181506, {
+        waveSet: 'm1_full',
+        startWave: 1,
+        enableDraft: false,
+        starterHeroes: ['jinge'],
+        weeklyMutators: ['mut_execution_window'],
+      }).getSnapshot(),
+    );
+    expect(execIntel?.readinessHint).toContain('≥70% 无盾硬壳');
   });
 });

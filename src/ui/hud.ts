@@ -12,6 +12,7 @@ import {
   ENDLESS_PACT_DEFS,
   ENEMY_DEFS,
   HERO_DEFS,
+  LEAK_DANGER_RATIO,
   MAP_DEFS,
   RUNE_DEFS,
   RUNE_SLOTS,
@@ -139,6 +140,7 @@ import {
   SHIELD_ULT_HERO_IDS,
   buildPrepWaveIntel,
   computeEffectiveOverchargeAmpPer10,
+  computeForfeitedOverchargeEnergy,
   computeMirrorLinkPreview,
   computeModalGuideOffsetPx,
   computeOverchargeBonusPct,
@@ -152,6 +154,7 @@ import {
   getBossBreakerHotkeys,
   getTerrainResonanceExtraRatio,
   isSlotIdealResonant,
+  predictMirrorLinkBreaksAfterMove,
   predictTriBalanceAfterMove,
   resolveLiveUnlockToastPlacement,
   type LiveUltTactics,
@@ -3289,6 +3292,15 @@ export class HudController {
           hasIdealResMut && selectedBench === null && selectedSlot !== null && hero
             ? computeMirrorLinkPreview(snapshot, hero.id, selectedSlot, i, selectedHeroId)
             : null;
+        const breaksMirrorLink =
+          snapshot.mapId === 'mirror_crossing' &&
+          predictMirrorLinkBreaksAfterMove(
+            snapshot,
+            selectedHeroId,
+            i,
+            selectedBench === null ? selectedSlot : null,
+            selectedBench === null ? (hero?.id ?? null) : null,
+          ).length > 0;
         const triDelta = predictTriBalanceAfterMove(
           snapshot,
           selectedHeroId,
@@ -3308,6 +3320,7 @@ export class HudController {
           partnerMirrorPrev?.sharedIdealTerrain ?? false,
           destMirrorPrev?.linkedPartnerSlot !== null && destMirrorPrev !== null,
           triDelta,
+          breaksMirrorLink,
         );
       }
       const swapKey = swapBadge ? `${swapBadge.tone}:${swapBadge.label}` : 'none';
@@ -3408,17 +3421,29 @@ export class HudController {
       const isConflict = isReady && Boolean(preview?.ultConflict);
       const isEarly = isReady && !isConflict && preview?.grade === 'early';
       const ocAmpPer10 = computeEffectiveOverchargeAmpPer10(snapshot);
-      const ocAmpPct =
-        isReady && !isConflict && !isEarly
-          ? computeOverchargeBonusPct(snapshot, Math.max(0, hero.energy - hero.maxEnergy))
-          : 0;
+      const rawOcAmpPct = isReady
+        ? computeOverchargeBonusPct(snapshot, Math.max(0, hero.energy - hero.maxEnergy))
+        : 0;
+      const ocAmpPct = !isConflict && !isEarly ? rawOcAmpPct : 0;
+      const lostOc = isConflict || isEarly ? computeForfeitedOverchargeEnergy(hero) : 0;
       const isAtOcCap = isReady && ocExtra > 0 && hero.energy >= hero.maxOvercharge - 2;
+      const isClutchSave = Boolean(
+        isReady &&
+          preview &&
+          preview.grade === 'perfect' &&
+          !isConflict &&
+          !willInterrupt &&
+          !willBreakCharge &&
+          !isComboPerfect &&
+          preview.maxDangerRatio >= LEAK_DANGER_RATIO &&
+          preview.hitCount <= 2,
+      );
+      const mirrorInfo = describeSlotMirrorLink(snapshot, i);
       const gradeKey =
         isReady && preview
-          ? `${preview.grade}:${preview.ultConflict ? 1 : 0}:${willBreakCharge ? 1 : 0}:${isComboPerfect ? 1 : 0}:${isSetupPrime ? 1 : 0}:${willHitBanner ? 1 : 0}:${isChigangDoubleShield ? 1 : 0}:${isExecPayoff ? 1 : 0}:${isShellWarn ? 1 : 0}:${willTriggerAftershock ? 1 : 0}:${refundEnergy}:${ocAmpPct}:${isAtOcCap ? 1 : 0}:${preview.hitCount}`
+          ? `${preview.grade}:${isConflict ? 1 : 0}:${willBreakCharge ? 1 : 0}:${isComboPerfect ? 1 : 0}:${isSetupPrime ? 1 : 0}:${willHitBanner ? 1 : 0}:${isChigangDoubleShield ? 1 : 0}:${isExecPayoff ? 1 : 0}:${isShellWarn ? 1 : 0}:${willTriggerAftershock ? 1 : 0}:${refundEnergy}:${ocAmpPct}:${rawOcAmpPct}:${lostOc}:${isClutchSave ? 1 : 0}:${mirrorInfo?.ultEnergyShare ?? 0}:${isAtOcCap ? 1 : 0}:${preview.hitCount}`
           : 'none';
 
-      const mirrorInfo = describeSlotMirrorLink(snapshot, i);
       const mirrorKey = mirrorInfo
         ? `${mirrorInfo.partnerSlot}:${mirrorInfo.partnerHeroId}:${mirrorInfo.leylineActive ? 1 : 0}:${mirrorInfo.sharedBonusShort}`
         : 'none';
@@ -3467,13 +3492,14 @@ export class HudController {
           ? ' timing-perfect'
           : '';
       const setupCls = isSetupPrime ? ' timing-setup' : '';
+      const earlyCls = isEarly && !willInterrupt && !willBreakCharge ? ' timing-early' : '';
       const resonanceCls = isConflict
         ? ' timing-conflict'
         : isResonanceExempt && !willInterrupt && !willBreakCharge && !isComboPerfect
           ? ' timing-exempt'
           : '';
       const readyClass = isReady
-        ? ` ready-${def.color}${interruptCls}${chargeBreakCls}${comboCls}${execCls}${perfectCls}${setupCls}${resonanceCls}`
+        ? ` ready-${def.color}${interruptCls}${chargeBreakCls}${comboCls}${execCls}${perfectCls}${setupCls}${earlyCls}${resonanceCls}`
         : '';
       const prepMismatchCls = isPrepMismatch ? ' prep-mismatch' : '';
       const swapTargetCls = swapBadge ? ` swap-target-${swapBadge.tone}` : '';
@@ -3524,6 +3550,10 @@ export class HudController {
         if (preview.ultConflict) {
           refs.statusEl.className = 'ready-badge conflict';
           refs.statusEl.textContent = `灵脉冲突 ×${preview.hitCount}`;
+          refs.statusEl.title =
+            lostOc > 0
+              ? `灵脉冲突：震荡期内连续非连携开大将大幅降伤且清空已存 +${lostOc} 蓄势能${rawOcAmpPct >= 6 ? `（痛失 +${rawOcAmpPct}% 蓄势伤）` : ''}，待震荡结束或先起手连携`
+              : '灵脉冲突：飞升震荡期内连续非连携开大将大幅降伤且不返能，待震荡结束或先起手连携';
         } else if (willInterrupt) {
           refs.statusEl.className = 'ready-badge interrupt';
           refs.statusEl.textContent = resonanceActive
@@ -3550,9 +3580,13 @@ export class HudController {
                 ? `⚑断幡绝机 ×${preview.hitCount}`
                 : isShellWarn
                   ? `★绝机(壳) ×${preview.hitCount}`
-                  : `★破阵绝机 ×${preview.hitCount}`;
+                  : isClutchSave
+                    ? `★救关绝机 ×${preview.hitCount}`
+                    : `★破阵绝机 ×${preview.hitCount}`;
           if (isShellWarn) {
             refs.statusEl.title = '破壳斩势：命中含无盾 ≥70% 血硬壳且尚无 ≤45% 斩势目标（绝机软化至 0.94×），待压至 ≤45% 血开大可达 1.60× 斩势爆发';
+          } else if (isClutchSave) {
+            refs.statusEl.title = '危急救场：敌军逼近阵眼（≥78% 路程），少怪仍享满额破阵绝机倍率与返能！';
           }
         } else if (isSetupPrime) {
           refs.statusEl.className = 'ready-badge setup';
@@ -3568,7 +3602,10 @@ export class HudController {
         } else if (preview.grade === 'early') {
           refs.statusEl.className = 'ready-badge early';
           refs.statusEl.textContent = `等聚怪 ×${preview.hitCount}`;
-          refs.statusEl.title = `过早散阵：当前仅命中 ${preview.hitCount} 名普通敌人，早放伤害大幅降低且不返能，等 ≥3 敌聚拢、连招或重甲/首领再放`;
+          refs.statusEl.title =
+            lostOc > 0
+              ? `过早散阵：当前仅命中 ${preview.hitCount} 名普通敌人，早放伤害大幅降低、不返能且清空已存 +${lostOc} 蓄势能${rawOcAmpPct >= 6 ? `（痛失 +${rawOcAmpPct}% 蓄势伤）` : ''}；等 ≥3 敌聚拢、连招、≥40重甲/首领或近关救场再放`
+              : `过早散阵：当前仅命中 ${preview.hitCount} 名普通敌人，早放伤害大幅降低且不返能，等 ≥3 敌聚拢、连招、≥40重甲/首领或近关救场再放`;
         } else {
           refs.statusEl.className = isResonanceExempt ? 'ready-badge exempt' : 'ready-badge';
           refs.statusEl.textContent = isResonanceExempt
@@ -3584,6 +3621,24 @@ export class HudController {
       if (isPrep && swapBadge) {
         refs.pctEl.className = '';
         refs.pctEl.textContent = '';
+      } else if ((isConflict || isEarly) && lostOc > 0) {
+        refs.pctEl.className = 'slot-payoff-pill oc-loss';
+        refs.pctEl.textContent = `⚠失+${lostOc}能`;
+        refs.pctEl.title = `此时强放将清空已存 +${lostOc} 蓄势能${rawOcAmpPct >= 6 ? `与 +${rawOcAmpPct}% 蓄势大招增伤` : ''}`;
+      } else if (isReady && preview && !isConflict && !isEarly && preview.grade === 'perfect' && mirrorInfo) {
+        if (ocAmpPct >= 8) {
+          refs.pctEl.className = isAtOcCap ? 'slot-payoff-pill oc-cap' : 'slot-payoff-pill mirror';
+          refs.pctEl.textContent = `+${ocAmpPct}%·⇄`;
+          refs.pctEl.title = `蓄势大招 +${ocAmpPct}% · ${refundEnergy >= 15 ? `自返 ${refundEnergy} 能量 · ` : ''}破阵绝机为对岸 #${mirrorInfo.partnerHotkey} ${mirrorInfo.partnerName} 回复 +${mirrorInfo.ultEnergyShare} 能量`;
+        } else if (refundEnergy >= 15) {
+          refs.pctEl.className = 'slot-payoff-pill mirror';
+          refs.pctEl.textContent = `返${refundEnergy}·⇄+${mirrorInfo.ultEnergyShare}`;
+          refs.pctEl.title = `破阵绝机自返 ${refundEnergy} 能量，并为对岸 #${mirrorInfo.partnerHotkey} ${mirrorInfo.partnerName} 回复 +${mirrorInfo.ultEnergyShare} 能量`;
+        } else {
+          refs.pctEl.className = 'slot-payoff-pill mirror';
+          refs.pctEl.textContent = `⇄#${mirrorInfo.partnerHotkey}+${mirrorInfo.ultEnergyShare}能`;
+          refs.pctEl.title = `破阵绝机命中时将为对岸 #${mirrorInfo.partnerHotkey} ${mirrorInfo.partnerName} 回复 +${mirrorInfo.ultEnergyShare} 能量`;
+        }
       } else if (isReady && preview && !isConflict && !isEarly && refundEnergy >= 15 && ocAmpPct >= 8) {
         refs.pctEl.className = isAtOcCap ? 'slot-payoff-pill oc-cap' : 'slot-payoff-pill';
         refs.pctEl.textContent = `+${ocAmpPct}%·返`;

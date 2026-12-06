@@ -29,6 +29,7 @@ import {
   type WeeklyMutatorId,
 } from '../sim';
 import {
+  CHARGE_SHATTER_ULT_HERO_IDS,
   computeEffectiveOverchargeAmpPer10,
   getTriBalanceStatus,
   isSlotIdealResonant,
@@ -837,27 +838,20 @@ export function formatRewardContextPills(
   // Next-wave Boss or trait preview pill (huge 2-second decision anchor!)
   const nextWave = getUpcomingWaveDef(snapshot);
   if (nextWave) {
+    const threats = analyzeUpcomingWaveThreats(snapshot);
     const bossGroup = nextWave.groups.find((g) => ENEMY_DEFS[g.enemyId].isBoss);
     if (bossGroup) {
       const bossName = ENEMY_DEFS[bossGroup.enemyId].name;
       pills.push({ text: `⚠ 下波首领：${bossName}`, tone: 'boss' });
     } else {
       const traits: string[] = [];
-      if (nextWave.groups.some((g) => g.enemyId === 'mist_shade')) traits.push('隐身');
-      if (nextWave.groups.some((g) => g.enemyId === 'gale_moth')) traits.push('飞行');
+      if (threats.hasStealth) traits.push('隐身');
+      if (threats.hasFlying) traits.push('飞行');
       if (nextWave.groups.some((g) => g.enemyId === 'lotus_mender')) traits.push('治疗');
-      if (nextWave.groups.some((g) => g.enemyId === 'banner_spirit')) traits.push('墨幡');
-      const nextWaveHasDynamicShield =
-        snapshot.weeklyMutators.includes('mut_aftershock_pulse') ||
-        snapshot.weeklyMutators.includes('mut_iron_vanguard') ||
-        (snapshot.endlessMode && snapshot.endlessAffixes.includes('shield_tide')) ||
-        (snapshot.mapId === 'mirror_crossing' &&
-          (snapshot.puzzleId === undefined ||
-            getPuzzleDef(snapshot.puzzleId)?.enableBridgeRapids === true));
-      if (nextWave.groups.some((g) => g.enemyId === 'ward_turtle') || nextWaveHasDynamicShield) {
-        traits.push('护盾');
-      }
-      if (nextWave.groups.some((g) => g.enemyId === 'horn_charger')) traits.push('冲阵');
+      if (threats.hasBanner) traits.push('墨幡');
+      if (threats.hasShield) traits.push('护盾');
+      if (threats.hasCharger) traits.push('冲阵');
+      if (threats.hasHeavyArmor) traits.push('重甲');
       if (traits.length > 0) {
         pills.push({ text: `下波第${snapshot.wave}波 · 含${traits.slice(0, 3).join('/')}`, tone: 'normal' });
       }
@@ -1182,12 +1176,45 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         }
       }
     }
+    const idealSaturated =
+      openIdealCount === 0 &&
+      idealTerrain !== null &&
+      (getDifficultyDef(snapshot.difficulty).tier >= 2 ||
+        snapshot.weeklyMutators.includes('mut_ideal_resonance')) &&
+      mapSlots.every(
+        (ms, idx) =>
+          ms.terrain !== idealTerrain ||
+          (snapshot.slots[idx] !== null &&
+            getHeroTerrainFit(snapshot.slots[idx]!.id, idealTerrain).fit === 'ideal'),
+      );
     const openHint = idealTerrain
       ? openIdealCount > 0
         ? `(空${openIdealCount}位)`
-        : '(满,可换位)'
+        : idealSaturated
+          ? ''
+          : '(满,可换位)'
       : '';
     const extraCues: string[] = [];
+    const heroThreats = analyzeUpcomingWaveThreats(snapshot);
+    const hasTeamAntiStealth =
+      snapshot.heroes.some((h) => HERO_DEFS[h.id].canDetectStealth) ||
+      snapshot.synergies.some((s) => s.tag === '影' && s.activeTier >= 2);
+    const hasTeamChargeBreaker = snapshot.heroes.some((h) => CHARGE_SHATTER_ULT_HERO_IDS.has(h.id));
+    const hasTeamAntiAir = snapshot.heroes.some(
+      (h) => h.terrain === 'highland' || h.id === 'xueya',
+    );
+    if (heroThreats.hasStealth && HERO_DEFS[heroId].canDetectStealth && !hasTeamAntiStealth) {
+      extraCues.push('下波含隐身·补反隐');
+    } else if (
+      heroThreats.hasCharger &&
+      CHARGE_SHATTER_ULT_HERO_IDS.has(heroId) &&
+      !hasTeamChargeBreaker
+    ) {
+      extraCues.push('下波含冲阵·补断冲');
+    } else if (heroThreats.hasFlying && (idealTerrain === 'highland' || heroId === 'xueya') && !hasTeamAntiAir) {
+      extraCues.push('下波含飞行·补防空');
+    }
+
     const tri = getTriBalanceStatus(snapshot);
     if (
       tri &&
@@ -1208,6 +1235,9 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
     if (mirrorPartnerName) {
       extraCues.push(`⇄可镜映(${mirrorPartnerName})`);
     }
+    if (idealSaturated) {
+      extraCues.push('⚠绝配位已满');
+    }
     if (snapshot.weeklyMutators.includes('mut_ideal_resonance') && openIdealCount > 0) {
       extraCues.push(
         extraCues.length === 0
@@ -1216,9 +1246,13 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       );
     }
     const extraStr = extraCues.length > 0 ? ` · ${extraCues.join(' · ')}` : '';
+    const warnSaturated =
+      idealSaturated &&
+      !mirrorPartnerName &&
+      choice.synergyDeltas.every((d) => d.activatesTier === 0);
     return {
       text: `新上阵 (${snapshot.heroes.length + 1}/${snapshot.slots.length}) · 推荐「${recTerrain}」${openHint}${extraStr}`,
-      tone: 'good',
+      tone: warnSaturated ? 'warn' : 'good',
     };
   }
 
@@ -1269,14 +1303,51 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         };
       }
       const delta = choice.synergyDeltas[0];
+      const actTier = delta?.activatesTier ?? 0;
+      let secNote = '';
+      if (eff.critChance) {
+        const tierCritDelta = eff.bonusTag === '影' && (actTier === 4 || actTier === 6) ? 0.2 : 0;
+        const curCrit = Math.round(Math.min(0.95, computeTeamCritChanceRaw(snapshot, 0)) * 100);
+        const nxtCrit = Math.round(
+          Math.min(0.95, computeTeamCritChanceRaw(snapshot, eff.critChance + tierCritDelta)) * 100,
+        );
+        secNote = `暴击 ${curCrit}%→${nxtCrit}%${nxtCrit >= 95 ? '(满)' : ''}`;
+      } else if (eff.armorPenetration) {
+        const tierPenDelta = eff.bonusTag === '锋' && (actTier === 2 || actTier === 6) ? 0.25 : 0;
+        const curPen = Math.round(computeTeamArmorPen(snapshot, 0) * 100);
+        const nxtPen = Math.round(
+          computeTeamArmorPen(snapshot, eff.armorPenetration + tierPenDelta) * 100,
+        );
+        secNote = `穿甲 ${curPen}%→${nxtPen}%${nxtPen >= 100 ? '(满)' : ''}`;
+      } else if (eff.waveStartShield) {
+        const tierWaveShieldDelta =
+          eff.bonusTag === '盾' && (actTier === 2 || actTier === 6) ? 3 : 0;
+        const tierCapDelta =
+          eff.bonusTag === '盾' ? (actTier === 6 ? 4 : actTier === 4 ? 2 : 0) : 0;
+        const curSh = computeEffectiveWaveStartShield(snapshot, 0, 0);
+        const nxtSh = computeEffectiveWaveStartShield(
+          snapshot,
+          eff.waveStartShield + tierWaveShieldDelta,
+          (eff.maxGateShield ?? 0) + tierCapDelta,
+        );
+        secNote = `每波盾 ${curSh}→${nxtSh}`;
+      } else if (eff.burnDamageMult) {
+        const burnCnt = snapshot.heroes.filter((h) => BURN_HERO_IDS.has(h.id)).length;
+        secNote = `灼烧伤+${Math.round(eff.burnDamageMult * 100)}%(${burnCnt}名)`;
+      } else if (eff.controlDurationMult) {
+        const ccCnt = snapshot.heroes.filter((h) => FROST_CONTROL_HERO_IDS.has(h.id)).length;
+        secNote = `控时+${Math.round(eff.controlDurationMult * 100)}%(${ccCnt}名)`;
+      } else if (eff.energyGainMult) {
+        secNote = `回能+${Math.round(eff.energyGainMult * 100)}%`;
+      }
       if (delta && delta.activatesTier > 0) {
         return {
-          text: `立即激活 ${delta.tag}(${delta.activatesTier}) 阶羁绊!`,
+          text: `立即激活 ${delta.tag}(${delta.activatesTier}) 阶!${secNote ? ` · ${secNote}` : ''}`,
           tone: 'good',
         };
       }
       return {
-        text: `当前 ${eff.bonusTag} 计数 ${cur}→${cur + 1}（助冲高阶）`,
+        text: `当前 ${eff.bonusTag} ${cur}→${cur + 1}${secNote ? ` · ${secNote}` : '（助冲高阶）'}`,
         tone: cur > 0 ? 'good' : 'neutral',
       };
     }
@@ -1460,19 +1531,22 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         snapshot.synergies.some((s) => s.tag === '盾' && s.activeTier >= 2) ||
         snapshot.runeBonuses.waveStartShield > 0 ||
         snapshot.runeBonuses.perfectUltShield > 0;
+      const curCap = computeEffectiveUltGateShieldCap(snapshot, 0, 0);
+      const nextCap = computeEffectiveUltGateShieldCap(snapshot, eff.maxGateShield ?? 2, 0);
+      const capStr = `盾上限 ${curCap}→${nextCap}`;
       const fervorSuffix = hasBastionFervor ? ' · 联动玄盾激锋（持盾叠攻速/暴击）' : '';
       if (snapshot.gateShield > 0) {
         return {
-          text: `当前阵眼 ${snapshot.gateShield} 盾立刻 +10%伤${ids.length > 0 ? ` · 护盾将${formatHeroNameList(ids)}` : ''}${fervorSuffix}`,
+          text: `当前阵眼 ${snapshot.gateShield} 盾立刻 +10%伤 · ${capStr}${ids.length > 0 ? ` · 护盾将${formatHeroNameList(ids)}` : ''}${fervorSuffix}`,
           tone: 'good',
         };
       }
       if (ids.length > 0) {
-        return { text: `当前护盾将：${ids.length} 名${formatHeroNameList(ids)} · 盾上限+2${fervorSuffix}`, tone: 'good' };
+        return { text: `当前护盾将：${ids.length} 名${formatHeroNameList(ids)} · ${capStr}${fervorSuffix}`, tone: 'good' };
       }
       return hasShieldSource
-        ? { text: `已具盾脉/护盾符文供盾 · 持盾全队+10%伤 · 盾上限+2${fervorSuffix}`, tone: 'good' }
-        : { text: '当前无护盾来源（需搭配盾脉/筑盾英雄）· 盾上限+2', tone: 'warn' };
+        ? { text: `已具盾脉/护盾符文供盾 · 持盾全队+10%伤 · ${capStr}${fervorSuffix}`, tone: 'good' }
+        : { text: `当前无护盾来源（需搭配盾脉/筑盾英雄）· ${capStr}`, tone: 'warn' };
     }
     if (eff.vsUltSetupDamageMult) {
       const allSetupIds = snapshot.heroes.filter((h) => SETUP_ULT_HERO_IDS.has(h.id)).map((h) => h.id);
@@ -1996,8 +2070,12 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
           afterHp > snapshot.baseHp
             ? `阵眼 ${snapshot.baseHp}→${afterHp}/${snapshot.maxBaseHp}`
             : '阵眼已满血';
+        const curStart = computeEffectiveWaveStartShield(snapshot, 0, 0);
+        const nextStart = computeEffectiveWaveStartShield(snapshot, 2, 4);
+        const curCap = computeEffectiveUltGateShieldCap(snapshot, 0, 0);
+        const nextCap = computeEffectiveUltGateShieldCap(snapshot, 4, 0);
         return {
-          text: `${hpStr} · 每波起始护盾 +2 / 上限 +4`,
+          text: `${hpStr} · 每波盾 ${curStart}→${nextStart} / 上限 ${curCap}→${nextCap}`,
           tone: afterHp > snapshot.baseHp ? 'good' : 'neutral',
         };
       }
@@ -2024,10 +2102,14 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         const curCritRaw = computeTeamCritChanceRaw(snapshot, 0);
         const curCritPct = Math.round(Math.min(0.95, curCritRaw) * 100);
         const nextCritPct = Math.round(Math.min(0.95, curCritRaw + 0.14) * 100);
+        const critCapped = curCritRaw >= 0.95;
+        const critText = critCapped
+          ? '暴击 95%（满上限）'
+          : `暴击 ${curCritPct}%→${nextCritPct}%${nextCritPct >= 95 ? '（满上限）' : ''}`;
         const lowCap = afterMax <= 8;
         return {
-          text: `暴击 ${curCritPct}%→${nextCritPct}% & ${durText} · 阵眼上限 ${snapshot.maxBaseHp}→${afterMax}（现 ${afterHp}）`,
-          tone: lowCap ? 'warn' : 'good',
+          text: `${critText} & ${durText} · 阵眼上限 ${snapshot.maxBaseHp}→${afterMax}（现 ${afterHp}）`,
+          tone: lowCap || critCapped ? 'warn' : 'good',
         };
       }
       case 'pact_frost_shatter': {
@@ -2173,7 +2255,7 @@ function getRuneCaveatLine(runeId: RuneId, snapshot: SimSnapshot): string {
         : 40 + snapshot.runeBonuses.extraOvercharge + (hasOverchargeTide ? 25 : 0);
       const afterAmpPer10 = computeEffectiveOverchargeAmpPer10(snapshot) + 0.06;
       const maxPct = Math.round((overchargeBuffer / 10) * afterAmpPer10 * 100);
-      return `满能继续蓄势按0.8×积攒，满蓄最高+${maxPct}%`;
+      return `满能继续蓄势按0.8×积攒，满蓄最高+${maxPct}%；早放/冲突清空蓄势`;
     }
     case 'rune_combo_chain':
       return '与星(4)共享2秒内友军最多+10能上限';
