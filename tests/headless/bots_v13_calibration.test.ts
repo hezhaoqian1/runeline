@@ -692,4 +692,48 @@ describe('Block 32: v13 Headless Bot Calibration (Frost/Bastion Boss DPS, Rune-E
         scoreRuneForArchetype('rune_spring_surge', flame, mirrorNormal),
     ).toBeCloseTo(0, 6);
   });
+
+  it('Block 36c: arrangeBoardPlacement prioritizes higher-star carries for contested ideal slots without breaking ideal > good fit', () => {
+    // On youjian_ravine (2 highland slots: #3 & #7), deploy 3 highland-ideal heroes:
+    // 1★ moxiao, 1★ yingfeng, and 2★ xingren (recruited to 2★), plus 1★ choke-ideal chiwei.
+    // Previously scoreHeroSlotPlacement ignored hero.star, letting 1★ moxiao/yingfeng hold both highlands
+    // while 2★ xingren sat on a spring slot!
+    const sim = new RunelineSim(20263603, {
+      mapId: 'youjian_ravine',
+      difficulty: 'ink_tribulation',
+      waveSet: 'm1_full',
+      startWave: 5,
+      enableDraft: false,
+      enableRewards: false,
+      starterHeroes: ['moxiao', 'yingfeng', 'chiwei', 'xingren'],
+    });
+    // Upgrade xingren to 2★ via 2 recruits (total 3 copies -> 2★)
+    expect(sim.issueCommand({ type: 'recruit_hero', heroId: 'xingren' })).toBe(true);
+    expect(sim.issueCommand({ type: 'recruit_hero', heroId: 'xingren' })).toBe(true);
+    // Deliberately put 1★ moxiao & 1★ yingfeng onto both highland slots (#3, #7) and 2★ xingren onto spring (#0)
+    const before = sim.getSnapshot();
+    const findSlot = (id: string) => before.slots.findIndex((s) => s?.id === id);
+    if (findSlot('moxiao') !== 3) {
+      sim.issueCommand({ type: 'swap_slot', fromSlot: findSlot('moxiao'), toSlot: 3 });
+    }
+    const mid = sim.getSnapshot();
+    const ySlot = mid.slots.findIndex((s) => s?.id === 'yingfeng');
+    if (ySlot !== 7) {
+      sim.issueCommand({ type: 'swap_slot', fromSlot: ySlot, toSlot: 7 });
+    }
+    const preArrange = sim.getSnapshot();
+    const xrPre = preArrange.heroes.find((h) => h.id === 'xingren')!;
+    expect(xrPre.star).toBe(2);
+    expect(xrPre.terrain).not.toBe('highland');
+
+    arrangeBoardPlacement(sim, BUILD_ARCHETYPES.blade_highland, 'optimal');
+    const after = sim.getSnapshot();
+    const xrAfter = after.heroes.find((h) => h.id === 'xingren')!;
+    const cwAfter = after.heroes.find((h) => h.id === 'chiwei')!;
+    // 2★ xingren MUST reclaim a highland slot (and specifically the higher-priority highland slot #3!)
+    expect(xrAfter.terrain).toBe('highland');
+    expect(xrAfter.slotIndex).toBe(3);
+    // 1★ choke-ideal chiwei MUST keep an ideal choke slot (within-tier star delta never breaks ideal > good!)
+    expect(cwAfter.terrain).toBe('choke');
+  });
 });
