@@ -423,7 +423,8 @@ describe('Strict Audit Reproduction Tests (P0-1 / P0-2 / P0-4 / P1-1 / P1-2)', (
     const pre11Seed = new MetaProgressStore(pre11Storage);
     const seed11Data = {
       ...pre11Seed.getData(),
-      completedPuzzles: ALL_PUZZLE_IDS.slice(1), // 11/12 done, missing pz_01
+      completedPuzzles: ALL_PUZZLE_IDS.slice(1), // all puzzles except pz_01 (ach_puzzle_half already unlocked past 16)
+      unlockedAchievements: ['ach_puzzle_half'] as const,
     };
     pre11Storage.setItem(META_STORAGE_KEY, JSON.stringify(seed11Data));
     const store11 = new MetaProgressStore(pre11Storage);
@@ -446,7 +447,7 @@ describe('Strict Audit Reproduction Tests (P0-1 / P0-2 / P0-4 / P1-1 / P1-2)', (
     expect(replayAgain.newlyUnlockedAchievements).toBeUndefined();
     expect(store11.getData().inkShards).toBe(shardsBefore + 20 + 60);
 
-    // Returning pre-update save with 12/12 completedPuzzles & existing best record backfills ach_puzzle_master on replay
+    // Returning pre-update save with all puzzles cleared & empty unlockedAchievements backfills both puzzle mastery achievements on replay
     const legacy12Storage = new MemoryStorage();
     legacy12Storage.setItem(
       META_STORAGE_KEY,
@@ -461,8 +462,11 @@ describe('Strict Audit Reproduction Tests (P0-1 / P0-2 / P0-4 / P1-1 / P1-2)', (
     expect(backfill.ok).toBe(true);
     expect(backfill.firstClear).toBe(false);
     expect(backfill.isNewBest).toBe(false);
-    expect(backfill.achievementShardsEarned).toBe(60);
-    expect(backfill.newlyUnlockedAchievements?.map((a) => a.id)).toEqual(['ach_puzzle_master']);
-    expect(legacyStore.getData().inkShards).toBe(160);
+    expect(backfill.achievementShardsEarned).toBe(110);
+    expect(backfill.newlyUnlockedAchievements?.map((a) => a.id)).toEqual([
+      'ach_puzzle_master',
+      'ach_puzzle_half',
+    ]);
+    expect(legacyStore.getData().inkShards).toBe(210);
   });
 });

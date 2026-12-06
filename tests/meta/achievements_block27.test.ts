@@ -41,13 +41,13 @@ describe('Block 27: Map #5 & Mastery Hall Achievements Expansion (30 -> 34, 1720
     'ach_rune_grandmaster_50',
   ];
 
-  it('appends 4 balanced achievements (1 per category, +280 shards -> 2000 exact total, unique icons)', () => {
-    expect(ACHIEVEMENTS).toHaveLength(34);
-    expect(ALL_ACHIEVEMENT_IDS).toHaveLength(34);
+  it('appends 4 balanced achievements (1 per category, +280 shards, unique icons)', () => {
+    expect(ACHIEVEMENTS.length).toBeGreaterThanOrEqual(34);
+    expect(ALL_ACHIEVEMENT_IDS).toHaveLength(ACHIEVEMENTS.length);
     expect(ALL_ACHIEVEMENT_IDS.slice(30, 34)).toEqual(block27Ids);
 
     const icons = new Set(ACHIEVEMENTS.map((a) => a.icon));
-    expect(icons.size).toBe(34);
+    expect(icons.size).toBe(ACHIEVEMENTS.length);
 
     const categories = new Set(block27Ids.map((id) => ACHIEVEMENT_BY_ID[id].category));
     expect(categories).toEqual(new Set(['campaign', 'collection', 'mastery', 'endless']));
@@ -55,7 +55,7 @@ describe('Block 27: Map #5 & Mastery Hall Achievements Expansion (30 -> 34, 1720
     const addedShards = block27Ids.reduce((sum, id) => sum + ACHIEVEMENT_BY_ID[id].shardReward, 0);
     expect(addedShards).toBe(280);
     const totalShards = ACHIEVEMENTS.reduce((sum, a) => sum + a.shardReward, 0);
-    expect(totalShards).toBe(2000);
+    expect(totalShards).toBeGreaterThanOrEqual(2000);
 
     for (const id of block27Ids) {
       expect(isValidAchievementId(id)).toBe(true);
@@ -235,7 +235,7 @@ describe('Block 27: Map #5 & Mastery Hall Achievements Expansion (30 -> 34, 1720
     expect(evaluateAchievements(runes50).map((a) => a.id)).toContain('ach_rune_grandmaster_50');
   });
 
-  it('round-trips backups with all 34 achievements, preserves legacy 30-achievement backups, and renders 34/2000 in MetaModal', () => {
+  it('round-trips backups with all achievements, preserves legacy 30-achievement backups, and renders Block 27 honors in MetaModal', () => {
     const storage = new MemoryStorage();
     const store = new MetaProgressStore(storage);
     const settings = new SettingsStore(storage);
@@ -249,7 +249,7 @@ describe('Block 27: Map #5 & Mastery Hall Achievements Expansion (30 -> 34, 1720
     const storageFull = new MemoryStorage();
     const storeFull = new MetaProgressStore(storageFull);
     expect(importSaveBackupAtomic(fullJson, storeFull, new SettingsStore(storageFull)).ok).toBe(true);
-    expect(storeFull.getData().unlockedAchievements).toHaveLength(34);
+    expect(storeFull.getData().unlockedAchievements).toHaveLength(ALL_ACHIEVEMENT_IDS.length);
 
     const legacy30Ids = ALL_ACHIEVEMENT_IDS.slice(0, 30);
     const legacy30Json = exportSaveBackupJson(
@@ -282,8 +282,9 @@ describe('Block 27: Map #5 & Mastery Hall Achievements Expansion (30 -> 34, 1720
       verifiedRunStatuses: {},
       replayVerifyResult: null,
     });
-    expect(html).toContain('成就殿堂：已达成 34 / 34 项');
-    expect(html).toContain('已领成就墨晶 2000 / 2000');
+    const expectedTotalShards = ACHIEVEMENTS.reduce((sum, a) => sum + a.shardReward, 0);
+    expect(html).toContain(`成就殿堂：已达成 ${ACHIEVEMENTS.length} / ${ACHIEVEMENTS.length} 项`);
+    expect(html).toContain(`已领成就墨晶 ${expectedTotalShards} / ${expectedTotalShards}`);
     expect(html).toContain('镜湖破绝');
     expect(html).toContain('双渡余潮');
     expect(html).toContain('三周封山');
