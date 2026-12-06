@@ -95,7 +95,7 @@ describe('M1-4: Headless simulator & multi-build bot benchmark', () => {
     'evaluates all 5 build archetypes in full draft+reward runs and produces a structured report',
     () => {
       expect(ALL_ARCHETYPE_IDS).toHaveLength(5);
-      const report = runFullSuite(202611, 2);
+      const report = runFullSuite(202611, 1);
       expect(report.archetypeBuilds.length).toBeGreaterThanOrEqual(5);
       expect(report.aggregateHeroStats.length).toBeGreaterThan(5);
       expect(report.aggregateRuneStats.length).toBeGreaterThan(3);

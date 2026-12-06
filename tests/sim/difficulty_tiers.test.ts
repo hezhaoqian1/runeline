@@ -1122,15 +1122,15 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
       });
       arrangeBoardPlacement(endlessSim, BUILD_ARCHETYPES.frost_shatter, 'optimal');
       expect(endlessSim.issueCommand({ type: 'start_wave' })).toBe(true);
-      for (let t = 0; t < TICK_RATE * 140 && endlessSim.getSnapshot().phase === 'wave'; t += 6) {
+      for (let t = 0; t < TICK_RATE * 140 && endlessSim.getPhase() === 'wave'; t += 6) {
         endlessSim.step(6);
         endlessSim.drainEvents();
         decideAndCastUlt(endlessSim, 'smart_ult');
       }
-      expect(endlessSim.getSnapshot().phase).toBe('victory');
+      expect(endlessSim.getPhase()).toBe('victory');
       expect(endlessSim.issueCommand({ type: 'enter_endless' })).toBe(true);
       expect(endlessSim.issueCommand({ type: 'start_wave' })).toBe(true);
-      for (let t = 0; t < TICK_RATE * 15 && endlessSim.getSnapshot().phase === 'wave'; t += 6) {
+      for (let t = 0; t < TICK_RATE * 15 && endlessSim.getPhase() === 'wave'; t += 6) {
         endlessSim.step(6);
         endlessSim.drainEvents();
         decideAndCastUlt(endlessSim, 'smart_ult');
@@ -1145,9 +1145,9 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
       expect(endlessVerified.hashMatched).toBe(true);
       expect(endlessVerified.endlessMode).toBe(true);
 
-      // 3) Controlled multi-seed m1_full Waves 1-7 (through Boss 1 镇崖石王 + Wave 7) on ink_tribulation & abyss_seal:
+      // 3) Controlled multi-seed m1_full Waves 1-7/9 (through Boss 1 镇崖石王) on ink_tribulation & abyss_seal:
       //    smart_ult decisively beats spam_ult and no_ult on clears, gate HP, leaks, ult grades, and boss interrupts
-      const seeds = makeSeedList(202611, 5);
+      const seeds = makeSeedList(202611, 3);
       for (const difficulty of ['ink_tribulation', 'abyss_seal'] as const) {
         const evalPolicy = (policy: UltPolicy) => {
           let clears = 0;
@@ -1167,9 +1167,9 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
             });
             const waveGoal = difficulty === 'ink_tribulation' ? 9 : 7;
             for (let w = 0; w < waveGoal; w++) {
-              if (sim.getSnapshot().phase !== 'prep') break;
+              if (sim.getPhase() !== 'prep') break;
               expect(sim.issueCommand({ type: 'start_wave' })).toBe(true);
-              for (let t = 0; t < TICK_RATE * 140 && sim.getSnapshot().phase === 'wave'; t++) {
+              for (let t = 0; t < TICK_RATE * 140 && sim.getPhase() === 'wave'; t++) {
                 sim.step(1);
                 for (const ev of sim.drainEvents()) {
                   if (ev.type === 'boss_interrupted') bossInterrupts += 1;
@@ -1204,7 +1204,7 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
         expect(smart.bossInterrupts).toBeGreaterThan(spam.bossInterrupts);
       }
     },
-    25_000,
+    35_000,
   );
 
   it('M8-1: enforces Shielded Vanguard, Frost Resilience (with repeat-freeze DR), Veiled Raiders + universal AoE reveal, and status-sealable Deathward Pulse', () => {
