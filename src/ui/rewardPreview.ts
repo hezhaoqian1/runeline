@@ -2007,6 +2007,17 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
           tone: 'good',
         };
       case 'pact_ember_frenzy': {
+        let existingStacks = 0;
+        for (let i = 0; i < snapshot.endlessPacts.length; i++) {
+          if (snapshot.endlessPacts[i] === 'pact_ember_frenzy') existingStacks += 1;
+        }
+        const curDurPct = Math.min(105, existingStacks * 35);
+        const nextDurPct = Math.min(105, (existingStacks + 1) * 35);
+        const durGain = nextDurPct - curDurPct;
+        const durText =
+          durGain > 0
+            ? `灼烧/易伤时长 +${durGain}%`
+            : `灼烧/易伤已达+${nextDurPct}%上限`;
         const afterMax =
           snapshot.maxBaseHp > 5 ? Math.max(5, snapshot.maxBaseHp - 3) : snapshot.maxBaseHp;
         const afterHp = Math.min(snapshot.baseHp, afterMax);
@@ -2015,7 +2026,7 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         const nextCritPct = Math.round(Math.min(0.95, curCritRaw + 0.14) * 100);
         const lowCap = afterMax <= 8;
         return {
-          text: `暴击 ${curCritPct}%→${nextCritPct}% & 灼烧/易伤时长 +35% · 阵眼上限 ${snapshot.maxBaseHp}→${afterMax}（现 ${afterHp}）`,
+          text: `暴击 ${curCritPct}%→${nextCritPct}% & ${durText} · 阵眼上限 ${snapshot.maxBaseHp}→${afterMax}（现 ${afterHp}）`,
           tone: lowCap ? 'warn' : 'good',
         };
       }
@@ -2087,12 +2098,13 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         }
         const nextStacks = existingStacks + 1;
         const nextPct = nextStacks * 28;
+        const nextInterruptEnergy = Math.min(20, nextStacks * 10);
         const nextTwinWave = Math.max(50, Math.ceil(snapshot.wave / 10) * 10);
         const nearTwin = nextTwinWave - snapshot.wave <= 4;
         return {
           text: nearTwin
-            ? `对精英/首领 +${nextPct}% 伤 & 破招全队+${nextStacks * 10}能/+${nextStacks}命（直克第 ${nextTwinWave} 波双王！）`
-            : `对精英/首领 +${nextPct}% 伤 & 破招全队+${nextStacks * 10}能/+${nextStacks}命`,
+            ? `对精英/首领 +${nextPct}% 伤 & 破招全队+${nextInterruptEnergy}能/+${nextStacks}命（直克第 ${nextTwinWave} 波双王！）`
+            : `对精英/首领 +${nextPct}% 伤 & 破招全队+${nextInterruptEnergy}能/+${nextStacks}命`,
           tone: 'good',
         };
       }
