@@ -40,11 +40,15 @@
  *   fixes 霜(4) mid-flight splash 60%->100% phantom damage bug, disables re-arming aura zone canSetup once
  *   consumed by a combo payoff ult, adds frost-control solo-Boss/elite 0.78 clutch-save 破阵绝机 window,
  *   and caps pact_blood_forge Twin-Boss heal/energy per cast.
- * - v13 (CURRENT_BALANCE_VERSION): Strict 4-axis audit R7 fix pass —
+ * - v13: Strict 4-axis audit R7 fix pass —
  *   routes Endless spirit_surge (+3/kill) through grantCappedKillEnergy (enforcing 10/1.5s & <100 post-cast
  *   anti-loop ceiling), tracks chizhu reservedResonanceCombo so detonateFireUlt observes mid-fuse
  *   ultResonanceComboUsed (forbidding 2 combo-exempt ults in one Ascension window), and tracks
  *   ultSetupSourceZoneId on enemies so knockback payoff ults cannot re-arm the exact same aura seal.
+ * - v14 (CURRENT_BALANCE_VERSION): Block 35 Map #2 youjian_ravine Ascension leyline (leyline_spring_echo)
+ *   calibration — direct hits against controlled/setup-marked enemies gain +30% shield shatter (1.30x,
+ *   excluded from Dual Echo/Aftershock Pulse base dmg) and +4% ravine wind speed now exempts Bosses
+ *   (!def.isBoss). Version-gated inside RunelineSim so v13 and older replays/saves reproduce bit-identically.
  *
  * Bumping policy:
  * - DO increment (+1) when changes alter existing deterministic replays: existing hero/rune/synergy/enemy/boss
@@ -55,7 +59,7 @@
  *   and `weeklyMutators` in `replay.options` / `RL2-v3` bitmasks), or UI/render/audio/meta changes.
  */
 export const LEGACY_BALANCE_VERSION = 1;
-export const CURRENT_BALANCE_VERSION = 13;
+export const CURRENT_BALANCE_VERSION = 14;
 export const MAX_BALANCE_VERSION = 65535;
 
 export type BalanceVersionRelation = 'match' | 'older' | 'newer';

@@ -287,7 +287,7 @@ describe('Block 8: 4 Ascension Map-Signature Leylines (飞升山径地脉 · 一
     expect(ver.hashMatched).toBe(true);
   });
 
-  it('Map 2 youjian_ravine (leyline_spring_echo): grants +24% spring energy, +15% spring ctrl duration, +22% dmg vs controlled/setup, and +4% enemy speed', () => {
+  it('Map 2 youjian_ravine (leyline_spring_echo): grants +24% spring energy, +15% spring ctrl duration, +22% dmg / +30% direct shield shatter vs controlled/setup, and +4% non-Boss speed (Boss exempt in v14)', () => {
     const runSpringSim = (mapId: 'qingya_trail' | 'youjian_ravine') => {
       const sim = new RunelineSim(180201, {
         mapId,
@@ -408,7 +408,13 @@ describe('Block 8: 4 Ascension Map-Signature Leylines (飞升山径地脉 · 一
         const pre = sim.getSnapshot();
         const bossPre = pre.enemies.find((e) => e.type === 'boss_w5_rocklord');
         const h = pre.slots[1];
-        if (!ultCast && cleanBasic !== null && bossPre && h && h.energy >= h.maxEnergy) {
+        if (
+          cleanBasic !== null &&
+          bossPre &&
+          (bossPre.ultSetupTimer ?? 0) === 0 &&
+          h &&
+          h.energy >= h.maxEnergy
+        ) {
           const p = sim.previewUlt(1);
           if (p && p.grade !== 'early' && Math.hypot(bossPre.x - p.x, bossPre.y - p.y) <= p.radius) {
             expect(sim.issueCommand({ type: 'cast_ult', slotIndex: 1 })).toBe(true);

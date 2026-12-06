@@ -2,6 +2,8 @@ export const TICK_RATE = 60;
 export const DT = 1 / TICK_RATE;
 export const WORLD_WIDTH = 1280;
 export const WORLD_HEIGHT = 720;
+export const SIM_DEFAULT_BALANCE_VERSION = 14;
+export const SIM_MAX_BALANCE_VERSION = 65535;
 
 export const ALL_TAGS = ['焰', '霜', '锋', '盾', '星', '影'] as const;
 export type Tag = (typeof ALL_TAGS)[number];
@@ -682,6 +684,8 @@ export interface RunelineSimOptions {
   readonly startWave?: number;
   readonly weeklyMutators?: readonly WeeklyMutatorId[];
   readonly puzzleId?: PuzzleTrialId;
+  /** Optional combat balance version for deterministic replay/restore of legacy rulesets (defaults to SIM_DEFAULT_BALANCE_VERSION). */
+  readonly balanceVersion?: number;
 }
 
 export interface ReplayVerifyResult {

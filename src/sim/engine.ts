@@ -45,6 +45,8 @@ import { SeededRng } from './rng';
 import {
   ALL_TAGS,
   DT,
+  SIM_DEFAULT_BALANCE_VERSION,
+  SIM_MAX_BALANCE_VERSION,
   TICK_RATE,
   type ActiveZoneState,
   type DamageSource,
@@ -455,9 +457,19 @@ function mixFnvStr(hash: number, str: string): number {
   return h;
 }
 
+function isValidSimBalanceVersion(v: unknown): v is number {
+  return (
+    typeof v === 'number' &&
+    Number.isInteger(v) &&
+    v >= 1 &&
+    v <= SIM_MAX_BALANCE_VERSION
+  );
+}
+
 export class RunelineSim {
   readonly seed: number;
   private readonly options: RunelineSimOptions;
+  private readonly balanceVersion: number;
   private readonly mapDef: MapDef;
   private readonly difficultyDef: DifficultyDef;
   private readonly puzzleId: PuzzleTrialId | undefined;
@@ -628,6 +640,10 @@ export class RunelineSim {
       ? getPuzzleDef(options.puzzleId)
       : undefined;
     this.puzzleId = puzzleDef?.id;
+    const normalizedBalanceVersion = isValidSimBalanceVersion(options.balanceVersion)
+      ? options.balanceVersion
+      : undefined;
+    this.balanceVersion = normalizedBalanceVersion ?? SIM_DEFAULT_BALANCE_VERSION;
     this.puzzleEnableMapLeyline = puzzleDef?.enableMapLeyline === true;
     this.puzzleEnableBridgeRapids = puzzleDef?.enableBridgeRapids === true;
 
@@ -654,6 +670,9 @@ export class RunelineSim {
     this.options = puzzleDef
       ? {
           puzzleId: puzzleDef.id,
+          ...(normalizedBalanceVersion !== undefined
+            ? { balanceVersion: normalizedBalanceVersion }
+            : {}),
         }
       : {
           starterHeroes: options.starterHeroes ? [...options.starterHeroes] : undefined,
@@ -681,6 +700,9 @@ export class RunelineSim {
           startWave: options.startWave,
           weeklyMutators:
             normalizedWeeklyMutators.length > 0 ? [...normalizedWeeklyMutators] : undefined,
+          ...(normalizedBalanceVersion !== undefined
+            ? { balanceVersion: normalizedBalanceVersion }
+            : {}),
         };
     this.waves = puzzleDef ? puzzleDef.waves : getWaveSet(options.waveSet);
     this.totalWaves = this.waves.length;
@@ -1566,7 +1588,8 @@ export class RunelineSim {
       this.options.difficulty !== undefined ||
       this.options.startWave !== undefined ||
       (this.options.weeklyMutators !== undefined && this.options.weeklyMutators.length > 0) ||
-      this.options.puzzleId !== undefined;
+      this.options.puzzleId !== undefined ||
+      this.options.balanceVersion !== undefined;
     return {
       seed: this.seed,
       totalTicks: this.tick,
@@ -1600,6 +1623,9 @@ export class RunelineSim {
                 ? { weeklyMutators: [...this.options.weeklyMutators] }
                 : {}),
               ...(this.options.puzzleId !== undefined ? { puzzleId: this.options.puzzleId } : {}),
+              ...(this.options.balanceVersion !== undefined
+                ? { balanceVersion: this.options.balanceVersion }
+                : {}),
             },
           }
         : {}),
@@ -1629,6 +1655,9 @@ export class RunelineSim {
         return '回放配置 options 字段格式无效';
       }
       const opt = replay.options;
+      if (opt.balanceVersion !== undefined && !isValidSimBalanceVersion(opt.balanceVersion)) {
+        return '回放配置中含非法平衡版本号';
+      }
       if (opt.puzzleId !== undefined) {
         if (!isValidPuzzleId(opt.puzzleId)) {
           return '回放配置中含无效的残局编号';
@@ -1782,16 +1811,20 @@ export class RunelineSim {
   static restoreFromReplay(
     replay: SimReplay,
     expectedHash: string,
+    balanceVersion?: number,
   ):
     | { readonly ok: true; readonly sim: RunelineSim; readonly stateHash: string }
     | { readonly ok: false; readonly error: string } {
     try {
       const validationErr = RunelineSim.validateReplayPayload(replay);
       if (validationErr) return { ok: false, error: validationErr };
+      if (balanceVersion !== undefined && !isValidSimBalanceVersion(balanceVersion)) {
+        return { ok: false, error: '存档平衡版本号无效' };
+      }
       if (typeof expectedHash !== 'string' || expectedHash.length === 0) {
         return { ok: false, error: '存档校验哈希缺失' };
       }
-      const sim = RunelineSim.replay(replay);
+      const sim = RunelineSim.replay(replay, balanceVersion);
       const stateHash = sim.getStateHash();
       if (stateHash !== expectedHash) {
         return {
@@ -1805,7 +1838,11 @@ export class RunelineSim {
     }
   }
 
-  static verifyReplay(replay: SimReplay, expectedHash?: string): ReplayVerifyResult {
+  static verifyReplay(
+    replay: SimReplay,
+    expectedHash?: string,
+    balanceVersion?: number,
+  ): ReplayVerifyResult {
     const fail = (error: string): ReplayVerifyResult => ({
       ok: false,
       stateHash: '',
@@ -1821,8 +1858,11 @@ export class RunelineSim {
     try {
       const validationErr = RunelineSim.validateReplayPayload(replay);
       if (validationErr) return fail(validationErr);
+      if (balanceVersion !== undefined && !isValidSimBalanceVersion(balanceVersion)) {
+        return fail('回放平衡版本号无效');
+      }
 
-      const sim = RunelineSim.replay(replay);
+      const sim = RunelineSim.replay(replay, balanceVersion);
       const stateHash = sim.getStateHash();
       const snap = sim.getSnapshot();
       const opt = replay.options;
@@ -1855,9 +1895,12 @@ export class RunelineSim {
     }
   }
 
-  static replay(replay: SimReplay): RunelineSim {
+  static replay(replay: SimReplay, balanceVersion?: number): RunelineSim {
     if (!Number.isInteger(replay.totalTicks) || replay.totalTicks < 0) {
       throw new RangeError(`Invalid replay totalTicks: ${replay.totalTicks}`);
+    }
+    if (balanceVersion !== undefined && !isValidSimBalanceVersion(balanceVersion)) {
+      throw new RangeError(`Invalid replay balanceVersion: ${String(balanceVersion)}`);
     }
     const ordered = [...replay.commands].sort((a, b) => a.tick - b.tick);
     for (let i = 0; i < ordered.length; i++) {
@@ -1867,7 +1910,10 @@ export class RunelineSim {
       }
     }
 
-    const sim = new RunelineSim(replay.seed, replay.options);
+    const effectiveBv = balanceVersion ?? replay.options?.balanceVersion;
+    const simOpts: RunelineSimOptions | undefined =
+      effectiveBv !== undefined ? { ...replay.options, balanceVersion: effectiveBv } : replay.options;
+    const sim = new RunelineSim(replay.seed, simOpts);
     let cursor = 0;
 
     while (cursor < ordered.length && ordered[cursor]!.tick === 0) {
@@ -1888,6 +1934,14 @@ export class RunelineSim {
     sim.drainEvents();
 
     return sim;
+  }
+
+  getBalanceVersion(): number {
+    return this.balanceVersion;
+  }
+
+  private isV14SpringEchoRules(): boolean {
+    return this.balanceVersion >= 14;
   }
 
   getPhase(): GamePhase {
@@ -5074,11 +5128,13 @@ export class RunelineSim {
       (this.hasWeeklyMutator('mut_chain_detonation') ? 1.04 : 1) *
       (this.hasWeeklyMutator('mut_crossfire_tempo') ? 1.05 : 1) *
       (this.hasWeeklyMutator('mut_gate_crescendo') ? 1.06 : 1);
-    const leylineSpeedMult = this.hasAscensionMapLeyline('leyline_spring_echo')
-      ? 1.04
-      : this.hasAscensionMapLeyline('leyline_mirror_tide')
+    const leylineSpeedMult =
+      this.hasAscensionMapLeyline('leyline_spring_echo') &&
+      (!this.isV14SpringEchoRules() || !def.isBoss)
         ? 1.04
-        : 1;
+        : this.hasAscensionMapLeyline('leyline_mirror_tide')
+          ? 1.04
+          : 1;
     const totalSpeedMult =
       speedScale * swiftMult * weeklySpeedMult * leylineSpeedMult * this.endlessEnemySpeedMult;
     const enemy: EnemyInternal = {
@@ -7480,6 +7536,13 @@ export class RunelineSim {
         this.getMirrorLinkedPartner(hero.slotIndex) !== null
           ? 1.3
           : 1;
+      const leylineSpringShatter =
+        isDirectHit &&
+        this.isV14SpringEchoRules() &&
+        this.hasAscensionMapLeyline('leyline_spring_echo') &&
+        (isControlled || enemy.ultSetupTimer > 0 || (isUltSource && this.activeUltConsumedSetup))
+          ? 1.3
+          : 1;
       const mutGateShatter =
         isDirectHit &&
         this.hasWeeklyMutator('mut_gate_crescendo') &&
@@ -7491,6 +7554,7 @@ export class RunelineSim {
         runeShatterMult *
         leylineHighlandShatter *
         leylineMirrorShatter *
+        leylineSpringShatter *
         mutGateShatter;
       const effectiveShieldDmg = remainingDmg * shieldFactor;
       if (effectiveShieldDmg <= enemy.shield) {
