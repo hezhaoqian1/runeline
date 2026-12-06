@@ -3074,7 +3074,7 @@ class RunelineApp {
       snap ??
       (this.replayPlayer
         ? this.replayPlayer.getSnapshot()
-        : (this.lastNonWaveSnap ?? this.sim.getSnapshot()));
+        : (this.lastWaveSnap ?? this.lastNonWaveSnap ?? this.sim.getSnapshot()));
     const selectedHeroId: HeroId | null =
       this.selectedSlot !== null
         ? (curSnap.slots[this.selectedSlot]?.id ?? null)
@@ -3110,7 +3110,7 @@ class RunelineApp {
   }
 
   private isCanvasInputBlocked(): boolean {
-    const activePhase = this.replayPlayer !== null ? undefined : this.sim.getSnapshot().phase;
+    const activePhase = this.replayPlayer !== null ? undefined : this.sim.getPhase();
     return isCanvasPointerBlocked({
       welcomeOpen: this.welcomeOpen,
       metaModalOpen: this.metaModalOpen,
@@ -3478,7 +3478,13 @@ class RunelineApp {
       this.syncLowFpsBanner();
       return;
     }
-    const snap = this.sim.getSnapshot();
+    const snap =
+      !this.forceWaveRefresh &&
+      this.sim.getPhase() === 'wave' &&
+      this.lastWaveSnap !== null &&
+      this.lastWaveSnap.tick === this.sim.getTick()
+        ? this.lastWaveSnap
+        : this.sim.getSnapshot();
     this.lastNonWaveSnap = snap.phase === 'wave' ? null : snap;
     this.lastWaveSnap = snap.phase === 'wave' ? snap : null;
     this.maybeRecordFinishedRun(snap);
@@ -3487,7 +3493,7 @@ class RunelineApp {
     if (!isOnboardingIsolated(this.getModeIsolationState(), snap)) {
       this.onboarding.syncFromSnapshot(snap);
     }
-    const ultPreviews = this.computeUltPreviews(snap);
+    const ultPreviews = this.computeUltPreviews(snap, snap.phase === 'wave');
     this.ultPreviewDirtyCounter = 0;
     this.hud.render(snap, this.hudOptions(snap, ultPreviews));
     this.syncLowFpsBanner();
@@ -3786,7 +3792,7 @@ class RunelineApp {
     this.forceWaveRefresh = false;
 
     const events: SimEvent[] = this.sim.drainEvents();
-    const snap = this.sim.getSnapshot();
+    const snap = this.sim.getRenderSnapshot();
     this.syncLiveTimeline(snap, events);
     this.lastNonWaveSnap = snap.phase === 'wave' ? null : snap;
     this.lastWaveSnap = snap.phase === 'wave' ? snap : null;

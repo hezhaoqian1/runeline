@@ -2129,6 +2129,8 @@ export class BattleScene extends Phaser.Scene {
     const maxStatusSprites = isLow ? 16 : isMed ? 48 : highDensity ? 96 : 400;
     const maxEffectRims = computeEnemyRimBudget(this.quality, enemyCount);
     const maxSetupMarks = isLow ? 6 : isMed ? 14 : 24;
+    const maxRegularBars = highDensity ? (isLow ? 50 : isMed ? 80 : 120) : enemyCount;
+    let regularBarCount = 0;
     const maxChargeWakes = isLow ? 4 : 8;
     const maxBannerAuras = isLow ? 2 : 6;
 
@@ -2267,33 +2269,38 @@ export class BattleScene extends Phaser.Scene {
       }
 
       if (e.hp < e.maxHp || e.shield > 0 || e.isBoss || e.isElite || isBrute) {
-        const hpRatio = Math.max(0, Math.min(1, e.hp / e.maxHp));
-        // On dense 150+ enemy swarms, omit outer bar frames & thin armor micro-bars on regular trash mobs to cut Graphics fillRect geometry nearly in half
-        if ((!denseLow && enemyCount <= 150) || isMajor || e.dangerRatio >= LEAK_DANGER_RATIO) {
-          this.barBgBuf.push(barX - 1, barY - 1, barW + 2, barH + 2);
-        }
+        const isPriorityBar =
+          isMajor || isBrute || e.dangerRatio >= LEAK_DANGER_RATIO || e.bossTelegraphTimer > 0;
+        if (isPriorityBar || regularBarCount < maxRegularBars) {
+          if (!isPriorityBar) regularBarCount += 1;
+          const hpRatio = Math.max(0, Math.min(1, e.hp / e.maxHp));
+          // On dense 150+ enemy swarms, omit outer bar frames & thin armor micro-bars on regular trash mobs to cut Graphics fillRect geometry nearly in half
+          if ((!denseLow && enemyCount <= 150) || isMajor || e.dangerRatio >= LEAK_DANGER_RATIO) {
+            this.barBgBuf.push(barX - 1, barY - 1, barW + 2, barH + 2);
+          }
 
-        const hpFillW = Math.max(0.5, barW * hpRatio);
-        if (e.dangerRatio >= LEAK_DANGER_RATIO || e.bossTelegraphTimer > 0) {
-          this.barDangerBuf.push(barX, barY, hpFillW, barH);
-        } else if (e.isBoss) {
-          this.barBossBuf.push(barX, barY, hpFillW, barH);
-        } else if (hasExecMut && hpRatio <= 0.45) {
-          this.barExecBuf.push(barX, barY, hpFillW, barH);
-        } else {
-          this.barNormBuf.push(barX, barY, hpFillW, barH);
-        }
+          const hpFillW = Math.max(0.5, barW * hpRatio);
+          if (e.dangerRatio >= LEAK_DANGER_RATIO || e.bossTelegraphTimer > 0) {
+            this.barDangerBuf.push(barX, barY, hpFillW, barH);
+          } else if (e.isBoss) {
+            this.barBossBuf.push(barX, barY, hpFillW, barH);
+          } else if (hasExecMut && hpRatio <= 0.45) {
+            this.barExecBuf.push(barX, barY, hpFillW, barH);
+          } else {
+            this.barNormBuf.push(barX, barY, hpFillW, barH);
+          }
 
-        if (e.shield > 0 && e.maxShield > 0) {
-          const shRatio = Math.max(0, Math.min(1, e.shield / e.maxShield));
-          this.barShieldBuf.push(barX, barY - 4, Math.max(1, barW * shRatio), 3);
-        }
+          if (e.shield > 0 && e.maxShield > 0) {
+            const shRatio = Math.max(0, Math.min(1, e.shield / e.maxShield));
+            this.barShieldBuf.push(barX, barY - 4, Math.max(1, barW * shRatio), 3);
+          }
 
-        if (
-          e.effectiveArmor > 0 &&
-          ((!highDensity && !denseLow && enemyCount <= 150 && !(isMed && enemyCount > 100)) || isMajor)
-        ) {
-          this.barArmorBuf.push(barX, barY + barH + 1, barW * 0.45, 2.2);
+          if (
+            e.effectiveArmor > 0 &&
+            ((!highDensity && !denseLow && enemyCount <= 150 && !(isMed && enemyCount > 100)) || isMajor)
+          ) {
+            this.barArmorBuf.push(barX, barY + barH + 1, barW * 0.45, 2.2);
+          }
         }
       }
     }
