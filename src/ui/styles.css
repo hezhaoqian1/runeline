@@ -3131,8 +3131,29 @@ body {
   color: var(--ink-muted);
 }
 
+.codex-hero-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 3px 6px;
+}
+
+.codex-hero-chips {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.codex-hero-chips .terrain-chip,
+.codex-hero-chips .reward-role-chip {
+  font-size: 0.96em;
+}
+
 .codex-ult {
-  font-size: 0.78em;
+  font-size: 0.75em;
+  line-height: 1.35;
   color: var(--ink);
   font-weight: 700;
 }
@@ -3140,6 +3161,16 @@ body {
 .codex-ult.muted {
   color: var(--ink-muted);
   font-weight: 400;
+}
+
+.codex-hero-passive {
+  font-size: 0.72em;
+  line-height: 1.32;
+  color: #4a4136;
+}
+
+.codex-hero-passive.muted {
+  color: var(--ink-muted);
 }
 
 .codex-cond {
@@ -3372,6 +3403,10 @@ body {
   grid-template-columns: 0.92fr 1.18fr;
   gap: 10px;
   align-items: start;
+}
+
+.settings-backup-section {
+  grid-column: 1 / -1;
 }
 
 .settings-section {
@@ -4082,6 +4117,40 @@ body {
   border: 1px solid rgba(130, 117, 96, 0.28);
 }
 
+.enemy-stat-pill.tier-cleared {
+  background: rgba(31, 138, 140, 0.16);
+  color: #125859;
+  border-color: rgba(31, 138, 140, 0.45);
+}
+
+.enemy-stat-pill.tier-todo {
+  background: rgba(54, 46, 36, 0.05);
+  color: var(--ink-muted);
+  border-color: rgba(130, 117, 96, 0.22);
+}
+
+.map-leyline-callout {
+  font-size: 0.75em;
+  line-height: 1.4;
+  padding: 4px 7px;
+  border-radius: 5px;
+  background: rgba(200, 138, 28, 0.1);
+  border-left: 3px solid var(--rune-gold);
+  color: #5e3b09;
+}
+
+.map-leyline-callout.color-cyan {
+  background: rgba(31, 138, 140, 0.1);
+  border-left-color: var(--rune-cyan);
+  color: #135355;
+}
+
+.map-leyline-callout.color-vermilion {
+  background: rgba(197, 66, 44, 0.1);
+  border-left-color: var(--rune-vermilion);
+  color: #7c2718;
+}
+
 .enemy-mech-text {
   font-size: 0.79em;
   line-height: 1.45;
@@ -4199,6 +4268,29 @@ body {
   background: #faf3e4;
   border-style: dashed;
   border-color: #b49b72;
+}
+
+.ach-card.locked.near-complete {
+  background: linear-gradient(180deg, #fffaf0, #f7ecd2);
+  border-style: solid;
+  border-color: #c88a1c;
+}
+
+.ach-near-badge {
+  font-size: 0.72em;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(200, 138, 28, 0.2);
+  border: 1px solid rgba(200, 138, 28, 0.58);
+  color: #7a4900;
+  white-space: nowrap;
+}
+
+.ach-near-badge.ready-claim {
+  background: rgba(31, 138, 140, 0.16);
+  border-color: rgba(31, 138, 140, 0.52);
+  color: #125859;
 }
 
 .ach-head {
@@ -4413,6 +4505,35 @@ body {
   display: none;
 }
 
+.replay-marker-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.92em;
+  font-weight: 700;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.replay-marker-legend.hidden {
+  display: none;
+}
+
+.rm-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.rm-dot.boss {
+  color: #c88a1c;
+}
+
+.rm-dot.problem {
+  color: #c53425;
+}
+
 .replay-bar-time {
   margin-left: auto;
   font-family: Consolas, monospace;
@@ -4432,11 +4553,19 @@ body {
 .replay-timeline {
   position: relative;
   flex: 1 1 auto;
-  height: 16px;
+  height: 18px;
   display: flex;
   align-items: center;
   cursor: pointer;
   padding: 0 2px;
+  touch-action: none;
+  user-select: none;
+  border-radius: 4px;
+}
+
+.replay-timeline:focus-visible {
+  outline: 2px solid var(--rune-cyan);
+  outline-offset: 2px;
 }
 
 .replay-timeline::before {
@@ -4472,9 +4601,11 @@ body {
   pointer-events: none;
 }
 
-.replay-timeline:hover .replay-timeline-thumb {
+.replay-timeline:hover .replay-timeline-thumb,
+.replay-timeline:focus-visible .replay-timeline-thumb,
+.replay-timeline.scrubbing .replay-timeline-thumb {
   border-color: var(--rune-gold);
-  transform: translate(-50%, -50%) scale(1.12);
+  transform: translate(-50%, -50%) scale(1.16);
 }
 
 .replay-timeline-markers {
@@ -6081,6 +6212,19 @@ body {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .settings-main-section {
+    order: 1;
+  }
+
+  .settings-backup-section {
+    grid-column: auto;
+    order: 2;
+  }
+
+  .settings-keybinds-section {
+    order: 3;
+  }
+
   .draft-grid {
     grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   }
@@ -6630,6 +6774,7 @@ body {
     order: -1;
     flex: 1 0 100%;
     min-width: 100%;
+    height: 26px;
     margin: 2px 0;
   }
 }

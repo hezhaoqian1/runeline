@@ -568,6 +568,19 @@ export interface DraftCandidatePreview {
   readonly fitCue: DraftCandidateFitCue | null;
 }
 
+export function getHeroConciseSummary(heroId: HeroId): {
+  readonly role: string;
+  readonly ultShort: string;
+  readonly concisePassive: string;
+} {
+  const s = HERO_CARD_SUMMARY[heroId];
+  return {
+    role: s.role,
+    ultShort: s.ultShort,
+    concisePassive: HERO_CONCISE_PASSIVE[heroId],
+  };
+}
+
 export function recommendedTerrainType(heroId: HeroId): TerrainType {
   const terrains: readonly TerrainType[] = ['highland', 'choke', 'spring'];
   for (const t of terrains) {

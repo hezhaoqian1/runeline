@@ -787,7 +787,7 @@ class RunelineApp {
       onReplayJumpProblemWave: () => this.jumpReplayProblemOrBossWave(),
       onReplayJumpToTick: (tick, wave) => this.jumpReplayToWaveTick(tick, wave),
       onReplayRestart: () => this.restartReplay(),
-      onReplaySeekRatio: (ratio) => this.seekReplayRatio(ratio),
+      onReplaySeekRatio: (ratio, preserveFocus) => this.seekReplayRatio(ratio, preserveFocus),
       onReplayCopyCode: () => this.copyActiveReplayShareCode(),
       onReplayCopyLink: () => this.copyActiveReplayShareLink(),
       onReplayToggleAnalytics: () => {
@@ -2535,9 +2535,11 @@ class RunelineApp {
     this.syncReplayVisuals(res.events, 0);
   }
 
-  private seekReplayRatio(ratio: number): void {
+  private seekReplayRatio(ratio: number, preserveFocus = false): void {
     if (!this.replayPlayer) return;
-    this.blurActiveElement();
+    if (!preserveFocus) {
+      this.blurActiveElement();
+    }
     this.audio.unlock();
     const totalTicks = this.replayPlayer.getState().totalTicks;
     const targetTick = Math.round(Math.max(0, Math.min(1, ratio)) * totalTicks);

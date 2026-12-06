@@ -188,4 +188,18 @@ describe('M15-3: Hotkey cheatsheet overlay & high-contrast shape symbols', () =>
     expect(onHtml).toContain('高对比符号 (◆▲●)：开');
     expect(onHtml).toContain('data-action="settings-toggle-a11y" aria-pressed="true"');
   });
+
+  it('M18-14: renders dedicated settings-main / keybinds / backup sections for clean responsive layout', () => {
+    const html = renderSettingsModalBody({
+      open: true,
+      settings: defaultSettings(),
+      capturingAction: null,
+      statusMessage: '',
+      backupSummary: { totalRuns: 12, codexDiscovered: 45, codexTotal: 101, achievementsUnlocked: 10 },
+    });
+    expect(html).toContain('class="settings-section settings-main-section"');
+    expect(html).toContain('class="settings-section settings-keybinds-section"');
+    expect(html).toContain('class="settings-section settings-backup-section"');
+    expect(html).toContain('12 局 · 图鉴 45/101');
+  });
 });

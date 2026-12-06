@@ -65,7 +65,7 @@ export function renderSettingsModalBody(state: SettingsModalViewState): string {
   return `
     ${statusHtml}
     <div class="settings-grid">
-      <section class="settings-section">
+      <section class="settings-section settings-main-section">
         <div class="settings-section-head">
           <h3>声音与动态配乐</h3>
           <span class="settings-val-badge settings-bgm-mood-badge${settings.bgmMuted ? ' muted' : ''}" data-role="settings-bgm-mood">${escapeHtml(moodLabel)}</span>
@@ -138,7 +138,7 @@ export function renderSettingsModalBody(state: SettingsModalViewState): string {
         ${renderPwaSectionHtml(state.pwa)}
       </section>
 
-      <section class="settings-section">
+      <section class="settings-section settings-keybinds-section">
         <div class="settings-section-head">
           <h3>快捷键自定义</h3>
           <button class="hud-btn mini-btn" type="button" data-action="settings-reset-keys">恢复默认按键</button>
@@ -147,6 +147,9 @@ export function renderSettingsModalBody(state: SettingsModalViewState): string {
         <div class="keybind-grid">
           ${keyRowsHtml}
         </div>
+      </section>
+
+      <section class="settings-section settings-backup-section">
         ${renderBackupSectionHtml(state.backupSummary)}
       </section>
     </div>
@@ -158,7 +161,7 @@ function renderBackupSectionHtml(summary?: SettingsBackupSummary): string {
     ? `${summary.totalRuns} 局 · 图鉴 ${summary.codexDiscovered}/${summary.codexTotal}`
     : '含图鉴、成就与按键';
   return `
-        <div class="settings-section-head spaced">
+        <div class="settings-section-head">
           <h3>存档备份与迁移</h3>
           <span class="settings-val-badge" data-role="settings-backup-badge">${escapeHtml(badgeLabel)}</span>
         </div>

@@ -247,7 +247,7 @@ export interface HudCallbacks {
   readonly onReplayJumpProblemWave: () => void;
   readonly onReplayJumpToTick: (tick: number, wave: number) => void;
   readonly onReplayRestart: () => void;
-  readonly onReplaySeekRatio: (ratio: number) => void;
+  readonly onReplaySeekRatio: (ratio: number, preserveFocus?: boolean) => void;
   readonly onReplayCopyCode: () => void;
   readonly onReplayCopyLink: () => void;
   readonly onReplayToggleAnalytics: () => void;
@@ -549,6 +549,7 @@ export class HudController {
   private readonly replayJumpProblemBtn: HTMLButtonElement;
   private readonly replayTimelineEl: HTMLElement;
   private readonly replayTimelineMarkersEl: HTMLElement;
+  private readonly replayMarkerLegendEl: HTMLElement;
   private readonly replayTimelineFillEl: HTMLElement;
   private readonly replayTimelineThumbEl: HTMLElement;
   private readonly replayAnalyticsBtn: HTMLButtonElement;
@@ -590,6 +591,11 @@ export class HudController {
   private lastReplayMarkersKey = '';
   private lastReplayAnalyticsKey = '';
   private lastReplayAnalyticsTick = -1;
+  private replayScrubbing = false;
+  private replayScrubPointerId: number | null = null;
+  private lastReplayProgressRatio = 0;
+  private lastReplayElapsedSec = 0;
+  private lastReplayTotalSec = 0;
   private lastSettingsStructKey = '';
   private lastCustomKey = '';
   private lastCustomStructKey = '';
@@ -696,6 +702,7 @@ export class HudController {
           <span class="replay-bar-action" data-role="replay-action"></span>
           <span class="replay-bar-hash hidden" data-role="replay-hash"></span>
           <span class="replay-bar-notice hidden" data-role="replay-notice"></span>
+          <span class="replay-marker-legend hidden" data-role="replay-marker-legend"></span>
           <span class="replay-bar-time" data-role="replay-time">00:00 / 00:00</span>
         </div>
         <div class="replay-version-warn hidden" data-role="replay-version-warn" role="status"></div>
@@ -705,7 +712,7 @@ export class HudController {
           <button class="hud-btn mini-btn" type="button" data-action="replay-next-wave" title="跳至下一波开战 [→ / N]">⏭ 下一波</button>
           <button class="hud-btn mini-btn hidden" type="button" data-action="replay-jump-problem"></button>
           <button class="hud-btn mini-btn" type="button" data-action="replay-restart" title="从头播放 [R]">↻ 重播</button>
-          <div class="replay-timeline" data-role="replay-timeline" role="slider" aria-label="回放进度条" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0" title="点击进度条任意位置跳转">
+          <div class="replay-timeline" data-role="replay-timeline" role="slider" aria-label="回放进度条" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0" title="点击或拖动进度条跳转（方向键 ←/→ 微调）">
             <div class="replay-timeline-fill" data-role="replay-timeline-fill"></div>
             <div class="replay-timeline-markers" data-role="replay-timeline-markers"></div>
             <div class="replay-timeline-thumb" data-role="replay-timeline-thumb"></div>
@@ -1033,6 +1040,7 @@ export class HudController {
     this.replayJumpProblemBtn = root.querySelector('[data-action="replay-jump-problem"]') as HTMLButtonElement;
     this.replayTimelineEl = root.querySelector('[data-role="replay-timeline"]') as HTMLElement;
     this.replayTimelineMarkersEl = root.querySelector('[data-role="replay-timeline-markers"]') as HTMLElement;
+    this.replayMarkerLegendEl = root.querySelector('[data-role="replay-marker-legend"]') as HTMLElement;
     this.replayTimelineFillEl = root.querySelector('[data-role="replay-timeline-fill"]') as HTMLElement;
     this.replayTimelineThumbEl = root.querySelector('[data-role="replay-timeline-thumb"]') as HTMLElement;
     this.replayAnalyticsBtn = root.querySelector('[data-action="replay-toggle-analytics"]') as HTMLButtonElement;
@@ -1457,12 +1465,104 @@ export class HudController {
               return;
           }
         }
-        const timeline = target.closest<HTMLElement>('[data-role="replay-timeline"]');
-        if (timeline) {
-          const rect = timeline.getBoundingClientRect();
-          const ratio =
-            rect.width > 0 ? Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) : 0;
-          callbacks.onReplaySeekRatio(ratio);
+      },
+      { signal },
+    );
+    const computeTimelineRatio = (clientX: number): number => {
+      const rect = this.replayTimelineEl.getBoundingClientRect();
+      return rect.width > 0 ? Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) : 0;
+    };
+    const previewReplayTimelineVisual = (ratio: number, exactElapsedSec?: number): void => {
+      const clamped = Math.max(0, Math.min(1, ratio));
+      const pct = clamped * 100;
+      this.replayTimelineFillEl.style.width = `${pct.toFixed(2)}%`;
+      this.replayTimelineThumbEl.style.left = `${pct.toFixed(2)}%`;
+      this.replayTimelineEl.setAttribute('aria-valuenow', String(Math.round(pct)));
+      const previewElapsed = exactElapsedSec ?? clamped * this.lastReplayTotalSec;
+      const clockText = `${this.formatReplayClock(previewElapsed)} / ${this.formatReplayClock(this.lastReplayTotalSec)}`;
+      this.replayTimelineEl.setAttribute('aria-valuetext', clockText);
+      this.replayTimeEl.textContent = clockText;
+    };
+    const abortTimelineScrub = (pointerId?: number): void => {
+      if (!this.replayScrubbing) return;
+      if (pointerId !== undefined && this.replayScrubPointerId !== null && pointerId !== this.replayScrubPointerId) {
+        return;
+      }
+      this.replayScrubbing = false;
+      this.replayScrubPointerId = null;
+      this.replayTimelineEl.classList.remove('scrubbing');
+      previewReplayTimelineVisual(this.lastReplayProgressRatio, this.lastReplayElapsedSec);
+      this.lastReplayBarKey = '';
+    };
+    this.replayTimelineEl.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        if (this.replayScrubbing) return;
+        e.preventDefault();
+        this.replayScrubbing = true;
+        this.replayScrubPointerId = e.pointerId;
+        const ratio = computeTimelineRatio(e.clientX);
+        this.replayTimelineEl.classList.add('scrubbing');
+        try {
+          this.replayTimelineEl.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore synthetic pointer events without active capture
+        }
+        previewReplayTimelineVisual(ratio);
+      },
+      { signal },
+    );
+    this.replayTimelineEl.addEventListener(
+      'pointermove',
+      (e) => {
+        if (!this.replayScrubbing) return;
+        if (this.replayScrubPointerId !== null && e.pointerId !== this.replayScrubPointerId) return;
+        if (e.pointerType === 'mouse' && (e.buttons & 1) === 0) {
+          abortTimelineScrub(e.pointerId);
+          return;
+        }
+        previewReplayTimelineVisual(computeTimelineRatio(e.clientX));
+      },
+      { signal },
+    );
+    this.replayTimelineEl.addEventListener(
+      'pointerup',
+      (e) => {
+        if (!this.replayScrubbing) return;
+        if (this.replayScrubPointerId !== null && e.pointerId !== this.replayScrubPointerId) return;
+        const finalRatio = computeTimelineRatio(e.clientX);
+        this.replayScrubbing = false;
+        this.replayScrubPointerId = null;
+        this.replayTimelineEl.classList.remove('scrubbing');
+        try {
+          if (this.replayTimelineEl.hasPointerCapture?.(e.pointerId)) {
+            this.replayTimelineEl.releasePointerCapture(e.pointerId);
+          }
+        } catch {
+          // ignore synthetic pointer events
+        }
+        this.lastReplayBarKey = '';
+        callbacks.onReplaySeekRatio(finalRatio, false);
+      },
+      { signal },
+    );
+    this.replayTimelineEl.addEventListener('pointercancel', (e) => abortTimelineScrub(e.pointerId), { signal });
+    this.replayTimelineEl.addEventListener('lostpointercapture', (e) => abortTimelineScrub(e.pointerId), { signal });
+    this.replayTimelineEl.addEventListener(
+      'keydown',
+      (e) => {
+        const curRatio = Math.max(0, Math.min(1, this.lastReplayProgressRatio));
+        let nextRatio: number | null = null;
+        if (e.key === 'ArrowLeft') nextRatio = Math.max(0, curRatio - 0.05);
+        else if (e.key === 'ArrowRight') nextRatio = Math.min(1, curRatio + 0.05);
+        else if (e.key === 'Home') nextRatio = 0;
+        else if (e.key === 'End') nextRatio = 1;
+        if (nextRatio !== null) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.lastReplayProgressRatio = nextRatio;
+          callbacks.onReplaySeekRatio(nextRatio, true);
         }
       },
       { signal },
@@ -3065,6 +3165,14 @@ export class HudController {
   private renderReplayTheaterBar(snapshot: SimSnapshot, options: HudViewOptions): void {
     const rs = options.replayState;
     if (!rs) {
+      if (this.replayScrubbing) {
+        this.replayScrubbing = false;
+        this.replayScrubPointerId = null;
+        this.replayTimelineEl.classList.remove('scrubbing');
+      }
+      this.lastReplayProgressRatio = 0;
+      this.lastReplayElapsedSec = 0;
+      this.lastReplayTotalSec = 0;
       if (this.lastReplayBarKey !== '') {
         this.lastReplayBarKey = '';
         this.replayBarEl.classList.add('hidden');
@@ -3072,6 +3180,8 @@ export class HudController {
       if (this.lastReplayMarkersKey !== '') {
         this.lastReplayMarkersKey = '';
         this.replayTimelineMarkersEl.innerHTML = '';
+        this.replayMarkerLegendEl.innerHTML = '';
+        this.replayMarkerLegendEl.classList.add('hidden');
       }
       if (this.lastReplayAnalyticsKey !== '') {
         this.lastReplayAnalyticsKey = '';
@@ -3106,10 +3216,16 @@ export class HudController {
     if (key !== this.lastReplayBarKey) {
       this.lastReplayBarKey = key;
 
+      this.lastReplayProgressRatio = rs.progressRatio;
+      this.lastReplayElapsedSec = rs.elapsedSec;
+      this.lastReplayTotalSec = rs.totalSec;
       this.replayBarEl.classList.remove('hidden');
       this.replayLabelEl.textContent = rs.label ? `${rs.label} · ${waveLabel}` : waveLabel;
       this.replayActionEl.textContent = rs.lastActionLabel;
-      this.replayTimeEl.textContent = `${this.formatReplayClock(rs.elapsedSec)} / ${this.formatReplayClock(rs.totalSec)}`;
+      const clockText = `${this.formatReplayClock(rs.elapsedSec)} / ${this.formatReplayClock(rs.totalSec)}`;
+      if (!this.replayScrubbing) {
+        this.replayTimeEl.textContent = clockText;
+      }
 
       if (rs.finished) {
         this.replayHashEl.classList.remove('hidden');
@@ -3169,10 +3285,13 @@ export class HudController {
         this.replayJumpProblemBtn.title = '';
       }
       this.replayAnalyticsBtn.classList.toggle('primary', options.replayAnalyticsOpen);
-      const pct = Math.max(0, Math.min(100, rs.progressRatio * 100));
-      this.replayTimelineFillEl.style.width = `${pct.toFixed(2)}%`;
-      this.replayTimelineThumbEl.style.left = `${pct.toFixed(2)}%`;
-      this.replayTimelineEl.setAttribute('aria-valuenow', String(Math.round(pct)));
+      if (!this.replayScrubbing) {
+        const pct = Math.max(0, Math.min(100, rs.progressRatio * 100));
+        this.replayTimelineFillEl.style.width = `${pct.toFixed(2)}%`;
+        this.replayTimelineThumbEl.style.left = `${pct.toFixed(2)}%`;
+        this.replayTimelineEl.setAttribute('aria-valuenow', String(Math.round(pct)));
+        this.replayTimelineEl.setAttribute('aria-valuetext', clockText);
+      }
     }
 
     const markersKey =
@@ -3183,8 +3302,12 @@ export class HudController {
       this.lastReplayMarkersKey = markersKey;
       if (!timeline || rs.totalTicks <= 0) {
         this.replayTimelineMarkersEl.innerHTML = '';
+        this.replayMarkerLegendEl.innerHTML = '';
+        this.replayMarkerLegendEl.classList.add('hidden');
       } else {
         const markers: string[] = [];
+        let bossMarkerCount = 0;
+        let problemMarkerCount = 0;
         const problemWaveSet = new Set<number>(timeline.problemWaves.map((w) => w.wave));
         for (let i = 0; i < timeline.bossWaves.length; i++) {
           const w = timeline.bossWaves[i]!;
@@ -3193,6 +3316,7 @@ export class HudController {
           markers.push(
             `<span class="replay-marker boss" style="left:${posPct.toFixed(2)}%"></span>`,
           );
+          bossMarkerCount += 1;
         }
         for (let i = 0; i < timeline.problemWaves.length; i++) {
           const w = timeline.problemWaves[i]!;
@@ -3200,8 +3324,18 @@ export class HudController {
           markers.push(
             `<span class="replay-marker problem" style="left:${posPct.toFixed(2)}%"></span>`,
           );
+          problemMarkerCount += 1;
         }
         this.replayTimelineMarkersEl.innerHTML = markers.join('');
+        const legendParts: string[] = [];
+        if (bossMarkerCount > 0) {
+          legendParts.push('<span class="rm-legend-item"><span class="rm-dot boss">●</span>首领</span>');
+        }
+        if (problemMarkerCount > 0) {
+          legendParts.push('<span class="rm-legend-item"><span class="rm-dot problem">●</span>漏怪</span>');
+        }
+        this.replayMarkerLegendEl.innerHTML = legendParts.join('');
+        this.replayMarkerLegendEl.classList.toggle('hidden', legendParts.length === 0);
       }
     }
 

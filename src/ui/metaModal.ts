@@ -43,6 +43,11 @@ import {
   type ReplayJsonVerifyResult,
   type RunMode,
 } from '../meta/storage';
+import {
+  getHeroConciseSummary,
+  recommendedTerrainLabel,
+  recommendedTerrainType,
+} from './rewardPreview';
 
 export type MetaTab = 'records' | 'unlocks' | 'replay';
 export type CodexSubTab =
@@ -506,10 +511,15 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
         const discBadge = entry.discovered
           ? '<span class="codex-badge discovered">★ 已点亮</span>'
           : '<span class="codex-badge undisc">未点亮</span>';
-        const tooltip = `${def.name}（${def.title} · ${def.tags.join('/')}）\n被动·${def.passiveName}：${def.passiveDesc}\n大招·${def.ultName}：${def.ultDesc}`;
+        const recTerrain = recommendedTerrainType(entry.id);
+        const recTerrainLabel = recommendedTerrainLabel(entry.id);
+        const concise = getHeroConciseSummary(entry.id);
+        const tooltip = `${def.name}（${def.title} · ${def.tags.join('/')} · 宜${recTerrainLabel}）\n被动·${def.passiveName}：${def.passiveDesc}\n大招·${def.ultName}：${def.ultDesc}`;
         const condLine = entry.unlocked
-          ? `<div class="codex-ult">大招·${def.ultName}</div>`
-          : `<div class="codex-ult muted">大招·${def.ultName}</div>
+          ? `<div class="codex-ult">${escapeHtml(concise.ultShort)}</div>
+             <div class="codex-hero-passive">${escapeHtml(concise.concisePassive)}</div>`
+          : `<div class="codex-ult muted">${escapeHtml(concise.ultShort)}</div>
+             <div class="codex-hero-passive muted">${escapeHtml(concise.concisePassive)}</div>
              <div class="codex-cond">免费条件：${entry.milestone?.conditionDesc ?? ''}</div>
              <div class="codex-prog-track"><div class="codex-prog-fill" style="width:${Math.round(entry.progressRatio * 100)}%"></div></div>`;
         const discoverHintHtml = entry.discovered
@@ -532,7 +542,13 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
               <span class="codex-badge ${entry.unlocked ? 'unlocked' : 'locked'}">${badgeText}</span>
             </span>
           </div>
-          <div class="codex-sub">${def.title} · ${def.tags.join('/')}</div>
+          <div class="codex-sub codex-hero-meta">
+            <span>${def.title} · ${def.tags.join('/')}</span>
+            <span class="codex-hero-chips">
+              <span class="terrain-chip terrain-${recTerrain}">宜${recTerrainLabel}</span>
+              <span class="reward-role-chip">${escapeHtml(concise.role)}</span>
+            </span>
+          </div>
           ${condLine}
           ${discoverHintHtml}
           ${actionHtml}
@@ -787,11 +803,11 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
         const tierBadges = ALL_DIFFICULTY_IDS.map((dId) => {
           const d = DIFFICULTY_DEFS[dId];
           const done = clearedTiers.includes(dId);
-          return `<span class="enemy-stat-pill">${escapeHtml(d.tierLabel)}${done ? ' ✓' : ''}</span>`;
+          return `<span class="enemy-stat-pill ${done ? 'tier-cleared' : 'tier-todo'}">${escapeHtml(d.tierLabel)}${done ? ' ✓' : ''}</span>`;
         }).join('');
         const endlessPill =
           bestEndlessWave > 30
-            ? `<span class="enemy-stat-pill">无尽最高 W${bestEndlessWave}</span>`
+            ? `<span class="enemy-stat-pill tier-cleared">无尽最高 W${bestEndlessWave}</span>`
             : '';
         const mapHonorsHtml =
           entry.id === 'mirror_crossing'
@@ -805,7 +821,7 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
           <div class="pact-codex-headline">${escapeHtml(def.tagline)} · ${escapeHtml(meta.layoutStyle)}</div>
           <div class="enemy-stat-row">${tierBadges}${endlessPill}</div>
           <div class="enemy-mech-text">${escapeHtml(meta.terrainFeature)}</div>
-          <div class="codex-sub">飞升地脉·${escapeHtml(ley.name)}：${escapeHtml(ley.shortTag)}</div>
+          <div class="map-leyline-callout color-${ley.color}"><b>飞升地脉·${escapeHtml(ley.name)}：</b>${escapeHtml(ley.shortTag)}</div>
           ${mapHonorsHtml}
           <div class="enemy-counter-box"><b>推荐打法：</b>${escapeHtml(meta.recommendedPlaystyle)}</div>
         </div>`;
@@ -823,14 +839,19 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
       const unlockedCount = achEntries.filter((e) => e.unlocked).length;
       const lockedCount = achEntries.length - unlockedCount;
 
+      const catCountLabel = (cat: AchievementCategory): string => {
+        const list = achEntries.filter((e) => e.def.category === cat);
+        const done = list.filter((e) => e.unlocked).length;
+        return `${ACHIEVEMENT_CATEGORY_LABELS[cat]} (${done}/${list.length})`;
+      };
       const filterPills: ReadonlyArray<{ id: AchievementFilter; label: string }> = [
         { id: 'all', label: `全部 (${achEntries.length})` },
         { id: 'locked', label: `待达成 (${lockedCount})` },
         { id: 'unlocked', label: `已达成 (${unlockedCount})` },
-        { id: 'campaign', label: ACHIEVEMENT_CATEGORY_LABELS.campaign },
-        { id: 'collection', label: ACHIEVEMENT_CATEGORY_LABELS.collection },
-        { id: 'mastery', label: ACHIEVEMENT_CATEGORY_LABELS.mastery },
-        { id: 'endless', label: ACHIEVEMENT_CATEGORY_LABELS.endless },
+        { id: 'campaign', label: catCountLabel('campaign') },
+        { id: 'collection', label: catCountLabel('collection') },
+        { id: 'mastery', label: catCountLabel('mastery') },
+        { id: 'endless', label: catCountLabel('endless') },
       ];
       const filterBarHtml = `<div class="rune-filter-bar" data-role="ach-filter-bar">${filterPills
         .map(
@@ -861,7 +882,15 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
               .map((entry) => {
                 const { def, unlocked, progressText, progressRatio } = entry;
                 const pct = Math.max(0, Math.min(100, Math.round(progressRatio * 100)));
-                return `<div class="ach-card${unlocked ? ' unlocked' : ' locked'}" data-codex-ach="${def.id}" data-unlocked="${unlocked ? '1' : '0'}">
+                const readyClaim = !unlocked && progressRatio >= 1;
+                const nearComplete = !unlocked && progressRatio >= 0.7 && progressRatio < 1;
+                const progressPillHtml = readyClaim
+                  ? '<span class="ach-near-badge ready-claim">条件已满</span>'
+                  : nearComplete
+                    ? `<span class="ach-near-badge">即将达成 ${pct}%</span>`
+                    : '';
+                const statusBadgeLabel = unlocked ? '✓ 已达成' : readyClaim ? '待领奖' : '待达成';
+                return `<div class="ach-card${unlocked ? ' unlocked' : nearComplete || readyClaim ? ' locked near-complete' : ' locked'}" data-codex-ach="${def.id}" data-unlocked="${unlocked ? '1' : '0'}">
                   <div class="ach-head">
                     <div class="ach-title-group">
                       <span class="ach-icon">${escapeHtml(def.icon)}</span>
@@ -869,8 +898,9 @@ export function renderMetaModalBody(state: MetaModalViewState): string {
                       <span class="ach-cat-tag">${escapeHtml(ACHIEVEMENT_CATEGORY_LABELS[def.category])}</span>
                     </div>
                     <span class="codex-head-badges">
+                      ${progressPillHtml}
                       <span class="ach-reward-pill${unlocked ? ' claimed' : ''}">+${def.shardReward} 墨晶</span>
-                      <span class="codex-badge ${unlocked ? 'discovered' : 'undisc'}">${unlocked ? '✓ 已达成' : '待达成'}</span>
+                      <span class="codex-badge ${unlocked ? 'discovered' : 'undisc'}">${statusBadgeLabel}</span>
                     </span>
                   </div>
                   <div class="ach-desc">${escapeHtml(def.desc)}</div>

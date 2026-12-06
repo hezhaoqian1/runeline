@@ -689,4 +689,81 @@ describe('M10-1: Full discovery codex & achievements data layer', () => {
     expect(store.getData().discoveredEnemies).toContain('boss_w30_ink_sovereign');
     expect(store.getData().unlockedAchievements).not.toContain('ach_perfect_100_total');
   });
+
+  it('M18-14: renders hero concise summaries, map leyline callouts, and non-contradictory achievement badges (>=70% near / 100% ready-claim)', () => {
+    const storage = new CountingMemoryStorage();
+    // Seed 75/100 perfect ults (75% -> near-complete) + 5/5 boss interrupts while ach_boss_breaker not yet claimed (100% -> 条件已满 / 待领奖)
+    storage.setItem(
+      META_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        totalRuns: 5,
+        victories: 1,
+        bestWave: 30,
+        bestEndlessWave: 35,
+        bestEndlessByDifficulty: {},
+        bestVictoryHp: 18,
+        totalKills: 900,
+        totalPerfectUlts: 75,
+        totalBossInterrupts: 5,
+        hasThreeStarHero: false,
+        hasSixTierSynergy: false,
+        hasFlawlessVictory: false,
+        bestRunPerfectUlts: 8,
+        bestRunPacts: 1,
+        inkShards: 120,
+        unlockAllOverride: false,
+        unlockedMilestones: [],
+        manualUnlockedHeroes: [],
+        pendingSpotlightHeroes: [],
+        manualUnlockedRunes: [],
+        pendingSpotlightRunes: [],
+        pendingSpotlightDifficulties: [],
+        clearedDifficulties: ['qingya_trail:normal'],
+        discoveredHeroes: ['jinge'],
+        discoveredRunes: [],
+        discoveredEnemies: [],
+        discoveredPacts: [],
+        unlockedAchievements: ['ach_first_blood'],
+        recentRuns: [],
+        dailyRecords: {},
+      }),
+    );
+    const store = new MetaProgressStore(storage);
+    const baseView = (codexSubTab: 'heroes' | 'maps' | 'achievements') => ({
+      open: true,
+      activeTab: 'unlocks' as const,
+      codexSubTab,
+      runeFilter: 'all' as const,
+      achievementFilter: 'all' as const,
+      runMode: 'standard' as const,
+      todayDailyDate: '2026-12-06',
+      dailySeed: getDailyChallengeSeed('2026-12-06'),
+      metaData: store.getData(),
+      unlockedHeroCount: store.getUnlockedHeroes().length,
+      unlockedRuneCount: store.getUnlockedRunes().length,
+      activeHeroPoolCount: store.getUnlockedHeroes().length,
+      activeRunePoolCount: store.getUnlockedRunes().length,
+      verifiedRunStatuses: {},
+      replayVerifyResult: null,
+    });
+
+    const heroesHtml = renderMetaModalBody(baseView('heroes'));
+    expect(heroesHtml).toContain('codex-hero-meta');
+    expect(heroesHtml).toContain('codex-hero-passive');
+    expect(heroesHtml).toContain('terrain-chip terrain-highland');
+    expect(heroesHtml).toContain('宜高台');
+
+    const mapsHtml = renderMetaModalBody(baseView('maps'));
+    expect(mapsHtml).toContain('enemy-stat-pill tier-cleared');
+    expect(mapsHtml).toContain('enemy-stat-pill tier-todo');
+    expect(mapsHtml).toContain('map-leyline-callout color-');
+
+    const achHtml = renderMetaModalBody(baseView('achievements'));
+    expect(achHtml).toMatch(/战役征途 \(\d+\/\d+\)/);
+    expect(achHtml).toContain('即将达成 75%');
+    expect(achHtml).toContain('条件已满');
+    expect(achHtml).toContain('待领奖');
+    expect(achHtml).not.toContain('即将达成 100%');
+  });
 });
