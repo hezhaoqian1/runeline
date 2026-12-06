@@ -651,4 +651,45 @@ describe('Block 32: v13 Headless Bot Calibration (Frost/Bastion Boss DPS, Rune-E
         scoreRuneForArchetype('rune_spring_surge', blade, qySnap2),
     ).toBeCloseTo(0, 6);
   });
+
+  it('Block 36b: leyline_mirror_tide favors shatter/burst/paired-synergy payoff (+7) over redundant rune_spring_surge (0)', () => {
+    const mirrorInk = new RunelineSim(20263601, {
+      mapId: 'mirror_crossing',
+      difficulty: 'ink_tribulation',
+      waveSet: 'm1_full',
+      startWave: 5,
+      enableDraft: false,
+      enableRewards: false,
+      starterHeroes: ['chizhu', 'luodun', 'linyan'],
+    }).getSnapshot();
+    const mirrorNormal = new RunelineSim(20263601, {
+      mapId: 'mirror_crossing',
+      difficulty: 'normal',
+      waveSet: 'm1_full',
+      startWave: 5,
+      enableDraft: false,
+      enableRewards: false,
+      starterHeroes: ['chizhu', 'luodun', 'linyan'],
+    }).getSnapshot();
+    const flame = BUILD_ARCHETYPES.flame_choke;
+
+    for (const rid of [
+      'rune_ink_breaker',
+      'rune_perfect_echo',
+      'rune_crit_edge',
+      'rune_combo_chain',
+      'rune_mirror_harmony',
+      'rune_boss_slayer',
+      'rune_ult_power',
+    ] as const) {
+      expect(
+        scoreRuneForArchetype(rid, flame, mirrorInk) -
+          scoreRuneForArchetype(rid, flame, mirrorNormal),
+      ).toBeCloseTo(7, 6);
+    }
+    expect(
+      scoreRuneForArchetype('rune_spring_surge', flame, mirrorInk) -
+        scoreRuneForArchetype('rune_spring_surge', flame, mirrorNormal),
+    ).toBeCloseTo(0, 6);
+  });
 });

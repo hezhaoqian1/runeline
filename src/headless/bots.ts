@@ -646,14 +646,18 @@ export function scoreRuneForArchetype(
       score += 7;
     }
   } else if (ley === 'leyline_mirror_tide') {
+    // Map #5 already provides 4 springs + 10 cross-bank energy per Perfect Ult:
+    // favor shatter, burst, Boss-slayer & paired-synergy payoff over redundant rune_spring_surge.
     if (
-      runeId === 'rune_spring_surge' ||
       runeId === 'rune_ink_breaker' ||
       runeId === 'rune_perfect_echo' ||
       runeId === 'rune_crit_edge' ||
-      runeId === 'rune_combo_chain'
+      runeId === 'rune_combo_chain' ||
+      runeId === 'rune_mirror_harmony' ||
+      runeId === 'rune_boss_slayer' ||
+      runeId === 'rune_ult_power'
     ) {
-      score += 8;
+      score += 7;
     }
   }
 
