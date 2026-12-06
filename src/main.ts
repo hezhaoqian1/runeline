@@ -63,7 +63,6 @@ import {
   type KeyAction,
 } from './meta/settings';
 import {
-  CURRENT_BALANCE_VERSION,
   MetaProgressStore,
   ReplayPlayer,
   decodeReplayShareInput,
@@ -720,8 +719,8 @@ class RunelineApp {
       onVerifyRecordedRun: (runId) => {
         const run = this.meta.getData().recentRuns.find((r) => r.id === runId);
         if (!run) return;
-        const res = RunelineSim.verifyReplay(run.replay, run.stateHash);
         const runBalanceVersion = resolveBalanceVersion(run.balanceVersion);
+        const res = RunelineSim.verifyReplay(run.replay, run.stateHash, runBalanceVersion);
         const versionNotice = formatBalanceVersionNotice(runBalanceVersion);
         const pruned: Record<string, VerifiedRunBadge> = {};
         const validIds = new Set(this.meta.getData().recentRuns.map((r) => r.id));
@@ -775,7 +774,11 @@ class RunelineApp {
       onExportCurrentRunCard: () => this.exportCurrentRunCard(),
       onVerifyCurrentRun: () => {
         const hash = this.sim.getStateHash();
-        const res = RunelineSim.verifyReplay(this.sim.exportReplay(), hash);
+        const res = RunelineSim.verifyReplay(
+          this.sim.exportReplay(),
+          hash,
+          this.sim.getBalanceVersion(),
+        );
         this.endReplayStatus = res.ok
           ? `✓ 比特级重放一致 (#${res.stateHash.slice(0, 8)})`
           : `✗ 校验失败：${res.error ?? ''}`;
@@ -1226,6 +1229,7 @@ class RunelineApp {
       snapshot: curSnap,
       stateHash: this.sim.getStateHash(),
       replay,
+      balanceVersion: this.sim.getBalanceVersion(),
       ...(this.endlessContinuationBase ? { endlessContinuationBase: this.endlessContinuationBase } : {}),
     });
     if (saved) {
@@ -1252,7 +1256,10 @@ class RunelineApp {
 
     const snap = restored.sim.getSnapshot();
     this.sim = restored.sim;
-    this.liveTimeline = collectTimelineFromReplay(record.replay).collector;
+    this.liveTimeline = collectTimelineFromReplay(
+      restored.record.replay,
+      restored.record.balanceVersion ?? restored.sim.getBalanceVersion(),
+    ).collector;
     this.endModalTimeline = null;
     this.runMode = record.mode;
     this.todayDailyDate = getDailyChallengeDateKey();
@@ -1809,7 +1816,7 @@ class RunelineApp {
   private tryEncodeShareCode(
     replay: SimReplay,
     stateHash: string,
-    balanceVersion = CURRENT_BALANCE_VERSION,
+    balanceVersion?: number,
   ): { ok: true; code: string } | { ok: false; error: string } {
     try {
       return { ok: true, code: encodeReplayShareCode(replay, stateHash, balanceVersion) };
@@ -2096,7 +2103,10 @@ class RunelineApp {
     const activePlayer = this.replayPlayer;
     const rep = activePlayer.getReplay();
     const st = activePlayer.getState();
-    const hash = st.expectedHash ?? st.finalHash ?? RunelineSim.verifyReplay(rep).stateHash;
+    const hash =
+      st.expectedHash ??
+      st.finalHash ??
+      RunelineSim.verifyReplay(rep, undefined, st.balanceVersion).stateHash;
     const encoded = this.tryEncodeShareCode(rep, hash, st.balanceVersion);
     if (!encoded.ok) {
       this.audio.playInvalid();
@@ -2167,7 +2177,11 @@ class RunelineApp {
     }
     const compactCode = encoded.code;
     this.audio.playSwap();
-    const rawVerify = RunelineSim.verifyReplay(decoded.bundle.replay, decoded.bundle.stateHash);
+    const rawVerify = RunelineSim.verifyReplay(
+      decoded.bundle.replay,
+      decoded.bundle.stateHash,
+      replayBalanceVersion,
+    );
     const versionNotice = formatBalanceVersionNotice(replayBalanceVersion);
     this.replayVerifyResult = {
       ...rawVerify,
@@ -2304,7 +2318,7 @@ class RunelineApp {
       rep,
       hash,
       label,
-      CURRENT_BALANCE_VERSION,
+      this.sim.getBalanceVersion(),
       initialSeekTick,
       initialWaveNumber,
       precomputed,
@@ -2361,7 +2375,7 @@ class RunelineApp {
     replay: SimReplay,
     expectedHash: string | undefined,
     label: string,
-    balanceVersion = CURRENT_BALANCE_VERSION,
+    balanceVersion?: number,
     initialSeekTick?: number,
     initialWaveNumber?: number,
     precomputedTimeline?: ReplayTimelineSummary | null,

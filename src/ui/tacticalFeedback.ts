@@ -224,11 +224,11 @@ export function describeActiveMapLeylineForSlot(
     const onTerrain = slotDef.terrain === 'spring' && Boolean(hero);
     return onTerrain
       ? {
-          text: `✦ 地脉·${leyline.name}生效：泉眼回能+24% · 控时+15% · 受控/起手目标+22%伤`,
+          text: `✦ 地脉·${leyline.name}生效：泉眼回能+24% · 控时+15% · 受控/起手目标+22%伤/+30%碎盾`,
           tone: 'active',
         }
       : {
-          text: `地脉·${leyline.name}：换入泉眼位回能+24%/控时+15%（全队对受控/起手+22%伤）`,
+          text: `地脉·${leyline.name}：换入泉眼位回能+24%/控时+15%（全队对受控/起手+22%伤/+30%碎盾）`,
           tone: 'info',
         };
   }
