@@ -1,12 +1,73 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ENEMY_DEFS,
   RUNE_DEFS,
   RunelineSim,
+  type EnemyState,
   type RewardChoice,
   type RuneId,
   type SimSnapshot,
+  type UltPreview,
 } from '../../src/sim';
 import { pickRecommendedReward } from '../../src/ui/rewardPreview';
+import { evaluateLiveUltTactics } from '../../src/ui/tacticalFeedback';
+
+function makeEnemy(overrides: Partial<EnemyState> = {}): EnemyState {
+  return {
+    id: 701,
+    type: 'ink_runner',
+    x: 420,
+    y: 260,
+    angle: 0,
+    progress: 180,
+    dangerRatio: 0.3,
+    hp: 300,
+    maxHp: 300,
+    shield: 0,
+    maxShield: 0,
+    speed: 65,
+    armor: 5,
+    effectiveArmor: 5,
+    leakDamage: 1,
+    radius: 14,
+    isFlying: false,
+    isStealth: false,
+    revealedTimer: 0,
+    isElite: false,
+    isBoss: false,
+    hasteTimer: 0,
+    bossTelegraphTimer: 0,
+    bossSkillName: '',
+    slowRatio: 0,
+    slowTimer: 0,
+    freezeTimer: 0,
+    burnDps: 0,
+    burnTimer: 0,
+    armorBreakTimer: 0,
+    vulnRatio: 0,
+    vulnTimer: 0,
+    ultSetupTimer: 0,
+    ...overrides,
+  };
+}
+
+function makePreview(overrides: Partial<UltPreview> & { slotIndex: number }): UltPreview {
+  return {
+    heroId: 'chizhu',
+    x: 420,
+    y: 260,
+    radius: 130,
+    hitCount: 3,
+    effectiveHitCount: 3,
+    comboCount: 0,
+    maxDangerRatio: 0.35,
+    grade: 'good',
+    damageMult: 1.0,
+    refundEnergy: 0,
+    label: '常规施放',
+    ...overrides,
+  };
+}
 
 describe('R10 Quality Audit Regressions (5 P1s + P2 parity)', () => {
   it('[R10 P1-1] Ascension energy saturation favors payoff runes (rare & common rune_vanguard_oath) over rune_echo_reservoir', () => {
@@ -78,5 +139,107 @@ describe('R10 Quality Audit Regressions (5 P1s + P2 parity)', () => {
       makeRuneChoice(2, 'rune_wave_charge'),
     ];
     expect(pickRecommendedReward(offer4, saturatedSnap)).toBeNull();
+  });
+
+  it('[R10 P1-2] evaluateLiveUltTactics honors 0.5 summon weight and chizhu 0.25s detonation fuse for isComboPayoff', () => {
+    const sim = new RunelineSim(10002, {
+      mapId: 'qingya_trail',
+      difficulty: 'ink_tribulation',
+      starterHeroes: ['jinge', 'chizhu', 'linyan'],
+    });
+    const base = sim.getSnapshot();
+
+    // (a) 2 primed summons (isSummon: true -> effectiveComboCount = 1.0 < 2) must NOT trigger isComboPayoff
+    const summonSnap: SimSnapshot = {
+      ...base,
+      phase: 'wave',
+      enemies: [
+        makeEnemy({ id: 1, ultSetupTimer: 2.5, isSummon: true }),
+        makeEnemy({ id: 2, ultSetupTimer: 2.5, isSummon: true }),
+        makeEnemy({ id: 3, ultSetupTimer: 0, dangerRatio: 0.85 }),
+      ],
+    };
+    const summonPreview = makePreview({
+      slotIndex: 0,
+      heroId: 'jinge',
+      grade: 'perfect',
+      hitCount: 3,
+      effectiveHitCount: 2.0,
+      comboCount: 2,
+      effectiveComboCount: 1.0,
+    });
+    const summonTactics = evaluateLiveUltTactics(summonSnap, summonPreview);
+    expect(summonTactics.isComboPayoff).toBe(false);
+
+    // (b) chizhu 0.25s delay: primed Boss with ultSetupTimer = 0.20s (<= 0.25s) + 1 mob with ultSetupTimer = 1.0s
+    // does NOT qualify as hasBossCombo or effectiveComboCount >= 2!
+    const chizhuSnap: SimSnapshot = {
+      ...base,
+      phase: 'wave',
+      enemies: [
+        makeEnemy({
+          id: 10,
+          type: 'boss_w5_rocklord',
+          isBoss: true,
+          bossSkillName: ENEMY_DEFS.boss_w5_rocklord.bossSkillName ?? '石甲震山',
+          ultSetupTimer: 0.2,
+        }),
+        makeEnemy({ id: 11, ultSetupTimer: 1.0 }),
+      ],
+    };
+    const chizhuPreview = makePreview({
+      slotIndex: 1,
+      heroId: 'chizhu',
+      grade: 'good',
+      hitCount: 2,
+      effectiveHitCount: 2,
+      comboCount: 1,
+      effectiveComboCount: 1,
+    });
+    const chizhuTactics = evaluateLiveUltTactics(chizhuSnap, chizhuPreview);
+    expect(chizhuTactics.isComboPayoff).toBe(false);
+  });
+
+  it('[R10 Observability] live RunelineSim populates read-only EnemyState.isSummon and UltPreview.effectiveComboCount', () => {
+    const sim = new RunelineSim(10005, {
+      mapId: 'qingya_trail',
+      difficulty: 'ink_tribulation',
+      waveSet: 'm1_full',
+      startWave: 9, // 招魂鬼幡 (scroll_summoner spawns isSummon: true minions)
+      starterHeroes: ['jinge', 'yanzhui', 'chizhu'],
+      starterRunes: ['rune_wave_charge', 'rune_spring_surge'],
+      bonusTagCounts: { 星: 4 },
+    });
+
+    sim.issueCommand({ type: 'start_wave' });
+
+    let sawNonSummon = false;
+    let sawSummon = false;
+    let sawPreview = false;
+    for (let step = 0; step < 60 && !(sawNonSummon && sawSummon && sawPreview); step++) {
+      sim.step(20);
+      const snap = sim.getSnapshot();
+      const renderSnap = sim.getRenderSnapshot();
+      if (snap.enemies.some((e) => e.isSummon === false) && renderSnap.enemies.some((e) => e.isSummon === false)) {
+        sawNonSummon = true;
+      }
+      if (snap.enemies.some((e) => e.isSummon === true) && renderSnap.enemies.some((e) => e.isSummon === true)) {
+        sawSummon = true;
+      }
+      if (!sawPreview) {
+        const readyHero = snap.heroes.find((h) => h.energy >= h.maxEnergy);
+        if (readyHero) {
+          const prev = sim.previewUlt(readyHero.slotIndex);
+          if (prev && prev.hitCount > 0) {
+            expect(typeof prev.effectiveComboCount).toBe('number');
+            expect(prev.effectiveComboCount).toBeLessThanOrEqual(prev.comboCount);
+            sawPreview = true;
+          }
+        }
+      }
+    }
+    expect(sawNonSummon).toBe(true);
+    expect(sawSummon).toBe(true);
+    expect(sawPreview).toBe(true);
   });
 });

@@ -733,9 +733,11 @@ export function evaluateLiveUltTactics(
   const py = preview.y;
   const enemies = snapshot.enemies;
 
+  const minSetupSec = preview.heroId === 'chizhu' ? CHIZHU_CROSSFIRE_MIN_WINDOW_SEC : 0;
   let willBreakCharge = false;
   let willHitBanner = false;
   let hasSetupBoss = false;
+  let liveEffCombo = 0;
   let burningHits = 0;
   let hitBurningBoss = false;
   let shieldedHits = 0;
@@ -777,8 +779,11 @@ export function evaluateLiveUltTactics(
     if (notConflict && !willHitBanner && e.type === 'banner_spirit' && e.freezeTimer <= 0) {
       willHitBanner = true;
     }
-    if (notConflict && !hasSetupBoss && e.isBoss && (e.ultSetupTimer ?? 0) > 0) {
-      hasSetupBoss = true;
+    if (notConflict && (e.ultSetupTimer ?? 0) > minSetupSec) {
+      liveEffCombo += e.isSummon ? 0.5 : 1.0;
+      if (!hasSetupBoss && e.isBoss) {
+        hasSetupBoss = true;
+      }
     }
     if (canChigangDouble && e.burnTimer > 0) {
       burningHits += 1;
@@ -786,8 +791,16 @@ export function evaluateLiveUltTactics(
     }
   }
 
+  const effCombo =
+    preview.effectiveComboCount !== undefined
+      ? preview.effectiveComboCount
+      : preview.comboCount > 0
+        ? liveEffCombo > 0
+          ? liveEffCombo
+          : preview.comboCount
+        : 0;
   const isComboPayoff =
-    notConflict && (preview.comboCount >= 2 || (hasSetupBoss && preview.comboCount >= 1));
+    notConflict && (effCombo >= 2 || (hasSetupBoss && preview.comboCount >= 1));
   const isSetupPrime = ultPreviewWillPrimeSetup(preview) && !isComboPayoff;
   const isChigangDoubleShield = canChigangDouble && (burningHits >= 3 || hitBurningBoss);
   const willTriggerAftershock =

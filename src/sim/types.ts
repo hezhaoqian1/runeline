@@ -306,6 +306,7 @@ export interface UltPreview {
   readonly hitCount: number;
   readonly effectiveHitCount?: number;
   readonly comboCount: number;
+  readonly effectiveComboCount?: number;
   readonly maxDangerRatio: number;
   readonly grade: UltTimingGrade;
   readonly damageMult: number;
@@ -888,6 +889,7 @@ export interface EnemyState {
   readonly revealedTimer: number;
   readonly isElite: boolean;
   readonly isBoss: boolean;
+  readonly isSummon?: boolean;
   readonly hasteTimer: number;
   readonly bossTelegraphTimer: number;
   readonly bossSkillName: string;

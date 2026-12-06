@@ -1331,6 +1331,7 @@ export class RunelineSim {
           revealedTimer: e.revealedTimer,
           isElite: e.isElite,
           isBoss: e.isBoss,
+          isSummon: e.isSummon,
           hasteTimer: e.hasteTimer,
           bossTelegraphTimer: e.bossTelegraphTimer,
           bossSkillName,
@@ -1370,6 +1371,7 @@ export class RunelineSim {
         pooled.revealedTimer = e.revealedTimer;
         pooled.isElite = e.isElite;
         pooled.isBoss = e.isBoss;
+        pooled.isSummon = e.isSummon;
         pooled.hasteTimer = e.hasteTimer;
         pooled.bossTelegraphTimer = e.bossTelegraphTimer;
         pooled.bossSkillName = bossSkillName;
@@ -3458,6 +3460,7 @@ export class RunelineSim {
       hitCount: evalRes.hitCount,
       effectiveHitCount: evalRes.effectiveHitCount,
       comboCount: evalRes.comboCount,
+      effectiveComboCount: evalRes.effectiveComboCount,
       maxDangerRatio: evalRes.maxDangerRatio,
       grade: evalRes.grade,
       damageMult:
@@ -8454,6 +8457,7 @@ export class RunelineSim {
       revealedTimer: enemy.revealedTimer,
       isElite: enemy.isElite,
       isBoss: enemy.isBoss,
+      isSummon: enemy.isSummon,
       hasteTimer: enemy.hasteTimer,
       bossTelegraphTimer: enemy.bossTelegraphTimer,
       bossSkillName: ENEMY_DEFS[enemy.type].bossSkillName ?? '',
