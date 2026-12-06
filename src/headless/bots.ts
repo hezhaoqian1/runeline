@@ -880,7 +880,6 @@ function scoreHeroSlotPlacement(
   archetype: BuildArchetype,
   snapshot: SimSnapshot,
   policy: PlacementPolicy,
-  heroStar: 1 | 2 | 3 = 1,
 ): number {
   const slot = getMapDef(snapshot.mapId).slots[slotIndex]!;
   const terrain = slot.terrain;
@@ -900,28 +899,6 @@ function scoreHeroSlotPlacement(
         : neutralPenalty < 0
           ? neutralPenalty
           : 2;
-  // Within-tier star tiebreaker: strictly preserves ideal > good > neutral so higher-star carries
-  // always claim contested ideal/prime-lane slots over 1★ copies without breaking terrain fit.
-  const starDelta =
-    fit === 'ideal'
-      ? heroStar === 3
-        ? 10
-        : heroStar === 2
-          ? 5
-          : 0
-      : fit === 'good'
-        ? heroStar === 3
-          ? 3
-          : heroStar === 2
-            ? 1.5
-            : 0
-        : neutralPenalty < 0
-          ? heroStar === 3
-            ? -8
-            : heroStar === 2
-              ? -4
-              : 0
-          : 0;
   const owned = new Set(snapshot.runes);
 
   let runeTerrainBonus = 0;
@@ -942,7 +919,7 @@ function scoreHeroSlotPlacement(
     const antiSlot = slotIndex === 3 || slotIndex === 4 || slotIndex === 5 ? 10 : 4;
     return antiFit - runeTerrainBonus + antiSlot;
   }
-  return (fitScore + starDelta + runeTerrainBonus) * archTie * lanePriority;
+  return (fitScore + runeTerrainBonus) * archTie * lanePriority;
 }
 
 /**
@@ -1076,9 +1053,6 @@ export function arrangeBoardPlacement(
     const baseSlotIds: (HeroId | null)[] = isMirrorMap
       ? snap.slots.map((s) => s?.id ?? null)
       : [];
-    const baseSlotStars: (1 | 2 | 3)[] = isMirrorMap
-      ? snap.slots.map((s) => (s?.star ?? 1) as 1 | 2 | 3)
-      : [];
     const baseMirrorBonus = isMirrorMap
       ? computeMirrorBoardBonus(baseSlotIds, isMirrorAscension, hasIdealResMut)
       : 0;
@@ -1089,11 +1063,11 @@ export function arrangeBoardPlacement(
         if (!hA && !hB) continue;
 
         const cur =
-          (hA ? scoreHeroSlotPlacement(hA.id, i, archetype, snap, policy, hA.star) : 0) +
-          (hB ? scoreHeroSlotPlacement(hB.id, j, archetype, snap, policy, hB.star) : 0);
+          (hA ? scoreHeroSlotPlacement(hA.id, i, archetype, snap, policy) : 0) +
+          (hB ? scoreHeroSlotPlacement(hB.id, j, archetype, snap, policy) : 0);
         let swapped =
-          (hA ? scoreHeroSlotPlacement(hA.id, j, archetype, snap, policy, hA.star) : 0) +
-          (hB ? scoreHeroSlotPlacement(hB.id, i, archetype, snap, policy, hB.star) : 0);
+          (hA ? scoreHeroSlotPlacement(hA.id, j, archetype, snap, policy) : 0) +
+          (hB ? scoreHeroSlotPlacement(hB.id, i, archetype, snap, policy) : 0);
         if (isMirrorMap) {
           const prevA = baseSlotIds[i]!;
           const prevB = baseSlotIds[j]!;
@@ -1121,18 +1095,15 @@ export function arrangeBoardPlacement(
       if (!sim.issueCommand({ type: 'swap_slot', fromSlot: swapA, toSlot: swapB })) break;
     } else if (isMirrorMap) {
       // Break 1-swap Mirror Link local optima on Map #5 (e.g. swapping two ideal heroes + moving a partner onto the outer bank)
-      const evalFullBoard = (
-        ids: readonly (HeroId | null)[],
-        stars: readonly (1 | 2 | 3)[],
-      ): number => {
+      const evalFullBoard = (ids: readonly (HeroId | null)[]): number => {
         let total = computeMirrorBoardBonus(ids, isMirrorAscension, hasIdealResMut);
         for (let k = 0; k < ids.length; k++) {
           const id = ids[k];
-          if (id) total += scoreHeroSlotPlacement(id, k, archetype, snap, policy, stars[k]!);
+          if (id) total += scoreHeroSlotPlacement(id, k, archetype, snap, policy);
         }
         return total;
       };
-      const baseTotal = evalFullBoard(baseSlotIds, baseSlotStars);
+      const baseTotal = evalFullBoard(baseSlotIds);
       let best2Gain = 0.01;
       let s1A = -1;
       let s1B = -1;
@@ -1147,16 +1118,12 @@ export function arrangeBoardPlacement(
         return -1;
       };
       const work = [...baseSlotIds];
-      const workStars = [...baseSlotStars];
       for (let i = 0; i < mapSlots.length; i++) {
         for (let j = i + 1; j < mapSlots.length; j++) {
           if (!work[i] && !work[j]) continue;
           const t1 = work[i]!;
-          const st1 = workStars[i]!;
           work[i] = work[j]!;
           work[j] = t1;
-          workStars[i] = workStars[j]!;
-          workStars[j] = st1;
           const pI = partnerOf(i);
           const pJ = partnerOf(j);
           const anchors = pI === pJ ? [pI] : [pI, pJ];
@@ -1166,12 +1133,9 @@ export function arrangeBoardPlacement(
             for (let k = 0; k < mapSlots.length; k++) {
               if (k === anchor || (!work[anchor] && !work[k])) continue;
               const t2 = work[anchor]!;
-              const st2 = workStars[anchor]!;
               work[anchor] = work[k]!;
               work[k] = t2;
-              workStars[anchor] = workStars[k]!;
-              workStars[k] = st2;
-              const gain2 = evalFullBoard(work, workStars) - baseTotal;
+              const gain2 = evalFullBoard(work) - baseTotal;
               if (gain2 > best2Gain) {
                 best2Gain = gain2;
                 s1A = i;
@@ -1181,14 +1145,10 @@ export function arrangeBoardPlacement(
               }
               work[k] = work[anchor]!;
               work[anchor] = t2;
-              workStars[k] = workStars[anchor]!;
-              workStars[anchor] = st2;
             }
           }
           work[j] = work[i]!;
           work[i] = t1;
-          workStars[j] = workStars[i]!;
-          workStars[i] = st1;
         }
       }
       if (s1A >= 0 && s2A >= 0) {
