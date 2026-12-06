@@ -16,6 +16,7 @@ import {
 } from '../../src/sim';
 import {
   computeDraftCandidatePreview,
+  computeEffectiveWaveStartShield,
   computeRewardDeltaChips,
   computeRewardImpact,
   formatRewardCardDisplay,
@@ -1688,5 +1689,73 @@ describe('M5-2: Post-wave 3-choose-1 2-second readability preview & live impact 
     expect(computeRewardImpact(mkPact('pact_overdrive_ult'), stackedFluxSnap).text).toBe(
       '破阵绝机 2.86×→3.32× · 大招碎盾 2.2×',
     );
+  });
+
+  it('v11 P1-3/P1-4: aligns computeEffectiveWaveStartShield with mut_glass_cannon/mut_iron_vanguard/pacts & xuanpan ally-only copy', () => {
+    const mkRuneChoice = (runeId: RuneId): RewardChoice => ({
+      index: 0,
+      kind: 'rune',
+      runeId,
+      title: RUNE_DEFS[runeId].name,
+      badge: '符文',
+      color: RUNE_DEFS[runeId].color,
+      headline: RUNE_DEFS[runeId].shortEffect,
+      subline: RUNE_DEFS[runeId].desc,
+      willStarUp: null,
+      synergyDeltas: [],
+    });
+
+    // 1) mut_glass_cannon with 0 base shield: +1 waveStartShield rounds down via floor(1/2)=0 and warns!
+    const glassSim = new RunelineSim(51141, {
+      starterHeroes: ['jinge'],
+      weeklyMutators: ['mut_glass_cannon'],
+    });
+    const glassSnap = glassSim.getSnapshot();
+    expect(computeEffectiveWaveStartShield(glassSnap, 0, 0)).toBe(0);
+    expect(computeEffectiveWaveStartShield(glassSnap, 1, 1)).toBe(0);
+    const jadeGlass = computeRewardImpact(mkRuneChoice('rune_jade_repair'), glassSnap);
+    expect(jadeGlass.text).toContain('每波护盾 0→0（背水破釜减半取整）');
+    expect(jadeGlass.tone).toBe('warn');
+
+    // 2) mut_iron_vanguard with 盾(2) (raw 3 -> effective 6): rune_gate_bastion (+2 raw -> effective 10)
+    const ironSim = new RunelineSim(51142, {
+      starterHeroes: ['jinge', 'luodun'],
+      weeklyMutators: ['mut_iron_vanguard'],
+    });
+    const ironSnap = ironSim.getSnapshot();
+    expect(computeEffectiveWaveStartShield(ironSnap, 0, 0)).toBe(6);
+    expect(computeEffectiveWaveStartShield(ironSnap, 2, 2)).toBe(10);
+    const bastionIron = computeRewardImpact(mkRuneChoice('rune_gate_bastion'), ironSnap);
+    expect(bastionIron.text).toContain('每波护盾 6→10');
+
+    // 3) pact_gate_fortify (+2 raw) & pact_dual_echo cap clamping mirror engine.ts:2758-2771
+    const pactShieldSnap: SimSnapshot = {
+      ...ironSnap,
+      weeklyMutators: [],
+      endlessPacts: ['pact_gate_fortify'],
+    };
+    expect(computeEffectiveWaveStartShield(pactShieldSnap, 0, 0)).toBe(5);
+    const dualEchoCappedSnap: SimSnapshot = {
+      ...ironSnap,
+      weeklyMutators: [],
+      endlessPacts: ['pact_dual_echo', 'pact_dual_echo'], // cap = max(4,3) - 2 = 2, clamps 盾(2) raw 3 -> 2
+    };
+    expect(computeEffectiveWaveStartShield(dualEchoCappedSnap, 0, 0)).toBe(2);
+
+    // 4) xuanpan hero card summary says 友军回能8 (not 全队回能8)
+    const xuanpanMeta = getRewardCardMeta({
+      index: 0,
+      kind: 'hero',
+      heroId: 'xuanpan',
+      title: HERO_DEFS.xuanpan.name,
+      badge: '新上阵',
+      color: 'gold',
+      headline: '',
+      subline: '',
+      willStarUp: null,
+      synergyDeltas: [],
+    });
+    expect(xuanpanMeta.ultShort).toContain('友军回能8');
+    expect(xuanpanMeta.ultShort).not.toContain('全队回能8');
   });
 });

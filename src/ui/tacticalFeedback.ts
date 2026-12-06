@@ -447,7 +447,10 @@ export function evaluateLiveUltTactics(
   const isSetupPrime = ultPreviewWillPrimeSetup(preview) && !isComboPayoff;
   const isChigangDoubleShield = canChigangDouble && (burningHits >= 3 || hitBurningBoss);
   const willTriggerAftershock =
-    hasAftershockRule && notConflict && preview.grade === 'perfect' && preview.hitCount >= 3;
+    hasAftershockRule &&
+    notConflict &&
+    preview.grade === 'perfect' &&
+    (preview.effectiveHitCount ?? preview.hitCount) >= 3;
 
   return {
     willInterruptBoss: Boolean(preview.willInterruptBoss),

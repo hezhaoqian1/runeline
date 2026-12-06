@@ -175,7 +175,7 @@ const HERO_CARD_SUMMARY: Readonly<Record<HeroId, { readonly role: string; readon
   shuangxing: { role: '控场充能', ultShort: '大招「镜霜回潮」· 1.2s群冰+3.2s冰印+友军回能4（起手）' },
   xingren: { role: '群伤连发', ultShort: '大招「天星箭雨」· 150大范围箭雨，中≥4敌返25能' },
   yingfeng: { role: '破隐单点', ultShort: '大招「追影七绝」· 195无视甲爆发+易伤20%（先手可起手）' },
-  xuanpan: { role: '击退充能', ultShort: '大招「磐鼓齐鸣」· 105群伤+击退+全队回能8+1盾' },
+  xuanpan: { role: '击退充能', ultShort: '大招「磐鼓齐鸣」· 105群伤+击退+友军回能8+1盾' },
   moyu: { role: '破甲易伤', ultShort: '大招「幽炉锁煞」· 95群伤+击退+4.0s易伤破甲阵（起手）' },
   yexing: { role: '暗影易伤', ultShort: '大招「星陨暗潮」· 135群伤+3.5s易伤30%影印（起手）' },
   shuangzhu: { role: '冰火双控', ultShort: '大招「冰火封途」· 110群伤+1.0s群冰+灼烧+3s冰印（起手）' },
@@ -489,6 +489,41 @@ function computeEffectiveUltGateShieldCap(
     scaled = Math.floor(scaled / 2);
   }
   return Math.max(1, scaled);
+}
+
+/**
+ * Mirrors engine.ts:handleStartWave (2758-2771) exact effective wave-start gate shield,
+ * including pact_gate_fortify (+2/stack), mut_iron_vanguard (2x), mut_glass_cannon (floor/2),
+ * and pact_dual_echo effective cap clamping.
+ */
+export function computeEffectiveWaveStartShield(
+  snapshot: SimSnapshot,
+  extraRawShield = 0,
+  extraMaxGateShield = 0,
+): number {
+  let fortifyStacks = 0;
+  let dualEchoStacks = 0;
+  for (let i = 0; i < snapshot.endlessPacts.length; i++) {
+    if (snapshot.endlessPacts[i] === 'pact_gate_fortify') fortifyStacks += 1;
+    else if (snapshot.endlessPacts[i] === 'pact_dual_echo') dualEchoStacks += 1;
+  }
+  const rawShield =
+    snapshot.synergyBonuses.waveStartShield +
+    snapshot.runeBonuses.waveStartShield +
+    fortifyStacks * 2 +
+    extraRawShield;
+  if (rawShield <= 0) return 0;
+  let scaled = rawShield;
+  if (snapshot.weeklyMutators.includes('mut_iron_vanguard')) {
+    scaled *= 2;
+  }
+  if (snapshot.weeklyMutators.includes('mut_glass_cannon')) {
+    scaled = Math.floor(scaled / 2);
+  }
+  if (dualEchoStacks > 0 && scaled > 0) {
+    return Math.min(computeEffectiveUltGateShieldCap(snapshot, extraMaxGateShield, 0), scaled);
+  }
+  return scaled;
 }
 
 function computePerfectUltMult(snapshot: SimSnapshot, extraPerfect = 0): number {
@@ -1336,6 +1371,7 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
     if (eff.healBaseHp || eff.grantRerolls) {
       const parts: string[] = [];
       let fullHpOnly = false;
+      let shieldNoGainWarn = false;
       if (eff.healBaseHp) {
         const afterHp = Math.min(snapshot.maxBaseHp, snapshot.baseHp + eff.healBaseHp);
         const gained = afterHp - snapshot.baseHp;
@@ -1350,8 +1386,21 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         parts.push(`重随 ${snapshot.rerolls}→${snapshot.rerolls + eff.grantRerolls}`);
       }
       if (eff.waveStartShield) {
-        const curShield = snapshot.synergyBonuses.waveStartShield + snapshot.runeBonuses.waveStartShield;
-        parts.push(`每波护盾 ${curShield}→${curShield + eff.waveStartShield}`);
+        const curShield = computeEffectiveWaveStartShield(snapshot, 0, 0);
+        const nextShield = computeEffectiveWaveStartShield(
+          snapshot,
+          eff.waveStartShield,
+          eff.maxGateShield ?? 0,
+        );
+        if (nextShield === curShield && snapshot.weeklyMutators.includes('mut_glass_cannon')) {
+          parts.push(`每波护盾 ${curShield}→${nextShield}（背水破釜减半取整）`);
+          shieldNoGainWarn = true;
+        } else if (nextShield === curShield) {
+          parts.push(`每波护盾 ${curShield}→${nextShield}（已达上限）`);
+          shieldNoGainWarn = true;
+        } else {
+          parts.push(`每波护盾 ${curShield}→${nextShield}`);
+        }
       }
       if (eff.knockbackMult && eff.nearGateDamageMult) {
         parts.push(
@@ -1369,7 +1418,7 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       }
       return {
         text: parts.join(' · '),
-        tone: fullHpOnly && !eff.grantRerolls ? 'warn' : 'good',
+        tone: (fullHpOnly && !eff.grantRerolls) || (shieldNoGainWarn && !eff.grantRerolls && !eff.nearGateDamageMult) ? 'warn' : 'good',
       };
     }
 

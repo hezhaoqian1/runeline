@@ -1254,5 +1254,34 @@ describe('M17-1: Battlefield Positioning & Manual Ult Timing Tactical Evaluators
       describeSwapFitBadge('chizhu', 'choke', 'ink_tribulation', false, undefined, undefined, [], false, false, false, 'breaks')
         .tone,
     ).toBe('mismatch');
+
+    // 5) v11 P1-4: willTriggerAftershock gates on effectiveHitCount >= 3 (summons = 0.5 weight), not raw hitCount
+    const summonMismatch = evaluateLiveUltTactics(
+      { ...baseExecSnap, weeklyMutators: ['mut_aftershock_pulse'] },
+      makePreview({
+        slotIndex: 0,
+        x: 300,
+        y: 300,
+        radius: 90,
+        grade: 'perfect',
+        hitCount: 4,
+        effectiveHitCount: 2.5,
+      }),
+    );
+    expect(summonMismatch.willTriggerAftershock).toBe(false);
+
+    const summonQualified = evaluateLiveUltTactics(
+      { ...baseExecSnap, weeklyMutators: ['mut_aftershock_pulse'] },
+      makePreview({
+        slotIndex: 0,
+        x: 300,
+        y: 300,
+        radius: 90,
+        grade: 'perfect',
+        hitCount: 4,
+        effectiveHitCount: 3,
+      }),
+    );
+    expect(summonQualified.willTriggerAftershock).toBe(true);
   });
 });
