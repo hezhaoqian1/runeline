@@ -1,7 +1,7 @@
 import type { PuzzleTrialDef, PuzzleTrialId } from '../types';
 
 /**
- * 30 Curated Tactical Puzzle Trials (「残局演武」) covering every flagship mechanic of Runeline:
+ * 32 Curated Tactical Puzzle Trials (「残局演武」) covering every flagship mechanic of Runeline:
  * 1. Highland anti-air swap (风纸蛾)
  * 2. Frost -> Flame combo chain (✦连招绝机)
  * 3. 1.2s Boss red-telegraph interrupt (镇崖石王 · 墨劫飞升)
@@ -31,7 +31,9 @@ import type { PuzzleTrialDef, PuzzleTrialId } from '../types';
  * 27. Block 20 `mut_overcharge_tide` × Map #5 `leyline_mirror_tide` + `rune_interrupt_surge` Twin-Boss battery engine (镜湖双渡 · 墨劫)
  * 28. Block 20 Abyss Seal dual-mutator (`mut_overcharge_tide` + `mut_ideal_resonance`) Map #5 3-link finale vs 青崖墨主 (镜湖双渡 · 绝境)
  * 29. Block 25 `mut_chain_detonation` × Map #5 Twin-Bridge inner 2-link burn/frost cascade & 1.35× true shatter (镜湖双渡 · 墨劫)
- * 30. 30-trial Abyss Seal grand finale: dual Block 25 vermilion mutators (`mut_chain_detonation` + `mut_execution_window`) × Map #5 3-link burn-crack & <=45% crit execute vs 青崖墨主 (镜湖双渡 · 绝境)
+ * 30. Mirror Crossing Abyss Seal dual-vermilion trial: dual Block 25 vermilion mutators (`mut_chain_detonation` + `mut_execution_window`) × Map #5 3-link burn-crack & <=45% crit execute vs 青崖墨主 (镜湖双渡 · 绝境)
+ * 31. Block 28 `mut_crossfire_tempo` × Star Summit `leyline_highland_pierce` 4.5s cross-hero perfect-ult relay & 0.25s `chizhu` telegraph sync vs 裂风墨鹏 (望星雪岭 · 墨劫)
+ * 32. Block 28 `mut_gate_crescendo` × Youjian Ravine Abyss Seal `leyline_spring_echo` back-half >=55% ambush (1.60× shatter) & burn-exempt <35% chip vs 焚山炭尊 (幽涧回廊 · 绝境)
  *
  * Every trial is deterministically verified to:
  * - FAIL if played passively (no swaps / no manual ults)
@@ -1066,7 +1068,7 @@ export const PUZZLE_TRIAL_DEFS: Readonly<Record<PuzzleTrialId, PuzzleTrialDef>> 
     id: 'pz_30_mirror_execution_grand_finale',
     index: 30,
     title: '破壳封山',
-    subtitle: '30 关大结局 · 绝境双朱红终试：破壳斩势 + 蚀痕殉爆 × 镜湖三镜映，灼烧破壳 + 45% 斩杀暴击封山青崖墨主',
+    subtitle: '镜湖双渡 · 绝境双朱红终试：破壳斩势 + 蚀痕殉爆 × 镜湖三镜映，灼烧破壳 + 45% 斩杀暴击封山青崖墨主',
     tagLabel: '终章破壳',
     seed: 133030,
     mapId: 'mirror_crossing',
@@ -1097,8 +1099,83 @@ export const PUZZLE_TRIAL_DEFS: Readonly<Record<PuzzleTrialId, PuzzleTrialDef>> 
         ],
       },
     ],
-    objectiveText: '30 关绝境收官：在镜湖双渡叠加「蚀痕殉爆 + 破壳斩势」双朱红奇局，三步点亮全 3 组理想镜映，灼烧压穿 70% 护壳后借 45% 斩杀暴击打断斩杀青崖墨主',
+    objectiveText: '镜湖双渡绝境双朱红终试：叠加「蚀痕殉爆 + 破壳斩势」双朱红奇局，三步点亮全 3 组理想镜映，灼烧压穿 70% 护壳后借 45% 斩杀暴击打断斩杀青崖墨主',
     tacticalHint: '开局零镜映且金戈(#4)、赤烛(#3)、凛砚(#6)均错位！备战三步即圆阵：#4→#1（金戈登高台配 #8 青梭激活 1↔8 盾镜映）、#3↔#6（凛砚归南泉）、#2↔#6（赤烛入北隘配 #7 夜星激活 2↔7 星镜映，霜烛落南隘配 #3 凛砚激活 3↔6 霜镜映）！前段靠赤烛/霜烛灼烧无视 70% 减伤压血并引爆杂兵「蚀痕殉爆」清盾，务必留招打断青崖墨主 0.78 秒红警，血线压入 45% 后由斩草除根符 + 破壳斩势高爆一举封山！',
+    rewardShards: 65,
+  },
+
+  pz_31_crossfire_tempo_relay: {
+    id: 'pz_31_crossfire_tempo_relay',
+    index: 31,
+    title: '连阵交锋',
+    subtitle: '连阵交锋 × 孤峰裂甲势：四步归位雪岭中东高台防线，4.5 秒异将破阵绝机接力破盾并打断裂风墨鹏',
+    tagLabel: '异将接力',
+    seed: 133131,
+    mapId: 'star_summit',
+    difficulty: 'ink_tribulation',
+    baseHp: 5,
+    enableMapLeyline: true,
+    weeklyMutators: ['mut_crossfire_tempo'],
+    placements: [
+      { slotIndex: 0, heroId: 'qingsuo', star: 1, initialEnergy: 95 },
+      { slotIndex: 1, heroId: 'chizhu', star: 1, initialEnergy: 95 },
+      { slotIndex: 3, heroId: 'jinge', star: 1, initialEnergy: 95 },
+      { slotIndex: 4, heroId: 'xingren', star: 1, initialEnergy: 95 },
+    ],
+    starterRunes: ['rune_combo_chain', 'rune_perfect_echo'],
+    waves: [
+      {
+        wave: 1,
+        name: '雪岭交锋',
+        groups: [
+          { enemyId: 'boss_w15_frostgale', count: 1, startTime: 1.2, interval: 1.0, hpScale: 1.58 },
+          { enemyId: 'ward_turtle', count: 6, startTime: 0.7, interval: 1.5, hpScale: 9.2 },
+          { enemyId: 'gale_moth', count: 10, startTime: 1.0, interval: 0.9, hpScale: 8.6 },
+          { enemyId: 'stone_brute', count: 6, startTime: 1.6, interval: 1.5, hpScale: 9.6 },
+          { enemyId: 'ink_runner', count: 14, startTime: 0.8, interval: 0.65, hpScale: 8.8 },
+        ],
+      },
+    ],
+    objectiveText: '在望星雪岭「连阵交锋」下四步归位 4/4 绝配防线，全程严禁非绝机断窗，靠 4.5 秒异将破阵绝机接力（+22%伤/返10能/3s+12%攻速）打断斩杀裂风墨鹏',
+    tacticalHint: '开局全队 0/4 绝配，且金戈(#4)与星刃(#5)失位深陷隘口，直吃墨劫 -12% 税并失高台地脉！备战四步归位：#4→#3（金戈登高台）、#5→#6（星刃登东岭高台齐享孤峰裂甲势）、#1→#7（青梭归东泉易伤续航）、#2→#5（赤烛入东隘合围）！战中严禁乱按常规大招断窗——由青梭/金戈起手破阵绝机铺开 4.5 秒接力窗，4.5 秒内由另一主力续接破阵绝机（含赤烛 0.25 秒延迟落火）吃满 +22% 伤、+10 返能与全队 +12% 攻速，并留招打断裂风墨鹏红警！',
+    rewardShards: 55,
+  },
+
+  pz_32_gate_crescendo_ambush: {
+    id: 'pz_32_gate_crescendo_ambush',
+    index: 32,
+    title: '临关伏斩',
+    subtitle: '临关绝斩 × 绝境幽涧：四步收缩至后半段伏击防线，灼烧无视前段减伤破血，≥55% 路程 1.60× 碎盾伏斩焚山炭尊',
+    tagLabel: '后段伏斩',
+    seed: 133232,
+    mapId: 'youjian_ravine',
+    difficulty: 'abyss_seal',
+    baseHp: 6,
+    enableMapLeyline: true,
+    weeklyMutators: ['mut_gate_crescendo'],
+    placements: [
+      { slotIndex: 0, heroId: 'luodun', star: 1, initialEnergy: 95 },
+      { slotIndex: 1, heroId: 'jinge', star: 1, initialEnergy: 95 },
+      { slotIndex: 2, heroId: 'xuanpan', star: 1, initialEnergy: 95 },
+      { slotIndex: 3, heroId: 'qingsuo', star: 1, initialEnergy: 95 },
+      { slotIndex: 4, heroId: 'chizhu', star: 1, initialEnergy: 95 },
+    ],
+    starterRunes: ['rune_gate_bastion', 'rune_ink_breaker'],
+    waves: [
+      {
+        wave: 1,
+        name: '临关炭尊',
+        groups: [
+          { enemyId: 'boss_w25_ember_titan', count: 1, startTime: 1.0, interval: 1.0, hpScale: 1.08 },
+          { enemyId: 'elite_warden', count: 2, startTime: 1.5, interval: 4.5, hpScale: 8.2 },
+          { enemyId: 'ward_turtle', count: 7, startTime: 0.7, interval: 1.35, hpScale: 9.6 },
+          { enemyId: 'stone_brute', count: 6, startTime: 1.8, interval: 1.4, hpScale: 9.8 },
+          { enemyId: 'ink_runner', count: 14, startTime: 0.9, interval: 0.6, hpScale: 8.8 },
+        ],
+      },
+    ],
+    objectiveText: '3层·绝境幽涧回廊「临关绝斩」下四步收缩至后段伏击阵（5/5 绝配），前段灼烧免减伤压血、忍住前段不开大，待敌军过 ≥55% 路程集火破盾并打断斩杀焚山炭尊',
+    tacticalHint: '开局全队 0/5 绝配（金戈 #2 更失位深陷隘口吃绝境 -20% 税），且主力挤在前段 <35% 减伤区！备战四步收网：#1→#6（熔壁入后段隘口）、#2→#8（金戈脱险登后段高台）、#3↔#5（玄磐归中泉、赤烛守 #3 隘口用灼烧无视 -14% 减伤压血）、#4→#7（青梭归后泉享幽泉回潮脉）！战中切忌前段空大，务必把大招与碎盾留给 ≥55% 路程后段伏击区（+28% 直伤 × 1.25× 碎盾），并严密打断焚山炭尊 0.78 秒「炭火夺灵」红警！',
     rewardShards: 65,
   },
 };
@@ -1134,6 +1211,8 @@ export const ALL_PUZZLE_IDS: readonly PuzzleTrialId[] = [
   'pz_28_mirror_dual_resonance_finale',
   'pz_29_mirror_chain_detonation',
   'pz_30_mirror_execution_grand_finale',
+  'pz_31_crossfire_tempo_relay',
+  'pz_32_gate_crescendo_ambush',
 ];
 
 export function isValidPuzzleId(val: unknown): val is PuzzleTrialId {
