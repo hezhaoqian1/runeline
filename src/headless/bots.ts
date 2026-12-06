@@ -69,22 +69,23 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
     preferredHeroes: ['xuanpan', 'qingsuo', 'shuangxing', 'xuanshu', 'chizhu', 'xingren', 'yexing', 'linyan', 'jinge'],
     preferredRunes: [
       'rune_emblem_star',
-      'rune_ult_tri_refund',
       'rune_combo_chain',
-      'rune_perfect_echo',
-      'rune_spring_surge',
-      'rune_overcharge_amp',
       'rune_ult_power',
+      'rune_perfect_echo',
+      'rune_echo_reservoir',
+      'rune_boss_slayer',
+      'rune_star_resonance',
+      'rune_overcharge_amp',
       'rune_debuff_surge',
+      'rune_pierce_afterburn',
+      'rune_vanguard_oath',
+      'rune_ult_tri_refund',
+      'rune_spring_surge',
       'rune_ink_breaker',
       'rune_combo_tempo',
-      'rune_echo_reservoir',
       'rune_interrupt_surge',
-      'rune_boss_slayer',
       'rune_craft_ledger',
       'rune_mirror_harmony',
-      'rune_wave_charge',
-      'rune_kill_siphon',
       'rune_tri_terrain',
     ],
     preferredTerrainWeight: { spring: 1.35, choke: 1.05, highland: 1.0 },
@@ -631,6 +632,41 @@ export function scoreRuneForArchetype(
       runeId === 'rune_combo_chain'
     ) {
       score += 8;
+    }
+  }
+
+  // On Ascension tiers (ultResonanceWindowSec > 0), the resonance window rate-limits ult cadence:
+  // once star_chain already has 星(4)+ or >=2 energy/refund runes, shift priority from redundant
+  // pure-energy runes toward per-cast damage & frontline payoff runes so ults actually clear waves.
+  if (
+    archetype.id === 'star_chain' &&
+    DIFFICULTY_DEFS[snapshot.difficulty].ultResonanceWindowSec > 0
+  ) {
+    const starTier = snapshot.synergies.find((s) => s.tag === '星')?.activeTier ?? 0;
+    let energyRuneCount = 0;
+    if (owned.has('rune_ult_tri_refund')) energyRuneCount++;
+    if (owned.has('rune_spring_surge')) energyRuneCount++;
+    if (owned.has('rune_echo_reservoir')) energyRuneCount++;
+    if (owned.has('rune_wave_charge')) energyRuneCount++;
+    if (owned.has('rune_kill_siphon')) energyRuneCount++;
+    if (starTier >= 4 || energyRuneCount >= 2) {
+      if (
+        runeId === 'rune_ult_power' ||
+        runeId === 'rune_boss_slayer' ||
+        runeId === 'rune_star_resonance' ||
+        runeId === 'rune_pierce_afterburn' ||
+        runeId === 'rune_vanguard_oath' ||
+        runeId === 'rune_shield_bulwark'
+      ) {
+        score += 8;
+      } else if (
+        runeId === 'rune_ult_tri_refund' ||
+        runeId === 'rune_spring_surge' ||
+        runeId === 'rune_wave_charge' ||
+        runeId === 'rune_kill_siphon'
+      ) {
+        score -= 6;
+      }
     }
   }
 

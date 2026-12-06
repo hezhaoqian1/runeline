@@ -482,4 +482,116 @@ describe('Block 32: v13 Headless Bot Calibration (Frost/Bastion Boss DPS, Rune-E
     expect(afterFull.heroes.filter((h) => h.id === 'jinge')).toHaveLength(1);
     expect(afterFull.bench.map((b) => b.id)).toEqual(['jinge']);
   });
+
+  it('Block 34: shifts star_chain from redundant pure-energy runes to per-cast payoff runes only when Ascension resonance saturates energy, leaving other builds untouched', () => {
+    const starArch = BUILD_ARCHETYPES.star_chain;
+    const pr = starArch.preferredRunes;
+    expect(new Set(pr).size).toBe(pr.length);
+    expect(pr).not.toContain('rune_kill_siphon');
+    expect(pr).not.toContain('rune_wave_charge');
+    expect(pr).toContain('rune_star_resonance');
+    expect(pr).toContain('rune_pierce_afterburn');
+    expect(pr).toContain('rune_vanguard_oath');
+    expect(pr.indexOf('rune_ult_power')).toBeLessThan(pr.indexOf('rune_ult_tri_refund'));
+    expect(pr.indexOf('rune_echo_reservoir')).toBeLessThan(pr.indexOf('rune_ult_tri_refund'));
+    expect(pr.indexOf('rune_boss_slayer')).toBeLessThan(pr.indexOf('rune_spring_surge'));
+    expect(pr.indexOf('rune_star_resonance')).toBeLessThan(pr.indexOf('rune_spring_surge'));
+
+    const inkBase = new RunelineSim(340101, {
+      mapId: 'qingya_trail',
+      waveSet: 'm1_full',
+      difficulty: 'ink_tribulation',
+      enableDraft: false,
+      starterHeroes: ['xuanpan', 'qingsuo', 'shuangxing', 'jinge'],
+    }).getSnapshot();
+    const normalBase: SimSnapshot = { ...inkBase, difficulty: 'normal' };
+
+    // Unsaturated Ascension (星 count=3 -> activeTier=2, 0 energy runes) matches Normal exact score
+    expect(scoreRuneForArchetype('rune_ult_power', starArch, inkBase)).toBeCloseTo(
+      scoreRuneForArchetype('rune_ult_power', starArch, normalBase),
+      6,
+    );
+    expect(scoreRuneForArchetype('rune_ult_tri_refund', starArch, inkBase)).toBeCloseTo(
+      scoreRuneForArchetype('rune_ult_tri_refund', starArch, normalBase),
+      6,
+    );
+
+    // Saturated via 星(4) on Ink Tribulation -> exact +8 on payoff runes, -6 on redundant pure-energy runes
+    const inkStar4: SimSnapshot = {
+      ...inkBase,
+      synergies: inkBase.synergies.map((s) =>
+        s.tag === '星' ? { ...s, count: 4, activeTier: 4, nextTier: 6 } : s,
+      ),
+    };
+    const normalStar4: SimSnapshot = { ...inkStar4, difficulty: 'normal' };
+    for (const payoff of [
+      'rune_ult_power',
+      'rune_boss_slayer',
+      'rune_star_resonance',
+      'rune_pierce_afterburn',
+      'rune_vanguard_oath',
+      'rune_shield_bulwark',
+    ] as const) {
+      expect(
+        scoreRuneForArchetype(payoff, starArch, inkStar4) -
+          scoreRuneForArchetype(payoff, starArch, normalStar4),
+      ).toBeCloseTo(8, 6);
+    }
+    for (const pureEnergy of [
+      'rune_ult_tri_refund',
+      'rune_spring_surge',
+      'rune_wave_charge',
+      'rune_kill_siphon',
+    ] as const) {
+      const inkScore = scoreRuneForArchetype(pureEnergy, starArch, inkStar4);
+      const normScore = scoreRuneForArchetype(pureEnergy, starArch, normalStar4);
+      expect(inkScore - normScore).toBeCloseTo(-6, 6);
+      expect(inkScore).toBeGreaterThan(0);
+    }
+
+    // Also triggers on abyss_seal when saturated via >=2 owned energy runes (even at 星(2)),
+    // while exactly 1 owned energy rune stays unsaturated (exact delta 0)
+    const abyssOneEnergy: SimSnapshot = {
+      ...inkBase,
+      difficulty: 'abyss_seal',
+      runes: ['rune_echo_reservoir'],
+    };
+    const normalOneEnergy: SimSnapshot = { ...abyssOneEnergy, difficulty: 'normal' };
+    expect(scoreRuneForArchetype('rune_ult_power', starArch, abyssOneEnergy)).toBeCloseTo(
+      scoreRuneForArchetype('rune_ult_power', starArch, normalOneEnergy),
+      6,
+    );
+    expect(scoreRuneForArchetype('rune_spring_surge', starArch, abyssOneEnergy)).toBeCloseTo(
+      scoreRuneForArchetype('rune_spring_surge', starArch, normalOneEnergy),
+      6,
+    );
+
+    const abyssTwoEnergy: SimSnapshot = {
+      ...inkBase,
+      difficulty: 'abyss_seal',
+      runes: ['rune_echo_reservoir', 'rune_wave_charge'],
+    };
+    const normalTwoEnergy: SimSnapshot = { ...abyssTwoEnergy, difficulty: 'normal' };
+    expect(
+      scoreRuneForArchetype('rune_ult_power', starArch, abyssTwoEnergy) -
+        scoreRuneForArchetype('rune_ult_power', starArch, normalTwoEnergy),
+    ).toBeCloseTo(8, 6);
+    expect(
+      scoreRuneForArchetype('rune_spring_surge', starArch, abyssTwoEnergy) -
+        scoreRuneForArchetype('rune_spring_surge', starArch, normalTwoEnergy),
+    ).toBeCloseTo(-6, 6);
+
+    // Other 4 archetypes remain 100% untouched even under identical 星(4) Ascension state
+    for (const otherId of ['flame_choke', 'frost_shatter', 'blade_highland', 'bastion_guard'] as const) {
+      const other = BUILD_ARCHETYPES[otherId];
+      expect(scoreRuneForArchetype('rune_ult_power', other, inkStar4)).toBeCloseTo(
+        scoreRuneForArchetype('rune_ult_power', other, normalStar4),
+        6,
+      );
+      expect(scoreRuneForArchetype('rune_ult_tri_refund', other, inkStar4)).toBeCloseTo(
+        scoreRuneForArchetype('rune_ult_tri_refund', other, normalStar4),
+        6,
+      );
+    }
+  });
 });
