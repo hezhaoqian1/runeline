@@ -121,6 +121,10 @@ export function renderHotkeyCheatsheetBody(state: HotkeyCheatsheetViewState): st
   const speedKey = formatKeyCodeLabel(kb.toggleSpeed);
   const rerollKey = formatKeyCodeLabel(kb.rerollReward);
   const rewardKeys = REWARD_KEY_ACTIONS.map((a) => formatKeyCodeLabel(kb[a]));
+  const allDigitFallbacksFree = [1, 2, 3].every((n) => {
+    const code = `Digit${n}`;
+    return kb.rerollReward !== code && !REWARD_KEY_ACTIONS.some((a) => kb[a] === code);
+  });
 
   const slotCellsHtml = SLOT_KEY_ACTIONS.map((action, idx) => {
     const keyLabel = formatKeyCodeLabel(kb[action]);
@@ -171,7 +175,7 @@ export function renderHotkeyCheatsheetBody(state: HotkeyCheatsheetViewState): st
           <span class="settings-val-badge">快捷操作</span>
         </div>
         ${renderKeyRow('开局点将五选三', ['1–5'], '（按候补序快选）')}
-        ${renderKeyRow('波后三选一（左 / 中 / 右）', rewardKeys)}
+        ${renderKeyRow('波后三选一（左 / 中 / 右）', rewardKeys, allDigitFallbacksFree ? '（亦支持 1/2/3）' : undefined)}
         ${renderKeyRow('波后三选一 · 重随', [rerollKey])}
         <div class="cheatsheet-divider"></div>
         ${renderKeyRow('回放剧场 · 暂停 / 继续', ['空格'])}

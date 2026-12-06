@@ -130,6 +130,7 @@ import {
   isPngBytes,
 } from '../meta/runCard';
 import {
+  PACT_COST_SHORT,
   computeDraftCandidatePreview,
   computeRewardDeltaChips,
   computeRewardImpact,
@@ -137,7 +138,7 @@ import {
   formatRewardContextPills,
   formatRewardContextStrip,
   getRewardCardMeta,
-  pickRecommendedRewardIndex,
+  pickRecommendedReward,
   recommendedTerrainLabel,
   recommendedTerrainType,
   shouldHighlightNextCycleForecast,
@@ -838,12 +839,12 @@ export class HudController {
         </div>
       </div>
 
-      <div class="modal-backdrop hidden" data-role="reward-modal">
+      <div class="modal-backdrop hidden" data-role="reward-modal" role="dialog" aria-modal="true" aria-labelledby="reward-modal-title">
         <div class="choice-scroll reward-scroll" data-role="reward-scroll">
           <div class="choice-header">
             <div>
-              <h2 data-role="reward-title">破敌赏符 · 三选一</h2>
-              <div class="choice-sub" data-role="reward-sub">两秒看清构筑变化 · 点击或按 [Q / W / E] 选取</div>
+              <h2 id="reward-modal-title" data-role="reward-title">破敌赏符 · 三选一</h2>
+              <div class="choice-sub" data-role="reward-sub">两秒看清构筑变化 · 点击或按 [Q / W / E 或 1 / 2 / 3] 选取</div>
             </div>
             <div class="choice-actions-inline">
               <button class="hud-btn" type="button" data-action="reward-open-runes">符文图鉴</button>
@@ -1985,6 +1986,37 @@ export class HudController {
         if (card && card.dataset.rewardIdx !== undefined) {
           this.callbacks.onPickReward(Number(card.dataset.rewardIdx));
         }
+      },
+      { signal },
+    );
+    this.rewardCardsEl.addEventListener(
+      'keydown',
+      (e) => {
+        if (
+          e.key !== 'ArrowLeft' &&
+          e.key !== 'ArrowRight' &&
+          e.key !== 'Home' &&
+          e.key !== 'End'
+        ) {
+          return;
+        }
+        const cards = Array.from(
+          this.rewardCardsEl.querySelectorAll<HTMLButtonElement>('[data-reward-idx]'),
+        );
+        if (cards.length < 2) return;
+        const activeCard = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-reward-idx]');
+        const curIdx = activeCard ? cards.indexOf(activeCard) : 0;
+        if (curIdx < 0) return;
+        e.preventDefault();
+        const nextIdx =
+          e.key === 'Home'
+            ? 0
+            : e.key === 'End'
+              ? cards.length - 1
+              : e.key === 'ArrowRight'
+                ? (curIdx + 1) % cards.length
+                : (curIdx - 1 + cards.length) % cards.length;
+        cards[nextIdx]?.focus({ preventScroll: true });
       },
       { signal },
     );
@@ -4875,11 +4907,25 @@ export class HudController {
     const rewardKeys = REWARD_KEY_ACTIONS.map((a) => formatKeyCodeLabel(options.keybindings[a]));
     const rewardKeysStr = rewardKeys.join(' / ');
     const rerollKeyLabel = formatKeyCodeLabel(options.keybindings.rerollReward);
+    const allDigitFallbacksFree = [1, 2, 3].every((n) => {
+      const code = `Digit${n}`;
+      return (
+        options.keybindings.rerollReward !== code &&
+        !REWARD_KEY_ACTIONS.some((a) => options.keybindings[a] === code)
+      );
+    });
+    const rewardKeyHintStr = allDigitFallbacksFree ? `${rewardKeysStr} 或 1 / 2 / 3` : rewardKeysStr;
     const endlessAffixRewardKey = `${snapshot.endlessAffixes.join(',')}>${snapshot.nextEndlessAffixes.join(',')}`;
     const rewardMutLeyKey = `${snapshot.weeklyMutators.join(',')}|${snapshot.activeMapLeyline?.id ?? ''}:${snapshot.triBalanceLeylineActive ? 1 : 0}`;
-    const key = `${snapshot.mapId}|${snapshot.difficulty}|${snapshot.wave}|${snapshot.endlessMode ? 1 : 0}|${endlessAffixRewardKey}|${rewardMutLeyKey}|${rewardKeysStr}|${rerollKeyLabel}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.rerolls}|${snapshot.bench.length}|${heroStateKey}|${options.runMode}|${options.isCustomMode ? 1 : 0}|${runePoolCount}|${estRewardShards}:${perfRewardBonus}|${ownedShards}|${spotlightRunes.join(',')}|${newUnlockKey}|${snapshot.rewardChoices.map((c) => `${c.kind}:${c.heroId ?? c.runeId ?? c.pactId ?? ''}:${c.badge}`).join('|')}`;
+    const key = `${snapshot.mapId}|${snapshot.difficulty}|${snapshot.wave}|${snapshot.endlessMode ? 1 : 0}|${snapshot.runes.length}:${snapshot.endlessPacts.length}|${endlessAffixRewardKey}|${rewardMutLeyKey}|${rewardKeysStr}|${rerollKeyLabel}|${snapshot.baseHp}/${snapshot.maxBaseHp}/${snapshot.gateShield}|${snapshot.rerolls}|${snapshot.bench.length}|${heroStateKey}|${options.runMode}|${options.isCustomMode ? 1 : 0}|${runePoolCount}|${estRewardShards}:${perfRewardBonus}|${ownedShards}|${spotlightRunes.join(',')}|${newUnlockKey}|${snapshot.rewardChoices.map((c) => `${c.kind}:${c.heroId ?? c.runeId ?? c.pactId ?? ''}:${c.badge}`).join('|')}`;
     if (key === this.lastRewardKey) return;
     this.lastRewardKey = key;
+
+    const prevFocusedRewardIdx =
+      document.activeElement instanceof HTMLElement &&
+      this.rewardCardsEl.contains(document.activeElement)
+        ? document.activeElement.closest<HTMLElement>('[data-reward-idx]')?.dataset.rewardIdx ?? null
+        : null;
 
     const isPactModal = snapshot.rewardChoices.some((c) => c.kind === 'pact');
     this.rewardScrollEl.classList.toggle('pact-modal', isPactModal);
@@ -4887,10 +4933,10 @@ export class HudController {
 
     const rewardTier = getDifficultyDef(snapshot.difficulty).tierLabel;
     this.rewardSubEl.textContent = isPactModal
-      ? `${rewardTier} · 斩破第 ${snapshot.wave - 1} 波无尽首领 · 高阶奇策三选一 · 点击或按 [${rewardKeysStr}] 选取`
+      ? `${rewardTier} · 斩破第 ${snapshot.wave - 1} 波无尽首领 · 高阶奇策三选一 · 点击或按 [${rewardKeyHintStr}] 选取`
       : snapshot.endlessMode
-        ? `${rewardTier} · 第 ${snapshot.wave - 1} 波已克（无尽余潮）· 2秒速览收益 · 点击或按 [${rewardKeysStr}] 三选一`
-        : `${rewardTier} · 第 ${snapshot.wave - 1} 波已克 · 2秒速览收益 · 点击或按 [${rewardKeysStr}] 三选一`;
+        ? `${rewardTier} · 第 ${snapshot.wave - 1} 波已克（无尽余潮）· 2秒速览收益 · 点击或按 [${rewardKeyHintStr}] 三选一`
+        : `${rewardTier} · 第 ${snapshot.wave - 1} 波已克 · 2秒速览收益 · 点击或按 [${rewardKeyHintStr}] 三选一`;
     const shardSuffix = options.isCustomMode
       ? ' · 沙盒奇局（不计墨晶）'
       : snapshot.endlessMode
@@ -4913,20 +4959,27 @@ export class HudController {
       .join('');
     this.rewardContextEl.title = shardDetailTitle;
     this.rewardRunesCodexBtn.classList.toggle('hidden', isPactModal);
-    this.rewardRunesCodexBtn.textContent = `本局符文池 (${runePoolCount}/${ALL_RUNE_IDS.length})`;
+    this.rewardRunesCodexBtn.innerHTML = `<span class="hide-mobile">本局</span>符文池 (${runePoolCount}/${ALL_RUNE_IDS.length})`;
     this.rewardRerollBtn.disabled = snapshot.rerolls <= 0;
-    this.rewardRerollBtn.textContent = `重随（剩 ${snapshot.rerolls} 次）[${rerollKeyLabel}]`;
+    this.rewardRerollBtn.innerHTML = `重随<span class="hide-mobile">（剩 </span><span class="show-mobile-inline">(</span>${snapshot.rerolls}<span class="show-mobile-inline">)</span><span class="hide-mobile"> 次）[${escapeHtml(rerollKeyLabel)}]</span>`;
 
-    const recommendedIdx = pickRecommendedRewardIndex(snapshot.rewardChoices, snapshot);
+    const recommended = pickRecommendedReward(snapshot.rewardChoices, snapshot);
+    const recommendedIdx = recommended?.index ?? null;
 
     this.rewardCardsEl.innerHTML = snapshot.rewardChoices
       .map((c, idx) => {
         const keyHint = rewardKeys[idx] ?? REWARD_HOTKEYS[idx] ?? String(idx + 1);
+        const altDigitCode = `Digit${idx + 1}`;
+        const showAltDigit =
+          idx < 3 &&
+          options.keybindings.rerollReward !== altDigitCode &&
+          !REWARD_KEY_ACTIONS.some((a) => options.keybindings[a] === altDigitCode);
         const isStarUp = c.willStarUp !== null;
         const activatesSyn = c.synergyDeltas.some((d) => d.activatesTier > 0);
         const meta = getRewardCardMeta(c);
         const display = formatRewardCardDisplay(c, snapshot);
         const isRecommended = recommendedIdx === idx;
+        const recReason = isRecommended && recommended?.reason ? recommended.reason : '';
         const rarity = c.runeId ? RUNE_DEFS[c.runeId].rarity : null;
         const rarityCls = rarity ? ` rarity-${rarity}` : '';
         const highlightCls = isStarUp
@@ -4945,11 +4998,25 @@ export class HudController {
         const impactHtml = impact.text
           ? `<div class="reward-impact tone-${impact.tone}">${escapeHtml(impact.text)}</div>`
           : '';
+        const promoteHeroTierBonus = c.kind === 'hero' && !isStarUp && display.tierBonusLine.length > 0;
+        const headlineHtml = promoteHeroTierBonus
+          ? ''
+          : `<div class="reward-headline">${escapeHtml(display.headline)}</div>`;
         const tierBonusHtml = display.tierBonusLine
-          ? `<div class="reward-tier-bonus">${escapeHtml(display.tierBonusLine)}</div>`
+          ? `<div class="reward-tier-bonus${promoteHeroTierBonus ? ' is-primary' : ''}">${escapeHtml(display.tierBonusLine)}</div>`
           : '';
 
         const deltaChips = computeRewardDeltaChips(c, snapshot)
+          .filter((chip) => {
+            if (chip.kind === 'activated' && display.tierBonusLine.length > 0) return false;
+            if (
+              chip.kind === 'note' &&
+              (impact.text.includes('不叠羁绊') || impact.text.includes('备战席'))
+            ) {
+              return false;
+            }
+            return true;
+          })
           .map((chip) => {
             const cls =
               chip.kind === 'activated'
@@ -4966,15 +5033,21 @@ export class HudController {
           .join('');
         const isPact = c.kind === 'pact';
         const roleChipHtml =
-          meta.roleLabel && !(isPact && meta.badgeText === '无尽奇策')
-            ? `<span class="reward-role-chip${c.kind === 'rune' ? ' is-rune' : isPact ? ' is-pact' : ''}">${escapeHtml(meta.roleLabel)}</span>`
+          meta.roleLabel && !isPact
+            ? `<span class="reward-role-chip${c.kind === 'rune' ? ' is-rune' : ''}">${escapeHtml(meta.roleLabel)}</span>`
             : '';
-        // Suppress redundant fitTag when reward-badge already announces a star-up or synergy activation (always keep warn!)
-        const hideRedundantFitTag =
-          display.fitTag.tone !== 'warn' && (meta.badgeKind === 'star' || meta.badgeKind === 'syn');
-        const fitTagHtml = hideRedundantFitTag
-          ? ''
-          : `<span class="reward-fit-tag tone-${display.fitTag.tone}">${escapeHtml(display.fitTag.label)}</span>`;
+
+        // Cap top-right badges strictly to <=2 pills (single-line nowrap) for <2s scanning.
+        const isSpikeBadge = meta.badgeKind === 'star' || meta.badgeKind === 'syn';
+        const primaryTopPillHtml = isRecommended
+          ? `<span class="reward-rec-badge">${escapeHtml(recReason ? `推荐·${recReason}` : '推荐')}</span>`
+          : display.fitTag.tone === 'warn' || !isSpikeBadge
+            ? `<span class="reward-fit-tag tone-${display.fitTag.tone}">${escapeHtml(display.fitTag.label)}</span>`
+            : '';
+        const secondaryBadgeHtml =
+          isRecommended && display.fitTag.tone === 'warn'
+            ? `<span class="reward-fit-tag tone-warn">${escapeHtml(display.fitTag.label)}</span>`
+            : `<span class="reward-badge${meta.badgeKind === 'star' ? ' star' : meta.badgeKind === 'syn' ? ' syn' : ''}${meta.isDoubleSynergy ? ' double-syn' : ''}">${escapeHtml(meta.badgeText)}</span>`;
         const fitWarnCls = display.fitTag.tone === 'warn' ? ' fit-warn' : '';
 
         let detailHtml = '';
@@ -4985,37 +5058,45 @@ export class HudController {
           detailHtml = `<div class="reward-ult-line">${escapeHtml(meta.ultShort)}</div>${passiveHtml}`;
         } else if (isPact && display.caveatLine) {
           const costBody = display.caveatLine.replace(/^代价[：:]\s*/, '');
-          detailHtml = `<div class="choice-desc pact-tradeoff pact-cost-line"><span class="pact-cost-badge">代价</span><span>${escapeHtml(costBody)}</span></div>`;
+          const shortCost = c.pactId ? PACT_COST_SHORT[c.pactId] : undefined;
+          const badgeLabel = shortCost ? `代价·${shortCost}` : '代价';
+          detailHtml = `<div class="choice-desc pact-tradeoff pact-cost-line"><span class="pact-cost-badge">${escapeHtml(badgeLabel)}</span><span>${escapeHtml(costBody)}</span></div>`;
         } else if (isPact) {
-          detailHtml = `<div class="choice-desc pact-tradeoff pact-zero-cost-line"><span class="pact-safe-badge">无代价</span><span>纯正面强化 · 无副作用</span></div>`;
+          detailHtml = `<div class="choice-desc pact-tradeoff pact-zero-cost-line"><span class="pact-safe-badge">零代价</span><span>纯正面强化 · 无副作用</span></div>`;
         } else if (display.caveatLine) {
           detailHtml = `<div class="reward-caveat">${escapeHtml(display.caveatLine)}</div>`;
         }
 
         const escapedKeyHint = escapeHtml(keyHint);
+        const hotkeyInner = showAltDigit
+          ? `${escapedKeyHint}<span class="hk-alt">/${idx + 1}</span>`
+          : escapedKeyHint;
+        const inlineNewHtml = isNew ? '<span class="new-unlock-badge inline">新</span>' : '';
         return `<button class="reward-card color-${c.color}${rarityCls}${isPact ? ' pact-card' : ''}${highlightCls}${fitWarnCls}${isNew ? ' new-unlock-card' : ''}" type="button" data-reward-idx="${idx}" data-new-unlock="${isNew ? '1' : '0'}" data-recommended="${isRecommended ? '1' : '0'}"${c.pactId ? ` data-pact-id="${escapeHtml(c.pactId)}"` : ''}>
           <div class="choice-top-row">
-            <span class="hotkey-chip">${escapedKeyHint}</span>
-            <span class="choice-top-badges">
-              ${fitTagHtml}
-              ${isRecommended ? '<span class="reward-rec-badge">推荐</span>' : ''}
-              ${isNew ? '<span class="new-unlock-badge">新解锁</span>' : ''}
-              <span class="reward-badge${meta.badgeKind === 'star' ? ' star' : meta.badgeKind === 'syn' ? ' syn' : ''}${meta.isDoubleSynergy ? ' double-syn' : ''}">${escapeHtml(meta.badgeText)}</span>
-            </span>
+            <span class="hotkey-chip">${hotkeyInner}</span>
+            <span class="choice-top-badges">${primaryTopPillHtml}${secondaryBadgeHtml}</span>
           </div>
           <div class="reward-title-row">
-            <span class="reward-title">${escapeHtml(c.title)}</span>
+            <span class="reward-title-wrap"><span class="reward-title">${escapeHtml(c.title)}</span>${inlineNewHtml}</span>
             <span class="reward-identity-chips">${tagChipsHtml}${roleChipHtml}</span>
           </div>
-          <div class="reward-headline">${escapeHtml(display.headline)}</div>
+          ${headlineHtml}
           ${tierBonusHtml}
           ${impactHtml}
           ${deltaChips ? `<div class="reward-deltas">${deltaChips}</div>` : ''}
           ${detailHtml}
-          <div class="reward-foot">按 [${escapedKeyHint}] 或点击选择</div>
         </button>`;
       })
       .join('');
+
+    if (prevFocusedRewardIdx !== null) {
+      const nextCard =
+        this.rewardCardsEl.querySelector<HTMLButtonElement>(
+          `[data-reward-idx="${prevFocusedRewardIdx}"]`,
+        ) ?? this.rewardCardsEl.querySelector<HTMLButtonElement>('[data-reward-idx="0"]');
+      nextCard?.focus({ preventScroll: true });
+    }
   }
 
   private renderEndModal(snapshot: SimSnapshot, options: HudViewOptions): void {

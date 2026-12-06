@@ -18,6 +18,7 @@ import {
   isValidWeeklyMutatorId,
   type DifficultyId,
   type EndlessAffixId,
+  type EndlessPactId,
   type HeroId,
   type MapId,
   type RewardChoice,
@@ -1013,13 +1014,96 @@ export function getRewardCardMeta(choice: RewardChoice): RewardCardMeta {
  * (3★/2★ star-up > double synergy activation > single synergy activation > high-match epic/rare rune).
  * Returns null if tied at the top or no option has a clear immediate board spike.
  */
-export function pickRecommendedRewardIndex(
+export interface RewardRecommendation {
+  readonly index: number;
+  readonly reason: string;
+}
+
+export interface AscensionEnergySaturation {
+  readonly saturated: boolean;
+  readonly windowSec: number;
+  readonly starTier: number;
+  readonly energyRuneCount: number;
+  readonly reason: string;
+}
+
+/** Concise 3–6 char cost badges aligned horizontally across Endless Pact cards. */
+export const PACT_COST_SHORT: Readonly<Partial<Record<EndlessPactId, string>>> = {
+  pact_star_ascend: '敌速+6%',
+  pact_overdrive_ult: '散阵×0.75',
+  pact_ember_frenzy: '阵眼-3血',
+  pact_frost_shatter: '敌甲+10',
+  pact_terrain_resonance: '敌血+10%',
+  pact_dual_echo: '盾限-1',
+  pact_blood_forge: '小怪血+12%',
+};
+
+// Mirrors Block 34 (src/headless/bots.ts) Ascension resonance energy saturation curve.
+const ASCENSION_ENERGY_COUNTED_RUNES: ReadonlySet<RuneId> = new Set([
+  'rune_ult_tri_refund',
+  'rune_spring_surge',
+  'rune_echo_reservoir',
+  'rune_wave_charge',
+  'rune_kill_siphon',
+]);
+
+const ASCENSION_PURE_ENERGY_RUNES: ReadonlySet<RuneId> = new Set([
+  'rune_ult_tri_refund',
+  'rune_spring_surge',
+  'rune_wave_charge',
+  'rune_kill_siphon',
+]);
+
+const ASCENSION_SATURATION_PAYOFF_RUNES: ReadonlySet<RuneId> = new Set([
+  'rune_ult_power',
+  'rune_boss_slayer',
+  'rune_star_resonance',
+  'rune_pierce_afterburn',
+  'rune_vanguard_oath',
+  'rune_shield_bulwark',
+]);
+
+function formatWindowSecLabel(sec: number): string {
+  return Number.isInteger(sec) ? String(sec) : sec.toFixed(1);
+}
+
+/**
+ * Reports whether an Ascension run (ultResonanceWindowSec > 0) has already saturated pure energy
+ * generation via 星(4+) or >=2 counted energy runes, where per-cast payoff runes outperform extra regen.
+ */
+export function getAscensionEnergySaturation(snapshot: SimSnapshot): AscensionEnergySaturation {
+  const windowSec = getDifficultyDef(snapshot.difficulty).ultResonanceWindowSec;
+  if (windowSec <= 0) {
+    return { saturated: false, windowSec: 0, starTier: 0, energyRuneCount: 0, reason: '' };
+  }
+  const starTier = snapshot.synergies.find((s) => s.tag === '星')?.activeTier ?? 0;
+  let energyRuneCount = 0;
+  for (let i = 0; i < snapshot.runes.length; i++) {
+    if (ASCENSION_ENERGY_COUNTED_RUNES.has(snapshot.runes[i]!)) {
+      energyRuneCount += 1;
+    }
+  }
+  const saturated = starTier >= 4 || energyRuneCount >= 2;
+  const reason =
+    starTier >= 4 && energyRuneCount >= 2
+      ? `星${starTier}+${energyRuneCount}回能符`
+      : starTier >= 4
+        ? `星${starTier}`
+        : energyRuneCount >= 2
+          ? `已持${energyRuneCount}回能符`
+          : '';
+  return { saturated, windowSec, starTier, energyRuneCount, reason };
+}
+
+export function pickRecommendedReward(
   choices: readonly RewardChoice[],
   snapshot: SimSnapshot,
-): number | null {
+): RewardRecommendation | null {
   if (choices.length < 2) return null;
   const isPactOffer = choices.every((c) => c.kind === 'pact');
+  const energySat = getAscensionEnergySaturation(snapshot);
   let bestIdx = -1;
+  let bestReason = '';
   let bestScore = 0;
   let secondBestScore = 0;
   let tied = false;
@@ -1027,10 +1111,16 @@ export function pickRecommendedRewardIndex(
   for (let i = 0; i < choices.length; i++) {
     const c = choices[i]!;
     const impact = computeRewardImpact(c, snapshot);
-    const activatedCount = c.synergyDeltas.filter((d) => d.activatesTier > 0).length;
-    const maxActivatedTier = c.synergyDeltas.reduce((m, d) => Math.max(m, d.activatesTier), 0);
+    const activated = c.synergyDeltas.filter((d) => d.activatesTier > 0);
+    const activatedCount = activated.length;
+    const maxActivatedTier = activated.reduce((m, d) => Math.max(m, d.activatesTier), 0);
+    const topActivated = activated.reduce<(typeof activated)[number] | null>(
+      (best, d) => (!best || d.activatesTier > best.activatesTier ? d : best),
+      null,
+    );
 
     let score = 0;
+    let reason = '';
     if (c.kind === 'pact' && c.pactId) {
       const lowHpCritical = snapshot.baseHp <= Math.round(snapshot.maxBaseHp * 0.55);
       const lowHpWarn = snapshot.baseHp <= Math.round(snapshot.maxBaseHp * 0.7);
@@ -1064,6 +1154,7 @@ export function pickRecommendedRewardIndex(
       switch (c.pactId) {
         case 'pact_star_ascend':
           score = c.willStarUp === 3 ? 92 : c.willStarUp === 2 ? 76 : 70;
+          reason = c.willStarUp !== null ? `直合${c.willStarUp}★` : '全队升星';
           break;
         case 'pact_tag_imprint':
           if (maxActivatedTier >= 6) score = 96;
@@ -1071,51 +1162,90 @@ export function pickRecommendedRewardIndex(
           else if (maxActivatedTier >= 2) score = 74;
           else if (c.synergyDeltas.length === 0) score = 68;
           else score = 60;
+          reason = topActivated ? `启${topActivated.tag}(${topActivated.activatesTier})` : '补羁绊';
           break;
         case 'pact_gate_fortify':
           score = lowHpCritical ? 102 : lowHpWarn ? 82 : 52;
+          reason = lowHpCritical || lowHpWarn ? '残血救急' : '补血护盾';
           break;
         case 'pact_overdrive_ult':
           score = hasShieldTide ? 88 : hasSpiritSurge ? 82 : 64;
+          reason = hasShieldTide ? '破盾绝配' : '绝机爆发';
           break;
         case 'pact_spirit_reforge':
-          score = lowRerolls ? 80 : hasStarSynergy ? 74 : 62;
+          score = lowRerolls ? 80 : hasStarSynergy && !energySat.saturated ? 74 : 62;
+          reason = lowRerolls ? '补重随' : '重铸回能';
           break;
         case 'pact_ember_frenzy':
           score = lowHpCritical ? 48 : hasFlameOrShadow && snapshot.maxBaseHp >= 14 ? 80 : 66;
+          reason = '暴击灼烧';
           break;
         case 'pact_frost_shatter':
           score = hasFrostHeart ? 56 : hasFrostOrArmorBreak ? 82 : 62;
+          reason = '控场破甲';
           break;
         case 'pact_terrain_resonance':
           score = idealTerrainCount >= 5 ? 84 : idealTerrainCount >= 3 ? 72 : 58;
+          reason = '地形增幅';
           break;
         case 'pact_dual_echo':
           score = hasShieldTide || hasSpiritSurge ? 86 : lowHpCritical ? 54 : 74;
+          reason = hasShieldTide ? '破盾余震' : '绝机余震';
           break;
         case 'pact_blood_forge':
           score = snapshot.wave >= 46 ? 88 : 74;
+          reason = snapshot.wave >= 46 ? '克制双王' : '首领攻坚';
           break;
       }
     } else if (c.willStarUp === 3) {
       score = 120;
+      reason = '直合3★';
     } else if (c.willStarUp === 2) {
       score = 100;
+      reason = '直合2★';
     } else if (activatedCount >= 2) {
       score = 88 + maxActivatedTier;
+      reason = '双启羁绊';
     } else if (activatedCount === 1 && impact.tone !== 'warn') {
       score = 70 + maxActivatedTier;
+      reason = topActivated ? `启${topActivated.tag}(${topActivated.activatesTier})` : '启羁绊';
     } else if (c.kind === 'rune' && c.runeId && impact.tone === 'good') {
       const rarity = RUNE_DEFS[c.runeId].rarity;
-      score = rarity === 'epic' ? 56 : rarity === 'rare' ? 46 : 34;
+      const isSatPayoff = energySat.saturated && ASCENSION_SATURATION_PAYOFF_RUNES.has(c.runeId);
+      score = (rarity === 'epic' ? 56 : rarity === 'rare' ? 46 : 34) + (isSatPayoff ? 6 : 0);
+      if (impact.text.includes('下波含') || impact.text.includes('下波首领')) {
+        reason = '克制下波';
+      } else if (isSatPayoff) {
+        reason = '补单发伤';
+      } else if (computeRewardFitTag(c, snapshot, impact).label === '✓ 绝配阵容') {
+        reason = '绝配阵容';
+      } else {
+        reason = rarity === 'epic' ? '玄品优选' : '灵品优选';
+      }
     } else if (c.kind === 'hero' && impact.tone === 'good') {
-      score = 32;
+      if (impact.text.includes('补反隐')) {
+        score = 50;
+        reason = '补反隐';
+      } else if (impact.text.includes('补断冲')) {
+        score = 50;
+        reason = '补断冲';
+      } else if (impact.text.includes('补防空')) {
+        score = 50;
+        reason = '补防空';
+      } else if (impact.text.includes('立启三才阵')) {
+        score = 50;
+        reason = '启三才阵';
+      } else {
+        score = 32;
+        reason = '补位可用';
+      }
     }
 
     if (score > bestScore) {
       secondBestScore = bestScore;
       bestScore = score;
       bestIdx = i;
+      bestReason = reason;
       tied = false;
     } else if (score === bestScore && score > 0) {
       tied = true;
@@ -1126,7 +1256,14 @@ export function pickRecommendedRewardIndex(
 
   if (bestIdx < 0 || tied || bestScore < 46) return null;
   if (isPactOffer && bestScore - secondBestScore < 8) return null;
-  return bestIdx;
+  return { index: bestIdx, reason: bestReason };
+}
+
+export function pickRecommendedRewardIndex(
+  choices: readonly RewardChoice[],
+  snapshot: SimSnapshot,
+): number | null {
+  return pickRecommendedReward(choices, snapshot)?.index ?? null;
 }
 
 /**
@@ -1134,6 +1271,25 @@ export function pickRecommendedRewardIndex(
  * naming exact benefiting heroes on board so the player evaluates utility in <2 seconds.
  */
 export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot): RewardImpactPill {
+  const raw = computeRewardImpactCore(choice, snapshot);
+  if (
+    choice.kind === 'rune' &&
+    choice.runeId &&
+    ASCENSION_PURE_ENERGY_RUNES.has(choice.runeId)
+  ) {
+    const sat = getAscensionEnergySaturation(snapshot);
+    if (sat.saturated) {
+      const winStr = formatWindowSecLabel(sat.windowSec);
+      return {
+        text: `⚠ ${winStr}s震荡回能已饱和（${sat.reason}）· ${raw.text}`,
+        tone: 'warn',
+      };
+    }
+  }
+  return raw;
+}
+
+function computeRewardImpactCore(choice: RewardChoice, snapshot: SimSnapshot): RewardImpactPill {
   if (choice.kind === 'hero' && choice.heroId) {
     const heroId = choice.heroId;
     const recTerrain = recommendedTerrainLabel(heroId);
@@ -1165,8 +1321,27 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       };
     }
     if (!hasEmptySlot) {
+      if (snapshot.bench.length >= 6) {
+        return {
+          text: '⚠ 备战席已满 (6/6 · 仅可直合升星)',
+          tone: 'warn',
+        };
+      }
+      const nextBench = snapshot.bench.length + 1;
+      const copies1 =
+        snapshot.heroes.filter((h) => h.id === heroId && h.star === 1).length +
+        snapshot.bench.filter((b) => b.id === heroId && b.star === 1).length;
+      const copies2 =
+        snapshot.heroes.filter((h) => h.id === heroId && h.star === 2).length +
+        snapshot.bench.filter((b) => b.id === heroId && b.star === 2).length;
+      const copyNote =
+        copies1 === 1
+          ? '攒星 1→2/3，差1合2★'
+          : copies2 >= 1
+            ? '备战可换上，可攒 3★'
+            : '备战可换上';
       return {
-        text: `满员入备战席 (${snapshot.bench.length + 1}/6 · 备战可换上)`,
+        text: `满员入备战席 (${nextBench}/6 · ${copyNote})`,
         tone: 'warn',
       };
     }
@@ -1273,8 +1448,9 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
     if (mirrorPartnerName) {
       extraCues.push(`⇄可镜映(${mirrorPartnerName})`);
     }
-    if (idealSaturated) {
-      extraCues.push('⚠绝配位已满');
+    const benchStar1Count = snapshot.bench.filter((b) => b.id === heroId && b.star === 1).length;
+    if (benchStar1Count === 1) {
+      extraCues.push('已有备战1★(2/3)');
     }
     if (snapshot.weeklyMutators.includes('mut_ideal_resonance') && openIdealCount > 0) {
       extraCues.push(
@@ -1304,12 +1480,13 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       }
     }
     const extraStr = extraCues.length > 0 ? ` · ${extraCues.join(' · ')}` : '';
+    const satPrefix = idealSaturated ? '⚠绝配位已满 · ' : '';
     const warnSaturated =
       idealSaturated &&
       !mirrorPartnerName &&
       choice.synergyDeltas.every((d) => d.activatesTier === 0);
     return {
-      text: `新上阵 (${snapshot.heroes.length + 1}/${snapshot.slots.length}) · 推荐「${recTerrain}」${openHint}${extraStr}`,
+      text: `${satPrefix}新上阵 (${snapshot.heroes.length + 1}/${snapshot.slots.length}) · 推荐「${recTerrain}」${openHint}${extraStr}`,
       tone: warnSaturated ? 'warn' : 'good',
     };
   }
@@ -1661,24 +1838,24 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       const kbIds = snapshot.heroes.filter((h) => KNOCKBACK_HERO_IDS.has(h.id)).map((h) => h.id);
       const chokeIds = snapshot.heroes.filter((h) => h.terrain === 'choke').map((h) => h.id);
       const chargerSuffix = threats.hasCharger ? ' · 下波含冲阵角魅' : '';
-      const gateKbWarn = hasGateCrescendo ? ' · ⚠ 临关绝斩勿在前段<42%早推' : '';
+      const gateKbPrefix = hasGateCrescendo ? '⚠ 临关绝斩勿在前段<42%早推 · ' : '';
       if (kbIds.length > 0) {
         const chokePart =
           chokeIds.length > 0
             ? ` · 隘口 ${chokeIds.length} 名${formatHeroNameList(chokeIds)}`
             : ' · 隘口 0 名';
         return {
-          text: `当前击退大招：${kbIds.length} 名${formatHeroNameList(kbIds)}${chokePart}${chargerSuffix}${gateKbWarn}`,
+          text: `${gateKbPrefix}当前击退大招：${kbIds.length} 名${formatHeroNameList(kbIds)}${chokePart}${chargerSuffix}`,
           tone: 'good',
         };
       }
       if (chokeIds.length > 0) {
         return {
-          text: `无击退大招 · 隘口 ${chokeIds.length} 名${formatHeroNameList(chokeIds)}享+14%伤${chargerSuffix}${gateKbWarn}`,
+          text: `${gateKbPrefix}无击退大招 · 隘口 ${chokeIds.length} 名${formatHeroNameList(chokeIds)}享+14%伤${chargerSuffix}`,
           tone: 'good',
         };
       }
-      return { text: `当前无击退大招且隘口 0 名${chargerSuffix}${gateKbWarn}`, tone: 'warn' };
+      return { text: `${gateKbPrefix}当前无击退大招且隘口 0 名${chargerSuffix}`, tone: 'warn' };
     }
     if (eff.splashSecondaryBonus) {
       const ids = snapshot.heroes.filter((h) => HERO_DEFS[h.id].splashRadius > 0).map((h) => h.id);
@@ -2354,9 +2531,21 @@ export function computeRewardDeltaChips(
 }
 
 function getRuneCaveatLine(runeId: RuneId, snapshot: SimSnapshot): string {
+  const sat = getAscensionEnergySaturation(snapshot);
+  const satAdvice = sat.saturated ? '转选单发大招/攻坚增伤更优' : '';
   switch (runeId) {
     case 'rune_ult_tri_refund':
-      return '仅非散阵触发；与绝机22%返能取高值不叠加';
+      return sat.saturated
+        ? `转选单发大招/攻坚增伤更优；与绝机22%返能取高值不叠加`
+        : '仅非散阵触发；与绝机22%返能取高值不叠加';
+    case 'rune_spring_surge':
+      if (!sat.saturated) return '';
+      return snapshot.runes.includes('rune_overcharge_amp') ||
+        snapshot.weeklyMutators.includes('mut_overcharge_tide')
+        ? `${satAdvice}（蓄势+10仍可转伤）`
+        : satAdvice;
+    case 'rune_wave_charge':
+      return satAdvice;
     case 'rune_overcharge_amp': {
       const hasOverchargeTide = snapshot.weeklyMutators.includes('mut_overcharge_tide');
       const overchargeBuffer = snapshot.heroes[0]
@@ -2367,9 +2556,13 @@ function getRuneCaveatLine(runeId: RuneId, snapshot: SimSnapshot): string {
       return `满能继续蓄势按0.8×积攒，满蓄最高+${maxPct}%；早放/冲突清空蓄势`;
     }
     case 'rune_combo_chain':
-      return '与星(4)共享2秒内友军最多+10能上限';
+      return sat.saturated
+        ? `与星(4)共享2秒+10能上限（${formatWindowSecLabel(sat.windowSec)}s震荡期优先补单发伤）`
+        : '与星(4)共享2秒内友军最多+10能上限';
     case 'rune_kill_siphon':
-      return '仅击杀非召唤敌触发；1.5秒单人上限10能';
+      return sat.saturated
+        ? `${satAdvice}；仅击杀非召唤敌触发（1.5秒上限10能）`
+        : '仅击杀非召唤敌触发；1.5秒单人上限10能';
     case 'rune_burn_spread':
       return '引爆伤害有波次上限（基础55）并传染灼烧';
     case 'rune_ink_weight':
@@ -2389,7 +2582,9 @@ function getRuneCaveatLine(runeId: RuneId, snapshot: SimSnapshot): string {
     case 'rune_pierce_afterburn':
       return '碎盾/额外穿甲仅单体普攻暴击生效（保底碎12盾）';
     case 'rune_echo_reservoir':
-      return '需无灵脉冲突的破阵绝机触发，重复触发刷新3秒时长';
+      return sat.saturated
+        ? `需无冲突破阵绝机触发（${formatWindowSecLabel(sat.windowSec)}s震荡期优先补单发伤）`
+        : '需无灵脉冲突的破阵绝机触发，重复触发刷新3秒时长';
     case 'rune_choke_knock':
       return snapshot.weeklyMutators.includes('mut_gate_crescendo')
         ? '临关绝斩前段<42%直伤-20%，避免过早击退把敌群推回减伤区'
@@ -2423,7 +2618,9 @@ function computeRewardFitTag(
     if (choice.kind === 'hero') {
       const hasEmptySlot = snapshot.slots.some((s) => s === null);
       if (!hasEmptySlot) {
-        return { label: '⚠ 入备战席', tone: 'warn' };
+        return snapshot.bench.length >= 6
+          ? { label: '⚠ 备战已满', tone: 'warn' }
+          : { label: '⚠ 入备战席', tone: 'warn' };
       }
       const alreadyOnBoard = Boolean(
         choice.heroId && snapshot.heroes.some((h) => h.id === choice.heroId),
@@ -2436,14 +2633,32 @@ function computeRewardFitTag(
       if (choice.pactId === 'pact_frost_shatter') {
         return { label: '⚠ 缺前置', tone: 'warn' };
       }
+      if (choice.pactId === 'pact_dual_echo') {
+        return { label: '⚠ 盾限告急', tone: 'warn' };
+      }
+      if (choice.pactId === 'pact_ember_frenzy') {
+        const afterMax = Math.max(5, snapshot.maxBaseHp - 3);
+        if (afterMax > 8 && impact.text.includes('满上限')) {
+          return { label: '⚠ 暴击满限', tone: 'warn' };
+        }
+      }
       return { label: '⚠ 血限告急', tone: 'warn' };
     }
     if (choice.kind === 'rune' && choice.runeId) {
       const runeId = choice.runeId;
+      if (impact.text.includes('回能已饱和')) {
+        return { label: '⚠ 回能已饱和', tone: 'warn' };
+      }
       if (runeId === 'rune_blood_pact') {
         return { label: '⚠ 未达血线', tone: 'warn' };
       }
       if (runeId === 'rune_jade_repair' || runeId === 'rune_vanguard_oath') {
+        if (
+          !impact.text.includes('满血') &&
+          (impact.text.includes('背水破釜') || impact.text.includes('已达上限'))
+        ) {
+          return { label: '⚠ 护盾无增', tone: 'warn' };
+        }
         return { label: '⚠ 满血溢出', tone: 'warn' };
       }
       if (

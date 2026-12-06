@@ -2254,10 +2254,24 @@ body {
   transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease;
 }
 
-.draft-card:hover:not(:disabled),
-.reward-card:hover {
+@media (hover: hover) and (pointer: fine) {
+  .draft-card:hover:not(:disabled),
+  .reward-card:hover {
+    transform: translateY(-4px);
+    box-shadow: 0 8px 20px rgba(38, 31, 22, 0.22);
+  }
+}
+
+.reward-card:focus-visible,
+.draft-card:focus-visible:not(:disabled) {
+  outline: 3px solid var(--rune-cyan, #1f8a8c);
+  outline-offset: 2px;
   transform: translateY(-4px);
-  box-shadow: 0 8px 20px rgba(38, 31, 22, 0.22);
+  box-shadow: 0 8px 20px rgba(31, 138, 140, 0.26);
+}
+
+.reward-card:active {
+  transform: scale(0.985);
 }
 
 .draft-card.picked {
@@ -2353,23 +2367,35 @@ body {
 }
 
 .reward-card.rarity-epic {
-  border-color: var(--rune-gold);
+  border-right-color: var(--rune-gold);
+  border-bottom-color: var(--rune-gold);
+  border-left-color: var(--rune-gold);
   background: linear-gradient(180deg, #fffaf0, #f8eed9);
 }
 
 .reward-card.star-up-glow {
-  border-color: #d99512;
+  border-right-color: #d99512;
+  border-bottom-color: #d99512;
+  border-left-color: #d99512;
   box-shadow: 0 0 16px rgba(217, 149, 18, 0.45);
 }
 
 .reward-card.syn-activate-glow {
-  border-color: var(--rune-cyan);
+  border-right-color: var(--rune-cyan);
+  border-bottom-color: var(--rune-cyan);
+  border-left-color: var(--rune-cyan);
   box-shadow: 0 0 14px rgba(31, 138, 140, 0.35);
 }
 
 .reward-card.rec-glow {
-  border-color: #c88a1c;
+  border-right-color: #c88a1c;
+  border-bottom-color: #c88a1c;
+  border-left-color: #c88a1c;
   box-shadow: 0 0 12px rgba(200, 138, 28, 0.28);
+}
+
+.reward-grid:has([data-recommended="1"]) .reward-card[data-recommended="0"]:not(:hover):not(:focus-visible) {
+  opacity: 0.91;
 }
 
 .choice-top-row {
@@ -2383,8 +2409,20 @@ body {
   display: flex;
   align-items: center;
   gap: 4px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   justify-content: flex-end;
+  min-width: 0;
+}
+
+.choice-top-badges > * {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.hk-alt {
+  font-weight: 500;
+  opacity: 0.72;
+  font-size: 0.88em;
 }
 
 .new-unlock-badge {
@@ -2395,6 +2433,20 @@ body {
   background: var(--rune-gold);
   color: #fffdf5;
   letter-spacing: 0.5px;
+}
+
+.new-unlock-badge.inline {
+  font-size: 0.68em;
+  padding: 0 4px;
+  line-height: 1.45;
+  vertical-align: middle;
+}
+
+.reward-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
 }
 
 .draft-hero-title {
@@ -2513,11 +2565,22 @@ body {
   font-size: 0.96em;
   line-height: 1.35;
   font-weight: 700;
-  color: #8f311e;
+  color: #2c241b;
   padding: 5px 8px;
   border-radius: 5px;
-  background: rgba(200, 138, 28, 0.14);
-  border-left: 3px solid var(--rune-vermilion);
+  background: rgba(200, 138, 28, 0.13);
+  border-left: 3px solid #b88220;
+}
+
+.reward-tier-bonus.is-primary {
+  font-size: 0.88em;
+  line-height: 1.36;
+  font-weight: 700;
+  padding: 5px 8px;
+  border-radius: 5px;
+  color: #0e4f51;
+  background: rgba(31, 138, 140, 0.14);
+  border-left: 3px solid var(--rune-cyan);
 }
 
 .reward-impact {
@@ -3417,7 +3480,9 @@ body {
 
 .draft-card.new-unlock-card,
 .reward-card.new-unlock-card {
-  border-color: var(--rune-gold);
+  border-right-color: var(--rune-gold);
+  border-bottom-color: var(--rune-gold);
+  border-left-color: var(--rune-gold);
   background: linear-gradient(180deg, #fffbf0, #f7ecd2);
   box-shadow: 0 0 0 2px rgba(200, 138, 28, 0.25), 0 6px 16px rgba(181, 129, 34, 0.18);
 }
@@ -3434,22 +3499,57 @@ body {
 
 .reward-card.pact-card {
   background: linear-gradient(180deg, #fffaf0, #f5e6c8);
-  border-color: #c2801f;
+  border-right-color: #c2801f;
+  border-bottom-color: #c2801f;
+  border-left-color: #c2801f;
   box-shadow: 0 3px 12px rgba(138, 72, 18, 0.14);
 }
 
-.reward-card.pact-card:hover {
-  border-color: #b5451d;
-  box-shadow: 0 8px 22px rgba(145, 52, 22, 0.24);
+.reward-card.pact-card.star-up-glow,
+.reward-card.new-unlock-card.star-up-glow {
+  border-right-color: #d99512;
+  border-bottom-color: #d99512;
+  border-left-color: #d99512;
+  box-shadow: 0 0 16px rgba(217, 149, 18, 0.5);
 }
 
-.reward-role-chip.is-pact {
-  background: rgba(197, 66, 44, 0.14);
-  border-color: rgba(197, 66, 44, 0.45);
-  color: #8a2712;
+.reward-card.pact-card.syn-activate-glow,
+.reward-card.new-unlock-card.syn-activate-glow {
+  border-right-color: var(--rune-cyan);
+  border-bottom-color: var(--rune-cyan);
+  border-left-color: var(--rune-cyan);
+  box-shadow: 0 0 14px rgba(31, 138, 140, 0.42);
+}
+
+.reward-card.pact-card.rec-glow,
+.reward-card.new-unlock-card.rec-glow {
+  border-right-color: #b5451d;
+  border-bottom-color: #b5451d;
+  border-left-color: #b5451d;
+  box-shadow: 0 0 0 2px rgba(217, 149, 18, 0.36), 0 6px 18px rgba(181, 69, 29, 0.24);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .reward-card.pact-card:hover {
+    border-right-color: #b5451d;
+    border-bottom-color: #b5451d;
+    border-left-color: #b5451d;
+    box-shadow: 0 8px 22px rgba(145, 52, 22, 0.24);
+  }
+}
+
+.reward-card.pact-card:focus-visible {
+  outline: 3px solid #b5451d;
+  outline-offset: 2px;
+  border-right-color: #b5451d;
+  border-bottom-color: #b5451d;
+  border-left-color: #b5451d;
+  box-shadow: 0 8px 22px rgba(145, 52, 22, 0.28);
 }
 
 .choice-desc.pact-tradeoff {
+  flex: 0 0 auto;
+  margin-top: auto;
   font-size: 0.8em;
   color: #6b4628;
   background: rgba(200, 138, 28, 0.1);
@@ -7919,8 +8019,9 @@ body {
 
 /* M18-10: 2-Second Reward Card Clarity & Tactical Ult/Leyline Feedback */
 .reward-card.fit-warn {
-  border-style: dashed;
-  border-color: rgba(176, 98, 28, 0.58);
+  border-right: 2px dashed rgba(176, 98, 28, 0.62);
+  border-bottom: 2px dashed rgba(176, 98, 28, 0.62);
+  border-left: 2px dashed rgba(176, 98, 28, 0.62);
   background: linear-gradient(180deg, rgba(249, 243, 232, 0.9), rgba(240, 232, 216, 0.86));
   opacity: 0.9;
 }
@@ -7928,7 +8029,13 @@ body {
 .reward-card.fit-warn:hover,
 .reward-card.fit-warn:focus-visible {
   opacity: 1;
-  border-style: solid;
+  border-right-style: solid;
+  border-bottom-style: solid;
+  border-left-style: solid;
+}
+
+.show-mobile-inline {
+  display: none;
 }
 
 .choice-desc.pact-tradeoff.pact-cost-line {
@@ -8153,6 +8260,26 @@ body {
     display: none;
   }
 
+  .reward-scroll .choice-actions-inline {
+    flex-wrap: nowrap;
+    gap: 5px;
+    max-width: 100%;
+  }
+
+  .reward-scroll .choice-actions-inline .hud-btn {
+    white-space: nowrap;
+    padding: 4px 8px;
+    font-size: 0.76em;
+  }
+
+  .hide-mobile {
+    display: none;
+  }
+
+  .show-mobile-inline {
+    display: inline;
+  }
+
   .reward-context-strip {
     flex-wrap: nowrap;
     overflow-x: auto;
@@ -8207,9 +8334,15 @@ body {
 
   .reward-impact {
     display: -webkit-box;
-    -webkit-line-clamp: 2;
+    -webkit-line-clamp: 3;
     -webkit-box-orient: vertical;
     overflow: hidden;
+  }
+
+  .reward-tier-bonus.is-primary {
+    font-size: 0.77em;
+    padding: 4px 7px;
+    line-height: 1.24;
   }
 
   .reward-ult-line,
@@ -8851,5 +8984,20 @@ body {
   .codex-search-clear {
     width: 30px;
     height: 30px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reward-card,
+  .draft-card {
+    transition: none;
+  }
+
+  .reward-card:hover,
+  .reward-card:focus-visible,
+  .reward-card:active,
+  .draft-card:hover:not(:disabled),
+  .draft-card:focus-visible:not(:disabled) {
+    transform: none;
   }
 }
