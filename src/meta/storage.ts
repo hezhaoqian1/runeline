@@ -2322,7 +2322,12 @@ export class MetaProgressStore {
         (!this.unlockedAchievementSet.has('ach_endless_60') && liveEndlessWave >= 60) ||
         (!this.unlockedAchievementSet.has('ach_mirror_crossing_endless_40') &&
           snapshot.mapId === 'mirror_crossing' &&
-          liveEndlessWave >= 40);
+          liveEndlessWave >= 40) ||
+        (!this.unlockedAchievementSet.has('ach_all_maps_endless_40') &&
+          liveEndlessWave >= 40 &&
+          ALL_MAP_IDS.every(
+            (m) => m === snapshot.mapId || (this.data.bestEndlessByMap?.[m] ?? 0) >= 40,
+          ));
       if (!mayUnlockLiveOnly) {
         return EMPTY_LIVE_DISCOVERY;
       }
@@ -2811,7 +2816,7 @@ export class MetaProgressStore {
   /**
    * Verifies a 60Hz deterministic puzzle victory replay before stamping the trial seal
    * and granting its one-time Ink-Shard reward. Never pollutes standard run/codex stats;
-   * evaluates mastery achievements (e.g. ach_puzzle_master) upon verified clear.
+   * evaluates mastery achievements (e.g. ach_puzzle_half / ach_puzzle_master) upon verified clear.
    */
   recordPuzzleClear(
     puzzleId: PuzzleTrialId,

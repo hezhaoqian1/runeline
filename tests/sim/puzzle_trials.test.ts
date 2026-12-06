@@ -2038,8 +2038,12 @@ describe('M13-3a / Block 6 / Block 12 / Block 15 / Block 19 / Block 22 / Block 2
     );
     const reClear16 = metaUnmastered16.recordPuzzleClear(def.id, solved.replay, solved.stateHash);
     expect(reClear16.ok).toBe(true);
-    expect(reClear16.newlyUnlockedAchievements ?? []).toHaveLength(0);
+    expect(reClear16.newlyUnlockedAchievements?.map((a) => a.id)).toEqual(['ach_puzzle_half']);
     expect(metaUnmastered16.getData().unlockedAchievements).not.toContain('ach_puzzle_master');
+    expect(
+      metaUnmastered16.recordPuzzleClear(def.id, solved.replay, solved.stateHash)
+        .newlyUnlockedAchievements ?? [],
+    ).toHaveLength(0);
 
     // Block 19 backward-compatibility: legacy 20/20 backup with unlocked ach_puzzle_master preserves unlock,
     // while a 20/30 save without ach_puzzle_master does NOT prematurely unlock it before clearing #21-#30.
@@ -2079,8 +2083,12 @@ describe('M13-3a / Block 6 / Block 12 / Block 15 / Block 19 / Block 22 / Block 2
     );
     const reClear20 = metaUnmastered20.recordPuzzleClear(def.id, solved.replay, solved.stateHash);
     expect(reClear20.ok).toBe(true);
-    expect(reClear20.newlyUnlockedAchievements ?? []).toHaveLength(0);
+    expect(reClear20.newlyUnlockedAchievements?.map((a) => a.id)).toEqual(['ach_puzzle_half']);
     expect(metaUnmastered20.getData().unlockedAchievements).not.toContain('ach_puzzle_master');
+    expect(
+      metaUnmastered20.recordPuzzleClear(def.id, solved.replay, solved.stateHash)
+        .newlyUnlockedAchievements ?? [],
+    ).toHaveLength(0);
 
     // Block 22 backward-compatibility: legacy 24/24 backup with unlocked ach_puzzle_master preserves unlock,
     // while a 24/30 save without ach_puzzle_master does NOT prematurely unlock it before clearing #25-#30.
@@ -2120,8 +2128,12 @@ describe('M13-3a / Block 6 / Block 12 / Block 15 / Block 19 / Block 22 / Block 2
     );
     const reClear24 = metaUnmastered24.recordPuzzleClear(def.id, solved.replay, solved.stateHash);
     expect(reClear24.ok).toBe(true);
-    expect(reClear24.newlyUnlockedAchievements ?? []).toHaveLength(0);
+    expect(reClear24.newlyUnlockedAchievements?.map((a) => a.id)).toEqual(['ach_puzzle_half']);
     expect(metaUnmastered24.getData().unlockedAchievements).not.toContain('ach_puzzle_master');
+    expect(
+      metaUnmastered24.recordPuzzleClear(def.id, solved.replay, solved.stateHash)
+        .newlyUnlockedAchievements ?? [],
+    ).toHaveLength(0);
 
     // Block 26 backward-compatibility: legacy 28/28 backup with unlocked ach_puzzle_master preserves unlock,
     // while a 28/30 save without ach_puzzle_master does NOT prematurely unlock it before clearing #29-#30.
@@ -2161,8 +2173,12 @@ describe('M13-3a / Block 6 / Block 12 / Block 15 / Block 19 / Block 22 / Block 2
     );
     const reClear28 = metaUnmastered28.recordPuzzleClear(def.id, solved.replay, solved.stateHash);
     expect(reClear28.ok).toBe(true);
-    expect(reClear28.newlyUnlockedAchievements ?? []).toHaveLength(0);
+    expect(reClear28.newlyUnlockedAchievements?.map((a) => a.id)).toEqual(['ach_puzzle_half']);
     expect(metaUnmastered28.getData().unlockedAchievements).not.toContain('ach_puzzle_master');
+    expect(
+      metaUnmastered28.recordPuzzleClear(def.id, solved.replay, solved.stateHash)
+        .newlyUnlockedAchievements ?? [],
+    ).toHaveLength(0);
 
     // Block 29 backward-compatibility: legacy 30/30 backup with unlocked ach_puzzle_master preserves unlock,
     // while a 30/32 save without ach_puzzle_master does NOT prematurely unlock it before clearing #31-#32.
@@ -2202,7 +2218,11 @@ describe('M13-3a / Block 6 / Block 12 / Block 15 / Block 19 / Block 22 / Block 2
     );
     const reClear30 = metaUnmastered30.recordPuzzleClear(def.id, solved.replay, solved.stateHash);
     expect(reClear30.ok).toBe(true);
-    expect(reClear30.newlyUnlockedAchievements ?? []).toHaveLength(0);
+    expect(reClear30.newlyUnlockedAchievements?.map((a) => a.id)).toEqual(['ach_puzzle_half']);
     expect(metaUnmastered30.getData().unlockedAchievements).not.toContain('ach_puzzle_master');
+    expect(
+      metaUnmastered30.recordPuzzleClear(def.id, solved.replay, solved.stateHash)
+        .newlyUnlockedAchievements ?? [],
+    ).toHaveLength(0);
   });
 });

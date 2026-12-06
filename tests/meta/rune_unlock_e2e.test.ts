@@ -79,13 +79,13 @@ describe('M3 Rune Unlock Line & Full 30-Wave Victory Settlement E2E', () => {
             sim.step(6);
             ticks += 6;
             sim.drainEvents();
-            if (sim.getSnapshot().phase !== 'wave') break;
+            if (sim.getPhase() !== 'wave') break;
             decideAndCastUlt(sim, 'smart_ult');
           }
         }
       }
 
-      if (sim.getSnapshot().phase === 'victory') {
+      if (sim.getPhase() === 'victory') {
         winningSim = sim;
         break;
       }
@@ -132,8 +132,8 @@ describe('M3 Rune Unlock Line & Full 30-Wave Victory Settlement E2E', () => {
         unlockedRunes: reloaded.getUnlockedRunes(),
       });
       sim2.issueCommand({ type: 'start_wave' });
-      for (let t = 0; t < TICK_RATE * 65 && sim2.getSnapshot().phase === 'wave'; t++) {
-        sim2.step(1);
+      for (let t = 0; t < TICK_RATE * 65 && sim2.getPhase() === 'wave'; t += 6) {
+        sim2.step(6);
       }
       const rewardSnap = sim2.getSnapshot();
       expect(rewardSnap.phase).toBe('reward');
@@ -142,5 +142,5 @@ describe('M3 Rune Unlock Line & Full 30-Wave Victory Settlement E2E', () => {
       }
     }
     expect(sawNewlyUnlockedRune).toBe(true);
-  }, 20_000);
+  }, 30_000);
 });

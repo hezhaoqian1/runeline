@@ -108,7 +108,11 @@ export type AchievementId =
   | 'ach_mirror_crossing_abyss'
   | 'ach_mirror_crossing_endless_40'
   | 'ach_weekly_veteran_3'
-  | 'ach_rune_grandmaster_50';
+  | 'ach_rune_grandmaster_50'
+  | 'ach_daily_veteran_3'
+  | 'ach_codex_95'
+  | 'ach_puzzle_half'
+  | 'ach_all_maps_endless_40';
 
 export interface AchievementDef {
   readonly id: AchievementId;
@@ -636,6 +640,39 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     shardReward: 70,
     icon: '尊',
   },
+  // Block 31: 4 Balanced Mid-Journey & Endgame Mastery Achievements (34 -> 38, 2000 -> 2300 ink shards)
+  {
+    id: 'ach_daily_veteran_3',
+    category: 'campaign',
+    title: '日课三捷',
+    desc: '累计通关 3 个不同日期的「每日挑战」第 30 波',
+    shardReward: 60,
+    icon: '捷',
+  },
+  {
+    id: 'ach_codex_95',
+    category: 'collection',
+    title: '山海通览',
+    desc: '全图鉴（英雄/符文/山魅/奇策）累计点亮 95 项',
+    shardReward: 90,
+    icon: '览',
+  },
+  {
+    id: 'ach_puzzle_half',
+    category: 'mastery',
+    title: '演武过半',
+    desc: '通关任意 16 关「残局演武」战术解谜',
+    shardReward: 50,
+    icon: '阵',
+  },
+  {
+    id: 'ach_all_maps_endless_40',
+    category: 'endless',
+    title: '五岭余潮',
+    desc: `全部 ${ALL_MAP_IDS.length} 张山道均在无尽余潮抵达第 40 波`,
+    shardReward: 100,
+    icon: '巅',
+  },
 ];
 
 export const ALL_ACHIEVEMENT_IDS: readonly AchievementId[] = ACHIEVEMENTS.map((a) => a.id);
@@ -748,7 +785,8 @@ export function evaluateAchievements(
   const summary = getCodexProgressSummary(data);
   const clearedMaps = getClearedMapSet(data);
   const clearedDiffKeys = new Set<string>(data.clearedDifficulties);
-  const hasDailyVictory = Object.values(data.dailyRecords).some((r) => r.victory);
+  const dailyVictoryCount = Object.values(data.dailyRecords).filter((r) => r.victory).length;
+  const hasDailyVictory = dailyVictoryCount >= 1;
   const weeklyVictoryCount = Object.values(data.weeklyRecords).filter((r) => r.victory).length;
   const hasWeeklyVictory = weeklyVictoryCount >= 1;
   const mirrorEndlessBest = Math.max(
@@ -793,6 +831,16 @@ export function evaluateAchievements(
     ach_mirror_crossing_endless_40: mirrorEndlessBest >= 40,
     ach_weekly_veteran_3: weeklyVictoryCount >= 3,
     ach_rune_grandmaster_50: summary.runes.discovered >= 50,
+    ach_daily_veteran_3: dailyVictoryCount >= 3,
+    ach_codex_95: summary.totalDiscovered >= 95,
+    ach_puzzle_half: data.completedPuzzles.length >= 16,
+    ach_all_maps_endless_40: ALL_MAP_IDS.every(
+      (m) =>
+        Math.max(
+          data.bestEndlessByMap?.[m] ?? 0,
+          ctx?.liveMapId === m ? (ctx?.liveEndlessWave ?? 0) : 0,
+        ) >= 40,
+    ),
   };
 
   return ACHIEVEMENTS.filter((def) => !existing.has(def.id) && checks[def.id]);
@@ -972,6 +1020,26 @@ function computeAchievementProgress(
     case 'ach_rune_grandmaster_50': {
       const cur = Math.min(50, summary.runes.discovered);
       return { text: `已点亮 ${cur} / 50 枚符文`, ratio: cur / 50 };
+    }
+    case 'ach_daily_veteran_3': {
+      const cur = Math.min(3, Object.values(data.dailyRecords).filter((r) => r.victory).length);
+      return { text: `已通关 ${cur} / 3 期每日挑战`, ratio: cur / 3 };
+    }
+    case 'ach_codex_95': {
+      const cur = Math.min(95, summary.totalDiscovered);
+      return { text: `全图鉴点亮 ${cur} / 95 项`, ratio: cur / 95 };
+    }
+    case 'ach_puzzle_half': {
+      const cur = Math.min(16, data.completedPuzzles.length);
+      return { text: `已破阵 ${cur} / 16 关`, ratio: cur / 16 };
+    }
+    case 'ach_all_maps_endless_40': {
+      const byMap = data.bestEndlessByMap ?? {};
+      const count = ALL_MAP_IDS.filter((m) => (byMap[m] ?? 0) >= 40).length;
+      return {
+        text: `已达无尽 40 波：${count} / ${ALL_MAP_IDS.length} 张山道`,
+        ratio: ALL_MAP_IDS.length > 0 ? count / ALL_MAP_IDS.length : 0,
+      };
     }
   }
 }
