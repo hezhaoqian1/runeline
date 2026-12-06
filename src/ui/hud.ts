@@ -151,6 +151,7 @@ import {
   buildPrepSwapComparison,
   buildPrepWaveIntel,
   classifySlotGateCrescendoZone,
+  classifyUltVisualUrgency,
   computeEffectiveOverchargeAmpPer10,
   computeForfeitedOverchargeEnergy,
   computeMirrorLinkPreview,
@@ -161,6 +162,7 @@ import {
   describeGateCrescendoSlotChip,
   describeSlotMirrorLink,
   describeSwapFitBadge,
+  evaluateBossInterruptReserve,
   evaluateLiveCrossfireUltState,
   evaluateLiveUltTactics,
   formatBossTelegraphBanner,
@@ -171,6 +173,10 @@ import {
   predictMirrorLinkBreaksAfterMove,
   predictTriBalanceAfterMove,
   resolveLiveUnlockToastPlacement,
+  shouldHoldUltForBossReserve,
+  summarizeComboAndResonanceWindow,
+  type BossInterruptReserveSummary,
+  type ComboAndResonanceSummary,
   type LiveUltTactics,
   type LiveUnlockToastPlacement,
 } from './tacticalFeedback';
@@ -477,6 +483,7 @@ export class HudController {
   private readonly liveUnlockToastEl: HTMLElement;
   private readonly bossBarEl: HTMLElement;
   private readonly bossNameEl: HTMLElement;
+  private readonly bossReserveEl: HTMLElement;
   private readonly bossNumbersEl: HTMLElement;
   private readonly bossHpFillEl: HTMLElement;
   private readonly bossShieldFillEl: HTMLElement;
@@ -486,6 +493,11 @@ export class HudController {
   private readonly resonancePillEl: HTMLElement;
   private readonly resonanceTimeEl: HTMLElement;
   private readonly resonanceFillEl: HTMLElement;
+  private readonly resonanceSubEl: HTMLElement;
+  private readonly setupWindowPillEl: HTMLElement;
+  private readonly setupWindowTimeEl: HTMLElement;
+  private readonly setupWindowFillEl: HTMLElement;
+  private readonly setupWindowSubEl: HTMLElement;
   private readonly crossfirePillEl: HTMLElement;
   private readonly crossfireTitleEl: HTMLElement;
   private readonly crossfireTimeEl: HTMLElement;
@@ -590,8 +602,10 @@ export class HudController {
   private lastUnlockToastKey = '';
   private lastBossKey = '';
   private lastResonanceKey = '';
+  private lastSetupWindowKey = '';
   private lastCrossfireKey = '';
   private lastResonanceVisible = false;
+  private lastSetupWindowVisible = false;
   private lastCrossfireVisible = false;
   private lastWaveDockKey = '';
   private lastSynergyKey = '';
@@ -694,6 +708,7 @@ export class HudController {
       <div class="boss-bar hud-panel hidden" data-role="boss-bar">
         <div class="boss-head">
           <span class="boss-name" data-role="boss-name"></span>
+          <span class="boss-reserve-chip hidden" data-role="boss-reserve"></span>
           <span class="boss-nums" data-role="boss-nums"></span>
         </div>
         <div class="boss-track">
@@ -713,7 +728,18 @@ export class HudController {
           <div class="resonance-track">
             <div class="resonance-fill" data-role="resonance-fill"></div>
           </div>
-          <div class="resonance-sub">仅连招 / 首领断技免冲突</div>
+          <div class="resonance-sub" data-role="resonance-sub">仅连招 / 首领断技免冲突</div>
+        </div>
+
+        <div class="setup-window-pill hud-panel hidden" data-role="setup-window-pill">
+          <div class="setup-window-head">
+            <span class="setup-window-title">✦ 连招印记窗</span>
+            <span class="setup-window-time" data-role="setup-window-time">0.0s</span>
+          </div>
+          <div class="setup-window-track">
+            <div class="setup-window-fill" data-role="setup-window-fill"></div>
+          </div>
+          <div class="setup-window-sub" data-role="setup-window-sub"></div>
         </div>
 
         <div class="crossfire-pill hud-panel hidden" data-role="crossfire-pill">
@@ -998,6 +1024,7 @@ export class HudController {
     this.liveUnlockToastEl = root.querySelector('[data-role="live-unlock-toast"]') as HTMLElement;
     this.bossBarEl = root.querySelector('[data-role="boss-bar"]') as HTMLElement;
     this.bossNameEl = root.querySelector('[data-role="boss-name"]') as HTMLElement;
+    this.bossReserveEl = root.querySelector('[data-role="boss-reserve"]') as HTMLElement;
     this.bossNumbersEl = root.querySelector('[data-role="boss-nums"]') as HTMLElement;
     this.bossHpFillEl = root.querySelector('[data-role="boss-hp"]') as HTMLElement;
     this.bossShieldFillEl = root.querySelector('[data-role="boss-shield"]') as HTMLElement;
@@ -1007,6 +1034,11 @@ export class HudController {
     this.resonancePillEl = root.querySelector('[data-role="resonance-pill"]') as HTMLElement;
     this.resonanceTimeEl = root.querySelector('[data-role="resonance-time"]') as HTMLElement;
     this.resonanceFillEl = root.querySelector('[data-role="resonance-fill"]') as HTMLElement;
+    this.resonanceSubEl = root.querySelector('[data-role="resonance-sub"]') as HTMLElement;
+    this.setupWindowPillEl = root.querySelector('[data-role="setup-window-pill"]') as HTMLElement;
+    this.setupWindowTimeEl = root.querySelector('[data-role="setup-window-time"]') as HTMLElement;
+    this.setupWindowFillEl = root.querySelector('[data-role="setup-window-fill"]') as HTMLElement;
+    this.setupWindowSubEl = root.querySelector('[data-role="setup-window-sub"]') as HTMLElement;
     this.crossfirePillEl = root.querySelector('[data-role="crossfire-pill"]') as HTMLElement;
     this.crossfireTitleEl = root.querySelector('[data-role="crossfire-title"]') as HTMLElement;
     this.crossfireTimeEl = root.querySelector('[data-role="crossfire-time"]') as HTMLElement;
@@ -2307,7 +2339,9 @@ export class HudController {
     const isReplay = options.replayState !== null;
     const activeBoss = this.getSnapshotActiveBoss(snapshot);
     const hasActiveBoss = activeBoss !== null;
-    this.renderTopBar(snapshot, options, hasActiveBoss);
+    const bossReserve = evaluateBossInterruptReserve(snapshot, activeBoss?.id ?? null, options.keybindings);
+    const comboSummary = summarizeComboAndResonanceWindow(snapshot, options.ultPreviews, options.keybindings);
+    this.renderTopBar(snapshot, options, hasActiveBoss, bossReserve, comboSummary);
     this.renderPrepWaveIntel(snapshot, isReplay);
     let effectiveGuideTip = options.guideTip;
     if (
@@ -2362,8 +2396,9 @@ export class HudController {
     });
     this.renderGuideBanner(effectiveGuideTip);
     this.renderLiveUnlockToast(options.liveUnlockToast, toastPlacement);
-    this.renderBossBar(snapshot, options.ultPreviews, activeBoss, options.keybindings);
-    this.renderResonancePill(snapshot, isReplay);
+    this.renderBossBar(snapshot, options.ultPreviews, activeBoss, options.keybindings, bossReserve);
+    this.renderResonancePill(snapshot, isReplay, comboSummary);
+    this.renderSetupWindowPill(snapshot, isReplay, comboSummary);
     this.renderCrossfirePill(snapshot, isReplay);
     this.syncWaveStatusDock(snapshot, isReplay);
     this.renderSynergies(snapshot);
@@ -2387,6 +2422,8 @@ export class HudController {
       options.keybindings,
       isReplay,
       options.ultTactics,
+      bossReserve,
+      comboSummary,
     );
     this.renderResumePauseOverlay(snapshot, options);
     this.renderWelcomeModal(snapshot, options);
@@ -2404,6 +2441,8 @@ export class HudController {
     snapshot: SimSnapshot,
     options: HudViewOptions,
     hasActiveBoss: boolean,
+    bossReserve: BossInterruptReserveSummary,
+    comboSummary: ComboAndResonanceSummary,
   ): void {
     const remainingEnemies = snapshot.enemies.length + snapshot.pendingSpawns;
     // Update live enemy counter independently of topKey so dense-wave kills/spawns never invalidate the rest of the top bar or rebuild mode-strip innerHTML at 15Hz
@@ -2429,60 +2468,23 @@ export class HudController {
               const tactics = p
                 ? (options.ultTactics?.[h.slotIndex] ?? evaluateLiveUltTactics(snapshot, p))
                 : null;
-              const cf = p ? evaluateLiveCrossfireUltState(snapshot, p) : null;
-              const isGateInner = Boolean(
-                tactics?.hasGateCrescendoMut &&
-                  !p?.ultConflict &&
-                  p?.grade !== 'early' &&
-                  tactics.gateInnerHits > 0,
-              );
-              const isGateOuter = Boolean(
-                tactics?.hasGateCrescendoMut &&
-                  !p?.ultConflict &&
-                  !tactics.willInterruptBoss &&
-                  !tactics.willBreakCharge &&
-                  tactics.gateInnerHits === 0 &&
-                  tactics.gateOuterHits > 0 &&
-                  (tactics.gateMidHits === 0 || tactics.gateOuterHits > tactics.gateMidHits),
-              );
-              const mark = p?.ultConflict
-                ? '⚠冲突'
-                : tactics?.willInterruptBoss
-                  ? '⚡破招'
-                  : tactics?.willBreakCharge
-                    ? cf?.state === 'break' && cf.willClearOpenWindow
-                      ? '⚡断冲·断窗'
-                      : '⚡断冲'
-                    : p?.grade === 'perfect' && tactics?.isComboPayoff
-                      ? '✦连招'
-                      : cf?.state === 'relay'
-                        ? '⇄接力'
-                        : p?.grade === 'perfect' && isGateInner
-                          ? '★临关'
-                          : p?.grade === 'perfect' && tactics?.hasExecWindowMut && tactics.execHits > 0
-                            ? '★斩势'
-                            : p?.grade === 'perfect'
-                              ? tactics?.willTriggerAftershock
-                                ? '★绝机·震波'
-                                : '★绝机'
-                              : cf?.state === 'break' && cf.willClearOpenWindow
-                                ? '⚠断窗'
-                                : tactics?.isSetupPrime
-                                  ? '◇起手'
-                                  : isGateInner
-                                    ? '⚔临关'
-                                    : tactics?.hasExecWindowMut && tactics.execHits > 0 && p?.grade !== 'early'
-                                      ? '⚔斩势'
-                                      : isGateOuter && p?.grade !== 'early'
-                                        ? '(⚠前段)'
-                                        : tactics?.hasExecWindowMut &&
-                                            tactics.execHits === 0 &&
-                                            tactics.shellHits > 0 &&
-                                            p?.grade !== 'early'
-                                          ? '(⚠硬壳)'
-                                          : p?.grade === 'early'
-                                            ? '(等聚怪)'
-                                            : '';
+              let mark = '';
+              if (p && tactics) {
+                const isReserve = shouldHoldUltForBossReserve(bossReserve, h, p, tactics, snapshot);
+                const isPrimer = h.slotIndex === comboSummary.recommendedPrimerSlot;
+                const liveCf = tactics.hasCrossfireMut
+                  ? evaluateLiveCrossfireUltState(snapshot, p)
+                  : undefined;
+                const urg = classifyUltVisualUrgency(p, tactics, 0, {
+                  isBossReserveHold: isReserve,
+                  isRecommendedPrimer: isPrimer,
+                  liveCrossfire: liveCf,
+                });
+                mark =
+                  urg.tier === 'early_hold' || urg.tier === 'warn_hold' || urg.tier === 'reserve_hold'
+                    ? `(${urg.summaryMark})`
+                    : urg.summaryMark;
+              }
               const slotAction = SLOT_KEY_ACTIONS[h.slotIndex] ?? 'slot1';
               const slotKeyLabel = formatKeyCodeLabel(options.keybindings[slotAction]);
               return `[${slotKeyLabel}]${HERO_DEFS[h.id].name}${mark}`;
@@ -3042,12 +3044,16 @@ export class HudController {
     ultPreviews: readonly (UltPreview | null)[],
     boss: ReturnType<HudController['getSnapshotActiveBoss']>,
     keybindings: KeyBindings,
+    bossReserve: BossInterruptReserveSummary,
   ): void {
     if (!boss) {
       if (this.lastBossKey !== '') {
         this.lastBossKey = '';
         this.bossBarEl.classList.add('hidden');
         this.bossBarEl.classList.remove('telegraphing', 'exec-window-open');
+        this.bossReserveEl.className = 'boss-reserve-chip hidden';
+        this.bossReserveEl.textContent = '';
+        this.bossReserveEl.title = '';
         this.bossThresholdLayerEl.innerHTML = '';
       }
       return;
@@ -3074,7 +3080,7 @@ export class HudController {
             })
             .join(',')
         : '';
-    const key = `${boss.id}|${hpInt}/${boss.maxHp}|${shInt}/${boss.maxShield}|${telTenths}|${breakerKey}|${boss.isStealth ? 1 : 0}|${hasExecMut ? 1 : 0}:${hasShadow6 ? 1 : 0}:${inExecWindow ? 1 : 0}:${inShellWindow ? 1 : 0}|${hasGateMut ? gateBand : '0'}`;
+    const key = `${boss.id}|${hpInt}/${boss.maxHp}|${shInt}/${boss.maxShield}|${telTenths}|${breakerKey}|${boss.isStealth ? 1 : 0}|${hasExecMut ? 1 : 0}:${hasShadow6 ? 1 : 0}:${inExecWindow ? 1 : 0}:${inShellWindow ? 1 : 0}|${hasGateMut ? gateBand : '0'}|${bossReserve.status}:${bossReserve.chipLabel}`;
     if (key === this.lastBossKey) return;
     this.lastBossKey = key;
 
@@ -3089,6 +3095,15 @@ export class HudController {
     else if (inGateOuter) tags.push('前段<42%(-20%直伤)');
     const tagStr = tags.length > 0 ? ` [${tags.join(' | ')}]` : '';
     this.bossNameEl.textContent = `首领 · ${def.name}${tagStr}`;
+    if (bossReserve.status !== 'none') {
+      this.bossReserveEl.className = `boss-reserve-chip tone-${bossReserve.status}`;
+      this.bossReserveEl.textContent = bossReserve.chipLabel;
+      this.bossReserveEl.title = bossReserve.tooltip;
+    } else {
+      this.bossReserveEl.className = 'boss-reserve-chip hidden';
+      this.bossReserveEl.textContent = '';
+      this.bossReserveEl.title = '';
+    }
     this.bossNumbersEl.textContent =
       shInt > 0 ? `${hpInt} / ${boss.maxHp} (+${shInt}盾)` : `${hpInt} / ${boss.maxHp}`;
 
@@ -3131,11 +3146,17 @@ export class HudController {
     }
   }
 
-  private renderResonancePill(snapshot: SimSnapshot, isReplay: boolean): void {
+  private renderResonancePill(
+    snapshot: SimSnapshot,
+    isReplay: boolean,
+    comboSummary: ComboAndResonanceSummary,
+  ): void {
     const maxWindow = getDifficultyDef(snapshot.difficulty).ultResonanceWindowSec;
     const active = snapshot.phase === 'wave' && maxWindow > 0 && snapshot.ultResonanceTimer > 0;
     const tenths = active ? Math.max(1, Math.ceil(snapshot.ultResonanceTimer * 10)) : 0;
-    const key = active ? `${snapshot.difficulty}:${tenths}:${isReplay ? 1 : 0}` : 'off';
+    const key = active
+      ? `${snapshot.difficulty}:${tenths}:${isReplay ? 1 : 0}:${comboSummary.resonanceSubtitle}`
+      : 'off';
     if (key === this.lastResonanceKey) return;
     this.lastResonanceKey = key;
     this.lastResonanceVisible = active;
@@ -3146,6 +3167,41 @@ export class HudController {
     this.resonanceTimeEl.textContent = `${(tenths / 10).toFixed(1)}s`;
     const pct = Math.max(0, Math.min(100, Math.round((snapshot.ultResonanceTimer / maxWindow) * 100)));
     this.resonanceFillEl.style.width = `${pct}%`;
+    this.resonanceSubEl.textContent = comboSummary.resonanceSubtitle;
+    this.resonancePillEl.classList.toggle('has-exempt', comboSummary.exemptHotkeys.length > 0);
+  }
+
+  private renderSetupWindowPill(
+    snapshot: SimSnapshot,
+    isReplay: boolean,
+    comboSummary: ComboAndResonanceSummary,
+  ): void {
+    const active =
+      snapshot.phase === 'wave' &&
+      comboSummary.maxSetupTimer > 0 &&
+      (comboSummary.primedCount >= 2 || comboSummary.hasPrimedBoss) &&
+      comboSummary.hasPayoffReadyOrNear;
+    const tenths = active ? Math.max(1, Math.ceil(comboSummary.maxSetupTimer * 10)) : 0;
+    const key = active
+      ? `${tenths}:${comboSummary.primedCount}:${comboSummary.hasPrimedBoss ? 1 : 0}:${comboSummary.chizhuSetupExpiring ? 1 : 0}:${isReplay ? 1 : 0}`
+      : 'off';
+    if (key === this.lastSetupWindowKey) return;
+    this.lastSetupWindowKey = key;
+    this.lastSetupWindowVisible = active;
+
+    this.setupWindowPillEl.classList.toggle('hidden', !active);
+    if (!active) return;
+
+    this.setupWindowTimeEl.textContent = `${(tenths / 10).toFixed(1)}s`;
+    const pct = Math.max(0, Math.min(100, Math.round((comboSummary.maxSetupTimer / 4.5) * 100)));
+    this.setupWindowFillEl.style.width = `${pct}%`;
+    const expiring = comboSummary.chizhuSetupExpiring || comboSummary.maxSetupTimer <= 0.8;
+    this.setupWindowPillEl.classList.toggle('expiring', expiring);
+    this.setupWindowSubEl.textContent = comboSummary.chizhuSetupExpiring
+      ? `⚠ ≤0.25s · 赤烛落火已赶不及（印记×${comboSummary.primedCount}）`
+      : comboSummary.hasPrimedBoss
+        ? `首领已挂起手印记（共×${comboSummary.primedCount}）· 接输出打✦连招绝机`
+        : `已挂 ${comboSummary.primedCount} 敌起手印记 · 接输出打✦连招绝机`;
   }
 
   private renderCrossfirePill(snapshot: SimSnapshot, isReplay: boolean): void {
@@ -3190,7 +3246,8 @@ export class HudController {
   }
 
   private syncWaveStatusDock(snapshot: SimSnapshot, isReplay: boolean): void {
-    const anyVisible = this.lastResonanceVisible || this.lastCrossfireVisible;
+    const anyVisible =
+      this.lastResonanceVisible || this.lastSetupWindowVisible || this.lastCrossfireVisible;
     const dockKey = anyVisible
       ? isReplay
         ? 'replay'
@@ -3819,7 +3876,9 @@ export class HudController {
     ultPreviews: readonly (UltPreview | null)[],
     keybindings: KeyBindings,
     isReplay: boolean,
-    ultTactics?: readonly (LiveUltTactics | null)[],
+    ultTactics: readonly (LiveUltTactics | null)[] | undefined,
+    bossReserve: BossInterruptReserveSummary,
+    comboSummary: ComboAndResonanceSummary,
   ): void {
     const mapSlots = getMapDef(snapshot.mapId).slots;
     const isPrepPhase = !isReplay && snapshot.phase === 'prep';
@@ -3934,6 +3993,7 @@ export class HudController {
           terrainResExtra,
         ).desc;
         refs.energyTrackEl.style.display = 'none';
+        refs.overchargeFillEl.classList.remove('at-cap');
         if (swapBadge) {
           refs.statusEl.className = `prep-fit-badge ${swapBadge.tone}`;
           refs.statusEl.textContent = swapBadge.label;
@@ -4049,6 +4109,27 @@ export class HudController {
       const ocAmpPct = !isConflict && !isEarly ? rawOcAmpPct : 0;
       const lostOc = isConflict || isEarly ? computeForfeitedOverchargeEnergy(hero) : 0;
       const isAtOcCap = isReady && ocExtra > 0 && hero.energy >= hero.maxOvercharge - 2;
+      const isBossReserveHold = Boolean(
+        isReady &&
+          preview &&
+          tactics &&
+          shouldHoldUltForBossReserve(bossReserve, hero, preview, tactics, snapshot),
+      );
+      const isRecommendedPrimer = Boolean(
+        isReady && preview && !isConflict && i === comboSummary.recommendedPrimerSlot,
+      );
+      const conflictCause = isConflict
+        ? (comboSummary.conflictCauseBySlot[i] ?? 'needs_setup_or_wait')
+        : 'none';
+      const urgency =
+        isReady && preview && tactics
+          ? classifyUltVisualUrgency(preview, tactics, 0, {
+              isBossReserveHold,
+              isRecommendedPrimer,
+              liveCrossfire: crossfire ?? undefined,
+            })
+          : null;
+      const multLabel = urgency?.multLabel ?? '';
       const isClutchSave = Boolean(
         isReady &&
           preview &&
@@ -4063,9 +4144,12 @@ export class HudController {
           preview.hitCount <= 2,
       );
       const mirrorInfo = describeSlotMirrorLink(snapshot, i);
+      const reserveMetaKey = isBossReserveHold
+        ? `1:${bossReserve.readyCount}/${bossReserve.neededReserve}:${bossReserve.primarySkillName}`
+        : '0';
       const gradeKey =
         isReady && preview
-          ? `${preview.grade}:${isConflict ? 1 : 0}:${willBreakCharge ? 1 : 0}:${isComboPerfect ? 1 : 0}:${crossfire?.state ?? 'none'}:${crossfire?.willClearOpenWindow ? 1 : 0}:${crossfire?.chizhuWindowExpired ? 1 : 0}:${isSetupPrime ? 1 : 0}:${willHitBanner ? 1 : 0}:${isChigangDoubleShield ? 1 : 0}:${isExecPayoff ? 1 : 0}:${isShellWarn ? 1 : 0}:${isGateInnerPayoff ? 1 : 0}:${isGateInnerShatter ? 1 : 0}:${isGateOuterWarn ? 1 : 0}:${willTriggerAftershock ? 1 : 0}:${refundEnergy}:${ocAmpPct}:${rawOcAmpPct}:${lostOc}:${isClutchSave ? 1 : 0}:${mirrorInfo?.ultEnergyShare ?? 0}:${isAtOcCap ? 1 : 0}:${preview.hitCount}`
+          ? `${preview.grade}:${isConflict ? 1 : 0}:${conflictCause}:${reserveMetaKey}:${isRecommendedPrimer ? 1 : 0}:${multLabel}:${willBreakCharge ? 1 : 0}:${isComboPerfect ? 1 : 0}:${crossfire?.state ?? 'none'}:${crossfire?.willClearOpenWindow ? 1 : 0}:${crossfire?.chizhuWindowExpired ? 1 : 0}:${isSetupPrime ? 1 : 0}:${willHitBanner ? 1 : 0}:${isChigangDoubleShield ? 1 : 0}:${isExecPayoff ? 1 : 0}:${isShellWarn ? 1 : 0}:${isGateInnerPayoff ? 1 : 0}:${isGateInnerShatter ? 1 : 0}:${isGateOuterWarn ? 1 : 0}:${willTriggerAftershock ? 1 : 0}:${refundEnergy}:${ocAmpPct}:${rawOcAmpPct}:${lostOc}:${isClutchSave ? 1 : 0}:${mirrorInfo?.ultEnergyShare ?? 0}:${isAtOcCap ? 1 : 0}:${preview.hitCount}`
           : 'none';
 
       const mirrorKey = mirrorInfo
@@ -4111,6 +4195,7 @@ export class HudController {
         !willBreakCharge &&
         !isComboPerfect &&
         !isCrossfireRelay &&
+        !isBossReserveHold &&
         (isExecPayoff || isGateInnerPayoff) &&
         (preview?.grade === 'perfect' || !isSetupPrime) &&
         !isCrossfireBreakWindow
@@ -4127,10 +4212,30 @@ export class HudController {
         preview?.grade === 'perfect'
           ? ' timing-perfect'
           : '';
-      const setupCls = isSetupPrime ? ' timing-setup' : '';
+      const setupCls = isSetupPrime && !isBossReserveHold ? ' timing-setup' : '';
       const earlyCls =
         isEarly && !willInterrupt && !willBreakCharge && !isCrossfireBreakWindow
           ? ' timing-early'
+          : '';
+      const reserveCls =
+        isBossReserveHold && !isConflict && !isEarly && !isCrossfireBreakWindow
+          ? ' timing-reserve'
+          : '';
+      const warnCls =
+        !willInterrupt &&
+        !willBreakCharge &&
+        !isComboPerfect &&
+        !isCrossfireRelay &&
+        !isCrossfireBreakWindow &&
+        !isConflict &&
+        !isEarly &&
+        !isBossReserveHold &&
+        preview?.grade !== 'perfect' &&
+        !isSetupPrime &&
+        !isGateInnerPayoff &&
+        !isExecPayoff &&
+        (isGateOuterWarn || isShellWarn || isCrossfireNonPerfectTax)
+          ? ' timing-warn'
           : '';
       const resonanceCls = isConflict
         ? ' timing-conflict'
@@ -4139,11 +4244,13 @@ export class HudController {
             !willBreakCharge &&
             !isComboPerfect &&
             !isCrossfireRelay &&
-            !isCrossfireBreakWindow
+            !isCrossfireBreakWindow &&
+            !isBossReserveHold &&
+            !warnCls
           ? ' timing-exempt'
           : '';
       const readyClass = isReady
-        ? ` ready-${def.color}${interruptCls}${chargeBreakCls}${comboCls}${crossfireCls}${crossfireBreakCls}${execCls}${perfectCls}${setupCls}${earlyCls}${resonanceCls}`
+        ? ` ready-${def.color}${interruptCls}${chargeBreakCls}${comboCls}${crossfireCls}${crossfireBreakCls}${execCls}${perfectCls}${setupCls}${earlyCls}${reserveCls}${warnCls}${resonanceCls}`
         : '';
       const prepMismatchCls = isPrepMismatch ? ' prep-mismatch' : '';
       const swapTargetCls = swapBadge ? ` swap-target-${swapBadge.tone}` : '';
@@ -4163,6 +4270,7 @@ export class HudController {
       refs.energyFillEl.className = `energy-fill ${def.color}`;
       refs.energyFillEl.style.transform = `scaleX(${pct / 100})`;
       refs.overchargeFillEl.style.transform = `scaleX(${ocPct / 100})`;
+      refs.overchargeFillEl.classList.toggle('at-cap', isAtOcCap);
 
       refs.statusEl.title = '';
       if (isPrep && swapBadge) {
@@ -4200,10 +4308,18 @@ export class HudController {
                 ? '；且连阵交锋大招 -15% 并清窗'
                 : '；且连阵交锋非绝机大招 -15%'
               : '';
+          const causeLead =
+            conflictCause === 'control_not_exempt'
+              ? '灵脉冲突（冰控大招不享连招免冲，仅输出位连招或首领红警破招免冲）'
+              : conflictCause === 'quota_spent'
+                ? '灵脉冲突（本轮震荡连招免冲名额已用，仅首领红警破招免冲）'
+                : conflictCause === 'summon_or_quota'
+                  ? '灵脉冲突（召唤物计半权重或本轮免冲已用，强放仍降伤）'
+                  : '灵脉冲突：飞升震荡期内连续非连携开大将大幅降伤且不返能';
           refs.statusEl.title =
             lostOc > 0
-              ? `灵脉冲突：震荡期内连续非连携开大将大幅降伤且清空已存 +${lostOc} 蓄势能${rawOcAmpPct >= 6 ? `（痛失 +${rawOcAmpPct}% 蓄势伤）` : ''}${cfConflictNote}，待震荡结束或先起手连携`
-              : `灵脉冲突：飞升震荡期内连续非连携开大将大幅降伤且不返能${cfConflictNote}，待震荡结束或先起手连携`;
+              ? `${causeLead}，且清空已存 +${lostOc} 蓄势能${rawOcAmpPct >= 6 ? `（痛失 +${rawOcAmpPct}% 蓄势伤）` : ''}${cfConflictNote}`
+              : `${causeLead}${cfConflictNote}`;
         } else if (willInterrupt) {
           refs.statusEl.className = 'ready-badge interrupt';
           refs.statusEl.textContent = resonanceActive
@@ -4252,15 +4368,19 @@ export class HudController {
                   ? `★临关绝斩 ×${preview.hitCount}`
                   : isExecPayoff
                     ? `★斩势绝机 ×${preview.hitCount}`
-                    : willHitBanner
-                      ? `⚑断幡绝机 ×${preview.hitCount}`
-                      : isGateOuterWarn
-                        ? `★绝机(-20%) ×${preview.hitCount}`
-                        : isShellWarn
-                          ? `★绝机(壳) ×${preview.hitCount}`
-                          : isClutchSave
-                            ? `★救关绝机 ×${preview.hitCount}`
-                            : `★破阵绝机 ×${preview.hitCount}`;
+                    : isRecommendedPrimer
+                      ? isGateOuterWarn
+                        ? `①起手(-20%) ×${preview.hitCount}`
+                        : `①起手绝机 ×${preview.hitCount}`
+                      : willHitBanner
+                        ? `⚑断幡绝机 ×${preview.hitCount}`
+                        : isGateOuterWarn
+                          ? `★绝机(-20%) ×${preview.hitCount}`
+                          : isShellWarn
+                            ? `★绝机(壳) ×${preview.hitCount}`
+                            : isClutchSave
+                              ? `★救关绝机 ×${preview.hitCount}`
+                              : `★破阵绝机 ×${preview.hitCount}`;
           if (isCrossfireSameRefresh) {
             refs.statusEl.title =
               '连阵交锋：同将续打绝机仅刷新 4.5s 接力窗（无惩罚，但不触 +22%/+10能/全队攻速，需异将接力）';
@@ -4289,11 +4409,19 @@ export class HudController {
             : `⚠断窗-15% ×${preview.hitCount}`;
           refs.statusEl.title =
             '奇局「连阵交锋」警告：当前 4.5s 接力窗已开启，此时施放非绝机大招将吃 -15% 直伤并立即清空接力窗！请等破阵绝机或由可接力异将施放';
+        } else if (isBossReserveHold && !isEarly) {
+          refs.statusEl.className = 'ready-badge reserve';
+          refs.statusEl.textContent = `🛡留断 ×${preview.hitCount}`;
+          refs.statusEl.title = `首领断技储备吃紧（${bossReserve.readyCount}/${bossReserve.neededReserve}）：建议留作打断「${bossReserve.primarySkillName}」红警读条，除非触发破阵绝机或近关救场`;
         } else if (isSetupPrime) {
           refs.statusEl.className = 'ready-badge setup';
-          refs.statusEl.textContent = isGateOuterWarn
-            ? `◇先手(-20%) ×${preview.hitCount}`
-            : `◇先手起手 ×${preview.hitCount}`;
+          refs.statusEl.textContent = isRecommendedPrimer
+            ? isGateOuterWarn
+              ? `①先手(-20%) ×${preview.hitCount}`
+              : `①先手起手 ×${preview.hitCount}`
+            : isGateOuterWarn
+              ? `◇先手(-20%) ×${preview.hitCount}`
+              : `◇先手起手 ×${preview.hitCount}`;
           if (isGateOuterWarn) {
             refs.statusEl.title = BURN_ULT_HERO_IDS.has(hero.id)
               ? '临关绝斩：起手挂阵但目标处前段 <42%，大招直击 -20%（后续灼烧持续伤免减伤）'
@@ -4355,6 +4483,11 @@ export class HudController {
         refs.statusEl.className = isReady ? 'ready-badge' : '';
         refs.statusEl.textContent = isReady ? '大招就绪' : '蓄能中';
       }
+      if (isReady && preview && multLabel) {
+        refs.statusEl.title = refs.statusEl.title
+          ? `${refs.statusEl.title} · 综合倍率 ${multLabel}`
+          : `当前大招综合伤害倍率：${multLabel}`;
+      }
 
       refs.pctEl.title = '';
       if (isPrep && swapBadge) {
@@ -4413,6 +4546,11 @@ export class HudController {
       } else if (isReady && !isConflict && !isEarly && isAtOcCap) {
         refs.pctEl.className = 'slot-payoff-pill oc-cap';
         refs.pctEl.textContent = '满蓄';
+      } else if (isReady && preview && multLabel) {
+        refs.pctEl.className =
+          preview.damageMult >= 1.25 ? 'slot-payoff-pill mult-up' : 'slot-payoff-pill mult-down';
+        refs.pctEl.textContent = multLabel;
+        refs.pctEl.title = `当前大招综合伤害倍率 ${multLabel}`;
       } else {
         refs.pctEl.className = '';
         refs.pctEl.textContent =

@@ -20,10 +20,12 @@ import {
   type UltPreview,
 } from '../sim';
 import {
+  classifyUltVisualUrgency,
   computeForfeitedOverchargeEnergy,
   computeMirrorLinkPreview,
   computeOverchargeBonusPct,
   describeSlotMirrorLink,
+  evaluateBossInterruptReserve,
   evaluateLiveCrossfireUltState,
   evaluateLiveUltTactics,
   formatUltReticleDisplay,
@@ -35,6 +37,10 @@ import {
   predictMirrorLinkBreaksAfterMove,
   predictTriBalanceAfterMove,
   resolveCanvasBannerPosition,
+  shouldHoldUltForBossReserve,
+  summarizeComboAndResonanceWindow,
+  type BossInterruptReserveSummary,
+  type ComboAndResonanceSummary,
   type LiveUltTactics,
   type MirrorLinkPreview,
 } from '../ui/tacticalFeedback';
@@ -211,6 +217,27 @@ export class BattleScene extends Phaser.Scene {
     windowTimer: 0,
     lastHeroId: null,
   };
+  private readonly reusableReservedSlots: boolean[] = [
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+  ];
+  private readonly reusableSpotlightOpts: {
+    reservedSlots: boolean[];
+    primerSlot: number | null;
+  } = {
+    reservedSlots: this.reusableReservedSlots,
+    primerSlot: null,
+  };
+  private lastWaveUrgencyTick = -1;
+  private lastWaveUrgencyPreviews: readonly (UltPreview | null)[] | null = null;
+  private cachedWaveBossReserve: BossInterruptReserveSummary | null = null;
+  private cachedWaveComboSummary: ComboAndResonanceSummary | null = null;
   private lastMirrorShareSlot = -1;
   private lastMirrorShareTick = -1;
   private lastMirrorShareResult: ReturnType<typeof describeSlotMirrorLink> = null;
@@ -706,10 +733,44 @@ export class BattleScene extends Phaser.Scene {
     this.syncHeroes(snapshot, dtSec);
     this.syncEnemies(snapshot);
     this.syncProjectiles(snapshot, dtSec);
-    this.drawRangeAndSlotOverlays(snapshot);
+    let waveBossReserve: BossInterruptReserveSummary | null = null;
+    let waveComboSummary: ComboAndResonanceSummary | null = null;
+    if (snapshot.phase === 'wave' && snapshot.enemies.length > 0) {
+      let hasReadyPreview = false;
+      for (let i = 0; i < ultPreviews.length; i++) {
+        if (ultPreviews[i]) {
+          hasReadyPreview = true;
+          break;
+        }
+      }
+      if (hasReadyPreview) {
+        if (
+          snapshot.tick !== this.lastWaveUrgencyTick ||
+          ultPreviews !== this.lastWaveUrgencyPreviews
+        ) {
+          this.lastWaveUrgencyTick = snapshot.tick;
+          this.lastWaveUrgencyPreviews = ultPreviews;
+          this.cachedWaveBossReserve = evaluateBossInterruptReserve(snapshot);
+          this.cachedWaveComboSummary = summarizeComboAndResonanceWindow(snapshot, ultPreviews);
+        }
+        waveBossReserve = this.cachedWaveBossReserve;
+        waveComboSummary = this.cachedWaveComboSummary;
+      } else {
+        this.lastWaveUrgencyTick = -1;
+        this.lastWaveUrgencyPreviews = null;
+        this.cachedWaveBossReserve = null;
+        this.cachedWaveComboSummary = null;
+      }
+    } else if (this.lastWaveUrgencyTick !== -1) {
+      this.lastWaveUrgencyTick = -1;
+      this.lastWaveUrgencyPreviews = null;
+      this.cachedWaveBossReserve = null;
+      this.cachedWaveComboSummary = null;
+    }
+    this.drawRangeAndSlotOverlays(snapshot, ultPreviews, ultTactics, waveBossReserve, waveComboSummary);
     this.drawZonesAndBursts(snapshot, dtSec);
     this.drawGateAndEnemyOverlays(snapshot);
-    this.drawUltPreviewReticles(snapshot, ultPreviews, ultTactics);
+    this.drawUltPreviewReticles(snapshot, ultPreviews, ultTactics, waveBossReserve, waveComboSummary);
     this.updateFloatingLabels(dtSec);
 
     if (this.bannerRemaining > 0) {
@@ -1893,7 +1954,13 @@ export class BattleScene extends Phaser.Scene {
     }
   }
 
-  private drawRangeAndSlotOverlays(snapshot: SimSnapshot): void {
+  private drawRangeAndSlotOverlays(
+    snapshot: SimSnapshot,
+    ultPreviews?: readonly (UltPreview | null)[],
+    ultTactics?: readonly (LiveUltTactics | null)[],
+    bossReserve?: BossInterruptReserveSummary | null,
+    comboSummary?: ComboAndResonanceSummary | null,
+  ): void {
     const g = this.rangeGraphics;
     g.clear();
 
@@ -2351,10 +2418,53 @@ export class BattleScene extends Phaser.Scene {
       if (!faceDot.visible) faceDot.setVisible(true);
 
       if (snapshot.phase === 'wave' && hero.energy >= hero.maxEnergy) {
-        const pulse = 40 + 5.5 * (0.5 + 0.5 * Math.sin(this.pulseTime * 7));
-        // Switch the single ready pulse ring to crisp warm amber-gold when at full overcharge (满蓄) — zero double-ring collision!
-        g.lineStyle(isFullOvercharge ? 2.8 : 2.4, isFullOvercharge ? 0xe88a1e : pal.hex, isFullOvercharge ? 0.88 : 0.78);
-        this.strokeArcPoly(g, hero.x, hero.y, pulse, 0, Math.PI * 2, this.arcSegs(28), true);
+        const preview = ultPreviews?.[hero.slotIndex] ?? null;
+        const tactics = preview
+          ? (ultTactics?.[hero.slotIndex] ?? evaluateLiveUltTactics(snapshot, preview))
+          : null;
+        const isReserveHold = Boolean(
+          bossReserve &&
+            preview &&
+            tactics &&
+            shouldHoldUltForBossReserve(bossReserve, hero, preview, tactics, snapshot),
+        );
+        const isPrimer = Boolean(comboSummary && hero.slotIndex === comboSummary.recommendedPrimerSlot);
+        const liveCf =
+          preview && tactics?.hasCrossfireMut
+            ? evaluateLiveCrossfireUltState(snapshot, preview)
+            : undefined;
+        const urgency =
+          preview && tactics
+            ? classifyUltVisualUrgency(preview, tactics, pal.hex, {
+                isBossReserveHold: isReserveHold,
+                isRecommendedPrimer: isPrimer,
+                liveCrossfire: liveCf,
+              })
+            : null;
+        if (urgency?.isHold) {
+          // Muted dashed plinth ring for HOLD ults (early/conflict/warn/reserve) — immediately distinct from pulsing CAST NOW rings
+          g.lineStyle(2.0, urgency.ringColorHex, 0.62);
+          const holdDashes = 12;
+          const holdStep = (Math.PI * 2) / holdDashes;
+          for (let d = 0; d < holdDashes; d++) {
+            this.strokeArcPoly(g, hero.x, hero.y, 41, d * holdStep, d * holdStep + holdStep * 0.52, 2, false);
+          }
+        } else {
+          const pulse = 40 + 5.5 * (0.5 + 0.5 * Math.sin(this.pulseTime * 7));
+          const ringHex =
+            urgency && urgency.tier !== 'normal'
+              ? urgency.ringColorHex
+              : isFullOvercharge
+                ? 0xe88a1e
+                : pal.hex;
+          // Switch the single ready pulse ring by urgency tier (or crisp warm amber-gold when at full overcharge 满蓄)
+          g.lineStyle(
+            urgency?.tier === 'interrupt' || isFullOvercharge ? 2.8 : 2.4,
+            ringHex,
+            urgency?.tier === 'interrupt' ? 0.94 : isFullOvercharge ? 0.88 : 0.82,
+          );
+          this.strokeArcPoly(g, hero.x, hero.y, pulse, 0, Math.PI * 2, this.arcSegs(28), true);
+        }
       }
     }
 
@@ -2794,6 +2904,8 @@ export class BattleScene extends Phaser.Scene {
     snapshot: SimSnapshot,
     ultPreviews: readonly (UltPreview | null)[],
     ultTactics?: readonly (LiveUltTactics | null)[],
+    bossReserve?: BossInterruptReserveSummary | null,
+    comboSummary?: ComboAndResonanceSummary | null,
   ): void {
     const g = this.reticleGraphics;
     g.clear();
@@ -2803,7 +2915,21 @@ export class BattleScene extends Phaser.Scene {
       return;
     }
 
-    // Show hovered/selected ready hero preview first; otherwise spotlight Boss interrupt > ⚡断冲 > combo > ⇄连阵接力 > 绝机 > ◇起手!
+    // Populate zero-alloc reserved-slot flags for tight Boss interrupt reserve demotion
+    const reserve = bossReserve ?? evaluateBossInterruptReserve(snapshot);
+    const combo = comboSummary ?? summarizeComboAndResonanceWindow(snapshot, ultPreviews);
+    for (let i = 0; i < this.reusableReservedSlots.length; i++) {
+      const p = ultPreviews[i];
+      const h = snapshot.slots[i];
+      if (p && h && reserve.status === 'tight') {
+        const t = ultTactics?.[i] ?? evaluateLiveUltTactics(snapshot, p);
+        this.reusableReservedSlots[i] = shouldHoldUltForBossReserve(reserve, h, p, t, snapshot);
+      } else {
+        this.reusableReservedSlots[i] = false;
+      }
+    }
+
+    // Show hovered/selected ready hero preview first; otherwise spotlight Boss interrupt > ⚡断冲 > combo > ⇄连阵接力 > 绝机 (primer tie-break) > unreserved ◇起手!
     const focusSlot = this.hoveredSlot ?? this.selectedSlot;
     let crossfireCtx: { windowTimer: number; lastHeroId: HeroId | null } | null = null;
     if (snapshot.weeklyMutators.includes('mut_crossfire_tempo')) {
@@ -2811,11 +2937,13 @@ export class BattleScene extends Phaser.Scene {
       this.reusableCrossfireCtx.lastHeroId = snapshot.mutCrossfireLastHeroId ?? null;
       crossfireCtx = this.reusableCrossfireCtx;
     }
+    this.reusableSpotlightOpts.primerSlot = combo.recommendedPrimerSlot;
     const previewSlot = pickSpotlightUltSlot(
       ultPreviews,
       focusSlot,
       this.activeChargerBuf,
       crossfireCtx,
+      this.reusableSpotlightOpts,
     );
 
     if (previewSlot < 0) {
@@ -2836,6 +2964,13 @@ export class BattleScene extends Phaser.Scene {
     const crossfire = tactics.hasCrossfireMut
       ? evaluateLiveCrossfireUltState(snapshot, preview)
       : tactics.crossfire;
+    const isBossReserveHold = this.reusableReservedSlots[previewSlot] ?? false;
+    const isRecommendedPrimer = previewSlot === combo.recommendedPrimerSlot;
+    const urgency = classifyUltVisualUrgency(preview, tactics, pal.hex, {
+      isBossReserveHold,
+      isRecommendedPrimer,
+      liveCrossfire: crossfire,
+    });
     const isInterrupt = tactics.willInterruptBoss;
     const isConflict = Boolean(preview.ultConflict);
     const isEarly = preview.grade === 'early';
@@ -2853,6 +2988,7 @@ export class BattleScene extends Phaser.Scene {
       !isCrossfireRelay &&
       !isRegularPerfect &&
       !isCrossfireBreak &&
+      !isBossReserveHold &&
       tactics.isSetupPrime;
     const pulse =
       0.5 +
@@ -2862,21 +2998,7 @@ export class BattleScene extends Phaser.Scene {
             (isInterrupt ? 14 : isChargeShatter ? 13 : isComboPerfect || isCrossfireRelay ? 11 : 9),
         );
 
-    const ringColor = isInterrupt
-      ? DANGER_RED
-      : isChargeShatter
-        ? 0xe67700
-        : isComboPerfect || isCrossfireRelay
-          ? 0x1f8a8c
-          : isRegularPerfect
-            ? GOLD_PERFECT
-            : isCrossfireBreak
-              ? 0xb53c24
-              : isSetupPrime
-                ? 0x229995
-                : isConflict || isEarly
-                  ? 0x6f675b
-                  : pal.hex;
+    const ringColor = urgency.ringColorHex;
     const fillAlpha = isInterrupt
       ? 0.16 + 0.08 * pulse
       : isChargeShatter
@@ -2885,26 +3007,53 @@ export class BattleScene extends Phaser.Scene {
           ? 0.14 + 0.07 * pulse
           : isRegularPerfect
             ? 0.14 + 0.06 * pulse
-            : isCrossfireBreak
-              ? 0.08
-              : isSetupPrime
-                ? 0.1 + 0.04 * pulse
-                : isConflict || isEarly
-                  ? 0.04
-                  : 0.09;
+            : urgency.tier === 'payoff'
+              ? 0.12 + 0.05 * pulse
+              : urgency.tier === 'warn_hold' || urgency.tier === 'reserve_hold'
+                ? 0.06
+                : isSetupPrime
+                  ? 0.1 + 0.04 * pulse
+                  : isConflict || isEarly
+                    ? 0.04
+                    : 0.09;
     const lineAlpha = isInterrupt
       ? 0.96
       : isChargeShatter
         ? 0.94
         : isPerfect
           ? 0.92
-          : isCrossfireBreak
-            ? 0.84
-            : isSetupPrime
-              ? 0.84
-              : isConflict || isEarly
-                ? 0.55
-                : 0.78;
+          : urgency.tier === 'payoff'
+            ? 0.88
+            : urgency.tier === 'warn_hold' || urgency.tier === 'reserve_hold'
+              ? 0.72
+              : isSetupPrime
+                ? 0.84
+                : isConflict || isEarly
+                  ? 0.55
+                  : 0.78;
+
+    // Subtle dashed tether connecting caster plinth -> spotlighted targeting reticle for instant 2x-speed ownership clarity
+    const tdx = preview.x - hero.x;
+    const tdy = preview.y - hero.y;
+    const tDist = Math.hypot(tdx, tdy);
+    if (tDist > 52) {
+      const ux = tdx / tDist;
+      const uy = tdy / tDist;
+      const startD = 42;
+      const endD = tDist > preview.radius + 54 ? tDist - preview.radius : tDist - 12;
+      if (endD > startD + 10) {
+        g.lineStyle(1.7, ringColor, urgency.isHold ? 0.36 : 0.52);
+        const dashLen = 8;
+        const gapLen = 6;
+        g.beginPath();
+        for (let cur = startD; cur < endD; cur += dashLen + gapLen) {
+          const segEnd = Math.min(endD, cur + dashLen);
+          g.moveTo(hero.x + ux * cur, hero.y + uy * cur);
+          g.lineTo(hero.x + ux * segEnd, hero.y + uy * segEnd);
+        }
+        g.strokePath();
+      }
+    }
 
     g.fillStyle(ringColor, fillAlpha);
     this.fillDiscPoly(g, preview.x, preview.y, preview.radius, 32);
@@ -2913,7 +3062,24 @@ export class BattleScene extends Phaser.Scene {
       ringColor,
       lineAlpha,
     );
-    this.strokeArcPoly(g, preview.x, preview.y, preview.radius, 0, Math.PI * 2, 36, true);
+    if (urgency.isHold) {
+      const holdDashes = 20;
+      const holdStep = (Math.PI * 2) / holdDashes;
+      for (let d = 0; d < holdDashes; d++) {
+        this.strokeArcPoly(
+          g,
+          preview.x,
+          preview.y,
+          preview.radius,
+          d * holdStep,
+          d * holdStep + holdStep * 0.54,
+          2,
+          false,
+        );
+      }
+    } else {
+      this.strokeArcPoly(g, preview.x, preview.y, preview.radius, 0, Math.PI * 2, 36, true);
+    }
 
     if (isInterrupt) {
       // Unmistakable crimson-gold pulsing break reticle for Boss red-telegraph interrupt!
@@ -3002,6 +3168,9 @@ export class BattleScene extends Phaser.Scene {
       rawOcAmpPct,
       lostOc,
       mirrorShare,
+      isBossReserveHold,
+      resonanceTimer: combo.resonanceTimer,
+      isRecommendedPrimer,
     });
     const {
       labelText,
@@ -3016,7 +3185,8 @@ export class BattleScene extends Phaser.Scene {
       hasOcAmpLabel,
       hasAftershockLabel,
     } = reticleDisp;
-    const metaKey = `${previewSlot}|${hotkeyLabel}|${preview.grade}|${isInterrupt ? 1 : 0}|${isComboPerfect ? 1 : 0}|${crossfire.state}:${crossfire.willClearOpenWindow ? 1 : 0}|${isConflict ? 1 : 0}|${isChargeShatter ? 1 : 0}|${isSetupPrime ? 1 : 0}|${isExecPayoff ? 1 : 0}|${isShellWarn ? 1 : 0}|${isGateInnerPayoff ? 1 : 0}:${isGateInnerShatter ? 1 : 0}:${isGateOuterWarn ? 1 : 0}|${isClutchSave ? 1 : 0}|${hasAftershockLabel ? 1 : 0}|${shownRefund}|${hasOcAmpLabel ? 1 : 0}|${lostOc}|${mirrorShare?.ultEnergyShare ?? 0}`;
+    const resTenths = isConflict && combo.resonanceTimer > 0 ? Math.ceil(combo.resonanceTimer * 10) : 0;
+    const metaKey = `${previewSlot}|${hotkeyLabel}|${preview.grade}|${isInterrupt ? 1 : 0}|${isComboPerfect ? 1 : 0}|${crossfire.state}:${crossfire.willClearOpenWindow ? 1 : 0}|${isConflict ? 1 : 0}:${resTenths}|${isBossReserveHold ? 1 : 0}|${isRecommendedPrimer ? 1 : 0}|${urgency.multLabel}|${isChargeShatter ? 1 : 0}|${isSetupPrime ? 1 : 0}|${isExecPayoff ? 1 : 0}|${isShellWarn ? 1 : 0}|${isGateInnerPayoff ? 1 : 0}:${isGateInnerShatter ? 1 : 0}:${isGateOuterWarn ? 1 : 0}|${isClutchSave ? 1 : 0}|${hasAftershockLabel ? 1 : 0}|${shownRefund}|${hasOcAmpLabel ? 1 : 0}|${lostOc}|${mirrorShare?.ultEnergyShare ?? 0}`;
     const metaChanged = metaKey !== this.lastReticleMetaKey;
     const minReticleUploadGap = snapshot.enemies.length > 60 ? 0.25 : 0.12;
     const canUploadHitDelta =

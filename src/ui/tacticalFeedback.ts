@@ -819,20 +819,570 @@ export function evaluateLiveUltTactics(
   };
 }
 
+export type BossInterruptReserveStatus = 'none' | 'telegraphing' | 'empty' | 'tight' | 'safe';
+
+export interface BossInterruptReserveSummary {
+  readonly status: BossInterruptReserveStatus;
+  readonly activeBossCount: number;
+  readonly neededReserve: number;
+  readonly readyCount: number;
+  readonly nearReadyHotkey: string | null;
+  readonly nearReadyPct: number;
+  readonly primarySkillName: string;
+  readonly secondaryBossName: string | null;
+  readonly secondaryBossHpPct: number | null;
+  readonly chipLabel: string;
+  readonly tooltip: string;
+}
+
+/**
+ * Stateless, replay-seek-safe evaluation of live Boss interrupt reserve (`readyCount / activeBossCount`)
+ * and Twin-Boss awareness for `.boss-head`, slot cards, and battlefield spotlighting.
+ */
+export function evaluateBossInterruptReserve(
+  snapshot: SimSnapshot,
+  primaryBossId?: number | null,
+  keybindings?: KeyBindings,
+): BossInterruptReserveSummary {
+  if (snapshot.phase !== 'wave') {
+    return {
+      status: 'none',
+      activeBossCount: 0,
+      neededReserve: 0,
+      readyCount: 0,
+      nearReadyHotkey: null,
+      nearReadyPct: 0,
+      primarySkillName: '',
+      secondaryBossName: null,
+      secondaryBossHpPct: null,
+      chipLabel: '',
+      tooltip: '',
+    };
+  }
+
+  let activeBossCount = 0;
+  let anyTelegraphing = false;
+  let primarySkillName = '';
+  let secondaryBossName: string | null = null;
+  let secondaryBossHpPct: number | null = null;
+
+  for (let i = 0; i < snapshot.enemies.length; i++) {
+    const e = snapshot.enemies[i]!;
+    if (e.hp <= 0) continue;
+    const def = ENEMY_DEFS[e.type];
+    if (!def.isBoss) continue;
+    activeBossCount += 1;
+    if (e.bossTelegraphTimer > 0) anyTelegraphing = true;
+    if (primarySkillName === '' || (primaryBossId !== undefined && primaryBossId !== null && e.id === primaryBossId)) {
+      primarySkillName = e.bossSkillName || def.bossSkillName || '首领秘技';
+    }
+    if (
+      activeBossCount >= 2 &&
+      secondaryBossName === null &&
+      (primaryBossId === undefined || primaryBossId === null || e.id !== primaryBossId)
+    ) {
+      secondaryBossName = def.name;
+      secondaryBossHpPct = e.maxHp > 0 ? Math.max(1, Math.round((e.hp / e.maxHp) * 100)) : 0;
+    }
+  }
+
+  if (activeBossCount === 0) {
+    return {
+      status: 'none',
+      activeBossCount: 0,
+      neededReserve: 0,
+      readyCount: 0,
+      nearReadyHotkey: null,
+      nearReadyPct: 0,
+      primarySkillName: '',
+      secondaryBossName: null,
+      secondaryBossHpPct: null,
+      chipLabel: '',
+      tooltip: '',
+    };
+  }
+
+  // If primaryBossId matched the 2nd boss instead of 1st, backfill secondaryBossName from the first non-primary boss
+  if (activeBossCount >= 2 && secondaryBossName === null) {
+    for (let i = 0; i < snapshot.enemies.length; i++) {
+      const e = snapshot.enemies[i]!;
+      if (e.hp <= 0 || e.id === primaryBossId) continue;
+      const def = ENEMY_DEFS[e.type];
+      if (!def.isBoss) continue;
+      secondaryBossName = def.name;
+      secondaryBossHpPct = e.maxHp > 0 ? Math.max(1, Math.round((e.hp / e.maxHp) * 100)) : 0;
+      break;
+    }
+  }
+
+  let readyCount = 0;
+  let bestNearPct = 0;
+  let nearReadyHotkey: string | null = null;
+  for (let i = 0; i < snapshot.heroes.length; i++) {
+    const h = snapshot.heroes[i]!;
+    if (h.energy >= h.maxEnergy) {
+      readyCount += 1;
+    } else if (h.maxEnergy > 0) {
+      const pct = Math.floor((h.energy / h.maxEnergy) * 100);
+      if (pct >= 78 && pct > bestNearPct) {
+        bestNearPct = pct;
+        const action = SLOT_KEY_ACTIONS[h.slotIndex];
+        nearReadyHotkey =
+          keybindings && action ? formatKeyCodeLabel(keybindings[action]) : String(h.slotIndex + 1);
+      }
+    }
+  }
+
+  const neededReserve = activeBossCount;
+  const status: BossInterruptReserveStatus = anyTelegraphing
+    ? 'telegraphing'
+    : readyCount === 0
+      ? 'empty'
+      : readyCount <= neededReserve
+        ? 'tight'
+        : 'safe';
+  const twinSuffix =
+    activeBossCount >= 2 && secondaryBossHpPct !== null ? `·双王${secondaryBossHpPct}%` : '';
+
+  const chipLabel =
+    status === 'telegraphing'
+      ? `⚡红警断技 ${readyCount}/${neededReserve}`
+      : status === 'safe'
+        ? `🛡断技 ${readyCount}/${neededReserve}${twinSuffix}`
+        : status === 'tight'
+          ? `⚠留招 ${readyCount}/${neededReserve}${twinSuffix}`
+          : nearReadyHotkey
+            ? `✕缺断技·近[${nearReadyHotkey}]${bestNearPct}%`
+            : `✕缺断技 0/${neededReserve}`;
+
+  const twinTooltip =
+    activeBossCount >= 2 && secondaryBossName && secondaryBossHpPct !== null
+      ? `（双王同场：另存「${secondaryBossName}」${secondaryBossHpPct}% 血，建议常备 ≥2 满能轮流打断）`
+      : '';
+  const tooltip =
+    status === 'telegraphing'
+      ? `首领正在读条「${primarySkillName}」，当前 ${readyCount} 名英雄满能可破招${twinTooltip}`
+      : status === 'safe'
+        ? `首领断技储备充裕：${readyCount} 名满能（需留 ${neededReserve} 招防「${primarySkillName}」）${twinTooltip}`
+        : status === 'tight'
+          ? `仅余 ${readyCount}/${neededReserve} 名满能！非破阵绝机/救场建议留招，防首领「${primarySkillName}」红警读条${twinTooltip}`
+          : `当前无满能破招储备${nearReadyHotkey ? `（[${nearReadyHotkey}] 蓄能 ${bestNearPct}% 即将就绪）` : ''}，注意防「${primarySkillName}」${twinTooltip}`;
+
+  return {
+    status,
+    activeBossCount,
+    neededReserve,
+    readyCount,
+    nearReadyHotkey,
+    nearReadyPct: bestNearPct,
+    primarySkillName,
+    secondaryBossName,
+    secondaryBossHpPct,
+    chipLabel,
+    tooltip,
+  };
+}
+
+/**
+ * True when a ready hero should hold its ult as the final Boss-interrupt reserve:
+ * tight reserve (`readyCount <= activeBossCount`), safe gate (`!anyLeakDanger`),
+ * non-conflict, non-perfect, non-interrupt, non-charge-break, and not wasting energy at `maxOvercharge`.
+ */
+export function shouldHoldUltForBossReserve(
+  reserve: BossInterruptReserveSummary,
+  hero: Pick<SimSnapshot['heroes'][number], 'energy' | 'maxOvercharge'>,
+  preview: Pick<UltPreview, 'grade' | 'ultConflict'>,
+  tactics: Pick<LiveUltTactics, 'willInterruptBoss' | 'willBreakCharge'>,
+  snapshot: Pick<SimSnapshot, 'anyLeakDanger'>,
+): boolean {
+  if (reserve.status !== 'tight') return false;
+  if (snapshot.anyLeakDanger) return false;
+  if (preview.ultConflict) return false;
+  if (preview.grade === 'perfect') return false;
+  if (tactics.willInterruptBoss || tactics.willBreakCharge) return false;
+  if (hero.energy >= hero.maxOvercharge - 2) return false;
+  return true;
+}
+
+export type ResonanceConflictCause =
+  | 'none'
+  | 'control_not_exempt'
+  | 'quota_spent'
+  | 'summon_or_quota'
+  | 'needs_setup_or_wait';
+
+export interface ComboAndResonanceSummary {
+  readonly maxSetupTimer: number;
+  readonly primedCount: number;
+  readonly hasPrimedBoss: boolean;
+  readonly hasPayoffReadyOrNear: boolean;
+  readonly chizhuSetupExpiring: boolean;
+  readonly resonanceActive: boolean;
+  readonly resonanceTimer: number;
+  readonly exemptHotkeys: readonly string[];
+  readonly conflictCauseBySlot: Readonly<Record<number, ResonanceConflictCause>>;
+  readonly recommendedPrimerSlot: number | null;
+  readonly resonanceSubtitle: string;
+}
+
+/**
+ * Pure live coordinator for:
+ * 1) `ultSetupTimer` countdown window (`primedCount`, `hasPrimedBoss`, `chizhu` 0.25s drop-delay cutoff);
+ * 2) Ascension `ultResonanceTimer` smart exempt hotkeys & exact per-slot conflict cause
+ *    (`control_not_exempt` for frost control ults, `quota_spent` vs `0.5`-weight summons);
+ * 3) `①起手` primer selection when both a setup hero and a follow-up payoff hero are ready with no active setup window.
+ */
+export function summarizeComboAndResonanceWindow(
+  snapshot: SimSnapshot,
+  ultPreviews: readonly (UltPreview | null)[],
+  keybindings?: KeyBindings,
+): ComboAndResonanceSummary {
+  let maxSetupTimer = 0;
+  let primedCount = 0;
+  let hasPrimedBoss = false;
+  if (snapshot.phase === 'wave') {
+    for (let i = 0; i < snapshot.enemies.length; i++) {
+      const e = snapshot.enemies[i]!;
+      const setupT = e.ultSetupTimer ?? 0;
+      if (e.hp <= 0 || setupT <= 0) continue;
+      primedCount += 1;
+      if (setupT > maxSetupTimer) maxSetupTimer = setupT;
+      if (ENEMY_DEFS[e.type].isBoss) hasPrimedBoss = true;
+    }
+  }
+
+  let hasPayoffReadyOrNear = false;
+  let chizhuReady = false;
+  for (let i = 0; i < snapshot.heroes.length; i++) {
+    const h = snapshot.heroes[i]!;
+    if (h.id === 'chizhu' && h.energy >= h.maxEnergy) chizhuReady = true;
+    if (!BANNER_FREEZE_HERO_IDS.has(h.id) && h.maxEnergy > 0 && h.energy / h.maxEnergy >= 0.75) {
+      hasPayoffReadyOrNear = true;
+    }
+  }
+  const chizhuSetupExpiring = chizhuReady && maxSetupTimer > 0 && maxSetupTimer <= 0.26;
+
+  const maxResWindow = getDifficultyDef(snapshot.difficulty).ultResonanceWindowSec;
+  const resonanceActive =
+    snapshot.phase === 'wave' && maxResWindow > 0 && snapshot.ultResonanceTimer > 0;
+  const exemptHotkeys: string[] = [];
+  const conflictCauseBySlot: Record<number, ResonanceConflictCause> = {};
+  let anyQuotaSpent = false;
+  let anyControlNotExempt = false;
+
+  if (resonanceActive) {
+    for (let i = 0; i < ultPreviews.length; i++) {
+      const p = ultPreviews[i];
+      if (!p) continue;
+      const action = SLOT_KEY_ACTIONS[i];
+      const keyLabel = keybindings && action ? formatKeyCodeLabel(keybindings[action]) : String(i + 1);
+      if (!p.ultConflict) {
+        exemptHotkeys.push(`[${keyLabel}]${HERO_DEFS[p.heroId].name}`);
+        conflictCauseBySlot[i] = 'none';
+        continue;
+      }
+      // Check whether THIS preview's reticle actually covers a primed Boss (matching engine.ts `hasBossCombo`)
+      let hitsPrimedBoss = false;
+      if (hasPrimedBoss && p.comboCount > 0) {
+        const minSetup = p.heroId === 'chizhu' ? CHIZHU_CROSSFIRE_MIN_WINDOW_SEC : 0;
+        const rSq = p.radius * p.radius;
+        for (let ei = 0; ei < snapshot.enemies.length; ei++) {
+          const e = snapshot.enemies[ei]!;
+          if (e.hp <= 0 || (e.ultSetupTimer ?? 0) <= minSetup || !ENEMY_DEFS[e.type].isBoss) continue;
+          const dx = e.x - p.x;
+          const dy = e.y - p.y;
+          if (dx * dx + dy * dy <= rSq) {
+            hitsPrimedBoss = true;
+            break;
+          }
+        }
+      }
+      if (BANNER_FREEZE_HERO_IDS.has(p.heroId) && (p.comboCount > 0 || hitsPrimedBoss)) {
+        conflictCauseBySlot[i] = 'control_not_exempt';
+        anyControlNotExempt = true;
+      } else if (
+        hitsPrimedBoss ||
+        p.comboCount >= 4 ||
+        (p.effectiveHitCount === p.hitCount && p.comboCount >= 2)
+      ) {
+        conflictCauseBySlot[i] = 'quota_spent';
+        anyQuotaSpent = true;
+      } else if (p.comboCount >= 2) {
+        conflictCauseBySlot[i] = 'summon_or_quota';
+      } else {
+        conflictCauseBySlot[i] = 'needs_setup_or_wait';
+      }
+    }
+  }
+
+  // Recommend ①起手 primer when no setup marks are active yet and >=2 ready non-conflicting heroes
+  // include at least one setup hero + at least one other non-control follow-up payoff hero.
+  let recommendedPrimerSlot: number | null = null;
+  if (snapshot.phase === 'wave' && maxSetupTimer <= 0) {
+    let bestPrimerSlot = -1;
+    let bestPrimerScore = -1;
+    let nonControlPayoffCount = 0;
+    let soleNonControlPayoffSlot = -1;
+    for (let i = 0; i < ultPreviews.length; i++) {
+      const p = ultPreviews[i];
+      if (!p || p.ultConflict || p.grade === 'early' || p.willInterruptBoss) continue;
+      if (!BANNER_FREEZE_HERO_IDS.has(p.heroId)) {
+        nonControlPayoffCount += 1;
+        soleNonControlPayoffSlot = i;
+      }
+      if (SETUP_ULT_HERO_IDS.has(p.heroId) && p.hitCount >= 2) {
+        const score = (p.grade === 'perfect' ? 1000 : 0) + p.hitCount;
+        if (score > bestPrimerScore) {
+          bestPrimerScore = score;
+          bestPrimerSlot = i;
+        }
+      }
+    }
+    if (
+      bestPrimerSlot >= 0 &&
+      (nonControlPayoffCount >= 2 ||
+        (nonControlPayoffCount === 1 && soleNonControlPayoffSlot !== bestPrimerSlot))
+    ) {
+      recommendedPrimerSlot = bestPrimerSlot;
+    }
+  }
+
+  const resonanceSubtitle = !resonanceActive
+    ? '仅连招 / 首领断技免冲突'
+    : exemptHotkeys.length > 0
+      ? `免冲可放：${exemptHotkeys.slice(0, 3).join(' ')}`
+      : anyQuotaSpent
+        ? '本轮连招免冲已用 · 仅首领断技免冲'
+        : anyControlNotExempt && primedCount > 0
+          ? '冰控不免冲突 · 待输出位连招或震荡结束'
+          : '仅连招 / 首领断技免冲突';
+
+  return {
+    maxSetupTimer,
+    primedCount,
+    hasPrimedBoss,
+    hasPayoffReadyOrNear,
+    chizhuSetupExpiring,
+    resonanceActive,
+    resonanceTimer: resonanceActive ? snapshot.ultResonanceTimer : 0,
+    exemptHotkeys,
+    conflictCauseBySlot,
+    recommendedPrimerSlot,
+    resonanceSubtitle,
+  };
+}
+
+export type UltVisualTier =
+  | 'interrupt'
+  | 'charge_break'
+  | 'combo'
+  | 'crossfire_relay'
+  | 'perfect_payoff'
+  | 'perfect'
+  | 'setup'
+  | 'payoff'
+  | 'normal'
+  | 'reserve_hold'
+  | 'warn_hold'
+  | 'early_hold'
+  | 'conflict_hold';
+
+export interface UltVisualUrgency {
+  readonly tier: UltVisualTier;
+  readonly isHold: boolean;
+  readonly ringColorHex: number;
+  readonly summaryMark: string;
+  readonly multLabel: string;
+}
+
+/**
+ * Formats combined `preview.damageMult` into a concise multiplier tag (`1.6×`, `0.6×`)
+ * only when it meaningfully departs from `1.0×` (`>= 1.25` or `<= 0.85`).
+ */
+export function formatUltDamageMult(damageMult: number | undefined): string {
+  if (damageMult === undefined || !Number.isFinite(damageMult)) return '';
+  if (damageMult >= 1.25 || damageMult <= 0.85) {
+    return `${damageMult.toFixed(1)}×`;
+  }
+  return '';
+}
+
+/**
+ * Unified cross-surface ult urgency classifier shared by `hud.ts` (`readySummary` & slot cards)
+ * and `BattleScene.ts` (plinth ready ring & targeting reticle) so "CAST NOW" vs "HOLD" signals
+ * never diverge across the screen.
+ */
+export function classifyUltVisualUrgency(
+  preview: Pick<UltPreview, 'grade' | 'ultConflict' | 'damageMult'>,
+  tactics: LiveUltTactics,
+  palHex: number,
+  options?: {
+    readonly isBossReserveHold?: boolean;
+    readonly isRecommendedPrimer?: boolean;
+    readonly liveCrossfire?: LiveCrossfireVerdict;
+  },
+): UltVisualUrgency {
+  const multLabel = formatUltDamageMult(preview.damageMult);
+  const crossfire = options?.liveCrossfire ?? tactics.crossfire;
+  const isConflict = Boolean(preview.ultConflict);
+  const isEarly = !isConflict && preview.grade === 'early';
+  const isPerfect = !isConflict && preview.grade === 'perfect';
+  const isInterrupt = tactics.willInterruptBoss;
+  const isChargeShatter = !isInterrupt && !isConflict && tactics.willBreakCharge;
+  const isComboPerfect = !isInterrupt && !isChargeShatter && isPerfect && tactics.isComboPayoff;
+  const isCrossfireRelay =
+    !isInterrupt && !isChargeShatter && !isComboPerfect && !isConflict && crossfire.state === 'relay';
+  const isCrossfireSameRefresh =
+    !isInterrupt && !isChargeShatter && !isComboPerfect && !isConflict && crossfire.state === 'refresh_same';
+  const isCrossfireBreakWindow =
+    !isConflict && crossfire.state === 'break' && crossfire.willClearOpenWindow;
+  const isCrossfireNonPerfectTax =
+    !isConflict && !isEarly && crossfire.state === 'break' && !crossfire.willClearOpenWindow;
+  const isGateInnerPayoff =
+    !isConflict && !isEarly && tactics.hasGateCrescendoMut && tactics.gateInnerHits > 0;
+  const isExecPayoff = !isConflict && !isEarly && tactics.hasExecWindowMut && tactics.execHits > 0;
+  const isGateOuterWarn =
+    !isConflict &&
+    !isEarly &&
+    !isInterrupt &&
+    !isChargeShatter &&
+    tactics.hasGateCrescendoMut &&
+    tactics.gateInnerHits === 0 &&
+    tactics.gateOuterHits > 0 &&
+    (tactics.gateMidHits === 0 || tactics.gateOuterHits > tactics.gateMidHits);
+  const isShellWarn =
+    !isConflict &&
+    !isEarly &&
+    !isInterrupt &&
+    !isChargeShatter &&
+    !isComboPerfect &&
+    !isCrossfireRelay &&
+    !tactics.isSetupPrime &&
+    tactics.hasExecWindowMut &&
+    tactics.execHits === 0 &&
+    tactics.shellHits > 0;
+
+  if (isConflict) {
+    return { tier: 'conflict_hold', isHold: true, ringColorHex: 0x6f675b, summaryMark: '⚠冲突', multLabel };
+  }
+  if (isInterrupt) {
+    return { tier: 'interrupt', isHold: false, ringColorHex: 0xc5422c, summaryMark: '⚡破招', multLabel };
+  }
+  if (isChargeShatter) {
+    return {
+      tier: 'charge_break',
+      isHold: false,
+      ringColorHex: isCrossfireBreakWindow ? 0xb53c24 : 0xe67700,
+      summaryMark: isCrossfireBreakWindow ? '⚡断冲·断窗' : '⚡断冲',
+      multLabel,
+    };
+  }
+  if (isComboPerfect) {
+    return { tier: 'combo', isHold: false, ringColorHex: 0x1f8a8c, summaryMark: '✦连招', multLabel };
+  }
+  if (isCrossfireRelay) {
+    return { tier: 'crossfire_relay', isHold: false, ringColorHex: 0x1f8a8c, summaryMark: '⇄接力', multLabel };
+  }
+  if (isPerfect) {
+    if (isGateInnerPayoff || isExecPayoff) {
+      return {
+        tier: 'perfect_payoff',
+        isHold: false,
+        ringColorHex: 0xd95f18,
+        summaryMark: isGateInnerPayoff ? '★临关' : '★斩势',
+        multLabel,
+      };
+    }
+    const summaryMark = options?.isRecommendedPrimer
+      ? isGateOuterWarn
+        ? '①起手(-20%)'
+        : '①起手绝机'
+      : isCrossfireSameRefresh
+        ? '★续窗'
+        : isGateOuterWarn
+          ? '★绝机(-20%)'
+          : isShellWarn
+            ? '★绝机(壳)'
+            : tactics.willTriggerAftershock
+              ? '★绝机·震波'
+              : '★绝机';
+    return { tier: 'perfect', isHold: false, ringColorHex: 0xd99b26, summaryMark, multLabel };
+  }
+  if (isCrossfireBreakWindow) {
+    return {
+      tier: 'warn_hold',
+      isHold: true,
+      ringColorHex: 0xb53c24,
+      summaryMark: isEarly ? '⚠等聚·断窗' : '⚠断窗-15%',
+      multLabel,
+    };
+  }
+  if (isEarly) {
+    return { tier: 'early_hold', isHold: true, ringColorHex: 0x6f675b, summaryMark: '等聚怪', multLabel };
+  }
+  if (options?.isBossReserveHold) {
+    return { tier: 'reserve_hold', isHold: true, ringColorHex: 0xb88628, summaryMark: '🛡留断', multLabel };
+  }
+  if (tactics.isSetupPrime) {
+    return {
+      tier: 'setup',
+      isHold: false,
+      ringColorHex: isGateOuterWarn ? 0xa67424 : 0x229995,
+      summaryMark: options?.isRecommendedPrimer
+        ? isGateOuterWarn
+          ? '①起手(-20%)'
+          : '①起手'
+        : isGateOuterWarn
+          ? '◇起手(-20%)'
+          : '◇起手',
+      multLabel,
+    };
+  }
+  if (isGateInnerPayoff || isExecPayoff) {
+    return {
+      tier: 'payoff',
+      isHold: false,
+      ringColorHex: 0xc8551a,
+      summaryMark: isGateInnerPayoff
+        ? isCrossfireNonPerfectTax
+          ? '⚔临关(-15%)'
+          : '⚔临关'
+        : isCrossfireNonPerfectTax
+          ? '⚔斩势(-15%)'
+          : '⚔斩势',
+      multLabel,
+    };
+  }
+  if (isGateOuterWarn) {
+    return { tier: 'warn_hold', isHold: true, ringColorHex: 0xa67424, summaryMark: '⚠前段-20%', multLabel };
+  }
+  if (isShellWarn) {
+    return { tier: 'warn_hold', isHold: true, ringColorHex: 0xa67424, summaryMark: '⚠硬壳', multLabel };
+  }
+  if (isCrossfireNonPerfectTax) {
+    return { tier: 'warn_hold', isHold: true, ringColorHex: 0xa67424, summaryMark: '⚠非绝机-15%', multLabel };
+  }
+  return { tier: 'normal', isHold: false, ringColorHex: palHex, summaryMark: '', multLabel };
+}
+
 /**
  * Picks which ready hero's ult reticle should be spotlighted on the battlefield:
  * 1) Explicitly hovered/selected ready slot always wins;
  * 2) Boss-telegraph interrupt (perfect interrupt first, then any interrupt);
  * 3) Active `horn_charger` charge shatter (perfect first, then highest hitCount);
  * 4) Non-conflict combo payoff perfect (`comboCount >= 2`, highest hitCount);
- * 5) Non-conflict 破阵绝机 perfect (highest hitCount);
- * 6) Setup prime (`ultPreviewWillPrimeSetup`, highest hitCount).
+ * 5) Non-conflict 破阵绝机 perfect (highest hitCount, breaking equal-hit ties in favor of setup primers);
+ * 6) Unreserved setup prime (`ultPreviewWillPrimeSetup`, highest hitCount), falling back to reserved setup only if no unreserved ready option exists.
  */
 export function pickSpotlightUltSlot(
   ultPreviews: readonly (UltPreview | null)[],
   focusSlot: number | null,
   chargerXY?: readonly number[],
   crossfireCtx?: { readonly windowTimer: number; readonly lastHeroId: HeroId | null } | null,
+  options?: {
+    readonly reservedSlots?: readonly boolean[];
+    readonly primerSlot?: number | null;
+  },
 ): number {
   if (focusSlot !== null && focusSlot >= 0 && focusSlot < ultPreviews.length && ultPreviews[focusSlot]) {
     return focusSlot;
@@ -841,6 +1391,8 @@ export function pickSpotlightUltSlot(
   const hasChargers = chargerXY !== undefined && chargerXY.length >= 2;
   const cfTimer = crossfireCtx?.windowTimer ?? 0;
   const cfLastHero = crossfireCtx?.lastHeroId ?? null;
+  const reservedSlots = options?.reservedSlots;
+  const primerSlot = options?.primerSlot ?? null;
   let bestInterruptPerfectSlot = -1;
   let bestInterruptPerfectHits = -1;
   let bestInterruptAnySlot = -1;
@@ -857,8 +1409,11 @@ export function pickSpotlightUltSlot(
   let bestCrossfireRelayHits = 0;
   let bestPerfectSlot = -1;
   let bestPerfectHits = 0;
+  let bestPerfectIsPrimer = false;
   let bestSetupSlot = -1;
   let bestSetupHits = 0;
+  let bestReservedSetupSlot = -1;
+  let bestReservedSetupHits = 0;
 
   for (let i = 0; i < ultPreviews.length; i++) {
     const p = ultPreviews[i];
@@ -906,13 +1461,25 @@ export function pickSpotlightUltSlot(
         bestCrossfireRelayHits = p.hitCount;
         bestCrossfireRelaySlot = i;
       }
-      if (p.hitCount > bestPerfectHits) {
+      const isPrimer = i === primerSlot || SETUP_ULT_HERO_IDS.has(p.heroId);
+      if (
+        p.hitCount > bestPerfectHits ||
+        (p.hitCount > 0 && p.hitCount === bestPerfectHits && isPrimer && !bestPerfectIsPrimer)
+      ) {
         bestPerfectHits = p.hitCount;
         bestPerfectSlot = i;
+        bestPerfectIsPrimer = isPrimer;
       }
-    } else if (ultPreviewWillPrimeSetup(p) && p.hitCount > bestSetupHits) {
-      bestSetupHits = p.hitCount;
-      bestSetupSlot = i;
+    } else if (ultPreviewWillPrimeSetup(p)) {
+      if (reservedSlots?.[i]) {
+        if (p.hitCount > bestReservedSetupHits) {
+          bestReservedSetupHits = p.hitCount;
+          bestReservedSetupSlot = i;
+        }
+      } else if (p.hitCount > bestSetupHits) {
+        bestSetupHits = p.hitCount;
+        bestSetupSlot = i;
+      }
     }
   }
 
@@ -924,19 +1491,25 @@ export function pickSpotlightUltSlot(
   if (bestCrossfireRelaySlot >= 0) return bestCrossfireRelaySlot;
   if (bestChargeAnyBreakSlot >= 0) return bestChargeAnyBreakSlot;
   if (bestPerfectSlot >= 0) return bestPerfectSlot;
-  return bestSetupSlot;
+  if (bestSetupSlot >= 0) return bestSetupSlot;
+  return bestReservedSetupSlot;
 }
 
 export interface UltReticleDisplayInput {
   readonly hotkeyLabel: string;
   readonly heroName: string;
   readonly palCss: string;
-  readonly preview: Pick<UltPreview, 'grade' | 'hitCount' | 'maxDangerRatio' | 'ultConflict'>;
+  readonly preview: Pick<UltPreview, 'grade' | 'hitCount' | 'maxDangerRatio' | 'ultConflict'> & {
+    readonly damageMult?: number;
+  };
   readonly tactics: LiveUltTactics;
   readonly crossfire: LiveCrossfireVerdict;
   readonly rawOcAmpPct: number;
   readonly lostOc: number;
   readonly mirrorShare: { readonly partnerHotkey: number; readonly ultEnergyShare: number } | null;
+  readonly isBossReserveHold?: boolean;
+  readonly resonanceTimer?: number;
+  readonly isRecommendedPrimer?: boolean;
 }
 
 export interface UltReticleDisplayOutput {
@@ -955,12 +1528,24 @@ export interface UltReticleDisplayOutput {
 
 /**
  * Pure battlefield reticle label/color resolver shared by `BattleScene.drawUltPreviewReticles`
- * and unit tests so timing warnings (`isEarly`, `isGateOuterWarn`, `mut_crossfire_tempo` break/tax)
- * stay 100% consistent with `hud.ts` and `engine.ts`.
+ * and unit tests so timing warnings (`isEarly`, `isGateOuterWarn`, `mut_crossfire_tempo` break/tax,
+ * Boss interrupt reserve, resonance countdown, and `damageMult`) stay 100% consistent with `hud.ts` and `engine.ts`.
  */
 export function formatUltReticleDisplay(input: UltReticleDisplayInput): UltReticleDisplayOutput {
-  const { hotkeyLabel, heroName, palCss, preview, tactics, crossfire, rawOcAmpPct, lostOc, mirrorShare } =
-    input;
+  const {
+    hotkeyLabel,
+    heroName,
+    palCss,
+    preview,
+    tactics,
+    crossfire,
+    rawOcAmpPct,
+    lostOc,
+    mirrorShare,
+    isBossReserveHold = false,
+    resonanceTimer = 0,
+    isRecommendedPrimer = false,
+  } = input;
   const isInterrupt = tactics.willInterruptBoss;
   const isConflict = Boolean(preview.ultConflict);
   const isEarly = preview.grade === 'early';
@@ -976,6 +1561,8 @@ export function formatUltReticleDisplay(input: UltReticleDisplayInput): UltRetic
     !isConflict && !isEarly && crossfire.state === 'break' && !crossfire.willClearOpenWindow;
   const isRegularPerfect =
     !isInterrupt && !isChargeShatter && !isComboPerfect && !isCrossfireRelay && isPerfect;
+  const isReserveHold =
+    isBossReserveHold && !isConflict && !isEarly && !isInterrupt && !isChargeShatter && !isPerfect && !isCrossfireBreak;
   const isSetupPrime =
     !isInterrupt &&
     !isChargeShatter &&
@@ -983,6 +1570,7 @@ export function formatUltReticleDisplay(input: UltReticleDisplayInput): UltRetic
     !isCrossfireRelay &&
     !isRegularPerfect &&
     !isCrossfireBreak &&
+    !isReserveHold &&
     tactics.isSetupPrime;
 
   const ocAmpPct = !isConflict && !isEarly ? rawOcAmpPct : 0;
@@ -1024,6 +1612,7 @@ export function formatUltReticleDisplay(input: UltReticleDisplayInput): UltRetic
   const shownRefund = !isConflict && !isEarly && liveRefund >= 15 ? liveRefund : 0;
   const hasOcAmpLabel = ocAmpPct >= 6;
   const hasAftershockLabel = !isConflict && !isEarly && tactics.willTriggerAftershock;
+  const multLabel = formatUltDamageMult(preview.damageMult);
   let payoffSuffix = '';
   if ((isConflict || isEarly) && lostOc > 0) {
     payoffSuffix = ` · ⚠失+${lostOc}蓄势能${rawOcAmpPct >= 6 ? `(+${rawOcAmpPct}%伤)` : ''}`;
@@ -1059,6 +1648,12 @@ export function formatUltReticleDisplay(input: UltReticleDisplayInput): UltRetic
       payoffSuffix += ` ⇄#${mirrorShare.partnerHotkey}+${mirrorShare.ultEnergyShare}能`;
     }
   }
+  if (isConflict && resonanceTimer > 0) {
+    payoffSuffix += ` · 等${Math.max(0.1, Math.ceil(resonanceTimer * 10) / 10).toFixed(1)}s`;
+  }
+  if (multLabel) {
+    payoffSuffix += ` · ${multLabel}`;
+  }
   const baseLabelText = isInterrupt
     ? `[${hotkeyLabel}] ${heroName} · ⚡ 破招打断! ×${preview.hitCount}`
     : isChargeShatter
@@ -1068,28 +1663,30 @@ export function formatUltReticleDisplay(input: UltReticleDisplayInput): UltRetic
         : isCrossfireRelay
           ? `[${hotkeyLabel}] ${heroName} · ⇄ 接力绝机 ×${preview.hitCount}`
           : isRegularPerfect
-            ? `[${hotkeyLabel}] ${heroName} · ${isCrossfireSameRefresh ? '破阵绝机(同将续窗)' : isGateInnerShatter ? '★临关碎盾' : isGateInnerPayoff ? '★临关绝斩' : isExecPayoff ? '★斩势绝机' : isGateOuterWarn ? '破阵绝机(前段-20%)' : isShellWarn ? '破阵绝机(硬壳)' : isClutchSave ? '★救关绝机' : '破阵绝机'} ×${preview.hitCount}`
+            ? `[${hotkeyLabel}] ${heroName} · ${isCrossfireSameRefresh ? '破阵绝机(同将续窗)' : isGateInnerShatter ? '★临关碎盾' : isGateInnerPayoff ? '★临关绝斩' : isExecPayoff ? '★斩势绝机' : isRecommendedPrimer ? (isGateOuterWarn ? '①起手(-20%)' : '①起手绝机') : isGateOuterWarn ? '破阵绝机(前段-20%)' : isShellWarn ? '破阵绝机(硬壳)' : isClutchSave ? '★救关绝机' : '破阵绝机'} ×${preview.hitCount}`
             : isCrossfireBreak
               ? isEarly
                 ? `[${hotkeyLabel}] ${heroName} · ⚠等聚怪·断窗(-15%) ×${preview.hitCount}`
                 : `[${hotkeyLabel}] ${heroName} · ⚠断交锋窗(-15%) ×${preview.hitCount}`
-              : isSetupPrime
-                ? `[${hotkeyLabel}] ${heroName} · ${isGateOuterWarn ? '◇先手(前段-20%)' : '◇先手起手'} ×${preview.hitCount}`
-                : isGateInnerPayoff
-                  ? `[${hotkeyLabel}] ${heroName} · ${isGateInnerShatter ? '⚔临关碎盾' : '⚔临关+20%'} ×${preview.hitCount}`
-                  : isExecPayoff
-                    ? `[${hotkeyLabel}] ${heroName} · ⚔斩势 ×${preview.hitCount}`
-                    : isGateOuterWarn
-                      ? `[${hotkeyLabel}] ${heroName} · ⚠前段-20% ×${preview.hitCount}`
-                      : isShellWarn
-                        ? `[${hotkeyLabel}] ${heroName} · ⚠硬壳 ×${preview.hitCount}`
-                        : isConflict
-                          ? `[${hotkeyLabel}] ${heroName} · 灵脉冲突 ×${preview.hitCount}`
-                          : isEarly
-                            ? `[${hotkeyLabel}] ${heroName} · 等聚怪(现×${preview.hitCount})·早放降伤`
-                            : crossfire.state === 'break'
-                              ? `[${hotkeyLabel}] ${heroName} · ⚠非绝机-15% ×${preview.hitCount}`
-                              : `[${hotkeyLabel}] ${heroName} · 常规 ×${preview.hitCount}`;
+              : isReserveHold
+                ? `[${hotkeyLabel}] ${heroName} · 🛡留招断技 ×${preview.hitCount}`
+                : isSetupPrime
+                  ? `[${hotkeyLabel}] ${heroName} · ${isRecommendedPrimer ? (isGateOuterWarn ? '①先手(-20%)' : '①先手起手') : isGateOuterWarn ? '◇先手(前段-20%)' : '◇先手起手'} ×${preview.hitCount}`
+                  : isGateInnerPayoff
+                    ? `[${hotkeyLabel}] ${heroName} · ${isGateInnerShatter ? '⚔临关碎盾' : '⚔临关+20%'} ×${preview.hitCount}`
+                    : isExecPayoff
+                      ? `[${hotkeyLabel}] ${heroName} · ⚔斩势 ×${preview.hitCount}`
+                      : isGateOuterWarn
+                        ? `[${hotkeyLabel}] ${heroName} · ⚠前段-20% ×${preview.hitCount}`
+                        : isShellWarn
+                          ? `[${hotkeyLabel}] ${heroName} · ⚠硬壳 ×${preview.hitCount}`
+                          : isConflict
+                            ? `[${hotkeyLabel}] ${heroName} · 灵脉冲突 ×${preview.hitCount}`
+                            : isEarly
+                              ? `[${hotkeyLabel}] ${heroName} · 等聚怪(现×${preview.hitCount})·早放降伤`
+                              : crossfire.state === 'break'
+                                ? `[${hotkeyLabel}] ${heroName} · ⚠非绝机-15% ×${preview.hitCount}`
+                                : `[${hotkeyLabel}] ${heroName} · 常规 ×${preview.hitCount}`;
   const labelText = `${baseLabelText}${payoffSuffix}`;
 
   const labelColor = isInterrupt
@@ -1106,19 +1703,21 @@ export function formatUltReticleDisplay(input: UltReticleDisplayInput): UltRetic
             ? '#8c5400'
             : isCrossfireBreak
               ? '#9e2d1b'
-              : isSetupPrime
-                ? '#146d6b'
-                : isExecPayoff || isGateInnerPayoff
-                  ? '#b83d14'
-                  : isShellWarn || isGateOuterWarn
-                    ? '#8a5d1c'
-                    : isConflict || isEarly
-                      ? lostOc > 0
-                        ? '#9e2d1b'
-                        : '#6e6559'
-                      : crossfire.state === 'break'
-                        ? '#8a4a24'
-                        : palCss;
+              : isReserveHold
+                ? '#9c6a12'
+                : isSetupPrime
+                  ? '#146d6b'
+                  : isExecPayoff || isGateInnerPayoff
+                    ? '#b83d14'
+                    : isShellWarn || isGateOuterWarn
+                      ? '#8a5d1c'
+                      : isConflict || isEarly
+                        ? lostOc > 0
+                          ? '#9e2d1b'
+                          : '#6e6559'
+                        : crossfire.state === 'break'
+                          ? '#8a4a24'
+                          : palCss;
 
   return {
     labelText,
