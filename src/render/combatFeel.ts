@@ -100,3 +100,14 @@ export function computeEnemyRimBudget(quality: GraphicsQuality, enemyCount: numb
   if (enemyCount > 90) return 48;
   return 96;
 }
+
+/**
+ * Upfront Phaser Image pool prewarm targets per depth bucket so dense 200-400 enemy waves
+ * (including flying gale_moths and high attack-speed projectile bursts) avoid mid-wave DisplayList depthSort spikes.
+ */
+export const BATTLE_SCENE_POOL_PREWARM = {
+  groundEnemies: 360,
+  flyingEnemies: 48,
+  bossEnemies: 4,
+  projectiles: 64,
+} as const;

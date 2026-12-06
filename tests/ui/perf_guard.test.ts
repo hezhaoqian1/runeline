@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   LOW_FPS_REQUIRED_WINDOWS,
   LowFpsMonitor,
+  canReuseCachedUltPreviews,
   getPeriodicUpdateTicks,
 } from '../../src/ui/perfGuard';
 
@@ -10,6 +11,22 @@ describe('M9-3: Low-end FPS pacing & auto-suggest monitor', () => {
     expect(getPeriodicUpdateTicks('high')).toBe(4);
     expect(getPeriodicUpdateTicks('medium')).toBe(6);
     expect(getPeriodicUpdateTicks('low')).toBe(8);
+  });
+
+  it('[v13 P1-3] canReuseCachedUltPreviews hits across full periodic cadence window and misses on invalidation/expiry/rewind', () => {
+    // High quality (4-tick cadence): hits on deltas 0..3 (eliminating 75% hover misses), expires at delta 4
+    expect(canReuseCachedUltPreviews(100, 100, 'high')).toBe(true);
+    expect(canReuseCachedUltPreviews(100, 101, 'high')).toBe(true);
+    expect(canReuseCachedUltPreviews(100, 103, 'high')).toBe(true);
+    expect(canReuseCachedUltPreviews(100, 104, 'high')).toBe(false);
+    // Medium (6-tick) & Low (8-tick)
+    expect(canReuseCachedUltPreviews(100, 105, 'medium')).toBe(true);
+    expect(canReuseCachedUltPreviews(100, 106, 'medium')).toBe(false);
+    expect(canReuseCachedUltPreviews(100, 107, 'low')).toBe(true);
+    expect(canReuseCachedUltPreviews(100, 108, 'low')).toBe(false);
+    // Invalidation (-1 on tryCastUlt/reset) & replay rewind (< lastTick) MUST miss
+    expect(canReuseCachedUltPreviews(-1, 100, 'high')).toBe(false);
+    expect(canReuseCachedUltPreviews(100, 99, 'high')).toBe(false);
   });
 
   it('triggers low-FPS suggestion only after sustained slow combat windows and clears cleanly on switch or dismiss', () => {

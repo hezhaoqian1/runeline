@@ -42,6 +42,7 @@ import {
   uiDotTextureKey,
 } from './textures';
 import {
+  BATTLE_SCENE_POOL_PREWARM,
   computeEnemyRimBudget,
   computeSealStampPosition,
   computeSealStampTransform,
@@ -368,8 +369,31 @@ export class BattleScene extends Phaser.Scene {
     this.bannerText.setText('⚡符');
     this.lastBannerText = '⚡符';
 
-    // Pre-allocate enemy & high-density status/burst pools at fixed depths so waves & AoE ults trigger 0 DisplayList cliffs
-    this.prewarmImagePool(this.enemyFreePools[30], 160, 'enemy_ink_runner', 30);
+    // Pre-allocate enemy, projectile & high-density status/burst pools at fixed depths so 200-400 enemy waves & AoE ults trigger 0 DisplayList cliffs
+    this.prewarmImagePool(
+      this.enemyFreePools[30],
+      BATTLE_SCENE_POOL_PREWARM.groundEnemies,
+      enemyTextureKey('ink_runner'),
+      30,
+    );
+    this.prewarmImagePool(
+      this.enemyFreePools[31],
+      BATTLE_SCENE_POOL_PREWARM.flyingEnemies,
+      enemyTextureKey('gale_moth'),
+      31,
+    );
+    this.prewarmImagePool(
+      this.enemyFreePools[32],
+      BATTLE_SCENE_POOL_PREWARM.bossEnemies,
+      enemyTextureKey('boss_w5_rocklord'),
+      32,
+    );
+    this.prewarmImagePool(
+      this.projectileFreePool,
+      BATTLE_SCENE_POOL_PREWARM.projectiles,
+      projectileTextureKey('gold'),
+      36,
+    );
     this.prewarmImagePool(this.heroStarAuraPool, 8, 'hero_star2_aura', 16);
     this.prewarmImagePool(this.bannerAuraPool, 4, 'vfx_banner_aura', 21);
     this.prewarmImagePool(this.bannerPulsePool, 4, 'vfx_ring', 21);

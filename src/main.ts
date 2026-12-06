@@ -124,7 +124,7 @@ import type {
   VerifiedRunBadge,
 } from './ui/metaModal';
 import { OnboardingTracker } from './ui/onboarding';
-import { LowFpsMonitor, getPeriodicUpdateTicks } from './ui/perfGuard';
+import { LowFpsMonitor, canReuseCachedUltPreviews, getPeriodicUpdateTicks } from './ui/perfGuard';
 import {
   evaluateLiveUltTactics,
   isCanvasPointerBlocked,
@@ -3491,9 +3491,13 @@ class RunelineApp {
       const snap = this.lastReplaySnap ?? (this.lastReplaySnap = rSim.getRenderSnapshot());
       let ultPreviews: (UltPreview | null)[];
       if (
-        isHoverOnly &&
+        !this.forceWaveRefresh &&
         snap.phase === 'wave' &&
-        this.lastUltPreviewTick === snap.tick &&
+        canReuseCachedUltPreviews(
+          this.lastUltPreviewTick,
+          snap.tick,
+          this.settingsStore.get().quality,
+        ) &&
         this.lastUltPreviews.length === RUNE_SLOTS.length
       ) {
         ultPreviews = this.lastUltPreviews;
@@ -3539,10 +3543,13 @@ class RunelineApp {
     }
     let ultPreviews: (UltPreview | null)[];
     if (
-      isHoverOnly &&
       !this.forceWaveRefresh &&
       snap.phase === 'wave' &&
-      this.lastUltPreviewTick === snap.tick &&
+      canReuseCachedUltPreviews(
+        this.lastUltPreviewTick,
+        snap.tick,
+        this.settingsStore.get().quality,
+      ) &&
       this.lastUltPreviews.length === RUNE_SLOTS.length
     ) {
       ultPreviews = this.lastUltPreviews;

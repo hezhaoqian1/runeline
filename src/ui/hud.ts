@@ -3405,10 +3405,13 @@ export class HudController {
           preview.grade !== 'early',
       );
       const willTriggerAftershock = Boolean(tactics?.willTriggerAftershock);
+      const isConflict = isReady && Boolean(preview?.ultConflict);
+      const isEarly = isReady && !isConflict && preview?.grade === 'early';
       const ocAmpPer10 = computeEffectiveOverchargeAmpPer10(snapshot);
-      const ocAmpPct = isReady
-        ? computeOverchargeBonusPct(snapshot, Math.max(0, hero.energy - hero.maxEnergy))
-        : 0;
+      const ocAmpPct =
+        isReady && !isConflict && !isEarly
+          ? computeOverchargeBonusPct(snapshot, Math.max(0, hero.energy - hero.maxEnergy))
+          : 0;
       const isAtOcCap = isReady && ocExtra > 0 && hero.energy >= hero.maxOvercharge - 2;
       const gradeKey =
         isReady && preview
@@ -3442,7 +3445,6 @@ export class HudController {
       const fit = isPrep ? getHeroTerrainFit(hero.id, slotDef.terrain) : null;
       const isPrepMismatch = isPrep && !swapBadge && slotMisMult < 1;
 
-      const isConflict = isReady && Boolean(preview?.ultConflict);
       const isResonanceExempt = isReady && resonanceActive && Boolean(preview) && !isConflict;
       const interruptCls = willInterrupt ? ' timing-interrupt' : '';
       const chargeBreakCls = !willInterrupt && willBreakCharge ? ' timing-charge-break' : '';
@@ -3582,23 +3584,23 @@ export class HudController {
       if (isPrep && swapBadge) {
         refs.pctEl.className = '';
         refs.pctEl.textContent = '';
-      } else if (isReady && preview && !isConflict && refundEnergy >= 15 && ocAmpPct >= 8) {
+      } else if (isReady && preview && !isConflict && !isEarly && refundEnergy >= 15 && ocAmpPct >= 8) {
         refs.pctEl.className = isAtOcCap ? 'slot-payoff-pill oc-cap' : 'slot-payoff-pill';
         refs.pctEl.textContent = `+${ocAmpPct}%·返`;
         refs.pctEl.title = `蓄势大招 +${ocAmpPct}% · 施放返还 ${refundEnergy} 能量`;
-      } else if (isReady && preview && !isConflict && refundEnergy >= 15) {
+      } else if (isReady && preview && !isConflict && !isEarly && refundEnergy >= 15) {
         refs.pctEl.className = 'slot-payoff-pill';
         refs.pctEl.textContent = `返${refundEnergy}能`;
-      } else if (isReady && preview && !isConflict && isChigangDoubleShield) {
+      } else if (isReady && preview && !isConflict && !isEarly && isChigangDoubleShield) {
         refs.pctEl.className = 'slot-payoff-pill shield';
         refs.pctEl.textContent = '🛡+2盾';
-      } else if (isReady && !isConflict && ocAmpPct >= 6) {
+      } else if (isReady && !isConflict && !isEarly && ocAmpPct >= 6) {
         refs.pctEl.className = isAtOcCap ? 'slot-payoff-pill oc-cap' : 'slot-payoff-pill';
         refs.pctEl.textContent = isAtOcCap ? `满+${ocAmpPct}%` : `+${ocAmpPct}%蓄`;
-      } else if (isReady && preview && !isConflict && willTriggerAftershock) {
+      } else if (isReady && preview && !isConflict && !isEarly && willTriggerAftershock) {
         refs.pctEl.className = 'slot-payoff-pill';
         refs.pctEl.textContent = '⚡震波';
-      } else if (isReady && !isConflict && isAtOcCap) {
+      } else if (isReady && !isConflict && !isEarly && isAtOcCap) {
         refs.pctEl.className = 'slot-payoff-pill oc-cap';
         refs.pctEl.textContent = '满蓄';
       } else {

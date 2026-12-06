@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  BATTLE_SCENE_POOL_PREWARM,
   computeEnemyRimBudget,
   computeSealStampPosition,
   computeSealStampTransform,
@@ -177,6 +178,12 @@ describe('M14-2: Combat feel helpers & procedural audio cues', () => {
     expect(computeEnemyRimBudget('high', 40)).toBe(96);
     expect(computeEnemyRimBudget('high', 120)).toBe(48);
     expect(computeEnemyRimBudget('high', 400)).toBe(48);
+
+    // [v13 P2-3] Upfront pool prewarm covers stress_400 ground/flying hordes, bosses & projectiles
+    expect(BATTLE_SCENE_POOL_PREWARM.groundEnemies).toBeGreaterThanOrEqual(360);
+    expect(BATTLE_SCENE_POOL_PREWARM.flyingEnemies).toBeGreaterThanOrEqual(40);
+    expect(BATTLE_SCENE_POOL_PREWARM.bossEnemies).toBeGreaterThanOrEqual(2);
+    expect(BATTLE_SCENE_POOL_PREWARM.projectiles).toBeGreaterThanOrEqual(64);
   });
 
   it('routes distinct procedural SFX for perfect vs ultConflict vs boss_interrupted within <=4 voices and cleans up nodes', () => {

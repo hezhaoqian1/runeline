@@ -10,6 +10,19 @@ export function getPeriodicUpdateTicks(quality: GraphicsQuality): number {
   return 4;
 }
 
+/**
+ * Returns whether cached active-wave ult previews captured at `lastPreviewTick` remain fresh
+ * at `currentTick` within the active quality tier's periodic preview cadence.
+ */
+export function canReuseCachedUltPreviews(
+  lastPreviewTick: number,
+  currentTick: number,
+  quality: GraphicsQuality,
+): boolean {
+  if (lastPreviewTick < 0 || currentTick < lastPreviewTick) return false;
+  return currentTick - lastPreviewTick < getPeriodicUpdateTicks(quality);
+}
+
 export interface LowFpsState {
   readonly suggestLowQuality: boolean;
   readonly measuredFps: number;
