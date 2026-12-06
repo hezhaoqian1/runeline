@@ -4,6 +4,7 @@ import {
   LowFpsMonitor,
   canReuseCachedUltPreviews,
   getPeriodicUpdateTicks,
+  shouldRefreshFocusedUltPreview,
 } from '../../src/ui/perfGuard';
 
 describe('M9-3: Low-end FPS pacing & auto-suggest monitor', () => {
@@ -27,6 +28,19 @@ describe('M9-3: Low-end FPS pacing & auto-suggest monitor', () => {
     // Invalidation (-1 on tryCastUlt/reset) & replay rewind (< lastTick) MUST miss
     expect(canReuseCachedUltPreviews(-1, 100, 'high')).toBe(false);
     expect(canReuseCachedUltPreviews(100, 99, 'high')).toBe(false);
+  });
+
+  it('[R8 P1-1] shouldRefreshFocusedUltPreview detects per-slot staleness on dense time-sliced waves and null post-ult entries', () => {
+    // Missing preview always refreshes immediately
+    expect(shouldRefreshFocusedUltPreview(100, 100, 'high', false)).toBe(true);
+    // Freshly computed slot within cadence skips redundant hover preview
+    expect(shouldRefreshFocusedUltPreview(100, 102, 'high', true)).toBe(false);
+    // Non-null slot skipped by >80 dense time-slicing (slotTick 92 vs global tick 101) MUST refresh on hover!
+    expect(shouldRefreshFocusedUltPreview(92, 101, 'high', true)).toBe(true);
+    expect(shouldRefreshFocusedUltPreview(92, 101, 'medium', true)).toBe(true);
+    expect(shouldRefreshFocusedUltPreview(92, 101, 'low', true)).toBe(true);
+    // Invalidated slot (-1 after tryCastUlt / deferDenseUltPreview) MUST refresh immediately
+    expect(shouldRefreshFocusedUltPreview(-1, 101, 'high', true)).toBe(true);
   });
 
   it('triggers low-FPS suggestion only after sustained slow combat windows and clears cleanly on switch or dismiss', () => {

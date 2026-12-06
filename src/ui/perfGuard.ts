@@ -23,6 +23,21 @@ export function canReuseCachedUltPreviews(
   return currentTick - lastPreviewTick < getPeriodicUpdateTicks(quality);
 }
 
+/**
+ * Returns whether hovering/focusing a ready slot during an active wave must compute
+ * `previewUlt(focus)` on demand — either because no preview is cached for that slot yet,
+ * or because dense-swarm time-slicing skipped that slot and its own timestamp is now stale.
+ */
+export function shouldRefreshFocusedUltPreview(
+  slotPreviewTick: number,
+  currentTick: number,
+  quality: GraphicsQuality,
+  hasCachedPreview: boolean,
+): boolean {
+  if (!hasCachedPreview) return true;
+  return !canReuseCachedUltPreviews(slotPreviewTick, currentTick, quality);
+}
+
 export interface LowFpsState {
   readonly suggestLowQuality: boolean;
   readonly measuredFps: number;

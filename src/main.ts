@@ -124,7 +124,12 @@ import type {
   VerifiedRunBadge,
 } from './ui/metaModal';
 import { OnboardingTracker } from './ui/onboarding';
-import { LowFpsMonitor, canReuseCachedUltPreviews, getPeriodicUpdateTicks } from './ui/perfGuard';
+import {
+  LowFpsMonitor,
+  canReuseCachedUltPreviews,
+  getPeriodicUpdateTicks,
+  shouldRefreshFocusedUltPreview,
+} from './ui/perfGuard';
 import {
   evaluateLiveUltTactics,
   isCanvasPointerBlocked,
@@ -274,6 +279,8 @@ class RunelineApp {
   private ultPreviewDirtyCounter = 0;
   private ultPreviewSliceCursor = 0;
   private lastUltPreviewTick = -1;
+  private lastUltPreviewSlotTicks: number[] = new Array(RUNE_SLOTS.length).fill(-1);
+  private pendingFullUltPreviewRefresh = false;
   private lastUltPreviews: (UltPreview | null)[] = new Array(RUNE_SLOTS.length).fill(null);
   private lastUltTactics: (LiveUltTactics | null)[] = new Array(RUNE_SLOTS.length).fill(null);
   private lastNonWaveSnap: SimSnapshot | null = null;
@@ -1298,7 +1305,8 @@ class RunelineApp {
     this.accumulator = 0;
     this.hudDirtyCounter = 0;
     this.ultPreviewDirtyCounter = 0;
-    this.lastUltPreviewTick = -1;
+    this.invalidateUltPreviewCache(true);
+    this.pendingFullUltPreviewRefresh = false;
     this.activeSaveWaveTimer = 0;
     this.lastWaveSnap = snap.phase === 'wave' ? snap : null;
     this.forceWaveRefresh = false;
@@ -2389,7 +2397,8 @@ class RunelineApp {
       this.selectedBench = null;
       this.hudDirtyCounter = 0;
       this.ultPreviewDirtyCounter = 0;
-      this.lastUltPreviewTick = -1;
+      this.invalidateUltPreviewCache(true);
+      this.pendingFullUltPreviewRefresh = false;
       this.lastFrameMs = performance.now();
       this.scene.resetEffects();
       this.scene.setSelection(null, this.hoveredSlot, null);
@@ -2442,7 +2451,8 @@ class RunelineApp {
     this.lastWaveSnap = null;
     this.hudDirtyCounter = 0;
     this.ultPreviewDirtyCounter = 0;
-    this.lastUltPreviewTick = -1;
+    this.invalidateUltPreviewCache(true);
+    this.pendingFullUltPreviewRefresh = false;
     this.lastFrameMs = performance.now();
     this.scene.resetEffects();
     this.scene.setSelection(null, this.hoveredSlot, null);
@@ -3258,22 +3268,31 @@ class RunelineApp {
     }
   }
 
+  private invalidateUltPreviewCache(clearEntries = false): void {
+    this.lastUltPreviewTick = -1;
+    this.lastUltPreviewSlotTicks.fill(-1);
+    if (clearEntries) {
+      this.lastUltPreviews.fill(null);
+      this.lastUltTactics.fill(null);
+    }
+  }
+
   private tryCastUlt(slotIndex: number): void {
     if (this.replayPlayer !== null) return;
     const ok = this.sim.issueCommand({ type: 'cast_ult', slotIndex });
     if (ok) {
-      this.lastUltPreviewTick = -1;
-      if (slotIndex >= 0 && slotIndex < this.lastUltPreviews.length) {
-        this.lastUltPreviews[slotIndex] = null;
-        this.lastUltTactics[slotIndex] = null;
-      }
+      // Clear ALL slots' cached previews immediately: casting any ult mutates ultResonanceTimer,
+      // ultResonanceComboUsed, ultSetupTimer, and normalComboPayoffCooldown for every other ready hero.
+      this.invalidateUltPreviewCache(true);
       if (this.sim.getPhase() !== 'wave') {
+        this.pendingFullUltPreviewRefresh = false;
         this.flushEventsAndRender(0);
       } else {
         // Coalesce active-wave render into the next rAF to prevent synchronous double snapshot/text-upload spikes;
-        // on dense swarms (>60 enemies) without an active Boss telegraph, stagger preview recompute by 1 sim tick (~16ms)
+        // on dense swarms (>60 enemies) without an active Boss telegraph, stagger full-board recompute by 1 sim tick (~16ms)
         const periodicTicks = getPeriodicUpdateTicks(this.settingsStore.get().quality);
         this.forceWaveRefresh = true;
+        this.pendingFullUltPreviewRefresh = true;
         this.hudDirtyCounter = periodicTicks;
         const denseNonBoss =
           this.lastWaveSnap !== null &&
@@ -3363,7 +3382,8 @@ class RunelineApp {
     this.accumulator = 0;
     this.hudDirtyCounter = 0;
     this.ultPreviewDirtyCounter = 0;
-    this.lastUltPreviewTick = -1;
+    this.invalidateUltPreviewCache(true);
+    this.pendingFullUltPreviewRefresh = false;
     this.lastWaveSnap = null;
     this.forceWaveRefresh = false;
     this.lastFrameMs = performance.now();
@@ -3380,12 +3400,14 @@ class RunelineApp {
     if (snap.phase !== 'wave' || snap.enemies.length === 0) {
       this.lastUltPreviews = new Array(RUNE_SLOTS.length).fill(null);
       this.lastUltTactics = new Array(RUNE_SLOTS.length).fill(null);
+      this.lastUltPreviewSlotTicks.fill(-1);
       this.lastUltPreviewTick = -1;
+      this.pendingFullUltPreviewRefresh = false;
       return this.lastUltPreviews;
     }
 
     // Time-slice dense-swarm (>=81 enemies) periodic preview scans to <=2 round-robin ready slots (+ focused slot)
-    // while keeping Boss telegraphs, urgent events, and light waves 100% full-board instant.
+    // while keeping Boss telegraphs, urgent events, post-ult full refreshes, and light waves 100% full-board instant.
     if (
       allowDenseSlice &&
       snap.enemies.length > 80 &&
@@ -3403,6 +3425,7 @@ class RunelineApp {
         } else {
           previews[i] = null;
           tactics[i] = null;
+          this.lastUltPreviewSlotTicks[i] = -1;
         }
       }
       const toRefresh: number[] = [];
@@ -3430,6 +3453,7 @@ class RunelineApp {
         const p = sim.previewUlt(slot);
         previews[slot] = p;
         tactics[slot] = p ? evaluateLiveUltTactics(snap, p) : null;
+        this.lastUltPreviewSlotTicks[slot] = snap.tick;
       }
       this.lastUltPreviews = previews;
       this.lastUltTactics = tactics;
@@ -3445,11 +3469,15 @@ class RunelineApp {
         const p = sim.previewUlt(i);
         previews[i] = p;
         tactics[i] = p ? evaluateLiveUltTactics(snap, p) : null;
+        this.lastUltPreviewSlotTicks[i] = snap.tick;
+      } else {
+        this.lastUltPreviewSlotTicks[i] = -1;
       }
     }
     this.lastUltPreviews = previews;
     this.lastUltTactics = tactics;
     this.lastUltPreviewTick = snap.tick;
+    this.pendingFullUltPreviewRefresh = false;
     return previews;
   }
 
@@ -3489,15 +3517,12 @@ class RunelineApp {
     if (this.replayPlayer !== null) {
       const rSim = this.replayPlayer.getSim();
       const snap = this.lastReplaySnap ?? (this.lastReplaySnap = rSim.getRenderSnapshot());
+      const quality = this.settingsStore.get().quality;
       let ultPreviews: (UltPreview | null)[];
       if (
         !this.forceWaveRefresh &&
         snap.phase === 'wave' &&
-        canReuseCachedUltPreviews(
-          this.lastUltPreviewTick,
-          snap.tick,
-          this.settingsStore.get().quality,
-        ) &&
+        canReuseCachedUltPreviews(this.lastUltPreviewTick, snap.tick, quality) &&
         this.lastUltPreviews.length === RUNE_SLOTS.length
       ) {
         ultPreviews = this.lastUltPreviews;
@@ -3505,13 +3530,19 @@ class RunelineApp {
         if (
           focus !== null &&
           snap.enemies.length > 0 &&
-          ultPreviews[focus] === null &&
           snap.slots[focus] &&
-          snap.slots[focus]!.energy >= snap.slots[focus]!.maxEnergy
+          snap.slots[focus]!.energy >= snap.slots[focus]!.maxEnergy &&
+          shouldRefreshFocusedUltPreview(
+            this.lastUltPreviewSlotTicks[focus] ?? -1,
+            snap.tick,
+            quality,
+            ultPreviews[focus] !== null,
+          )
         ) {
           const p = rSim.previewUlt(focus);
           ultPreviews[focus] = p;
           this.lastUltTactics[focus] = p ? evaluateLiveUltTactics(snap, p) : null;
+          this.lastUltPreviewSlotTicks[focus] = snap.tick;
         }
       } else {
         ultPreviews = this.computeUltPreviewsForSim(rSim, snap, snap.phase === 'wave');
@@ -3541,15 +3572,12 @@ class RunelineApp {
         this.onboarding.syncFromSnapshot(snap);
       }
     }
+    const quality = this.settingsStore.get().quality;
     let ultPreviews: (UltPreview | null)[];
     if (
       !this.forceWaveRefresh &&
       snap.phase === 'wave' &&
-      canReuseCachedUltPreviews(
-        this.lastUltPreviewTick,
-        snap.tick,
-        this.settingsStore.get().quality,
-      ) &&
+      canReuseCachedUltPreviews(this.lastUltPreviewTick, snap.tick, quality) &&
       this.lastUltPreviews.length === RUNE_SLOTS.length
     ) {
       ultPreviews = this.lastUltPreviews;
@@ -3557,13 +3585,19 @@ class RunelineApp {
       if (
         focus !== null &&
         snap.enemies.length > 0 &&
-        ultPreviews[focus] === null &&
         snap.slots[focus] &&
-        snap.slots[focus]!.energy >= snap.slots[focus]!.maxEnergy
+        snap.slots[focus]!.energy >= snap.slots[focus]!.maxEnergy &&
+        shouldRefreshFocusedUltPreview(
+          this.lastUltPreviewSlotTicks[focus] ?? -1,
+          snap.tick,
+          quality,
+          ultPreviews[focus] !== null,
+        )
       ) {
         const p = this.sim.previewUlt(focus);
         ultPreviews[focus] = p;
         this.lastUltTactics[focus] = p ? evaluateLiveUltTactics(snap, p) : null;
+        this.lastUltPreviewSlotTicks[focus] = snap.tick;
       }
     } else {
       ultPreviews = this.computeUltPreviews(snap, snap.phase === 'wave');
@@ -3914,7 +3948,7 @@ class RunelineApp {
       this.checkLiveMilestoneToast(snap);
     }
 
-    const refreshHudNow = hasStructural || periodicHudTick;
+    let refreshHudNow = hasStructural || periodicHudTick;
     const deferDenseUltPreview =
       hasSoftUltPreviewTrigger &&
       !hasUrgentUltPreviewTrigger &&
@@ -3923,19 +3957,32 @@ class RunelineApp {
       snap.enemies.length > 60 &&
       this.lastUltPreviews.length === snap.slots.length;
     if (deferDenseUltPreview) {
-      // Stagger dense-swarm preview scan to the next sim tick (~16ms) so it never stacks onto the ult cast/impact burst frame
+      // Clear stale pre-ult previews immediately (never show outdated 破阵绝机/连招免冲 badges during the 1-tick stagger)
+      // and schedule a full-board preview + HUD repaint on the very next sim tick (~16ms).
+      this.invalidateUltPreviewCache(true);
+      this.pendingFullUltPreviewRefresh = true;
       this.ultPreviewDirtyCounter = Math.max(0, periodicTicks - 1);
-    } else if (
-      periodicUltTick ||
-      hasUrgentUltPreviewTrigger ||
-      hasSoftUltPreviewTrigger ||
-      this.lastUltPreviews.length !== snap.slots.length ||
-      snap.phase !== 'wave'
-    ) {
-      this.ultPreviewDirtyCounter = 0;
-      const allowDenseSlice =
-        !hasUrgentUltPreviewTrigger && !hasSoftUltPreviewTrigger && snap.phase === 'wave';
-      this.computeUltPreviews(snap, allowDenseSlice);
+    } else {
+      const runFullPendingRefresh = this.pendingFullUltPreviewRefresh && snap.phase === 'wave';
+      if (
+        runFullPendingRefresh ||
+        periodicUltTick ||
+        hasUrgentUltPreviewTrigger ||
+        hasSoftUltPreviewTrigger ||
+        this.lastUltPreviews.length !== snap.slots.length ||
+        snap.phase !== 'wave'
+      ) {
+        this.ultPreviewDirtyCounter = 0;
+        const allowDenseSlice =
+          !runFullPendingRefresh &&
+          !hasUrgentUltPreviewTrigger &&
+          !hasSoftUltPreviewTrigger &&
+          snap.phase === 'wave';
+        this.computeUltPreviews(snap, allowDenseSlice);
+        if (runFullPendingRefresh) {
+          refreshHudNow = true;
+        }
+      }
     }
     const ultPreviews = this.lastUltPreviews;
 

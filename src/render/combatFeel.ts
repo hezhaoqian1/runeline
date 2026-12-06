@@ -106,7 +106,7 @@ export function computeEnemyRimBudget(quality: GraphicsQuality, enemyCount: numb
  * (including flying gale_moths and high attack-speed projectile bursts) avoid mid-wave DisplayList depthSort spikes.
  */
 export const BATTLE_SCENE_POOL_PREWARM = {
-  groundEnemies: 360,
+  groundEnemies: 400,
   flyingEnemies: 48,
   bossEnemies: 4,
   projectiles: 64,
