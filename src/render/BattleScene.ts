@@ -30,7 +30,10 @@ import {
   getMirrorCordControlOffset,
   getTerrainResonanceExtraRatio,
   getUpcomingWaveTerrainMask,
+  hasUpcomingStealthWave,
   pickSpotlightUltSlot,
+  predictMirrorLinkBreaksAfterMove,
+  predictTriBalanceAfterMove,
   resolveCanvasBannerPosition,
   type LiveUltTactics,
   type MirrorLinkPreview,
@@ -57,6 +60,8 @@ import {
 } from './combatFeel';
 
 export { LEAK_DANGER_RATIO };
+
+const SCRATCH_ROAD_PT = { x: 0, y: 0, angle: 0 };
 
 interface SealStampVfx {
   kind: SealStampKind;
@@ -1821,8 +1826,32 @@ export class BattleScene extends Phaser.Scene {
         continue;
       }
 
+      if (wouldBreakOnHover) {
+        // Explicit vermilion severed cord + midpoint '×' cut mark so players never miss a broken Mirror Link
+        mg.lineStyle(7.5, 0xc5422c, 0.22 + 0.08 * pulse);
+        this.strokeQuadCurve(mg, sa.x, sa.y, cx, cy, sb.x, sb.y, padT, 1 - padT, segs);
+        mg.lineStyle(2.4, 0xc5422c, 0.84);
+        const cutDashes = 8;
+        for (let d = 0; d < cutDashes; d++) {
+          const t0 = padT + ((1 - 2 * padT) * d) / cutDashes;
+          const t1 = padT + ((1 - 2 * padT) * (d + 0.56)) / cutDashes;
+          this.strokeQuadCurve(mg, sa.x, sa.y, cx, cy, sb.x, sb.y, t0, t1, 2);
+        }
+        mg.fillStyle(0xfff5f0, 0.96);
+        this.fillDiscPoly(mg, mx, my, 8.5, 12);
+        mg.lineStyle(1.8, 0xc5422c, 0.95);
+        this.strokeArcPoly(mg, mx, my, 8.5, 0, Math.PI * 2, 12, true);
+        mg.lineStyle(2.4, 0xb82414, 1);
+        mg.beginPath();
+        mg.moveTo(mx - 4.2, my - 4.2);
+        mg.lineTo(mx + 4.2, my + 4.2);
+        mg.moveTo(mx + 4.2, my - 4.2);
+        mg.lineTo(mx - 4.2, my + 4.2);
+        mg.strokePath();
+        continue;
+      }
+
       const focused = focusSlot === aIdx || focusSlot === bIdx || isPreview;
-      const alphaScale = wouldBreakOnHover ? 0.36 : 1.0;
       const outerHex = leylineActive ? 0xd99b26 : 0x1f8a8c;
       const coreHex = leylineActive ? 0xf2c652 : 0x34c6bc;
       const nodeFill = leylineActive ? 0xfff3c4 : 0xdafaf7;
@@ -1831,14 +1860,14 @@ export class BattleScene extends Phaser.Scene {
       mg.lineStyle(
         focused ? 8.5 : 6.2,
         outerHex,
-        ((focused ? 0.26 : 0.16) + 0.08 * pulse) * alphaScale,
+        (focused ? 0.26 : 0.16) + 0.08 * pulse,
       );
       this.strokeQuadCurve(mg, sa.x, sa.y, cx, cy, sb.x, sb.y, padT, 1 - padT, segs);
 
       mg.lineStyle(
         focused ? 2.8 : 2.1,
         coreHex,
-        ((focused ? 0.88 : 0.72) + 0.14 * pulse) * alphaScale,
+        (focused ? 0.88 : 0.72) + 0.14 * pulse,
       );
       this.strokeQuadCurve(mg, sa.x, sa.y, cx, cy, sb.x, sb.y, padT, 1 - padT, segs);
 
@@ -1849,14 +1878,14 @@ export class BattleScene extends Phaser.Scene {
         focused ? 6.0 + pulse * 0.6 : 4.8 + pulse * 0.4,
         nodeFill,
         nodeStroke,
-        0.92 * alphaScale,
+        0.92,
       );
 
       if (this.quality !== 'low') {
         mg.lineStyle(
           focused ? 2.1 : 1.5,
           coreHex,
-          ((focused ? 0.7 : 0.46) + 0.16 * pulse) * alphaScale,
+          (focused ? 0.7 : 0.46) + 0.16 * pulse,
         );
         this.strokeArcPoly(mg, sa.x, sa.y, 42.5, 0, Math.PI * 2, haloSegs, true);
         this.strokeArcPoly(mg, sb.x, sb.y, 42.5, 0, Math.PI * 2, haloSegs, true);
@@ -1996,14 +2025,10 @@ export class BattleScene extends Phaser.Scene {
         const s = mapSlots[i]!;
         const fit = getHeroTerrainFit(activePrepHeroId, s.terrain).fit;
         const isHovered = i === this.hoveredSlot;
+        const partnerHero = snapshot.slots[i];
+        const swappedPartnerId = this.selectedSlot !== null ? (partnerHero?.id ?? null) : null;
         const candMirrorPrev = hasIdealResMut
-          ? computeMirrorLinkPreview(
-              snapshot,
-              activePrepHeroId,
-              i,
-              this.selectedSlot,
-              this.selectedSlot !== null ? (snapshot.slots[i]?.id ?? null) : null,
-            )
+          ? computeMirrorLinkPreview(snapshot, activePrepHeroId, i, this.selectedSlot, swappedPartnerId)
           : null;
         const mirrorRescued = Boolean(candMirrorPrev?.sharedIdealTerrain);
         const effMisMult =
@@ -2029,6 +2054,42 @@ export class BattleScene extends Phaser.Scene {
           const step = (Math.PI * 2) / dashCount;
           for (let d = 0; d < dashCount; d++) {
             this.strokeArcPoly(g, s.x, s.y, 39, d * step, d * step + step * 0.58, 3, false);
+          }
+        }
+        // Dashed vermilion outer caution arc when swapping here creates a hidden trap (partner mismatch, broken tri-balance, or broken Mirror Link)
+        let hasTrapRisk =
+          predictTriBalanceAfterMove(snapshot, activePrepHeroId, i, this.selectedSlot, swappedPartnerId) ===
+            'breaks' ||
+          predictMirrorLinkBreaksAfterMove(
+            snapshot,
+            activePrepHeroId,
+            i,
+            this.selectedSlot,
+            swappedPartnerId,
+          ).length > 0;
+        if (
+          !hasTrapRisk &&
+          this.selectedSlot !== null &&
+          this.selectedSlot >= 0 &&
+          this.selectedSlot < mapSlots.length &&
+          partnerHero
+        ) {
+          const srcTerrain = mapSlots[this.selectedSlot]!.terrain;
+          if (getHeroTerrainFit(partnerHero.id, srcTerrain).fit === 'neutral') {
+            const pMirrorRescued = hasIdealResMut
+              ? computeMirrorLinkPreview(snapshot, partnerHero.id, this.selectedSlot, i, activePrepHeroId)
+                  .sharedIdealTerrain
+              : false;
+            const pMisMult = ascMisMult * (hasIdealResMut && !pMirrorRescued ? 0.85 : 1);
+            if (pMisMult < 1) hasTrapRisk = true;
+          }
+        }
+        if (hasTrapRisk) {
+          g.lineStyle(isHovered ? 2.4 : 1.8, DANGER_RED, isHovered ? 0.92 : 0.68);
+          const warnDashes = 12;
+          const warnStep = (Math.PI * 2) / warnDashes;
+          for (let d = 0; d < warnDashes; d++) {
+            this.strokeArcPoly(g, s.x, s.y, 46.5, d * warnStep, d * warnStep + warnStep * 0.5, 2, false);
           }
         }
       }
@@ -2083,7 +2144,87 @@ export class BattleScene extends Phaser.Scene {
           g.lineStyle(1.3, 0x5c5347, 0.44);
           this.strokeArcPoly(g, targetSlot.x, targetSlot.y, baseRange, 0, Math.PI * 2, 32, true);
         }
-        // Connecting swap guide line from selected board slot -> hovered destination slot
+        // Highlight covered road segments inside projected range (violet tint for anti-stealth on stealth waves)
+        const mapDef = getMapDef(snapshot.mapId);
+        const roadHighlightHex =
+          HERO_DEFS[activePrepHeroId].canDetectStealth && hasUpcomingStealthWave(snapshot)
+            ? 0x7a4cd9
+            : projColor;
+        const projRSq = projRange * projRange;
+        const roadSamples = 48;
+        const strokeCoveredRoad = (width: number, alpha: number) => {
+          g.lineStyle(width, roadHighlightHex, alpha);
+          let drawing = false;
+          for (let sIdx = 0; sIdx <= roadSamples; sIdx++) {
+            sampleMapPathInto(
+              snapshot.mapId,
+              (sIdx / roadSamples) * mapDef.totalLength,
+              SCRATCH_ROAD_PT,
+            );
+            const rdx = SCRATCH_ROAD_PT.x - targetSlot.x;
+            const rdy = SCRATCH_ROAD_PT.y - targetSlot.y;
+            const inside = rdx * rdx + rdy * rdy <= projRSq;
+            if (inside) {
+              if (!drawing) {
+                g.beginPath();
+                g.moveTo(SCRATCH_ROAD_PT.x, SCRATCH_ROAD_PT.y);
+                drawing = true;
+              } else {
+                g.lineTo(SCRATCH_ROAD_PT.x, SCRATCH_ROAD_PT.y);
+              }
+            } else if (drawing) {
+              g.strokePath();
+              drawing = false;
+            }
+          }
+          if (drawing) g.strokePath();
+        };
+        strokeCoveredRoad(8.0, 0.16);
+        strokeCoveredRoad(2.6, 0.68);
+
+        // When swapping with an occupied slot, also draw Partner B's projected range at selectedSlot
+        const hoveredPartner = snapshot.slots[this.hoveredSlot];
+        if (
+          hoveredPartner &&
+          this.selectedSlot !== null &&
+          this.selectedSlot >= 0 &&
+          this.selectedSlot < mapSlots.length
+        ) {
+          const srcSlot = mapSlots[this.selectedSlot]!;
+          const pMirror = computeMirrorLinkPreview(
+            snapshot,
+            hoveredPartner.id,
+            this.selectedSlot,
+            this.hoveredSlot,
+            activePrepHeroId,
+          );
+          const pRange = computeProjectedHeroRange(
+            hoveredPartner.id,
+            srcSlot.terrain,
+            snapshot.runeBonuses,
+            snapshot.weeklyMutators,
+            getTerrainResonanceExtraRatio(snapshot.endlessPacts),
+            pMirror.sharedHighland,
+          );
+          const pCol = RUNE_PALETTE[HERO_DEFS[hoveredPartner.id].color].hex;
+          g.lineStyle(1.7, pCol, 0.54);
+          const pDashes = 18;
+          const pStep = (Math.PI * 2) / pDashes;
+          for (let d = 0; d < pDashes; d++) {
+            this.strokeArcPoly(
+              g,
+              srcSlot.x,
+              srcSlot.y,
+              pRange,
+              d * pStep,
+              d * pStep + pStep * 0.48,
+              2,
+              false,
+            );
+          }
+        }
+
+        // Connecting swap guide line from selected board slot <-> hovered destination slot
         if (this.selectedSlot !== null && this.selectedSlot >= 0 && this.selectedSlot < mapSlots.length) {
           const srcSlot = mapSlots[this.selectedSlot]!;
           const dx = targetSlot.x - srcSlot.x;
@@ -2100,7 +2241,6 @@ export class BattleScene extends Phaser.Scene {
             g.beginPath();
             g.moveTo(sx, sy);
             g.lineTo(ex, ey);
-            // Small arrowhead pointing to target slot
             const headLen = 10;
             const px = -uy;
             const py = ux;
@@ -2108,6 +2248,13 @@ export class BattleScene extends Phaser.Scene {
             g.lineTo(ex - ux * headLen + px * 5, ey - uy * headLen + py * 5);
             g.moveTo(ex, ey);
             g.lineTo(ex - ux * headLen - px * 5, ey - uy * headLen - py * 5);
+            // Bidirectional arrowhead back to source slot when swapping two deployed heroes
+            if (hoveredPartner) {
+              g.moveTo(sx, sy);
+              g.lineTo(sx + ux * headLen + px * 5, sy + uy * headLen + py * 5);
+              g.moveTo(sx, sy);
+              g.lineTo(sx + ux * headLen - px * 5, sy + uy * headLen - py * 5);
+            }
             g.strokePath();
           }
         }

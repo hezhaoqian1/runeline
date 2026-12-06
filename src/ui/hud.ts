@@ -148,6 +148,7 @@ import {
   BURN_ULT_HERO_IDS,
   CHARGE_SHATTER_ULT_HERO_IDS,
   SHIELD_ULT_HERO_IDS,
+  buildPrepSwapComparison,
   buildPrepWaveIntel,
   classifySlotGateCrescendoZone,
   computeEffectiveOverchargeAmpPer10,
@@ -1992,6 +1993,7 @@ export class HudController {
     this.rewardCardsEl.addEventListener(
       'keydown',
       (e) => {
+        if (e.altKey || e.ctrlKey || e.metaKey) return;
         if (
           e.key !== 'ArrowLeft' &&
           e.key !== 'ArrowRight' &&
@@ -2371,6 +2373,9 @@ export class HudController {
       options.selectedSlot ?? options.hoveredSlot,
       isReplay,
       options.selectedSlot !== null,
+      options.selectedSlot,
+      options.selectedBench,
+      options.hoveredSlot,
     );
     this.renderBench(snapshot, options.selectedBench, isReplay);
     this.renderReplayTheaterBar(snapshot, options);
@@ -2869,7 +2874,7 @@ export class HudController {
                 : prepSpotlightRunes
                   ? `✦ 新符文「${prepSpotlightRunes}」已入池，${prepSpotlightCount > 1 ? '清完第 1 波起三选一陆续亮相' : '清完第 1 波三选一必亮相'} · ${shardHint}`
                   : `备战中：点击符位调位吃三地形加成 · ${shardHint}`;
-      this.prepStripEl.title = showingInteractiveSwap ? '' : shardDetailTitle;
+      this.prepStripEl.title = hoverSwapHint ?? (showingInteractiveSwap ? '' : shardDetailTitle);
       this.prepStripEl.style.display = skyGuideActive ? 'none' : 'block';
     } else if (snapshot.phase === 'wave') {
       this.startWaveBtn.disabled = true;
@@ -3287,7 +3292,106 @@ export class HudController {
     focusSlot: number | null,
     isReplay: boolean,
     explicitSelect = false,
+    selectedSlot: number | null = null,
+    selectedBench: number | null = null,
+    hoveredSlot: number | null = null,
   ): void {
+    const swapDiff =
+      !isReplay && snapshot.phase === 'prep'
+        ? buildPrepSwapComparison(snapshot, selectedSlot, selectedBench, hoveredSlot)
+        : null;
+    if (swapDiff) {
+      const diffKey = `swapdiff:${snapshot.mapId}:${snapshot.difficulty}:${snapshot.wave}:${snapshot.runes.length}:${snapshot.endlessPacts.join(',')}:${snapshot.endlessAffixes.join(',')}:${snapshot.weeklyMutators.join(',')}:${selectedSlot ?? 'n'}:${selectedBench ?? 'n'}:${hoveredSlot ?? 'n'}:${swapDiff.primary.heroId}${swapDiff.primary.star}:${swapDiff.primary.fitAfter}:${swapDiff.primary.rangeAfter ?? 'n'}:${swapDiff.primary.covAfter ?? 'n'}:${swapDiff.primary.chips.map((c) => c.label).join('|')}:${swapDiff.partner?.heroId ?? 'none'}${swapDiff.partner?.star ?? 0}:${swapDiff.partner?.fitAfter ?? ''}:${swapDiff.partner?.rangeAfter ?? 'n'}:${swapDiff.partner?.covAfter ?? 'n'}:${swapDiff.partner?.chips.map((c) => c.label).join('|') ?? ''}:${swapDiff.triBalanceDelta}:${swapDiff.brokenMirrorPartners.join(',')}:${swapDiff.synergyChanges.map((c) => `${c.tag}${c.fromTier}>${c.toTier}`).join(',')}`;
+      if (diffKey === this.lastInspectorKey) return;
+      this.lastInspectorKey = diffKey;
+      this.inspectorStatsEl = null;
+      this.lastInspectorStatsText = '';
+      this.inspectorEl.classList.toggle('mobile-active', explicitSelect);
+      this.hudRightEl.classList.toggle('has-mobile-inspector', explicitSelect);
+
+      const modeTitle =
+        swapDiff.mode === 'swap'
+          ? '⇄ 换位对比'
+          : swapDiff.mode === 'replace'
+            ? '⇄ 替补对比'
+            : swapDiff.mode === 'deploy'
+              ? '↗ 上阵预览'
+              : '→ 移位预览';
+      const fmtDelta = (before: number | null, after: number | null, suffix: string): string => {
+        if (after === null) return before !== null ? `${before}${suffix}` : '';
+        if (before === null) return `<b>${after}${suffix}</b>`;
+        const d = after - before;
+        if (Math.abs(d) < 1) return `${after}${suffix}`;
+        const cls = d > 0 ? 'up' : 'down';
+        const sign = d > 0 ? `+${d}` : String(d);
+        return `${before}→<b>${after}${suffix}</b><span class="swap-diff-delta ${cls}">(${sign})</span>`;
+      };
+      const renderRow = (row: typeof swapDiff.primary): string => {
+        const stars = row.star > 1 ? ` ${'★'.repeat(row.star)}` : '';
+        const fitText =
+          row.fitBefore && row.fitBefore !== row.fitAfter
+            ? `${row.fitBefore}→${row.fitAfter}`
+            : row.fitAfter;
+        const rangeHtml =
+          row.rangeAfter !== null
+            ? `<span>射程 ${fmtDelta(row.rangeBefore, row.rangeAfter, '')}</span>`
+            : '';
+        const passNote =
+          row.passAfter !== null && row.passAfter >= 2
+            ? `<span class="swap-diff-pass">${row.passAfter}段交叉</span>`
+            : '';
+        const covHtml =
+          row.covAfter !== null
+            ? `<span>路程 ${fmtDelta(row.covBefore, row.covAfter, '%')}${passNote}</span>`
+            : row.covBefore !== null
+              ? `<span>原路程 ${row.covBefore}%</span>`
+              : '';
+        const orderedChips = [...row.chips].sort((a, b) =>
+          (a.tone === 'warn' ? 0 : 1) - (b.tone === 'warn' ? 0 : 1),
+        );
+        const chipsHtml = orderedChips
+          .slice(0, 4)
+          .map(
+            (ch) => `<span class="swap-diff-chip tone-${ch.tone}">${escapeHtml(ch.label)}</span>`,
+          )
+          .join('');
+        return `<div class="swap-diff-row tone-${row.fitAfterTone}">
+          <div class="swap-diff-row-top">
+            <span class="swap-diff-name">${escapeHtml(row.heroName)}${stars}</span>
+            <span class="swap-diff-route">${escapeHtml(row.fromLabel)}→${escapeHtml(row.toLabel)}</span>
+            <span class="swap-diff-fit tone-${row.fitAfterTone}">${escapeHtml(fitText)}</span>
+          </div>
+          ${rangeHtml || covHtml ? `<div class="swap-diff-metrics">${rangeHtml}${covHtml}</div>` : ''}
+          ${chipsHtml ? `<div class="swap-diff-chips">${chipsHtml}</div>` : ''}
+        </div>`;
+      };
+      const globalChips: string[] = [];
+      if (swapDiff.triBalanceDelta === 'activates') {
+        globalChips.push('<span class="swap-diff-chip tone-good">✦ 立启三才镇岳阵</span>');
+      } else if (swapDiff.triBalanceDelta === 'breaks') {
+        globalChips.push('<span class="swap-diff-chip tone-warn">⚠ 将断三才镇岳阵</span>');
+      }
+      if (swapDiff.brokenMirrorPartners.length > 0) {
+        globalChips.push(
+          `<span class="swap-diff-chip tone-warn">⚠ 断镜映(${escapeHtml(swapDiff.brokenMirrorPartners.join('、'))})</span>`,
+        );
+      }
+      for (const sc of swapDiff.synergyChanges) {
+        globalChips.push(
+          sc.kind === 'activated'
+            ? `<span class="swap-diff-chip tone-good">✦ 启 ${escapeHtml(sc.tag)}(${sc.toTier})</span>`
+            : `<span class="swap-diff-chip tone-warn">⚠ 断 ${escapeHtml(sc.tag)}(${sc.fromTier})</span>`,
+        );
+      }
+      this.inspectorEl.innerHTML = `<div class="swap-diff-card" data-role="swap-diff">
+        <div class="panel-heading"><span>${modeTitle}</span><span>点击确认</span></div>
+        ${renderRow(swapDiff.primary)}
+        ${swapDiff.partner ? renderRow(swapDiff.partner) : ''}
+        ${globalChips.length > 0 ? `<div class="swap-diff-chips global">${globalChips.join('')}</div>` : ''}
+      </div>`;
+      return;
+    }
+
     const mapSlots = getMapDef(snapshot.mapId).slots;
     const slotIndex =
       focusSlot !== null && focusSlot >= 0 && focusSlot < mapSlots.length

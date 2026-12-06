@@ -455,6 +455,91 @@ export function evaluateLiveCrossfireUltState(
   };
 }
 
+export interface SlotRoadCoverage {
+  readonly coveragePct: number;
+  readonly passCount: number;
+}
+
+/**
+ * Measures what percentage of the map's road falls inside a hero's projected range at `slotIndex`,
+ * plus how many disjoint road segments/bends (`passCount`, e.g. 2 = crossing double bend) are covered.
+ * Zero per-sample allocations (reuses module scratch point).
+ */
+export function measureSlotRoadCoverage(
+  snapshot: Pick<SimSnapshot, 'mapId' | 'runeBonuses' | 'weeklyMutators' | 'endlessPacts'>,
+  slotIndex: number,
+  heroId: HeroId,
+  projectedRange?: number,
+): SlotRoadCoverage {
+  const mapDef = getMapDef(snapshot.mapId);
+  const slot = mapDef.slots[slotIndex];
+  if (!slot) return { coveragePct: 0, passCount: 0 };
+  const range =
+    projectedRange ??
+    computeProjectedHeroRange(
+      heroId,
+      slot.terrain,
+      snapshot.runeBonuses,
+      snapshot.weeklyMutators,
+      getTerrainResonanceExtraRatio(snapshot.endlessPacts),
+    );
+  const rSq = range * range;
+  const totalLen = mapDef.totalLength;
+  const samples = 48;
+  let hits = 0;
+  let passCount = 0;
+  let prevIn = false;
+  for (let i = 0; i <= samples; i++) {
+    sampleMapPathInto(snapshot.mapId, (i / samples) * totalLen, GATE_ZONE_SAMPLE_PT);
+    const dx = GATE_ZONE_SAMPLE_PT.x - slot.x;
+    const dy = GATE_ZONE_SAMPLE_PT.y - slot.y;
+    const inRange = dx * dx + dy * dy <= rSq;
+    if (inRange) {
+      hits += 1;
+      if (!prevIn) passCount += 1;
+    }
+    prevIn = inRange;
+  }
+  return {
+    coveragePct: Math.round((hits / (samples + 1)) * 100),
+    passCount,
+  };
+}
+
+/**
+ * Standalone stealth-wave predicate (kept separate from `getUpcomingWaveTerrainMask`
+ * so existing exact-integer bitmask contracts stay untouched).
+ * Mirrors `buildPrepWaveIntel` stealth detection: native `isStealth` enemies,
+ * Ascension veiled stealth (`veiledStealthSec > 0`), and Endless `shroud_mist`.
+ */
+export function hasUpcomingStealthWave(snapshot: SimSnapshot): boolean {
+  const waveDef = resolveUpcomingWaveDef(snapshot);
+  if (!waveDef) return false;
+  const diffDef = getDifficultyDef(snapshot.difficulty);
+  const checkAscVeil = diffDef.veiledStealthSec > 0;
+  const checkEndlessShroud =
+    snapshot.endlessMode && snapshot.endlessAffixes.includes('shroud_mist');
+  for (let i = 0; i < waveDef.groups.length; i++) {
+    const g = waveDef.groups[i]!;
+    if (g.count <= 0) continue;
+    const def = ENEMY_DEFS[g.enemyId];
+    if (def.isStealth) return true;
+    const isVeiledCandidate =
+      Boolean(def.isElite) ||
+      Boolean(def.summonInterval && def.summonInterval > 0) ||
+      Boolean(def.healInterval && def.healInterval > 0) ||
+      Boolean(def.explodeRadius && def.explodeRadius > 0);
+    if (checkAscVeil && isVeiledCandidate) return true;
+    if (
+      checkEndlessShroud &&
+      (isVeiledCandidate || g.enemyId === 'ward_turtle' || g.enemyId === 'stone_brute')
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export type GateCrescendoSlotZone = 'outer' | 'mid' | 'inner';
 
 const GATE_ZONE_SAMPLE_PT = { x: 0, y: 0, angle: 0 };
@@ -1152,78 +1237,107 @@ export function describeSwapFitBadge(
     base = { tone: 'neutral', label: isFromBench ? '可上阵' : '可换位', shortLabel: '一般' };
   }
 
-  if (partnerMismatched) {
-    return {
-      tone: base.tone === 'ideal' ? base.tone : 'mismatch',
-      label: `${base.label}·⚠对方失位`,
-      shortLabel: base.shortLabel,
-    };
-  }
-
-  if (triBalanceDelta === 'activates') {
-    return {
-      tone: base.tone === 'mismatch' ? 'mismatch' : 'ideal',
-      label: `${base.shortLabel === '绝配' ? '✦ 绝配' : base.shortLabel}·启三才`,
-      shortLabel: `${base.shortLabel}·启三才`,
-    };
-  }
+  const risks: { label: string; short: string; severe: boolean }[] = [];
   if (triBalanceDelta === 'breaks') {
-    return {
-      tone: 'mismatch',
-      label: `${base.shortLabel}·⚠断三才`,
-      shortLabel: `${base.shortLabel}·断三才`,
-    };
-  }
-  if (willMirrorLink && !(hasIdealResMut && targetMirrorIdealRescued)) {
-    const compactLead =
-      base.tone === 'ideal'
-        ? hasIdealResMut
-          ? '✦同调'
-          : '✦绝配'
-        : base.tone === 'mismatch'
-          ? `⚠${base.shortLabel}`
-          : base.tone === 'good'
-            ? '适配'
-            : action;
-    return {
-      tone: base.tone === 'neutral' ? 'good' : base.tone,
-      label: `${compactLead}·⇄镜映`,
-      shortLabel: `${base.shortLabel}·镜映`,
-    };
+    risks.push({ label: '⚠断三才', short: '断三才', severe: true });
   }
   if (breaksMirrorLink) {
-    return {
-      tone: 'mismatch',
-      label: `${base.shortLabel}·⚠断镜映`,
-      shortLabel: `${base.shortLabel}·断镜映`,
-    };
+    risks.push({ label: '⚠断镜映', short: '断镜映', severe: true });
   }
-  if (gateZone === 'inner') {
-    const compactLead =
-      base.tone === 'ideal'
-        ? hasIdealResMut
-          ? '✦同调'
-          : '✦绝配'
-        : base.tone === 'mismatch'
-          ? `⚠${base.shortLabel}`
-          : base.tone === 'good'
-            ? '适配'
-            : action;
-    return {
-      tone: base.tone === 'neutral' ? 'good' : base.tone,
-      label: `${compactLead}·伏斩`,
-      shortLabel: `${base.shortLabel}·伏斩`,
-    };
+  if (partnerMismatched) {
+    risks.push({ label: '⚠对方失位', short: '对方失位', severe: true });
   }
   if (gateZone === 'outer_warn') {
+    risks.push({ label: '⚠前段', short: '前段', severe: false });
+  }
+
+  let positive: { label: string; short: string; kind: 'tri' | 'mirror' | 'inner' } | null = null;
+  if (triBalanceDelta === 'activates') {
+    positive = { label: '启三才', short: '启三才', kind: 'tri' };
+  } else if (willMirrorLink && !(hasIdealResMut && targetMirrorIdealRescued)) {
+    positive = { label: '⇄镜映', short: '镜映', kind: 'mirror' };
+  } else if (gateZone === 'inner') {
+    positive = { label: '伏斩', short: '伏斩', kind: 'inner' };
+  }
+
+  if (risks.length === 0 && !positive) {
+    return base;
+  }
+
+  const compactLead =
+    base.tone === 'ideal'
+      ? hasIdealResMut
+        ? '✦同调'
+        : '✦绝配'
+      : base.tone === 'mismatch'
+        ? `⚠${base.shortLabel}`
+        : base.tone === 'good'
+          ? '适配'
+          : action;
+
+  // Single-flag cases preserve exact historical label & tone contracts
+  if (!positive && risks.length === 1) {
+    const r = risks[0]!;
+    if (partnerMismatched) {
+      return {
+        tone: base.tone === 'ideal' ? base.tone : 'mismatch',
+        label: `${base.label}·⚠对方失位`,
+        shortLabel: base.shortLabel,
+      };
+    }
+    if (r.severe) {
+      return {
+        tone: 'mismatch',
+        label: `${base.shortLabel}·${r.label}`,
+        shortLabel: `${base.shortLabel}·${r.short}`,
+      };
+    }
     return {
       tone: base.tone === 'ideal' ? base.tone : 'mismatch',
-      label: `${base.shortLabel}·⚠前段`,
-      shortLabel: `${base.shortLabel}·前段`,
+      label: `${base.shortLabel}·${r.label}`,
+      shortLabel: `${base.shortLabel}·${r.short}`,
     };
   }
 
-  return base;
+  if (positive && risks.length === 0) {
+    if (positive.kind === 'tri') {
+      return {
+        tone: base.tone === 'mismatch' ? 'mismatch' : 'ideal',
+        label: `${base.shortLabel === '绝配' ? '✦ 绝配' : base.shortLabel}·启三才`,
+        shortLabel: `${base.shortLabel}·启三才`,
+      };
+    }
+    return {
+      tone: base.tone === 'neutral' ? 'good' : base.tone,
+      label: `${compactLead}·${positive.label}`,
+      shortLabel: `${base.shortLabel}·${positive.short}`,
+    };
+  }
+
+  // Multi-flag composition: never silently shadow destructive risks behind positive tags (cap to 2 modifiers)
+  if (positive && risks.length >= 1) {
+    const r0 = risks[0]!;
+    const lead =
+      positive.kind === 'tri'
+        ? base.shortLabel === '绝配'
+          ? '✦绝配'
+          : base.shortLabel
+        : compactLead;
+    return {
+      tone: r0.severe ? 'mismatch' : base.tone === 'ideal' ? 'ideal' : 'mismatch',
+      label: `${lead}·${positive.label}·${r0.label}`,
+      shortLabel: `${base.shortLabel}·${positive.short}·${r0.short}`,
+    };
+  }
+
+  // 2+ risks with no positive tag: keep top 2 risks in priority order
+  const r0 = risks[0]!;
+  const r1 = risks[1]!;
+  return {
+    tone: 'mismatch',
+    label: `${base.shortLabel}·${r0.label}·${r1.label}`,
+    shortLabel: `${base.shortLabel}·${r0.short}·${r1.short}`,
+  };
 }
 
 function formatDestTerrainBonus(
@@ -1687,9 +1801,467 @@ export function formatPrepSwapHint(
         snapshot.weeklyMutators,
         partnerMirrorInfo.sharedIdealTerrain,
       );
-      return `点击互换：${srcDef.name}→#${hoveredSlot + 1}${targetSlot.label}(${srcBadge.shortLabel}${rangePart}${bonusPart}${gateZoneSuffix}${mirrorSuffix}${brokenMirrorSuffix}${triSuffix}) ⇄ ${partnerDef.name}→#${selectedSlot + 1}${srcSlot.label}(${partnerBadge.shortLabel})`;
+      const partnerCurRange = Math.round(targetHero.effectiveRange);
+      const partnerNextRange = Math.round(
+        computeProjectedHeroRange(
+          targetHero.id,
+          srcSlot.terrain,
+          snapshot.runeBonuses,
+          snapshot.weeklyMutators,
+          terrainResExtra,
+          partnerMirrorInfo.sharedHighland,
+        ),
+      );
+      const partnerRangePart =
+        Math.abs(partnerNextRange - partnerCurRange) >= 2
+          ? ` · ${partnerCurRange}→${partnerNextRange}px`
+          : '';
+      return `点击互换：${srcDef.name}→#${hoveredSlot + 1}${targetSlot.label}(${srcBadge.shortLabel}${rangePart}${bonusPart}${gateZoneSuffix}${mirrorSuffix}${brokenMirrorSuffix}${triSuffix}) ⇄ ${partnerDef.name}→#${selectedSlot + 1}${srcSlot.label}(${partnerBadge.shortLabel}${partnerRangePart})`;
     }
     return `点击移至 #${hoveredSlot + 1} ${targetSlot.label}：${srcDef.name}「${srcBadge.shortLabel}」${rangePart}${bonusPart}${gateZoneSuffix}${mirrorSuffix}${brokenMirrorSuffix}${triSuffix}`;
+  }
+
+  return null;
+}
+
+export interface PrepSwapChip {
+  readonly label: string;
+  readonly tone: 'good' | 'warn' | 'mirror' | 'stealth' | 'neutral';
+}
+
+export interface PrepSwapDiffRow {
+  readonly heroId: HeroId;
+  readonly heroName: string;
+  readonly star: number;
+  readonly fromLabel: string;
+  readonly toLabel: string;
+  readonly fitBefore: string | null;
+  readonly fitAfter: string;
+  readonly fitAfterTone: 'ideal' | 'good' | 'neutral' | 'mismatch';
+  readonly rangeBefore: number | null;
+  readonly rangeAfter: number | null;
+  readonly covBefore: number | null;
+  readonly covAfter: number | null;
+  readonly passBefore: number | null;
+  readonly passAfter: number | null;
+  readonly antiStealth: boolean;
+  readonly chips: readonly PrepSwapChip[];
+}
+
+export interface PrepSwapSynergyDelta {
+  readonly tag: Tag;
+  readonly fromTier: 0 | 2 | 4 | 6;
+  readonly toTier: 0 | 2 | 4 | 6;
+  readonly kind: 'activated' | 'broken';
+}
+
+export interface PrepSwapComparison {
+  readonly mode: 'swap' | 'move' | 'deploy' | 'replace';
+  readonly primary: PrepSwapDiffRow;
+  readonly partner: PrepSwapDiffRow | null;
+  readonly triBalanceDelta: 'activates' | 'breaks' | 'unchanged';
+  readonly brokenMirrorPartners: readonly string[];
+  readonly synergyChanges: readonly PrepSwapSynergyDelta[];
+}
+
+function tierForTagCount(count: number): 0 | 2 | 4 | 6 {
+  if (count >= 6) return 6;
+  if (count >= 4) return 4;
+  if (count >= 2) return 2;
+  return 0;
+}
+
+function computeBenchDeploySynergyChanges(
+  snapshot: SimSnapshot,
+  incomingHeroId: HeroId,
+  outgoingSlotIndex: number | null,
+): PrepSwapSynergyDelta[] {
+  const beforeUnique = new Set<HeroId>();
+  const afterUnique = new Set<HeroId>();
+  for (let i = 0; i < snapshot.slots.length; i++) {
+    const h = snapshot.slots[i];
+    if (!h) continue;
+    beforeUnique.add(h.id);
+    if (i !== outgoingSlotIndex) {
+      afterUnique.add(h.id);
+    }
+  }
+  afterUnique.add(incomingHeroId);
+
+  const changes: PrepSwapSynergyDelta[] = [];
+  for (let i = 0; i < snapshot.synergies.length; i++) {
+    const s = snapshot.synergies[i]!;
+    let beforeHeroTag = 0;
+    beforeUnique.forEach((id) => {
+      if (HERO_DEFS[id].tags.includes(s.tag)) beforeHeroTag += 1;
+    });
+    const bonusCount = Math.max(0, s.count - beforeHeroTag);
+    let afterHeroTag = 0;
+    afterUnique.forEach((id) => {
+      if (HERO_DEFS[id].tags.includes(s.tag)) afterHeroTag += 1;
+    });
+    const fromTier = tierForTagCount(s.count);
+    const toTier = tierForTagCount(afterHeroTag + bonusCount);
+    if (toTier !== fromTier) {
+      changes.push({
+        tag: s.tag,
+        fromTier,
+        toTier,
+        kind: toTier > fromTier ? 'activated' : 'broken',
+      });
+    }
+  }
+  return changes;
+}
+
+function appendGateAndBonusChips(
+  chips: PrepSwapChip[],
+  snapshot: SimSnapshot,
+  slotIndex: number,
+  terrain: TerrainType,
+  heroId: HeroId,
+  projRange: number,
+  terrainResExtra: number,
+  hasFlyingWave: boolean,
+): void {
+  const bonusStr = formatDestTerrainBonus(snapshot, terrain, terrainResExtra, hasFlyingWave);
+  if (bonusStr) {
+    chips.push({ label: bonusStr.replace(/^ · /, ''), tone: 'good' });
+  }
+  if (snapshot.weeklyMutators.includes('mut_gate_crescendo')) {
+    const z = classifySlotGateCrescendoZone(snapshot, slotIndex, heroId, projRange);
+    if (z === 'inner') {
+      chips.push({ label: '✦伏斩≥60%', tone: 'good' });
+    } else if (z === 'outer') {
+      chips.push(
+        BURN_HERO_IDS.has(heroId)
+          ? { label: '前段(灼烧免税)', tone: 'neutral' }
+          : { label: '⚠前段-20%', tone: 'warn' },
+      );
+    }
+  }
+}
+
+/**
+ * Builds a structured symmetric swap/move/deploy/replace comparison card for the right-side inspector
+ * so players can evaluate both heroes' terrain fit, range, road coverage %, crossing bends,
+ * anti-stealth reach, Mirror Links, tri-balance, gate zones, and 2/4/6 synergy changes in <1 second.
+ */
+export function buildPrepSwapComparison(
+  snapshot: SimSnapshot,
+  selectedSlot: number | null,
+  selectedBench: number | null,
+  hoveredSlot: number | null,
+): PrepSwapComparison | null {
+  if (snapshot.phase !== 'prep' || hoveredSlot === null) return null;
+  const mapSlots = getMapDef(snapshot.mapId).slots;
+  if (hoveredSlot < 0 || hoveredSlot >= mapSlots.length) return null;
+  const targetSlot = mapSlots[hoveredSlot]!;
+  const targetHero = snapshot.slots[hoveredSlot];
+  const terrainResExtra = getTerrainResonanceExtraRatio(snapshot.endlessPacts);
+  const hasFlyingWave = (getUpcomingWaveTerrainMask(snapshot) & 1) !== 0;
+  const hasStealthWave = hasUpcomingStealthWave(snapshot);
+
+  if (selectedBench !== null && selectedBench >= 0 && selectedBench < snapshot.bench.length) {
+    const benchHero = snapshot.bench[selectedBench]!;
+    const def = HERO_DEFS[benchHero.id];
+    const mirrorInfo = computeMirrorLinkPreview(snapshot, benchHero.id, hoveredSlot, null, null);
+    const brokenMirrorPartners = predictMirrorLinkBreaksAfterMove(
+      snapshot,
+      benchHero.id,
+      hoveredSlot,
+      null,
+      null,
+    );
+    const triDelta = predictTriBalanceAfterMove(snapshot, benchHero.id, hoveredSlot, null, null);
+    const badge = describeSwapFitBadge(
+      benchHero.id,
+      targetSlot.terrain,
+      snapshot.difficulty,
+      true,
+      undefined,
+      undefined,
+      snapshot.weeklyMutators,
+      mirrorInfo.sharedIdealTerrain,
+    );
+    const projRange = Math.round(
+      computeProjectedHeroRange(
+        benchHero.id,
+        targetSlot.terrain,
+        snapshot.runeBonuses,
+        snapshot.weeklyMutators,
+        terrainResExtra,
+        mirrorInfo.sharedHighland,
+      ),
+    );
+    const covAfter = measureSlotRoadCoverage(snapshot, hoveredSlot, benchHero.id, projRange);
+    const chips: PrepSwapChip[] = [];
+    const antiStealth = Boolean(def.canDetectStealth && hasStealthWave);
+    if (antiStealth) chips.push({ label: '👁反隐覆盖', tone: 'stealth' });
+    if (mirrorInfo.linkedPartnerName) {
+      chips.push({ label: `⇄镜映(${mirrorInfo.linkedPartnerName})`, tone: 'mirror' });
+    }
+    appendGateAndBonusChips(
+      chips,
+      snapshot,
+      hoveredSlot,
+      targetSlot.terrain,
+      benchHero.id,
+      projRange,
+      terrainResExtra,
+      hasFlyingWave,
+    );
+    const partner: PrepSwapDiffRow | null = targetHero
+      ? {
+          heroId: targetHero.id,
+          heroName: HERO_DEFS[targetHero.id].name,
+          star: targetHero.star,
+          fromLabel: `#${hoveredSlot + 1}${targetSlot.label}`,
+          toLabel: '备战席',
+          fitBefore: describeSwapFitBadge(
+            targetHero.id,
+            targetSlot.terrain,
+            snapshot.difficulty,
+            false,
+            undefined,
+            undefined,
+            snapshot.weeklyMutators,
+            isSlotIdealResonant(snapshot, hoveredSlot),
+          ).shortLabel,
+          fitAfter: '退回备战',
+          fitAfterTone: 'neutral',
+          rangeBefore: Math.round(targetHero.effectiveRange),
+          rangeAfter: null,
+          covBefore: measureSlotRoadCoverage(
+            snapshot,
+            hoveredSlot,
+            targetHero.id,
+            targetHero.effectiveRange,
+          ).coveragePct,
+          covAfter: null,
+          passBefore: null,
+          passAfter: null,
+          antiStealth: false,
+          chips: [],
+        }
+      : null;
+
+    return {
+      mode: targetHero ? 'replace' : 'deploy',
+      primary: {
+        heroId: benchHero.id,
+        heroName: def.name,
+        star: benchHero.star,
+        fromLabel: '备战席',
+        toLabel: `#${hoveredSlot + 1}${targetSlot.label}`,
+        fitBefore: null,
+        fitAfter: badge.shortLabel,
+        fitAfterTone: badge.tone,
+        rangeBefore: null,
+        rangeAfter: projRange,
+        covBefore: null,
+        covAfter: covAfter.coveragePct,
+        passBefore: null,
+        passAfter: covAfter.passCount,
+        antiStealth,
+        chips,
+      },
+      partner,
+      triBalanceDelta: triDelta ?? 'unchanged',
+      brokenMirrorPartners,
+      synergyChanges: computeBenchDeploySynergyChanges(
+        snapshot,
+        benchHero.id,
+        targetHero ? hoveredSlot : null,
+      ),
+    };
+  }
+
+  if (
+    selectedSlot !== null &&
+    selectedSlot !== hoveredSlot &&
+    selectedSlot >= 0 &&
+    selectedSlot < mapSlots.length
+  ) {
+    const srcSlot = mapSlots[selectedSlot]!;
+    const srcHero = snapshot.slots[selectedSlot];
+    if (!srcHero) return null;
+    const srcDef = HERO_DEFS[srcHero.id];
+    const mirrorInfo = computeMirrorLinkPreview(
+      snapshot,
+      srcHero.id,
+      hoveredSlot,
+      selectedSlot,
+      targetHero?.id ?? null,
+    );
+    const brokenMirrorPartners = predictMirrorLinkBreaksAfterMove(
+      snapshot,
+      srcHero.id,
+      hoveredSlot,
+      selectedSlot,
+      targetHero?.id ?? null,
+    );
+    const triDelta = predictTriBalanceAfterMove(
+      snapshot,
+      srcHero.id,
+      hoveredSlot,
+      selectedSlot,
+      targetHero?.id ?? null,
+    );
+    const srcBeforeBadge = describeSwapFitBadge(
+      srcHero.id,
+      srcSlot.terrain,
+      snapshot.difficulty,
+      false,
+      undefined,
+      undefined,
+      snapshot.weeklyMutators,
+      isSlotIdealResonant(snapshot, selectedSlot),
+    );
+    const srcAfterBadge = describeSwapFitBadge(
+      srcHero.id,
+      targetSlot.terrain,
+      snapshot.difficulty,
+      false,
+      undefined,
+      undefined,
+      snapshot.weeklyMutators,
+      mirrorInfo.sharedIdealTerrain,
+    );
+    const srcRangeBefore = Math.round(srcHero.effectiveRange);
+    const srcRangeAfter = Math.round(
+      computeProjectedHeroRange(
+        srcHero.id,
+        targetSlot.terrain,
+        snapshot.runeBonuses,
+        snapshot.weeklyMutators,
+        terrainResExtra,
+        mirrorInfo.sharedHighland,
+      ),
+    );
+    const srcCovBefore = measureSlotRoadCoverage(snapshot, selectedSlot, srcHero.id, srcRangeBefore);
+    const srcCovAfter = measureSlotRoadCoverage(snapshot, hoveredSlot, srcHero.id, srcRangeAfter);
+    const srcChips: PrepSwapChip[] = [];
+    const srcAntiStealth = Boolean(srcDef.canDetectStealth && hasStealthWave);
+    if (srcAntiStealth) srcChips.push({ label: '👁反隐覆盖', tone: 'stealth' });
+    if (mirrorInfo.linkedPartnerName) {
+      srcChips.push({ label: `⇄镜映(${mirrorInfo.linkedPartnerName})`, tone: 'mirror' });
+    }
+    appendGateAndBonusChips(
+      srcChips,
+      snapshot,
+      hoveredSlot,
+      targetSlot.terrain,
+      srcHero.id,
+      srcRangeAfter,
+      terrainResExtra,
+      hasFlyingWave,
+    );
+
+    let partner: PrepSwapDiffRow | null = null;
+    if (targetHero) {
+      const pDef = HERO_DEFS[targetHero.id];
+      const pMirror = computeMirrorLinkPreview(
+        snapshot,
+        targetHero.id,
+        selectedSlot,
+        hoveredSlot,
+        srcHero.id,
+      );
+      const pBeforeBadge = describeSwapFitBadge(
+        targetHero.id,
+        targetSlot.terrain,
+        snapshot.difficulty,
+        false,
+        undefined,
+        undefined,
+        snapshot.weeklyMutators,
+        isSlotIdealResonant(snapshot, hoveredSlot),
+      );
+      const pAfterBadge = describeSwapFitBadge(
+        targetHero.id,
+        srcSlot.terrain,
+        snapshot.difficulty,
+        false,
+        undefined,
+        undefined,
+        snapshot.weeklyMutators,
+        pMirror.sharedIdealTerrain,
+      );
+      const pRangeBefore = Math.round(targetHero.effectiveRange);
+      const pRangeAfter = Math.round(
+        computeProjectedHeroRange(
+          targetHero.id,
+          srcSlot.terrain,
+          snapshot.runeBonuses,
+          snapshot.weeklyMutators,
+          terrainResExtra,
+          pMirror.sharedHighland,
+        ),
+      );
+      const pCovBefore = measureSlotRoadCoverage(snapshot, hoveredSlot, targetHero.id, pRangeBefore);
+      const pCovAfter = measureSlotRoadCoverage(snapshot, selectedSlot, targetHero.id, pRangeAfter);
+      const pChips: PrepSwapChip[] = [];
+      const pAntiStealth = Boolean(pDef.canDetectStealth && hasStealthWave);
+      if (pAntiStealth) pChips.push({ label: '👁反隐', tone: 'stealth' });
+      if (pMirror.linkedPartnerName) {
+        pChips.push({ label: `⇄镜映(${pMirror.linkedPartnerName})`, tone: 'mirror' });
+      }
+      appendGateAndBonusChips(
+        pChips,
+        snapshot,
+        selectedSlot,
+        srcSlot.terrain,
+        targetHero.id,
+        pRangeAfter,
+        terrainResExtra,
+        hasFlyingWave,
+      );
+      partner = {
+        heroId: targetHero.id,
+        heroName: pDef.name,
+        star: targetHero.star,
+        fromLabel: `#${hoveredSlot + 1}${targetSlot.label}`,
+        toLabel: `#${selectedSlot + 1}${srcSlot.label}`,
+        fitBefore: pBeforeBadge.shortLabel,
+        fitAfter: pAfterBadge.shortLabel,
+        fitAfterTone: pAfterBadge.tone,
+        rangeBefore: pRangeBefore,
+        rangeAfter: pRangeAfter,
+        covBefore: pCovBefore.coveragePct,
+        covAfter: pCovAfter.coveragePct,
+        passBefore: pCovBefore.passCount,
+        passAfter: pCovAfter.passCount,
+        antiStealth: pAntiStealth,
+        chips: pChips,
+      };
+    }
+
+    return {
+      mode: targetHero ? 'swap' : 'move',
+      primary: {
+        heroId: srcHero.id,
+        heroName: srcDef.name,
+        star: srcHero.star,
+        fromLabel: `#${selectedSlot + 1}${srcSlot.label}`,
+        toLabel: `#${hoveredSlot + 1}${targetSlot.label}`,
+        fitBefore: srcBeforeBadge.shortLabel,
+        fitAfter: srcAfterBadge.shortLabel,
+        fitAfterTone: srcAfterBadge.tone,
+        rangeBefore: srcRangeBefore,
+        rangeAfter: srcRangeAfter,
+        covBefore: srcCovBefore.coveragePct,
+        covAfter: srcCovAfter.coveragePct,
+        passBefore: srcCovBefore.passCount,
+        passAfter: srcCovAfter.passCount,
+        antiStealth: srcAntiStealth,
+        chips: srcChips,
+      },
+      partner,
+      triBalanceDelta: triDelta ?? 'unchanged',
+      brokenMirrorPartners,
+      synergyChanges: [],
+    };
   }
 
   return null;

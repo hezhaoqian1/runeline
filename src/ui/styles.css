@@ -1511,6 +1511,7 @@ body {
   justify-content: center;
   min-width: 20px;
   height: 19px;
+  padding: 0 3px;
   border-radius: 3px;
   background: #2b2622;
   color: #f6efe0;
@@ -2642,8 +2643,7 @@ body {
   flex: 1;
 }
 
-.draft-pick-foot,
-.reward-foot {
+.draft-pick-foot {
   margin-top: auto;
   text-align: center;
   font-size: 0.82em;
@@ -8360,10 +8360,6 @@ body {
     text-overflow: ellipsis;
   }
 
-  .reward-foot {
-    display: none;
-  }
-
   /* M18-12: Mobile Opening Draft (2-col grid + compact header) & End-Modal 2-row analytics */
   .draft-scroll {
     padding: 9px 10px 10px;
@@ -9000,4 +8996,173 @@ body {
   .draft-card:focus-visible:not(:disabled) {
     transform: none;
   }
+}
+
+/* M18-18A minor tablet tightening (shrink font-size slightly instead of hiding content) */
+@media (max-width: 860px) and (min-width: 521px) {
+  .reward-card .choice-top-badges {
+    font-size: 0.88em;
+    gap: 3px;
+  }
+}
+
+/* M18-18B1: Bidirectional Prep Swap / Deploy Diff Card inside Inspector */
+.swap-diff-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.swap-diff-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px 7px;
+  border-radius: 5px;
+  border: 1px solid rgba(114, 96, 70, 0.28);
+  border-left: 3px solid #8b7e68;
+  background: rgba(255, 251, 241, 0.9);
+  min-width: 0;
+}
+
+.swap-diff-row.tone-ideal {
+  border-left-color: #c88a1c;
+  background: rgba(255, 247, 224, 0.92);
+}
+
+.swap-diff-row.tone-good {
+  border-left-color: #1f8a8c;
+  background: rgba(236, 250, 249, 0.9);
+}
+
+.swap-diff-row.tone-mismatch {
+  border-left-color: #c5422c;
+  background: rgba(255, 240, 236, 0.92);
+}
+
+.swap-diff-row-top {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  font-size: 0.8em;
+  line-height: 1.25;
+}
+
+.swap-diff-name {
+  font-weight: 800;
+  color: #262018;
+}
+
+.swap-diff-route {
+  font-size: 0.9em;
+  color: #6b5b43;
+  white-space: nowrap;
+}
+
+.swap-diff-fit {
+  margin-left: auto;
+  font-size: 0.86em;
+  font-weight: 700;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: rgba(114, 96, 70, 0.14);
+  color: #4f4332;
+  white-space: nowrap;
+}
+
+.swap-diff-fit.tone-ideal {
+  background: rgba(200, 138, 28, 0.2);
+  color: #7c4700;
+}
+
+.swap-diff-fit.tone-good {
+  background: rgba(31, 138, 140, 0.18);
+  color: #0f5658;
+}
+
+.swap-diff-fit.tone-mismatch {
+  background: rgba(197, 66, 44, 0.18);
+  color: #8f2314;
+}
+
+.swap-diff-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 0.74em;
+  color: #3f3528;
+  font-variant-numeric: tabular-nums;
+}
+
+.swap-diff-delta {
+  margin-left: 2px;
+  font-weight: 700;
+}
+
+.swap-diff-delta.up {
+  color: #0f6852;
+}
+
+.swap-diff-delta.down {
+  color: #a6321e;
+}
+
+.swap-diff-pass {
+  margin-left: 3px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(31, 138, 140, 0.15);
+  color: #0e585a;
+  font-weight: 700;
+  font-size: 0.92em;
+}
+
+.swap-diff-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.swap-diff-chips.global {
+  padding-top: 2px;
+}
+
+.swap-diff-chip {
+  font-size: 0.71em;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid rgba(114, 96, 70, 0.28);
+  background: rgba(244, 236, 220, 0.85);
+  color: #544634;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.swap-diff-chip.tone-good {
+  border-color: rgba(31, 138, 140, 0.42);
+  background: rgba(31, 138, 140, 0.12);
+  color: #0f5658;
+}
+
+.swap-diff-chip.tone-warn {
+  border-color: rgba(197, 66, 44, 0.48);
+  background: rgba(197, 66, 44, 0.13);
+  color: #8f2314;
+}
+
+.swap-diff-chip.tone-mirror {
+  border-color: rgba(200, 138, 28, 0.48);
+  background: linear-gradient(90deg, rgba(31, 138, 140, 0.12), rgba(200, 138, 28, 0.14));
+  color: #105557;
+}
+
+.swap-diff-chip.tone-stealth {
+  border-color: rgba(122, 76, 217, 0.45);
+  background: rgba(122, 76, 217, 0.12);
+  color: #4f2a9c;
 }
