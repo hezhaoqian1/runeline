@@ -33,13 +33,18 @@
  *   +4 cross-bank cap delta under 星(4)/ally-chargers, leading-style hasArmored requires heavy armor (>=40)
  *   / elite / boss & >=2 hits at 0.58 danger (0.78 clutch save kept), and early/ultConflict casts forfeit
  *   overcharge amp & retained overcharge energy.
- * - v12 (CURRENT_BALANCE_VERSION): Strict 4-axis audit R6 fix pass —
+ * - v12: Strict 4-axis audit R6 fix pass —
  *   yanzhui ult burn detonation normalizes baked Ascension ultBurnTimingScale (no evalRes.damageMult^2
  *   quadratic double-dip), excludes detonation from Dual Echo & mut_ascendant_stars ult direct-hit bonus,
  *   caps detonation burn timer (4.5s) & pact_ember_frenzy duration (+105% / excluded once maxBaseHp<=5),
  *   fixes 霜(4) mid-flight splash 60%->100% phantom damage bug, disables re-arming aura zone canSetup once
  *   consumed by a combo payoff ult, adds frost-control solo-Boss/elite 0.78 clutch-save 破阵绝机 window,
  *   and caps pact_blood_forge Twin-Boss heal/energy per cast.
+ * - v13 (CURRENT_BALANCE_VERSION): Strict 4-axis audit R7 fix pass —
+ *   routes Endless spirit_surge (+3/kill) through grantCappedKillEnergy (enforcing 10/1.5s & <100 post-cast
+ *   anti-loop ceiling), tracks chizhu reservedResonanceCombo so detonateFireUlt observes mid-fuse
+ *   ultResonanceComboUsed (forbidding 2 combo-exempt ults in one Ascension window), and tracks
+ *   ultSetupSourceZoneId on enemies so knockback payoff ults cannot re-arm the exact same aura seal.
  *
  * Bumping policy:
  * - DO increment (+1) when changes alter existing deterministic replays: existing hero/rune/synergy/enemy/boss
@@ -50,7 +55,7 @@
  *   and `weeklyMutators` in `replay.options` / `RL2-v3` bitmasks), or UI/render/audio/meta changes.
  */
 export const LEGACY_BALANCE_VERSION = 1;
-export const CURRENT_BALANCE_VERSION = 12;
+export const CURRENT_BALANCE_VERSION = 13;
 export const MAX_BALANCE_VERSION = 65535;
 
 export type BalanceVersionRelation = 'match' | 'older' | 'newer';

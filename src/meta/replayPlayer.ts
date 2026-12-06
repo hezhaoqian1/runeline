@@ -165,7 +165,7 @@ export class ReplayPlayer {
       this.cursor += 1;
       executed += 1;
       if (recordLabel) {
-        this.lastActionLabel = describeCommand(cmd, this.sim.getSnapshot());
+        this.lastActionLabel = describeCommand(cmd, this.sim.getRenderSnapshot());
       }
     }
     return { executed, startedWave };

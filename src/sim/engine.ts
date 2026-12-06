@@ -321,6 +321,7 @@ interface EnemyInternal {
   basicArmorShredRatio: number;
   basicArmorShredTimer: number;
   ultSetupTimer: number;
+  ultSetupSourceZoneId: number;
   basicVulnRatio: number;
   basicVulnTimer: number;
   secondaryVulnRatio: number;
@@ -373,6 +374,7 @@ interface ActiveZoneInternal {
   postCastEnergyBase?: number;
   resonanceActive?: boolean;
   resonanceComboUsed?: boolean;
+  reservedResonanceCombo?: boolean;
   canSetup?: boolean;
   consumedSetupEnemyIds?: Set<number>;
 }
@@ -2156,6 +2158,10 @@ export class RunelineSim {
         h = mixFnvFloat(h, e.basicArmorShredTimer);
       }
       h = mixFnvFloat(h, e.ultSetupTimer);
+      if (e.ultSetupSourceZoneId > 0) {
+        h = mixFnvInt(h, 0x45535a49);
+        h = mixFnvInt(h, e.ultSetupSourceZoneId);
+      }
       h = mixFnvFloat(h, e.basicVulnRatio);
       h = mixFnvFloat(h, e.basicVulnTimer);
       h = mixFnvFloat(h, e.secondaryVulnRatio);
@@ -2206,6 +2212,9 @@ export class RunelineSim {
       }
       if (z.resonanceComboUsed) {
         h = mixFnvInt(h, 2);
+      }
+      if (z.reservedResonanceCombo) {
+        h = mixFnvInt(h, 0x5a5252);
       }
       if (z.postCastEnergyBase !== undefined && z.postCastEnergyBase > 0) {
         h = mixFnvInt(h, 3);
@@ -3866,6 +3875,7 @@ export class RunelineSim {
         postCastEnergyBase,
         ...(resonanceActive ? { resonanceActive: true } : {}),
         ...(resonanceComboUsed ? { resonanceComboUsed: true } : {}),
+        ...(previewEval.usedResonanceCombo ? { reservedResonanceCombo: true } : {}),
       });
       return previewEval.usedResonanceCombo;
     }
@@ -4007,6 +4017,14 @@ export class RunelineSim {
         if (enemy.isBoss) xuanshuHitControlledBoss = true;
       }
     }
+    const auraSealZoneId =
+      hero.id === 'linyan' ||
+      hero.id === 'shuangxing' ||
+      hero.id === 'shuangzhu' ||
+      hero.id === 'moyu' ||
+      hero.id === 'yexing'
+        ? this.nextZoneId++
+        : 0;
     try {
     for (let i = 0; i < initialEnemyCount; i++) {
       const enemy = this.enemies[i]!;
@@ -4040,14 +4058,14 @@ export class RunelineSim {
         case 'linyan': {
           this.applyDamage(enemy, LINYAN_ULT_DAMAGE * ultScale, hero.id, hero.instanceId, 'ult', false);
           if (enemy.hp > 0) {
-            this.applyFreeze(enemy, LINYAN_ULT_FREEZE_SEC * ctrlMult, false, canSetup);
+            this.applyFreeze(enemy, LINYAN_ULT_FREEZE_SEC * ctrlMult, false, canSetup, auraSealZoneId);
             // Ground frost_seal skips flying enemies; grant flyers direct half-zone frost linger so frost ults work vs flying bosses
             const baseLinger = enemy.isFlying ? LINYAN_ULT_ZONE_SEC * 0.5 * debuffCtrlMult : LINYAN_ULT_LINGER_SEC;
             const frostLinger = baseLinger * baseCtrlMult * (1 - enemy.ccResist);
             if (frostLinger > 0) {
               this.applyFrostSlow(enemy, LINYAN_ULT_SLOW_RATIO, frostLinger);
             }
-            this.applyAuraVuln(enemy, LINYAN_ULT_VULN_RATIO, baseLinger * baseCtrlMult, canSetup);
+            this.applyAuraVuln(enemy, LINYAN_ULT_VULN_RATIO, baseLinger * baseCtrlMult, canSetup, auraSealZoneId);
             this.syncEnemyDerivedSlow(enemy);
           }
           break;
@@ -4177,13 +4195,13 @@ export class RunelineSim {
         case 'shuangxing': {
           this.applyDamage(enemy, 80 * ultScale, hero.id, hero.instanceId, 'ult', false);
           if (enemy.hp > 0) {
-            this.applyFreeze(enemy, 1.2 * ctrlMult, false, canSetup);
+            this.applyFreeze(enemy, 1.2 * ctrlMult, false, canSetup, auraSealZoneId);
             const baseLinger = enemy.isFlying ? 1.6 * debuffCtrlMult : LINYAN_ULT_LINGER_SEC;
             const frostLinger = baseLinger * baseCtrlMult * (1 - enemy.ccResist);
             if (frostLinger > 0) {
               this.applyFrostSlow(enemy, FROST_SEAL_MINOR_SLOW_RATIO, frostLinger);
             }
-            this.applyAuraVuln(enemy, 0.2, baseLinger * baseCtrlMult, canSetup);
+            this.applyAuraVuln(enemy, 0.2, baseLinger * baseCtrlMult, canSetup, auraSealZoneId);
             this.syncEnemyDerivedSlow(enemy);
           }
           break;
@@ -4210,22 +4228,22 @@ export class RunelineSim {
           this.applyDamage(enemy, 95 * ultScale, hero.id, hero.instanceId, 'ult', false);
           if (enemy.hp > 0) {
             this.knockbackEnemy(enemy, 85 * kbMult);
-            this.applyArmorBreak(enemy, 4.0 * debuffCtrlMult, canSetup);
-            this.applyAuraVuln(enemy, 0.3, 4.0 * debuffCtrlMult, canSetup);
+            this.applyArmorBreak(enemy, 4.0 * debuffCtrlMult, canSetup, auraSealZoneId);
+            this.applyAuraVuln(enemy, 0.3, 4.0 * debuffCtrlMult, canSetup, auraSealZoneId);
           }
           break;
         }
         case 'yexing': {
           this.applyDamage(enemy, 135 * ultScale, hero.id, hero.instanceId, 'ult', false);
           if (enemy.hp > 0) {
-            this.applyAuraVuln(enemy, 0.3, 3.5 * debuffCtrlMult, canSetup);
+            this.applyAuraVuln(enemy, 0.3, 3.5 * debuffCtrlMult, canSetup, auraSealZoneId);
           }
           break;
         }
         case 'shuangzhu': {
           this.applyDamage(enemy, 110 * ultScale, hero.id, hero.instanceId, 'ult', false);
           if (enemy.hp > 0) {
-            this.applyFreeze(enemy, 1.0 * ctrlMult, false, canSetup);
+            this.applyFreeze(enemy, 1.0 * ctrlMult, false, canSetup, auraSealZoneId);
             if (enemy.isFlying) {
               const flyerSlow = 1.5 * debuffCtrlMult * baseCtrlMult * (1 - enemy.ccResist);
               if (flyerSlow > 0) {
@@ -4438,7 +4456,7 @@ export class RunelineSim {
         hero.id === 'linyan' ? LINYAN_ULT_VULN_RATIO : hero.id === 'shuangxing' ? 0.2 : 0;
       const zoneSlow = hero.id === 'linyan' ? LINYAN_ULT_SLOW_RATIO : FROST_SEAL_MINOR_SLOW_RATIO;
       this.zones.push({
-        id: this.nextZoneId++,
+        id: auraSealZoneId,
         kind: 'frost_seal',
         heroId: hero.id,
         heroInstanceId: hero.instanceId,
@@ -4458,7 +4476,7 @@ export class RunelineSim {
     } else if (hero.id === 'moyu' || hero.id === 'yexing') {
       const dur = (hero.id === 'moyu' ? 4.0 : 3.5) * evalRes.controlMult;
       this.zones.push({
-        id: this.nextZoneId++,
+        id: auraSealZoneId,
         kind: 'shadow_seal',
         heroId: hero.id,
         heroInstanceId: hero.instanceId,
@@ -4537,6 +4555,7 @@ export class RunelineSim {
     duration: number,
     ignoreResist = false,
     isUltSetup = false,
+    sourceZoneId = 0,
   ): void {
     let eff = ignoreResist ? duration : duration * (1 - enemy.ccResist);
     if (!ignoreResist && this.difficultyDef.repeatFreezeWindowSec > 0 && enemy.repeatFreezeWindowTimer > 0) {
@@ -4548,6 +4567,11 @@ export class RunelineSim {
         enemy.repeatFreezeWindowTimer = this.difficultyDef.repeatFreezeWindowSec;
       }
       if (isUltSetup) {
+        if (sourceZoneId > 0) {
+          enemy.ultSetupSourceZoneId = sourceZoneId;
+        } else if (eff >= enemy.ultSetupTimer - EPS) {
+          enemy.ultSetupSourceZoneId = 0;
+        }
         enemy.ultSetupTimer = Math.max(enemy.ultSetupTimer, eff);
       }
       this.breakHornChargeIfActive(enemy);
@@ -4694,10 +4718,20 @@ export class RunelineSim {
     this.syncEnemyEffectiveArmor(enemy);
   }
 
-  private applyArmorBreak(enemy: EnemyInternal, duration: number, isUltSetup = false): void {
+  private applyArmorBreak(
+    enemy: EnemyInternal,
+    duration: number,
+    isUltSetup = false,
+    sourceZoneId = 0,
+  ): void {
     const effDuration = this.hasWeeklyMutator('mut_status_amplify') ? duration * 1.4 : duration;
     enemy.armorBreakTimer = Math.max(enemy.armorBreakTimer, effDuration);
     if (isUltSetup) {
+      if (sourceZoneId > 0) {
+        enemy.ultSetupSourceZoneId = sourceZoneId;
+      } else if (effDuration >= enemy.ultSetupTimer - EPS) {
+        enemy.ultSetupSourceZoneId = 0;
+      }
       enemy.ultSetupTimer = Math.max(enemy.ultSetupTimer, effDuration);
     }
     this.syncEnemyEffectiveArmor(enemy);
@@ -4997,6 +5031,7 @@ export class RunelineSim {
       basicArmorShredRatio: 0,
       basicArmorShredTimer: 0,
       ultSetupTimer: 0,
+      ultSetupSourceZoneId: 0,
       basicVulnRatio: 0,
       basicVulnTimer: 0,
       secondaryVulnRatio: 0,
@@ -5036,11 +5071,18 @@ export class RunelineSim {
   }
 
   private markAuraSetupConsumedForEnemy(enemy: EnemyInternal): void {
+    const sourceZoneId = enemy.ultSetupSourceZoneId;
+    enemy.ultSetupSourceZoneId = 0;
     for (let z = 0; z < this.zones.length; z++) {
       const zone = this.zones[z]!;
       if (!zone.canSetup) continue;
       if (zone.kind !== 'frost_seal' && zone.kind !== 'shadow_seal') continue;
-      if (distSq(enemy.x, enemy.y, zone.x, zone.y) > zone.radius * zone.radius) continue;
+      if (
+        zone.id !== sourceZoneId &&
+        distSq(enemy.x, enemy.y, zone.x, zone.y) > zone.radius * zone.radius
+      ) {
+        continue;
+      }
       if (!zone.consumedSetupEnemyIds) {
         zone.consumedSetupEnemyIds = new Set<number>();
       }
@@ -5077,17 +5119,18 @@ export class RunelineSim {
               this.applyFrostSlow(enemy, zone.slowRatio ?? LINYAN_ULT_SLOW_RATIO, linger);
             }
             if (zone.vulnRatio > 0) {
-              this.applyAuraVuln(enemy, zone.vulnRatio, LINYAN_ULT_LINGER_SEC * ctrlMult, auraSetsCombo);
+              this.applyAuraVuln(enemy, zone.vulnRatio, LINYAN_ULT_LINGER_SEC * ctrlMult, auraSetsCombo, zone.id);
             } else if (auraSetsCombo) {
+              enemy.ultSetupSourceZoneId = zone.id;
               enemy.ultSetupTimer = Math.max(enemy.ultSetupTimer, LINYAN_ULT_LINGER_SEC * ctrlMult);
             }
             this.syncEnemyDerivedSlow(enemy);
           } else {
             if (zone.vulnRatio > 0) {
-              this.applyAuraVuln(enemy, zone.vulnRatio, LINYAN_ULT_LINGER_SEC, auraSetsCombo);
+              this.applyAuraVuln(enemy, zone.vulnRatio, LINYAN_ULT_LINGER_SEC, auraSetsCombo, zone.id);
             }
             if (zone.heroId === 'moyu') {
-              this.applyArmorBreak(enemy, LINYAN_ULT_LINGER_SEC, auraSetsCombo);
+              this.applyArmorBreak(enemy, LINYAN_ULT_LINGER_SEC, auraSetsCombo, zone.id);
             }
           }
         }
@@ -5104,13 +5147,16 @@ export class RunelineSim {
 
   private detonateFireUlt(zone: ActiveZoneInternal): void {
     const rSq = zone.radius * zone.radius;
+    const effectiveResonanceComboUsed =
+      Boolean(zone.resonanceComboUsed) ||
+      (!zone.reservedResonanceCombo && Boolean(zone.resonanceActive) && this.ultResonanceComboUsed);
     const evalRes = this.evaluateUltArea(
       zone.heroId,
       zone.x,
       zone.y,
       zone.radius,
       Boolean(zone.resonanceActive),
-      Boolean(zone.resonanceComboUsed),
+      effectiveResonanceComboUsed,
       false,
     );
     if (evalRes.grade === 'perfect') this.stats.perfectUlts += 1;
@@ -5694,7 +5740,10 @@ export class RunelineSim {
       }
       if (enemy.ultSetupTimer > 0) {
         enemy.ultSetupTimer = Math.max(0, enemy.ultSetupTimer - DT);
-        if (enemy.ultSetupTimer <= EPS) enemy.ultSetupTimer = 0;
+        if (enemy.ultSetupTimer <= EPS) {
+          enemy.ultSetupTimer = 0;
+          enemy.ultSetupSourceZoneId = 0;
+        }
       }
       if (enemy.basicVulnTimer > 0) {
         enemy.basicVulnTimer = Math.max(0, enemy.basicVulnTimer - DT);
@@ -6518,6 +6567,9 @@ export class RunelineSim {
       }
     }
     if (isUltSetup) {
+      if (effDuration >= enemy.ultSetupTimer - EPS) {
+        enemy.ultSetupSourceZoneId = 0;
+      }
       enemy.ultSetupTimer = Math.max(enemy.ultSetupTimer, effDuration);
     }
     this.syncEnemyDerivedVuln(enemy);
@@ -6528,6 +6580,7 @@ export class RunelineSim {
     ratio: number,
     duration: number,
     isUltSetup = false,
+    sourceZoneId = 0,
   ): void {
     let effDuration = duration * this.getEmberFrenzyDurationMult();
     if (this.hasWeeklyMutator('mut_status_amplify')) {
@@ -6540,6 +6593,11 @@ export class RunelineSim {
       enemy.auraVulnTimer = Math.max(enemy.auraVulnTimer, effDuration);
     }
     if (isUltSetup) {
+      if (sourceZoneId > 0) {
+        enemy.ultSetupSourceZoneId = sourceZoneId;
+      } else if (effDuration >= enemy.ultSetupTimer - EPS) {
+        enemy.ultSetupSourceZoneId = 0;
+      }
       enemy.ultSetupTimer = Math.max(enemy.ultSetupTimer, effDuration);
     }
     this.syncEnemyDerivedVuln(enemy);
@@ -7448,7 +7506,7 @@ export class RunelineSim {
         }
       }
       if (closestHero) {
-        this.addHeroEnergy(closestHero, 3, true);
+        this.grantCappedKillEnergy(closestHero, 3);
       }
     }
 

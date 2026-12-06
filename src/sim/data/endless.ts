@@ -46,7 +46,7 @@ export const ENDLESS_AFFIX_DEFS: Readonly<Record<EndlessAffixId, EndlessAffixDef
     name: '聚灵狂潮',
     shortTag: '聚灵狂潮 · 击杀+3能 / 敌量+25%',
     counterHint: '爽快大招连发局！优先大范围 AoE，高飞升注意连招不冲突',
-    desc: '每波敌群数量 +25%，且每击杀 1 名非召唤山魅为最近友军回复 +3 能量',
+    desc: '每波敌群数量 +25%，且每击杀 1 名非召唤山魅为最近友军回复 +3 能量（1.5秒单人上限10能）',
   },
   lotus_symbiosis: {
     id: 'lotus_symbiosis',
