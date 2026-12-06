@@ -6921,6 +6921,9 @@ export class RunelineSim {
     this.endlessRallyTimer = 0;
     this.mutAftershockShieldTimer = 0;
     this.echoReservoirTimer = 0;
+    this.mutCrossfireWindowTimer = 0;
+    this.mutCrossfireLastHeroId = null;
+    this.mutCrossfireAsBuffTimer = 0;
 
     this.events.push({
       type: 'wave_cleared',

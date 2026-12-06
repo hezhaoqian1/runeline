@@ -914,4 +914,71 @@ describe('Block 28: 2 New Purely-Additive Weekly/Custom Mutators (16 -> 18, exac
     expect(innerDmgRatio).toBeCloseTo(1.2, 3);
     expect(innerDmgRatio / hpRatio).toBeLessThanOrEqual(1.06);
   });
+
+  it('[Review P1] resets mutCrossfireWindowTimer, mutCrossfireLastHeroId & mutCrossfireAsBuffTimer cleanly on checkWaveClear() (prep/victory)', () => {
+    // Use mut_crossfire_tempo + mut_turbo_energy on Wave 2 with linyan + luodun parked at slots 6/7:
+    // the full Wave 2 clump arrives while both are at 100 energy, so linyan (perfect) -> luodun (crossfireRelay perfect)
+    // wipes the wave immediately while both mutCrossfireWindowTimer & mutCrossfireAsBuffTimer are >0;
+    // checkWaveClear() MUST immediately reset all 3 fields in both getSnapshot() & getRenderSnapshot().
+    const sim = new RunelineSim(280801, {
+      mapId: 'qingya_trail',
+      waveSet: 'm1_full',
+      startWave: 2,
+      starterHeroes: ['linyan', 'luodun', 'jinge'],
+      weeklyMutators: ['mut_crossfire_tempo', 'mut_turbo_energy'],
+    });
+    expect(sim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 6 })).toBe(true);
+    expect(sim.issueCommand({ type: 'swap_slot', fromSlot: 1, toSlot: 7 })).toBe(true);
+    expect(sim.issueCommand({ type: 'swap_slot', fromSlot: 2, toSlot: 5 })).toBe(true);
+    sim.issueCommand({ type: 'start_wave' });
+
+    let prevWindow = 0;
+    let prevAsBuff = 0;
+    let firedFirst = false;
+    let firedRelay = false;
+    for (let t = 0; t < TICK_RATE * 90 && sim.getPhase() === 'wave'; t++) {
+      const snap = sim.getSnapshot();
+      const linyan = snap.heroes.find((h) => h.id === 'linyan')!;
+      const luodun = snap.heroes.find((h) => h.id === 'luodun')!;
+      if (!firedFirst) {
+        const pL = sim.previewUlt(linyan.slotIndex);
+        if (
+          linyan.energy >= linyan.maxEnergy &&
+          luodun.energy >= luodun.maxEnergy &&
+          pL &&
+          pL.grade === 'perfect' &&
+          pL.hitCount >= 3
+        ) {
+          firedFirst = sim.issueCommand({ type: 'cast_ult', slotIndex: linyan.slotIndex });
+        }
+      } else if (!firedRelay) {
+        const pD = sim.previewUlt(luodun.slotIndex);
+        if (luodun.energy >= luodun.maxEnergy && pD && pD.crossfireRelay) {
+          firedRelay = sim.issueCommand({ type: 'cast_ult', slotIndex: luodun.slotIndex });
+        }
+      }
+      const preStep = sim.getSnapshot();
+      prevWindow = preStep.mutCrossfireWindowTimer ?? 0;
+      prevAsBuff = preStep.mutCrossfireAsBuffTimer ?? 0;
+      sim.step(1);
+    }
+
+    expect(sim.getPhase()).not.toBe('wave');
+    expect(sim.getPhase()).not.toBe('defeat');
+    expect(firedFirst).toBe(true);
+    expect(firedRelay).toBe(true);
+    // Confirm the wave genuinely cleared while a crossfire relay was still active!
+    expect(prevWindow).toBeGreaterThan(0);
+    expect(prevAsBuff).toBeGreaterThan(0);
+
+    // Immediately after checkWaveClear(), both getSnapshot() & getRenderSnapshot() must report all 3 fields cleanly cleared!
+    const snapClear = sim.getSnapshot();
+    const renderClear = sim.getRenderSnapshot();
+    expect(snapClear.mutCrossfireWindowTimer).toBe(0);
+    expect(snapClear.mutCrossfireLastHeroId).toBeNull();
+    expect(snapClear.mutCrossfireAsBuffTimer).toBe(0);
+    expect(renderClear.mutCrossfireWindowTimer).toBe(0);
+    expect(renderClear.mutCrossfireLastHeroId).toBeNull();
+    expect(renderClear.mutCrossfireAsBuffTimer).toBe(0);
+  });
 });
