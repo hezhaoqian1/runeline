@@ -607,9 +607,9 @@ export const PUZZLE_TRIAL_DEFS: Readonly<Record<PuzzleTrialId, PuzzleTrialDef>> 
         wave: 1,
         name: '幽涧玄潮',
         groups: [
-          { enemyId: 'ward_turtle', count: 8, startTime: 0.6, interval: 1.15, hpScale: 10.6 },
-          { enemyId: 'stone_brute', count: 6, startTime: 1.5, interval: 1.25, hpScale: 10.8 },
-          { enemyId: 'gale_moth', count: 10, startTime: 2.2, interval: 0.9, hpScale: 10.3 },
+          { enemyId: 'ward_turtle', count: 8, startTime: 0.6, interval: 1.15, hpScale: 11.2 },
+          { enemyId: 'stone_brute', count: 6, startTime: 1.5, interval: 1.25, hpScale: 11.4 },
+          { enemyId: 'gale_moth', count: 10, startTime: 2.2, interval: 0.9, hpScale: 10.9 },
         ],
       },
     ],
@@ -771,7 +771,7 @@ export const PUZZLE_TRIAL_DEFS: Readonly<Record<PuzzleTrialId, PuzzleTrialDef>> 
     seed: 132222,
     mapId: 'mirror_crossing',
     difficulty: 'ink_tribulation',
-    baseHp: 5,
+    baseHp: 3,
     enableMapLeyline: true,
     enableBridgeRapids: true,
     placements: [

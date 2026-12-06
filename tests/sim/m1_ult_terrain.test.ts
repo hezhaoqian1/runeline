@@ -141,28 +141,47 @@ describe('M1-2b: Manual ult precision judgment (绝机/散阵), overcharge buffe
     expect(perfectDmg / earlyDmg).toBeCloseTo(1.5 / 0.45, 2);
   });
 
-  it('buffers overcharge energy up to 140 while holding a ready ult and preserves remainder on cast', () => {
+  it('buffers overcharge energy up to 140 while holding a ready ult and preserves remainder on non-early cast (forfeiting on early cast)', () => {
     const sim = new RunelineSim(8105, { starterHeroes: ['jinge'] });
     sim.issueCommand({ type: 'start_wave' });
 
-    let reachedOvercharge = false;
-    for (let i = 0; i < TICK_RATE * 45; i++) {
+    let reachedNonEarlyOvercharge = false;
+    for (let i = 0; i < TICK_RATE * 55; i++) {
       sim.step(1);
       const jinge = sim.getSnapshot().slots[0]!;
-      if (jinge.energy >= 120) {
+      const preview = sim.previewUlt(0);
+      if (jinge.energy >= 120 && preview && preview.grade !== 'early') {
         expect(jinge.maxOvercharge).toBe(140);
         expect(jinge.energy).toBeLessThanOrEqual(140);
-        reachedOvercharge = true;
+        reachedNonEarlyOvercharge = true;
         break;
       }
     }
-    expect(reachedOvercharge).toBe(true);
+    expect(reachedNonEarlyOvercharge).toBe(true);
 
     const beforeCast = sim.getSnapshot().slots[0]!.energy;
     const preview = sim.previewUlt(0)!;
+    expect(preview.grade).not.toBe('early');
     expect(sim.issueCommand({ type: 'cast_ult', slotIndex: 0 })).toBe(true);
     const afterCast = sim.getSnapshot().slots[0]!.energy;
     expect(afterCast).toBeGreaterThanOrEqual(beforeCast - 100 + preview.refundEnergy - 0.01);
+
+    // Conversely, slamming an overcharged ult into an early (过早散阵) window forfeits stored overcharge
+    const earlySim = new RunelineSim(8105, { starterHeroes: ['jinge'] });
+    earlySim.issueCommand({ type: 'start_wave' });
+    let hitEarlyOvercharge = false;
+    for (let i = 0; i < TICK_RATE * 45; i++) {
+      earlySim.step(1);
+      const jinge = earlySim.getSnapshot().slots[0]!;
+      const earlyPreview = earlySim.previewUlt(0);
+      if (jinge.energy >= 120 && earlyPreview && earlyPreview.grade === 'early') {
+        expect(earlySim.issueCommand({ type: 'cast_ult', slotIndex: 0 })).toBe(true);
+        expect(earlySim.getSnapshot().slots[0]!.energy).toBe(0);
+        hitEarlyOvercharge = true;
+        break;
+      }
+    }
+    expect(hitEarlyOvercharge).toBe(true);
   });
 
   it('proves smart ult timing (破阵绝机) wins cleanly while mindless spam and zero-ult both lose', () => {

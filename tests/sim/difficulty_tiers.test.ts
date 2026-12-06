@@ -540,25 +540,54 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
       }
       expect(checkedUnarmored).toBe(true);
 
-      const armoredSim = new RunelineSim(5302, {
+      // Light-armor mist_shade (armor 8 < 40) must NOT qualify as heavy-armored free 破阵绝机 on leading-style ults
+      const lightArmoredSim = new RunelineSim(5302, {
         difficulty: diff,
         waveSet: 'm1_full',
         startWave: 4,
         starterHeroes: ['jinge'],
         starterRunes: ['rune_wave_charge'],
       });
-      armoredSim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 7 });
+      lightArmoredSim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 7 });
+      lightArmoredSim.issueCommand({ type: 'start_wave' });
+      let checkedLightArmored = false;
+      for (let t = 0; t < TICK_RATE * 40; t++) {
+        lightArmoredSim.step(1);
+        const snap = lightArmoredSim.getSnapshot();
+        const leader = snap.enemies.reduce(
+          (best, e) => (!best || e.dangerRatio > best.dangerRatio ? e : best),
+          snap.enemies[0],
+        );
+        if (leader && leader.type === 'mist_shade' && leader.dangerRatio >= 0.485 && leader.dangerRatio <= 0.515) {
+          const preview = lightArmoredSim.previewUlt(7);
+          expect(preview).not.toBeNull();
+          expect(preview!.grade).toBe('early');
+          expect(preview!.damageMult).toBeCloseTo(expectedEarlyMult, 6);
+          checkedLightArmored = true;
+          break;
+        }
+      }
+      expect(checkedLightArmored).toBe(true);
+
+      // Genuine heavy-armor stone_brute (armor 48 >= 40) still triggers 破阵绝机 at >=0.48 danger
+      const armoredSim = new RunelineSim(5303, {
+        difficulty: diff,
+        waveSet: 'm0',
+        startWave: 1,
+        starterHeroes: ['jinge'],
+        starterRunes: ['rune_wave_charge'],
+      });
       armoredSim.issueCommand({ type: 'start_wave' });
       let checkedArmored = false;
-      for (let t = 0; t < TICK_RATE * 40; t++) {
+      for (let t = 0; t < TICK_RATE * 60; t++) {
         armoredSim.step(1);
         const snap = armoredSim.getSnapshot();
         const leader = snap.enemies.reduce(
           (best, e) => (!best || e.dangerRatio > best.dangerRatio ? e : best),
           snap.enemies[0],
         );
-        if (leader && leader.type === 'mist_shade' && leader.dangerRatio >= 0.485 && leader.dangerRatio <= 0.54) {
-          const preview = armoredSim.previewUlt(7);
+        if (leader && leader.type === 'stone_brute' && leader.dangerRatio >= 0.485 && leader.dangerRatio <= 0.55) {
+          const preview = armoredSim.previewUlt(0);
           expect(preview).not.toBeNull();
           expect(preview!.grade).toBe('perfect');
           expect(preview!.damageMult).toBeCloseTo(expectedPerfectMult, 6);
@@ -1136,7 +1165,7 @@ describe('M5-1: Deterministic Ascension Difficulty Tiers (寻常 / 墨劫 / 绝�
               enableDraft: false,
               enableRewards: false,
             });
-            const waveGoal = 7;
+            const waveGoal = difficulty === 'ink_tribulation' ? 9 : 7;
             for (let w = 0; w < waveGoal; w++) {
               if (sim.getSnapshot().phase !== 'prep') break;
               expect(sim.issueCommand({ type: 'start_wave' })).toBe(true);

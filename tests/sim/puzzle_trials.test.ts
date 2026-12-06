@@ -702,13 +702,12 @@ const PUZZLE_SOLUTIONS: Readonly<Record<PuzzleTrialId, PuzzleSolutionPolicy>> = 
     ],
     decideUltSlot: (sim) => {
       const snap = sim.getSnapshot();
-      // Setup linyan (#7) / yexing (#3), then payoff hanfeng (#0) / moxiao (#4)
-      for (const slot of [7, 3, 0, 4]) {
+      // Setup yexing (#3) / linyan (#7), then payoff moxiao (#4) / hanfeng (#0) without slamming into resonance conflict
+      for (const slot of [3, 7, 4, 0]) {
         const h = snap.slots[slot];
         if (!h || h.energy < h.maxEnergy) continue;
         const p = sim.previewUlt(slot);
-        if (!p) continue;
-        if (p.ultConflict && p.maxDangerRatio < 0.85) continue;
+        if (!p || p.ultConflict) continue;
         if (p.grade === 'perfect' || p.comboCount >= 2 || p.maxDangerRatio >= 0.74) {
           return slot;
         }

@@ -302,6 +302,7 @@ export interface UltPreview {
   readonly y: number;
   readonly radius: number;
   readonly hitCount: number;
+  readonly effectiveHitCount?: number;
   readonly comboCount: number;
   readonly maxDangerRatio: number;
   readonly grade: UltTimingGrade;

@@ -367,6 +367,7 @@ interface ActiveZoneInternal {
   vulnRatio: number;
   slowRatio?: number;
   starBurnMult: number;
+  overchargeMult?: number;
   postCastEnergyBase?: number;
   resonanceActive?: boolean;
   resonanceComboUsed?: boolean;
@@ -392,6 +393,11 @@ interface SpawnEntry {
   readonly speedScale: number;
   readonly order: number;
 }
+
+type Mutable<T> = { -readonly [K in keyof T]: T[K] };
+type MutableSimSnapshot = Omit<Mutable<SimSnapshot>, 'stats'> & {
+  stats: Mutable<SimSnapshot['stats']>;
+};
 
 export interface RecruitResult {
   readonly mergedTo: HeroStar | null;
@@ -518,6 +524,17 @@ export class RunelineSim {
   private previewClusterCacheEnemyCount = -1;
   private previewClusterCacheUltCasts = -1;
   private readonly previewClusterCache = new Map<string, EnemyInternal | null>();
+  // Zero-alloc reusable render snapshot pool for 60Hz wave frames (never serialized, hashed, or read by sim logic)
+  private readonly renderHeroPool: Mutable<HeroState>[] = [];
+  private readonly renderSlots: (HeroState | null)[] = [];
+  private readonly renderHeroes: HeroState[] = [];
+  private readonly renderEnemyPool: Mutable<EnemyState>[] = [];
+  private readonly renderEnemies: EnemyState[] = [];
+  private readonly renderProjPool: Mutable<ProjectileState>[] = [];
+  private readonly renderProjectiles: ProjectileState[] = [];
+  private readonly renderZonePool: Mutable<ActiveZoneState>[] = [];
+  private readonly renderZones: ActiveZoneState[] = [];
+  private renderWaveSnap: MutableSimSnapshot | null = null;
 
   private spawnQueue: SpawnEntry[] = [];
   private spawnCursor = 0;
@@ -533,6 +550,8 @@ export class RunelineSim {
   private activeUltCanSetup = false;
   private activeUltTimingGrade: UltTimingGrade | null = null;
   private activeUltConsumedSetup = false;
+  private activeUltTargetEnemyId = -1;
+  private activeUltTargetBaseDmg = 0;
   private suppressDamageEvents = false;
   private suppressedDamageAccum = 0;
   private suppressedDamageFirstEnemyId = -1;
@@ -911,7 +930,9 @@ export class RunelineSim {
     const overclockBonus = this.hasWeeklyMutator('mut_overclock_boss') ? maxEnergy * 0.5 : 0;
     const pactBonus =
       this.endlessFrostShatterStacks > 0 ? maxEnergy * 0.35 * this.endlessFrostShatterStacks : 0;
-    return overclockBonus + pactBonus;
+    const runeTeamBonus = this.cachedRuneBonuses.bossInterruptTeamEnergy;
+    const bloodForgeBonus = 10 * this.endlessBloodForgeStacks;
+    return overclockBonus + pactBonus + runeTeamBonus + bloodForgeBonus;
   }
 
   private getMaxOvercharge(hero: HeroInternal): number {
@@ -1157,6 +1178,337 @@ export class RunelineSim {
       })),
       stats: { ...this.stats },
     };
+  }
+
+  /**
+   * Zero-allocation pooled snapshot view for 60Hz active-wave rendering.
+   * Delegates to immutable `getSnapshot()` whenever `phase !== 'wave'`.
+   * Callers MUST treat the returned object and its nested arrays/elements as ephemeral read-only views
+   * valid until the next `getRenderSnapshot()` call.
+   */
+  getRenderSnapshot(): SimSnapshot {
+    if (this.phase !== 'wave') {
+      return this.getSnapshot();
+    }
+
+    const slotCount = this.slots.length;
+    this.renderSlots.length = slotCount;
+    this.renderHeroes.length = 0;
+    let heroPoolIdx = 0;
+    for (let i = 0; i < slotCount; i++) {
+      const h = this.slots[i];
+      if (!h) {
+        this.renderSlots[i] = null;
+      } else {
+        let pooled = this.renderHeroPool[heroPoolIdx];
+        if (!pooled) {
+          pooled = {
+            instanceId: h.instanceId,
+            id: h.id,
+            star: h.star,
+            slotIndex: h.slotIndex,
+            x: h.x,
+            y: h.y,
+            terrain: h.terrain,
+            effectiveRange: h.effectiveRange,
+            energy: h.energy,
+            maxEnergy: h.maxEnergy,
+            maxOvercharge: this.getMaxOvercharge(h),
+            attackCooldown: h.attackCooldown,
+            facingAngle: h.facingAngle,
+            totalDamage: h.totalDamage,
+            kills: h.kills,
+            ultCasts: h.ultCasts,
+          };
+          this.renderHeroPool[heroPoolIdx] = pooled;
+        } else {
+          pooled.instanceId = h.instanceId;
+          pooled.id = h.id;
+          pooled.star = h.star;
+          pooled.slotIndex = h.slotIndex;
+          pooled.x = h.x;
+          pooled.y = h.y;
+          pooled.terrain = h.terrain;
+          pooled.effectiveRange = h.effectiveRange;
+          pooled.energy = h.energy;
+          pooled.maxEnergy = h.maxEnergy;
+          pooled.maxOvercharge = this.getMaxOvercharge(h);
+          pooled.attackCooldown = h.attackCooldown;
+          pooled.facingAngle = h.facingAngle;
+          pooled.totalDamage = h.totalDamage;
+          pooled.kills = h.kills;
+          pooled.ultCasts = h.ultCasts;
+        }
+        heroPoolIdx += 1;
+        this.renderSlots[i] = pooled;
+        this.renderHeroes.push(pooled);
+      }
+    }
+
+    let anyLeakDanger = false;
+    let anyBossTelegraph = false;
+    let activeBoss: EnemyState | null = null;
+    const deathwardActive = this.difficultyDef.deathwardShieldRatio > 0;
+    const enemyCount = this.enemies.length;
+    this.renderEnemies.length = enemyCount;
+    for (let i = 0; i < enemyCount; i++) {
+      const e = this.enemies[i]!;
+      if (e.dangerRatio >= LEAK_DANGER_RATIO) anyLeakDanger = true;
+      if (e.bossTelegraphTimer > 0) anyBossTelegraph = true;
+      const isStealth = this.isEnemyStealthed(e);
+      const bossSkillName = ENEMY_DEFS[e.type].bossSkillName ?? '';
+      const hasDeathward = deathwardActive && !e.isSummon && (e.isElite || e.spawnedWithShield);
+      let pooled = this.renderEnemyPool[i];
+      if (!pooled) {
+        pooled = {
+          id: e.id,
+          type: e.type,
+          x: e.x,
+          y: e.y,
+          angle: e.angle,
+          progress: e.progress,
+          dangerRatio: e.dangerRatio,
+          hp: e.hp,
+          maxHp: e.maxHp,
+          shield: e.shield,
+          maxShield: e.maxShield,
+          speed: e.speed,
+          armor: e.armor,
+          effectiveArmor: e.effectiveArmor,
+          leakDamage: e.leakDamage,
+          radius: e.radius,
+          isFlying: e.isFlying,
+          isStealth,
+          revealedTimer: e.revealedTimer,
+          isElite: e.isElite,
+          isBoss: e.isBoss,
+          hasteTimer: e.hasteTimer,
+          bossTelegraphTimer: e.bossTelegraphTimer,
+          bossSkillName,
+          slowRatio: e.slowRatio,
+          slowTimer: e.slowTimer,
+          freezeTimer: e.freezeTimer,
+          burnDps: e.burnDps,
+          burnTimer: e.burnTimer,
+          armorBreakTimer: e.armorBreakTimer,
+          vulnRatio: e.vulnRatio,
+          vulnTimer: e.vulnTimer,
+          ultSetupTimer: e.ultSetupTimer,
+          ccResist: e.ccResist,
+          veiledTimer: e.veiledStealthTimer,
+          hasDeathward,
+        };
+        this.renderEnemyPool[i] = pooled;
+      } else {
+        pooled.id = e.id;
+        pooled.type = e.type;
+        pooled.x = e.x;
+        pooled.y = e.y;
+        pooled.angle = e.angle;
+        pooled.progress = e.progress;
+        pooled.dangerRatio = e.dangerRatio;
+        pooled.hp = e.hp;
+        pooled.maxHp = e.maxHp;
+        pooled.shield = e.shield;
+        pooled.maxShield = e.maxShield;
+        pooled.speed = e.speed;
+        pooled.armor = e.armor;
+        pooled.effectiveArmor = e.effectiveArmor;
+        pooled.leakDamage = e.leakDamage;
+        pooled.radius = e.radius;
+        pooled.isFlying = e.isFlying;
+        pooled.isStealth = isStealth;
+        pooled.revealedTimer = e.revealedTimer;
+        pooled.isElite = e.isElite;
+        pooled.isBoss = e.isBoss;
+        pooled.hasteTimer = e.hasteTimer;
+        pooled.bossTelegraphTimer = e.bossTelegraphTimer;
+        pooled.bossSkillName = bossSkillName;
+        pooled.slowRatio = e.slowRatio;
+        pooled.slowTimer = e.slowTimer;
+        pooled.freezeTimer = e.freezeTimer;
+        pooled.burnDps = e.burnDps;
+        pooled.burnTimer = e.burnTimer;
+        pooled.armorBreakTimer = e.armorBreakTimer;
+        pooled.vulnRatio = e.vulnRatio;
+        pooled.vulnTimer = e.vulnTimer;
+        pooled.ultSetupTimer = e.ultSetupTimer;
+        pooled.ccResist = e.ccResist;
+        pooled.veiledTimer = e.veiledStealthTimer;
+        pooled.hasDeathward = hasDeathward;
+      }
+      if (pooled.isBoss) {
+        if (
+          activeBoss === null ||
+          (pooled.bossTelegraphTimer > 0 && activeBoss.bossTelegraphTimer <= 0) ||
+          ((pooled.bossTelegraphTimer > 0) === (activeBoss.bossTelegraphTimer > 0) &&
+            (pooled.dangerRatio > activeBoss.dangerRatio ||
+              (pooled.dangerRatio === activeBoss.dangerRatio && pooled.id < activeBoss.id)))
+        ) {
+          activeBoss = pooled;
+        }
+      }
+      this.renderEnemies[i] = pooled;
+    }
+
+    const projCount = this.projectiles.length;
+    this.renderProjectiles.length = projCount;
+    for (let i = 0; i < projCount; i++) {
+      const p = this.projectiles[i]!;
+      let pooled = this.renderProjPool[i];
+      if (!pooled) {
+        pooled = {
+          id: p.id,
+          heroId: p.heroId,
+          heroInstanceId: p.heroInstanceId,
+          slotIndex: p.slotIndex,
+          color: p.color,
+          x: p.x,
+          y: p.y,
+          targetId: p.targetId,
+          targetX: p.targetX,
+          targetY: p.targetY,
+          speed: p.speed,
+          damage: p.damage,
+          splashRadius: p.splashRadius,
+          aoeDamageMult: p.aoeDamageMult,
+        };
+        this.renderProjPool[i] = pooled;
+      } else {
+        pooled.id = p.id;
+        pooled.heroId = p.heroId;
+        pooled.heroInstanceId = p.heroInstanceId;
+        pooled.slotIndex = p.slotIndex;
+        pooled.color = p.color;
+        pooled.x = p.x;
+        pooled.y = p.y;
+        pooled.targetId = p.targetId;
+        pooled.targetX = p.targetX;
+        pooled.targetY = p.targetY;
+        pooled.speed = p.speed;
+        pooled.damage = p.damage;
+        pooled.splashRadius = p.splashRadius;
+        pooled.aoeDamageMult = p.aoeDamageMult;
+      }
+      this.renderProjectiles[i] = pooled;
+    }
+
+    const zoneCount = this.zones.length;
+    this.renderZones.length = zoneCount;
+    for (let i = 0; i < zoneCount; i++) {
+      const z = this.zones[i]!;
+      let pooled = this.renderZonePool[i];
+      if (!pooled) {
+        pooled = {
+          id: z.id,
+          kind: z.kind,
+          heroId: z.heroId,
+          color: z.color,
+          x: z.x,
+          y: z.y,
+          angle: z.angle,
+          radius: z.radius,
+          remaining: z.remaining,
+          duration: z.duration,
+        };
+        this.renderZonePool[i] = pooled;
+      } else {
+        pooled.id = z.id;
+        pooled.kind = z.kind;
+        pooled.heroId = z.heroId;
+        pooled.color = z.color;
+        pooled.x = z.x;
+        pooled.y = z.y;
+        pooled.angle = z.angle;
+        pooled.radius = z.radius;
+        pooled.remaining = z.remaining;
+        pooled.duration = z.duration;
+      }
+      this.renderZones[i] = pooled;
+    }
+
+    let snap = this.renderWaveSnap;
+    if (snap === null || snap.wave !== this.wave) {
+      snap = {
+        seed: this.seed,
+        tick: this.tick,
+        mapId: this.mapDef.id,
+        difficulty: this.difficultyDef.id,
+        ...(this.hasAscensionMapLeyline() ? { activeMapLeyline: this.mapDef.ascensionLeyline } : {}),
+        ...(this.hasAscensionMapLeyline('leyline_tri_balance')
+          ? { triBalanceLeylineActive: this.isTriBalanceLeylineActive() }
+          : {}),
+        ...(this.mapDef.id === 'mirror_crossing'
+          ? { mirrorLinkedSlots: this.getMirrorLinkedSlotList() }
+          : {}),
+        ...(this.puzzleId !== undefined ? { puzzleId: this.puzzleId } : {}),
+        phase: 'wave',
+        wave: this.wave,
+        totalWaves: this.totalWaves,
+        endlessMode: this.endlessMode,
+        ...((this.endlessMode && isEndlessTwinBossWave(this.wave)) || this.isPuzzleWaveTwinBoss()
+          ? { isTwinBossWave: true }
+          : {}),
+        endlessAffixes: [...this.activeEndlessAffixes],
+        nextEndlessAffixes: [...this.cachedNextEndlessAffixes],
+        endlessPacts: [...this.endlessPactHistory],
+        weeklyMutators: [...this.weeklyMutators],
+        waveTime: this.waveTime,
+        pendingSpawns: Math.max(0, this.spawnQueue.length - this.spawnCursor),
+        baseHp: this.baseHp,
+        maxBaseHp: this.maxBaseHp,
+        gateShield: this.gateShield,
+        ultResonanceTimer: this.ultResonanceTimer,
+        anyLeakDanger,
+        anyBossTelegraph,
+        activeBoss,
+        slots: this.renderSlots,
+        heroes: this.renderHeroes,
+        bench: this.bench.map((b) => ({
+          instanceId: b.instanceId,
+          id: b.id,
+          star: b.star,
+          totalDamage: b.totalDamage,
+          kills: b.kills,
+          ultCasts: b.ultCasts,
+        })),
+        enemies: this.renderEnemies,
+        projectiles: this.renderProjectiles,
+        zones: this.renderZones,
+        synergies: this.cachedSynergies.map((s) => ({ ...s })),
+        synergyBonuses: { ...this.cachedBonuses },
+        runes: [...this.ownedRunes],
+        runeBonuses: {
+          ...this.cachedRuneBonuses,
+          bonusTagCounts: { ...this.cachedRuneBonuses.bonusTagCounts },
+        },
+        rerolls: this.rerolls,
+        draft: null,
+        rewardChoices: [],
+        stats: { ...this.stats },
+      };
+      this.renderWaveSnap = snap;
+    } else {
+      snap.tick = this.tick;
+      snap.totalWaves = this.totalWaves;
+      snap.waveTime = this.waveTime;
+      snap.pendingSpawns = Math.max(0, this.spawnQueue.length - this.spawnCursor);
+      snap.baseHp = this.baseHp;
+      snap.maxBaseHp = this.maxBaseHp;
+      snap.gateShield = this.gateShield;
+      snap.ultResonanceTimer = this.ultResonanceTimer;
+      snap.anyLeakDanger = anyLeakDanger;
+      snap.anyBossTelegraph = anyBossTelegraph;
+      snap.activeBoss = activeBoss;
+      snap.rerolls = this.rerolls;
+      snap.stats.enemiesKilled = this.stats.enemiesKilled;
+      snap.stats.enemiesLeaked = this.stats.enemiesLeaked;
+      snap.stats.totalDamage = this.stats.totalDamage;
+      snap.stats.ultCasts = this.stats.ultCasts;
+      snap.stats.perfectUlts = this.stats.perfectUlts;
+      snap.stats.earlyUlts = this.stats.earlyUlts;
+    }
+    return snap;
   }
 
   exportReplay(): SimReplay {
@@ -1503,6 +1855,10 @@ export class RunelineSim {
     return this.phase;
   }
 
+  getTick(): number {
+    return this.tick;
+  }
+
   getStateHash(): string {
     let h = 0x811c9dc5;
     h = mixFnvInt(h, this.seed);
@@ -1843,6 +2199,10 @@ export class RunelineSim {
       if (z.postCastEnergyBase !== undefined && z.postCastEnergyBase > 0) {
         h = mixFnvInt(h, 3);
         h = mixFnvFloat(h, z.postCastEnergyBase);
+      }
+      if (z.overchargeMult !== undefined && z.overchargeMult > 1) {
+        h = mixFnvInt(h, 0x5a4f43);
+        h = mixFnvFloat(h, z.overchargeMult);
       }
       if (z.canSetup !== undefined) {
         h = mixFnvInt(h, 0x5a4353);
@@ -2750,6 +3110,7 @@ export class RunelineSim {
     this.echoReservoirTimer = 0;
     this.waveTime = 0;
     this.phase = 'wave';
+    this.renderWaveSnap = null;
 
     this.recomputeSynergies();
     this.ultResonanceTimer = 0;
@@ -2916,10 +3277,14 @@ export class RunelineSim {
       this.ultResonanceComboUsed,
       true,
     );
+    const canSetup = evalRes.grade !== 'early' && !evalRes.ultConflict;
     const overchargeAmt = Math.max(0, hero.energy - hero.maxEnergy);
-    const overchargeMult = 1 + (overchargeAmt / 10) * this.getEffectiveOverchargeAmpPer10();
+    const overchargeMult = canSetup
+      ? 1 + (overchargeAmt / 10) * this.getEffectiveOverchargeAmpPer10()
+      : 1.0;
+    const starUltMult = this.computeStarUltDamageMult(evalRes);
     const isTriPerfectPreview =
-      evalRes.grade === 'perfect' && !evalRes.ultConflict && this.isTriBalanceLeylineActive();
+      evalRes.grade === 'perfect' && canSetup && this.isTriBalanceLeylineActive();
     const triUltMult = isTriPerfectPreview ? 1.12 : 1.0;
     const baseRawRefund = this.computeUltSelfRefund(
       hero.id,
@@ -2934,8 +3299,8 @@ export class RunelineSim {
       : 0;
     const rawRefund = baseRawRefund + bossInterruptRefund;
     const caps = this.getPostCastRefundCaps(hero);
-    const postCastCap = bossInterruptRefund > 0 ? caps.hardCap : caps.refundCap;
-    const postCastBase = Math.min(caps.baseCap, overchargeAmt);
+    const postCastCap = evalRes.hasBossTelegraph ? caps.hardCap : caps.refundCap;
+    const postCastBase = canSetup ? Math.min(caps.baseCap, overchargeAmt) : 0;
     const refundEnergy = Math.min(rawRefund, Math.max(0, postCastCap - postCastBase));
     return {
       slotIndex: hero.slotIndex,
@@ -2944,10 +3309,11 @@ export class RunelineSim {
       y: target.y,
       radius,
       hitCount: evalRes.hitCount,
+      effectiveHitCount: evalRes.effectiveHitCount,
       comboCount: evalRes.comboCount,
       maxDangerRatio: evalRes.maxDangerRatio,
       grade: evalRes.grade,
-      damageMult: evalRes.damageMult * overchargeMult * triUltMult,
+      damageMult: evalRes.damageMult * starUltMult * overchargeMult * triUltMult,
       refundEnergy,
       label: evalRes.label,
       ...(evalRes.ultConflict ? { ultConflict: true } : {}),
@@ -3036,14 +3402,15 @@ export class RunelineSim {
     }
   }
 
-  private grantCappedAllyEnergy(hero: HeroInternal, rawAmount: number): void {
+  private grantCappedAllyEnergy(hero: HeroInternal, rawAmount: number, extraWindowCap = 0): void {
     const overCap = this.getMaxOvercharge(hero);
     if (rawAmount <= 0 || hero.energy + EPS >= overCap) return;
     if (hero.allyEnergyWindowTimer <= 0) {
       hero.allyEnergyWindowTimer = ALLY_ULT_ENERGY_WINDOW_SEC;
       hero.allyEnergyWindowGained = 0;
     }
-    const remainingCap = Math.max(0, ALLY_ULT_ENERGY_WINDOW_CAP - hero.allyEnergyWindowGained);
+    const effectiveCap = ALLY_ULT_ENERGY_WINDOW_CAP + Math.max(0, extraWindowCap);
+    const remainingCap = Math.max(0, effectiveCap - hero.allyEnergyWindowGained);
     const grant = Math.min(rawAmount, remainingCap);
     if (grant > 0) {
       const before = hero.energy;
@@ -3171,8 +3538,9 @@ export class RunelineSim {
       hitCount += 1;
       effectiveHitCount += weight;
       if (enemy.dangerRatio > maxDangerRatio) maxDangerRatio = enemy.dangerRatio;
-      // Key off natural enemy armor so Ascension global armor bonuses don't relax timing thresholds on unarmored mobs
-      if (ENEMY_DEFS[enemy.type].armor > 0) hasArmored = true;
+      // Key off genuine heavy armor (>=40), elite, or boss status so light-armor trash (ember_mite 6 / mist_shade 8)
+      // cannot grant leading-style heroes free single-target 破阵绝机.
+      if (ENEMY_DEFS[enemy.type].armor >= 40 || enemy.isElite || enemy.isBoss) hasArmored = true;
       if (enemy.isBoss) hasBoss = true;
       if (enemy.bossTelegraphTimer > minTelegraphSec) hasBossTelegraph = true;
       if (enemy.slowTimer > 0 || enemy.freezeTimer > 0) {
@@ -3205,7 +3573,8 @@ export class RunelineSim {
       grade = 'perfect';
     } else if (leadingStyle) {
       if (
-        maxDangerRatio >= 0.58 ||
+        maxDangerRatio >= LEAK_DANGER_RATIO ||
+        (maxDangerRatio >= 0.58 && (effectiveHitCount >= 2 || hasBoss || hasArmored)) ||
         (effectiveHitCount >= 2 && rawComboCount >= 2 && maxDangerRatio >= 0.28) ||
         (rawHasBossCombo && maxDangerRatio >= 0.28) ||
         (hasArmored && maxDangerRatio >= 0.48)
@@ -3419,8 +3788,7 @@ export class RunelineSim {
       terrainAoeMult *
       highlandMult *
       starMult *
-      rBonus.ultDamageMult *
-      overchargeMult;
+      rBonus.ultDamageMult;
     const isFrostHero = def.tags.includes('霜');
     const radius =
       def.ultRadius *
@@ -3468,6 +3836,7 @@ export class RunelineSim {
         aoeDamageMult: baseUltScale,
         vulnRatio: 0,
         starBurnMult,
+        ...(overchargeMult > 1 ? { overchargeMult } : {}),
         postCastEnergyBase,
         ...(resonanceActive ? { resonanceActive: true } : {}),
         ...(resonanceComboUsed ? { resonanceComboUsed: true } : {}),
@@ -3510,9 +3879,16 @@ export class RunelineSim {
     // while keeping M0/M1 normal-tier debuff durations & burn DPS deterministic (Ascension tiers additionally scale them by timing).
     const isAscension = this.difficultyDef.ultConflictDamageMult < 1;
     const canSetup = evalRes.grade !== 'early' && !evalRes.ultConflict;
+    // Mis-timed (early / conflicted) casts forfeit overcharge amp AND retained overcharge energy
+    const effectiveOverchargeMult = canSetup ? overchargeMult : 1.0;
+    const effectivePostCastEnergyBase = canSetup ? postCastEnergyBase : 0;
+    if (!canSetup && (postCastEnergyBase ?? 0) > 0) {
+      hero.energy = 0;
+    }
     const triUltMult =
       evalRes.grade === 'perfect' && canSetup && this.isTriBalanceLeylineActive() ? 1.12 : 1.0;
-    const ultScale = baseUltScale * starUltMult * evalRes.damageMult * triUltMult;
+    const ultScale =
+      baseUltScale * effectiveOverchargeMult * starUltMult * evalRes.damageMult * triUltMult;
     const kbMult = baseKbMult * evalRes.controlMult;
     const ctrlMult = baseCtrlMult * evalRes.controlMult;
     const debuffCtrlMult = isAscension
@@ -3551,9 +3927,13 @@ export class RunelineSim {
     const prevUltCanSetup = this.activeUltCanSetup;
     const prevUltTimingGrade = this.activeUltTimingGrade;
     const prevUltConsumedSetup = this.activeUltConsumedSetup;
+    const prevUltTargetEnemyId = this.activeUltTargetEnemyId;
+    const prevUltTargetBaseDmg = this.activeUltTargetBaseDmg;
     this.activeUltCanSetup = canSetup;
     this.activeUltTimingGrade = evalRes.grade;
     this.activeUltConsumedSetup = false;
+    this.activeUltTargetEnemyId = -1;
+    this.activeUltTargetBaseDmg = 0;
     const baseShatterMult = this.computeBaseShieldShatterMult(evalRes);
     const xuanshuShatterBonus = hero.id === 'xuanshu' && canSetup ? 0.25 : 0;
     this.activeUltShieldShatterMult =
@@ -3570,7 +3950,7 @@ export class RunelineSim {
     let interruptedBossTelegraph = false;
     const shouldTrackDualEcho =
       this.getPerfectUltAftershockRatio() > 0 && evalRes.grade === 'perfect' && !evalRes.ultConflict;
-    const dualEchoEntries: { enemy: EnemyInternal; preTotal: number }[] = [];
+    const dualEchoEntries: { enemy: EnemyInternal; ultBaseDmg: number }[] = [];
     let chigangBurningHits = 0;
     let chigangHitBurningBoss = false;
     let chigangPreBurningIds: Set<number> | null = null;
@@ -3615,12 +3995,11 @@ export class RunelineSim {
       // Manual ults reveal stealthed enemies and interrupt red-telegraphed boss skills!
       this.revealStealthOnHit(enemy, ULT_REVEAL_SEC);
       if (enemy.bossTelegraphTimer > 0) {
-        this.interruptBossTelegraph(enemy, hero.id);
+        this.interruptBossTelegraph(enemy, hero.id, hero.instanceId, !interruptedBossTelegraph);
         interruptedBossTelegraph = true;
       }
-      if (shouldTrackDualEcho) {
-        dualEchoEntries.push({ enemy, preTotal: enemy.hp + enemy.shield });
-      }
+      this.activeUltTargetEnemyId = shouldTrackDualEcho ? enemy.id : -1;
+      this.activeUltTargetBaseDmg = 0;
 
       switch (hero.id) {
         case 'jinge': {
@@ -3899,6 +4278,11 @@ export class RunelineSim {
           break;
         }
       }
+      if (shouldTrackDualEcho && this.activeUltTargetBaseDmg > EPS && enemy.hp > 0 && !enemy.leaked) {
+        dualEchoEntries.push({ enemy, ultBaseDmg: this.activeUltTargetBaseDmg });
+      }
+      this.activeUltTargetEnemyId = -1;
+      this.activeUltTargetBaseDmg = 0;
       this.activeUltConsumedSetup = false;
     }
     if (shouldTrackDualEcho && evalRes.effectiveHitCount >= 3 && dualEchoEntries.length > 0) {
@@ -3909,6 +4293,8 @@ export class RunelineSim {
       this.activeUltCanSetup = prevUltCanSetup;
       this.activeUltTimingGrade = prevUltTimingGrade;
       this.activeUltConsumedSetup = prevUltConsumedSetup;
+      this.activeUltTargetEnemyId = prevUltTargetEnemyId;
+      this.activeUltTargetBaseDmg = prevUltTargetBaseDmg;
       if (aggregateEvents) {
         this.suppressDamageEvents = false;
         if (this.suppressedDamageAccum > 0 && this.suppressedDamageFirstEnemyId >= 0) {
@@ -3946,12 +4332,13 @@ export class RunelineSim {
       } else if (hero.id === 'xuanshu' && (xuanshuControlledHits >= 3 || xuanshuHitControlledBoss)) {
         this.grantAlliesEnergy(hero.instanceId, 5);
       }
-      // 镜湖双渡「镜映连结」：破阵绝机为对岸搭档充能 (+6 能；飞升地脉 +10 能，受2s上限保护)
+      // 镜湖双渡「镜映连结」：破阵绝机为对岸搭档充能 (+6 能；飞升地脉 +10 能，保留 +4 上限增量防被星4/充能将抵消)
       if (evalRes.grade === 'perfect') {
         const mirrorPartner = this.getMirrorLinkedPartner(hero.slotIndex);
         if (mirrorPartner) {
-          const mirrorEnergy = this.hasAscensionMapLeyline('leyline_mirror_tide') ? 10 : 6;
-          this.grantCappedAllyEnergy(mirrorPartner, mirrorEnergy);
+          const hasMirrorTide = this.hasAscensionMapLeyline('leyline_mirror_tide');
+          const mirrorEnergy = hasMirrorTide ? 10 : 6;
+          this.grantCappedAllyEnergy(mirrorPartner, mirrorEnergy, hasMirrorTide ? 4 : 0);
         }
         if (
           rBonus.perfectUltEchoBuffSec > 0 &&
@@ -3989,8 +4376,8 @@ export class RunelineSim {
     const actualRefund = this.applyPostCastRefund(
       hero,
       baseRawRefund + bossRefundBonus,
-      postCastEnergyBase,
-      bossRefundBonus > 0,
+      effectivePostCastEnergyBase,
+      interruptedBossTelegraph,
     );
 
     // Visual zone spawning (scales with timing grade: 绝机 extends seal, 散阵 shortens seal)
@@ -4130,18 +4517,16 @@ export class RunelineSim {
   private triggerDualEchoAftershock(
     heroId: HeroId,
     heroInstanceId: number,
-    entries: readonly { enemy: EnemyInternal; preTotal: number }[],
+    entries: readonly { enemy: EnemyInternal; ultBaseDmg: number }[],
   ): void {
     const echoRatio = this.getPerfectUltAftershockRatio();
     if (echoRatio <= 0) return;
     for (let i = 0; i < entries.length; i++) {
-      const { enemy, preTotal } = entries[i]!;
-      if (enemy.hp <= 0 || enemy.leaked) continue;
-      const lost = Math.max(0, preTotal - (enemy.hp + enemy.shield));
-      if (lost <= EPS) continue;
+      const { enemy, ultBaseDmg } = entries[i]!;
+      if (enemy.hp <= 0 || enemy.leaked || ultBaseDmg <= EPS) continue;
       const dynamicVuln =
         enemy.vulnRatio + (enemy.freezeTimer > 0 ? this.cachedBonuses.frozenExtraVuln : 0);
-      const rawEcho = (lost * echoRatio) / (1 + dynamicVuln);
+      const rawEcho = (ultBaseDmg * echoRatio) / (1 + dynamicVuln);
       this.applyDamageDetailed(
         enemy,
         rawEcho,
@@ -4160,7 +4545,12 @@ export class RunelineSim {
     }
   }
 
-  private interruptBossTelegraph(enemy: EnemyInternal, heroId: HeroId): void {
+  private interruptBossTelegraph(
+    enemy: EnemyInternal,
+    heroId: HeroId,
+    casterInstanceId: number,
+    grantTeamEnergy: boolean,
+  ): void {
     const def = ENEMY_DEFS[enemy.type];
     const baseCd = def.bossSkillInterval ?? 7.0;
     enemy.bossTelegraphTimer = 0;
@@ -4173,21 +4563,24 @@ export class RunelineSim {
     if (rBonus.bossInterruptVulnSec > 0) {
       this.applyAuraVuln(enemy, 0.25, rBonus.bossInterruptVulnSec, true);
     }
-    if (rBonus.bossInterruptTeamEnergy > 0) {
+    if (grantTeamEnergy && rBonus.bossInterruptTeamEnergy > 0) {
+      // Non-caster allies receive the team pulse here; caster's own gain routes through capped applyPostCastRefund (<100)
       for (let i = 0; i < this.slots.length; i++) {
         const h = this.slots[i];
-        if (h) {
+        if (h && h.instanceId !== casterInstanceId) {
           this.addHeroEnergy(h, rBonus.bossInterruptTeamEnergy, true);
         }
       }
     }
     if (this.endlessBloodForgeStacks > 0) {
       this.baseHp = Math.min(this.maxBaseHp, this.baseHp + this.endlessBloodForgeStacks);
-      const teamEnergyGain = 10 * this.endlessBloodForgeStacks;
-      for (let i = 0; i < this.slots.length; i++) {
-        const h = this.slots[i];
-        if (h) {
-          this.addHeroEnergy(h, teamEnergyGain, true);
+      if (grantTeamEnergy) {
+        const teamEnergyGain = 10 * this.endlessBloodForgeStacks;
+        for (let i = 0; i < this.slots.length; i++) {
+          const h = this.slots[i];
+          if (h && h.instanceId !== casterInstanceId) {
+            this.addHeroEnergy(h, teamEnergyGain, true);
+          }
         }
       }
     }
@@ -4679,10 +5072,23 @@ export class RunelineSim {
     }
 
     const starUltMult = this.computeStarUltDamageMult(evalRes);
+    const effectiveOverchargeMult = canSetup ? (zone.overchargeMult ?? 1.0) : 1.0;
+    const effectivePostCastEnergyBase = canSetup ? zone.postCastEnergyBase : 0;
+    if (!canSetup && (zone.postCastEnergyBase ?? 0) > 0) {
+      const caster = this.findHeroByInstance(zone.heroInstanceId, zone.heroId);
+      if (caster) {
+        caster.energy = Math.max(0, caster.energy - zone.postCastEnergyBase!);
+      }
+    }
     const triUltMult =
       evalRes.grade === 'perfect' && canSetup && this.isTriBalanceLeylineActive() ? 1.12 : 1.0;
     const rawDamage =
-      CHIZHU_ULT_DAMAGE * zone.aoeDamageMult * starUltMult * evalRes.damageMult * triUltMult;
+      CHIZHU_ULT_DAMAGE *
+      zone.aoeDamageMult *
+      effectiveOverchargeMult *
+      starUltMult *
+      evalRes.damageMult *
+      triUltMult;
     let hitCount = 0;
 
     const consumesSetupCombo =
@@ -4692,9 +5098,13 @@ export class RunelineSim {
     const prevUltCanSetup = this.activeUltCanSetup;
     const prevUltTimingGrade = this.activeUltTimingGrade;
     const prevUltConsumedSetup = this.activeUltConsumedSetup;
+    const prevUltTargetEnemyId = this.activeUltTargetEnemyId;
+    const prevUltTargetBaseDmg = this.activeUltTargetBaseDmg;
     this.activeUltCanSetup = canSetup;
     this.activeUltTimingGrade = evalRes.grade;
     this.activeUltConsumedSetup = false;
+    this.activeUltTargetEnemyId = -1;
+    this.activeUltTargetBaseDmg = 0;
     const baseShatterMult = this.computeBaseShieldShatterMult(evalRes);
     this.activeUltShieldShatterMult =
       canSetup && this.endlessUltShatterMin > baseShatterMult
@@ -4710,7 +5120,7 @@ export class RunelineSim {
     let interruptedBossTelegraph = false;
     const shouldTrackDualEcho =
       this.getPerfectUltAftershockRatio() > 0 && evalRes.grade === 'perfect' && !evalRes.ultConflict;
-    const dualEchoEntries: { enemy: EnemyInternal; preTotal: number }[] = [];
+    const dualEchoEntries: { enemy: EnemyInternal; ultBaseDmg: number }[] = [];
     try {
       for (let i = 0; i < initialEnemyCount; i++) {
         const enemy = this.enemies[i]!;
@@ -4724,13 +5134,17 @@ export class RunelineSim {
           this.activeUltConsumedSetup = consumesSetupCombo && hadUltSetupBeforeConsume;
           this.revealStealthOnHit(enemy, ULT_REVEAL_SEC);
           if (enemy.bossTelegraphTimer > 0) {
-            this.interruptBossTelegraph(enemy, zone.heroId);
+            this.interruptBossTelegraph(enemy, zone.heroId, zone.heroInstanceId, !interruptedBossTelegraph);
             interruptedBossTelegraph = true;
           }
-          if (shouldTrackDualEcho) {
-            dualEchoEntries.push({ enemy, preTotal: enemy.hp + enemy.shield });
-          }
+          this.activeUltTargetEnemyId = shouldTrackDualEcho ? enemy.id : -1;
+          this.activeUltTargetBaseDmg = 0;
           this.applyDamage(enemy, rawDamage, zone.heroId, zone.heroInstanceId, 'ult', false);
+          if (shouldTrackDualEcho && this.activeUltTargetBaseDmg > EPS && enemy.hp > 0 && !enemy.leaked) {
+            dualEchoEntries.push({ enemy, ultBaseDmg: this.activeUltTargetBaseDmg });
+          }
+          this.activeUltTargetEnemyId = -1;
+          this.activeUltTargetBaseDmg = 0;
           this.activeUltConsumedSetup = false;
           if (enemy.hp > 0) {
             const burnTimingMult =
@@ -4758,6 +5172,8 @@ export class RunelineSim {
       this.activeUltCanSetup = prevUltCanSetup;
       this.activeUltTimingGrade = prevUltTimingGrade;
       this.activeUltConsumedSetup = prevUltConsumedSetup;
+      this.activeUltTargetEnemyId = prevUltTargetEnemyId;
+      this.activeUltTargetBaseDmg = prevUltTargetBaseDmg;
       if (aggregateEvents) {
         this.suppressDamageEvents = false;
         if (this.suppressedDamageAccum > 0 && this.suppressedDamageFirstEnemyId >= 0) {
@@ -4783,8 +5199,9 @@ export class RunelineSim {
         const caster = this.findHeroByInstance(zone.heroInstanceId, zone.heroId);
         const mirrorPartner = caster ? this.getMirrorLinkedPartner(caster.slotIndex) : null;
         if (mirrorPartner) {
-          const mirrorEnergy = this.hasAscensionMapLeyline('leyline_mirror_tide') ? 10 : 6;
-          this.grantCappedAllyEnergy(mirrorPartner, mirrorEnergy);
+          const hasMirrorTide = this.hasAscensionMapLeyline('leyline_mirror_tide');
+          const mirrorEnergy = hasMirrorTide ? 10 : 6;
+          this.grantCappedAllyEnergy(mirrorPartner, mirrorEnergy, hasMirrorTide ? 4 : 0);
         }
       }
       if (
@@ -4828,8 +5245,8 @@ export class RunelineSim {
         actualRefund = this.applyPostCastRefund(
           caster,
           totalRawRefund,
-          zone.postCastEnergyBase,
-          bossRefundBonus > 0,
+          effectivePostCastEnergyBase,
+          interruptedBossTelegraph,
         );
       }
     }
@@ -6726,6 +7143,10 @@ export class RunelineSim {
     // Dynamic vulnerability including 霜(4) extra frozen vulnerability ONLY while frozen
     const dynamicVuln = enemy.vulnRatio + (enemy.freezeTimer > 0 ? syn.frozenExtraVuln : 0);
     finalDamage *= 1 + dynamicVuln;
+    // Capture direct post-mitigation, pre-shatter ult damage for Dual Echo / Aftershock Pulse (excludes shieldFactor & collateral explosions)
+    if (isUltSource && enemy.id === this.activeUltTargetEnemyId) {
+      this.activeUltTargetBaseDmg += finalDamage;
+    }
 
     let dealt = 0;
     let remainingDmg = finalDamage;
@@ -6843,21 +7264,38 @@ export class RunelineSim {
       (enemy.isElite || enemy.spawnedWithShield)
     ) {
       const rSq = this.difficultyDef.deathwardRadius * this.difficultyDef.deathwardRadius;
-      const candidates: { ally: EnemyInternal; dSq: number }[] = [];
-      for (let i = 0; i < this.enemies.length; i++) {
-        const other = this.enemies[i]!;
-        if (other.id === enemy.id || other.hp <= 0 || other.leaked || other.deathwardReceived) continue;
-        const dSq = distSq(enemy.x, enemy.y, other.x, other.y);
-        if (dSq <= rSq) {
-          candidates.push({ ally: other, dSq });
+      const maxTargets = this.difficultyDef.deathwardMaxTargets;
+      if (maxTargets > 0) {
+        let best1: EnemyInternal | null = null;
+        let best1DSq = Infinity;
+        let best2: EnemyInternal | null = null;
+        let best2DSq = Infinity;
+        for (let i = 0; i < this.enemies.length; i++) {
+          const other = this.enemies[i]!;
+          if (other.id === enemy.id || other.hp <= 0 || other.leaked || other.deathwardReceived) continue;
+          const dSq = distSq(enemy.x, enemy.y, other.x, other.y);
+          if (dSq > rSq) continue;
+          if (
+            best1 === null ||
+            dSq < best1DSq ||
+            (dSq === best1DSq && other.id < best1.id)
+          ) {
+            best2 = best1;
+            best2DSq = best1DSq;
+            best1 = other;
+            best1DSq = dSq;
+          } else if (
+            maxTargets >= 2 &&
+            (best2 === null || dSq < best2DSq || (dSq === best2DSq && other.id < best2.id))
+          ) {
+            best2 = other;
+            best2DSq = dSq;
+          }
         }
-      }
-      if (candidates.length > 0) {
-        candidates.sort((a, b) => a.dSq - b.dSq || a.ally.id - b.ally.id);
-        const limit = Math.min(this.difficultyDef.deathwardMaxTargets, candidates.length);
         let shieldedCount = 0;
-        for (let i = 0; i < limit; i++) {
-          const ally = candidates[i]!.ally;
+        for (let k = 0; k < 2; k++) {
+          const ally = k === 0 ? best1 : maxTargets >= 2 ? best2 : null;
+          if (!ally) continue;
           const addShield = Math.max(1, Math.round(ally.maxHp * this.difficultyDef.deathwardShieldRatio));
           const cap = Math.round(ally.maxHp * 0.65);
           const nextShield = Math.min(Math.max(ally.maxShield, cap), ally.shield + addShield);
@@ -7589,6 +8027,7 @@ export class RunelineSim {
       return { tag, count, activeTier, nextTier };
     });
     this.cachedBonuses = computeSynergyBonuses(this.cachedSynergies);
+    this.renderWaveSnap = null;
     if (this.mapDef.id === 'mirror_crossing') {
       this.refreshDeployedHeroRanges();
     }
