@@ -6120,6 +6120,8 @@ body {
 .draft-card,
 .reward-card,
 .rune-filter-pill,
+.codex-overview-chip,
+.puzzle-hint-disclosure summary,
 .custom-option-btn,
 .custom-mutator-btn {
   touch-action: manipulation;
@@ -6129,9 +6131,16 @@ body {
 @media (pointer: coarse) {
   .hud-btn,
   .rune-filter-pill {
-    min-height: 36px;
+    min-height: 34px;
     padding-left: 10px;
     padding-right: 10px;
+  }
+
+  .codex-overview-chip,
+  .puzzle-hint-disclosure summary {
+    min-height: 32px;
+    display: inline-flex;
+    align-items: center;
   }
 
   .slot-card:active {
@@ -6984,9 +6993,175 @@ body {
   .meta-unlock-bar,
   .meta-daily-card,
   .meta-weekly-card,
-  .meta-puzzle-card {
+  .meta-puzzle-card,
+  .meta-run-row {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .meta-scroll {
+    padding: 9px 10px;
+    max-height: 94dvh;
+  }
+
+  .meta-body {
+    overflow-y: visible;
+  }
+
+  .meta-scroll .choice-header,
+  .puzzle-scroll .choice-header {
+    gap: 4px 8px;
+    padding-bottom: 6px;
+    margin-bottom: 6px;
+  }
+
+  .meta-scroll .choice-header h2,
+  .puzzle-scroll .choice-header h2 {
+    font-size: 1.08em;
+  }
+
+  .meta-scroll .choice-sub,
+  .puzzle-scroll .choice-sub {
+    display: none;
+  }
+
+  .puzzle-scroll .choice-header {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .puzzle-scroll .choice-header .hud-btn {
+    flex-shrink: 0;
+  }
+
+  .meta-scroll .choice-header .choice-actions-inline {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 5px;
+    max-width: 100%;
+  }
+
+  .meta-scroll .choice-header .choice-actions-inline::-webkit-scrollbar,
+  .codex-overview-chips::-webkit-scrollbar,
+  .rune-filter-bar::-webkit-scrollbar,
+  .ach-next-chips::-webkit-scrollbar {
+    display: none;
+  }
+
+  .meta-scroll .choice-header .choice-actions-inline > *,
+  .codex-overview-chips > *,
+  .rune-filter-bar > *,
+  .ach-next-chips > * {
+    flex-shrink: 0;
+  }
+
+  .meta-unlock-bar {
+    padding: 6px 9px;
+    gap: 5px;
+  }
+
+  .meta-unlock-bar .meta-unlock-title-row {
+    font-size: 0.84em;
+    gap: 5px;
+  }
+
+  .meta-unlock-bar .meta-daily-sub {
+    display: none;
+  }
+
+  .meta-unlock-bar .meta-unlock-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .codex-overview-strip {
+    padding: 6px 8px;
+    gap: 4px;
+  }
+
+  .codex-overview-gap {
+    display: none;
+  }
+
+  .codex-overview-chips,
+  .meta-scroll .rune-filter-bar,
+  .puzzle-scroll .rune-filter-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+    gap: 5px;
+    max-width: 100%;
+  }
+
+  .meta-scroll .rune-filter-pill,
+  .puzzle-scroll .rune-filter-pill {
+    padding: 3px 8px;
+    font-size: 0.74em;
+    min-height: 28px;
+  }
+
+  .meta-scroll .codex-overview-chip {
+    padding: 3px 8px;
+    font-size: 0.73em;
+    min-height: 28px;
+  }
+
+  .ach-summary-bar {
+    padding: 5px 8px;
+    font-size: 0.78em;
+    gap: 4px;
+  }
+
+  .hero-codex-grid.is-hero-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .hero-codex-grid {
+    gap: 7px;
+  }
+
+  .hero-codex-card {
+    padding: 7px 8px;
+    min-width: 0;
+  }
+
+  .codex-head {
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+
+  .codex-head strong {
+    font-size: 0.9em;
+    word-break: break-word;
+  }
+
+  .codex-head-badges {
+    flex-wrap: wrap;
+    gap: 3px;
+  }
+
+  .meta-stat-card b {
+    font-size: 1em;
+  }
+
+  .puzzle-card-head {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .puzzle-isolation-note {
+    display: none;
+  }
+
+  .ach-head {
+    flex-wrap: wrap;
+    gap: 4px;
   }
 
   .meta-weekly-actions {
@@ -8311,5 +8486,370 @@ body {
   .hud-bottom .slot-card.timing-crossfire,
   .hud-bottom .slot-card.swap-target-ideal {
     transform: none;
+  }
+}
+
+/* ============================================================
+   M18-17: Codex, Achievements & Puzzles Search/Filter & Density
+   ============================================================ */
+.meta-unlock-info {
+  min-width: 0;
+}
+
+.meta-unlock-bar.compact {
+  padding: 5px 12px;
+  align-items: center;
+}
+
+.meta-unlock-bar.compact .meta-unlock-title-row {
+  font-size: 0.85em;
+}
+
+[data-role="codex-results"] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+[data-role="puzzle-results"] {
+  min-width: 0;
+}
+
+.codex-afford-dot {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 0.82em;
+  font-weight: 700;
+  background: rgba(186, 114, 14, 0.16);
+  color: #8c4a00;
+  border: 1px solid rgba(186, 114, 14, 0.42);
+}
+
+.codex-overview-chip.active .codex-afford-dot {
+  background: rgba(255, 248, 224, 0.28);
+  color: #fff8e0;
+  border-color: rgba(255, 248, 224, 0.55);
+}
+
+.codex-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+}
+
+.puzzle-scroll .codex-toolbar {
+  margin: 0 0 8px;
+}
+
+.codex-toolbar .rune-filter-bar {
+  margin: 0;
+}
+
+.codex-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(114, 96, 70, 0.32);
+  background: rgba(255, 252, 244, 0.92);
+  min-width: 0;
+}
+
+.codex-search-wrap:focus-within {
+  border-color: var(--rune-cyan, #1f8a8c);
+  box-shadow: 0 0 0 2px rgba(31, 138, 140, 0.16);
+}
+
+.codex-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--ink-dark, #262018);
+  font: inherit;
+  font-size: 0.82em;
+  padding: 2px 0;
+  outline: none;
+}
+
+.codex-search-input::placeholder {
+  color: rgba(78, 66, 48, 0.58);
+}
+
+.codex-search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.codex-search-clear {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid rgba(114, 96, 70, 0.28);
+  background: rgba(235, 224, 200, 0.65);
+  color: #4f412e;
+  font-size: 0.95em;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.codex-search-clear.hidden {
+  display: none;
+}
+
+.codex-search-clear:hover {
+  background: rgba(196, 68, 44, 0.14);
+  color: #8f2314;
+}
+
+.codex-search-count {
+  flex-shrink: 0;
+  font-size: 0.74em;
+  color: #6b5b43;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rune-filter-pill.affordable {
+  border-color: rgba(186, 114, 14, 0.6);
+  background: rgba(248, 232, 188, 0.55);
+  color: #7c4100;
+  font-weight: 700;
+}
+
+.rune-filter-pill.affordable.active {
+  background: #a45b0b;
+  border-color: #824606;
+  color: #fffaf0;
+}
+
+.codex-legend-note {
+  font-size: 0.76em;
+  color: #63533b;
+  background: rgba(244, 234, 208, 0.55);
+  border: 1px dashed rgba(154, 126, 78, 0.42);
+  border-radius: 6px;
+  padding: 4px 9px;
+  margin: 0;
+  line-height: 1.35;
+}
+
+.codex-legend-note.pact-legend-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pact-codex-card.undiscovered.slim {
+  padding: 8px 11px;
+  min-height: 0;
+  opacity: 0.86;
+}
+
+.rune-rarity-pill {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 0.92em;
+  font-weight: 700;
+}
+
+.rune-rarity-pill.rarity-epic {
+  background: rgba(164, 108, 18, 0.16);
+  color: #7c4900;
+}
+
+.rune-rarity-pill.rarity-rare {
+  background: rgba(31, 138, 140, 0.14);
+  color: #125d5f;
+}
+
+.rune-rarity-pill.rarity-common {
+  background: rgba(114, 96, 70, 0.12);
+  color: #5a4c38;
+}
+
+.ach-next-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  margin: 0;
+  border-radius: 7px;
+  border: 1px solid rgba(186, 114, 14, 0.42);
+  background: rgba(254, 246, 224, 0.88);
+  font-size: 0.78em;
+}
+
+.ach-next-label {
+  font-weight: 700;
+  color: #7c4400;
+  white-space: nowrap;
+}
+
+.ach-next-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ach-next-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(138, 112, 72, 0.35);
+  background: rgba(255, 253, 247, 0.94);
+  color: #362c1e;
+  white-space: nowrap;
+}
+
+.ach-next-chip.near {
+  border-color: rgba(186, 114, 14, 0.55);
+  background: rgba(255, 243, 206, 0.95);
+}
+
+.ach-next-chip.ready {
+  border-color: rgba(31, 138, 104, 0.65);
+  background: rgba(226, 250, 240, 0.96);
+  color: #0e5a41;
+}
+
+.ach-next-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  font-size: 0.78em;
+  font-weight: 700;
+  background: #1f7b7d;
+  color: #fffdf6;
+}
+
+.ach-next-meta {
+  font-size: 0.88em;
+  color: #705836;
+  font-variant-numeric: tabular-nums;
+}
+
+.ach-next-note {
+  font-size: 0.86em;
+  color: #0e6447;
+  font-weight: 600;
+}
+
+.meta-endless-map-chip.w40,
+.enemy-stat-pill.w40 {
+  border-color: rgba(186, 114, 14, 0.65);
+  background: rgba(255, 242, 204, 0.92);
+  color: #7a4100;
+  font-weight: 700;
+}
+
+.daily-reset-pill.done {
+  background: rgba(31, 138, 104, 0.14);
+  border-color: rgba(31, 138, 104, 0.45);
+  color: #0e5c42;
+  font-weight: 700;
+}
+
+.rune-filter-pill:focus-visible,
+.codex-overview-chip:focus-visible,
+.codex-search-clear:focus-visible,
+.hud-btn:focus-visible {
+  outline: 2px solid var(--rune-cyan, #1f8a8c);
+  outline-offset: 1px;
+}
+
+@media (max-width: 520px) {
+  .meta-body {
+    gap: 6px;
+  }
+
+  [data-role="codex-results"] {
+    gap: 6px;
+  }
+
+  .meta-unlock-bar.compact {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 8px;
+    gap: 6px;
+  }
+
+  .meta-unlock-bar.compact .meta-unlock-title-row {
+    font-size: 0.82em;
+  }
+
+  .meta-unlock-bar.compact .meta-unlock-title-row b {
+    display: none;
+  }
+
+  .codex-toolbar {
+    gap: 5px;
+    margin: 0;
+  }
+
+  .puzzle-scroll .codex-toolbar {
+    margin: 0 0 6px;
+  }
+
+  .codex-search-wrap {
+    width: 100%;
+  }
+
+  .codex-legend-note {
+    margin-bottom: 0;
+  }
+
+  .ach-next-strip {
+    padding: 5px 8px;
+    gap: 4px;
+    margin-bottom: 0;
+  }
+
+  .ach-next-chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    width: 100%;
+  }
+}
+
+@media (pointer: coarse) {
+  .meta-scroll .rune-filter-pill,
+  .puzzle-scroll .rune-filter-pill {
+    min-height: 34px;
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+
+  .meta-scroll .codex-overview-chip {
+    min-height: 32px;
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+
+  .codex-search-clear {
+    width: 30px;
+    height: 30px;
   }
 }

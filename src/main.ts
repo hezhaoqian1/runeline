@@ -2832,9 +2832,12 @@ class RunelineApp {
     }
 
     if (this.puzzleModalOpen) {
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.code === 'Escape' || event.key === 'Escape') {
         event.preventDefault();
-        this.closePuzzleModal();
+        if (!this.hud.clearActiveModalSearch(event.target)) {
+          this.closePuzzleModal();
+        }
       }
       return;
     }
@@ -2885,8 +2888,12 @@ class RunelineApp {
     }
 
     if (this.metaModalOpen) {
-      if (event.key === 'Escape') {
-        this.closeMetaModal();
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.code === 'Escape' || event.key === 'Escape') {
+        event.preventDefault();
+        if (!this.hud.clearActiveModalSearch(event.target)) {
+          this.closeMetaModal();
+        }
       }
       return;
     }

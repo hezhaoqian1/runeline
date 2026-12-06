@@ -10,7 +10,7 @@ import {
   type PuzzleTrialId,
 } from '../sim';
 import type { PuzzleBestRecord } from '../meta/storage';
-import { escapeHtml } from './metaModal';
+import { escapeHtml, expandCodexSearchGroups, matchesCodexSearch } from './metaModal';
 
 export type PuzzleGalleryFilter =
   | 'all'
@@ -45,6 +45,7 @@ export interface PuzzleModalViewState {
   readonly inkShards: number;
   readonly statusNotice?: string;
   readonly filter?: PuzzleGalleryFilter;
+  readonly searchQuery?: string;
 }
 
 function matchesPuzzleFilter(
@@ -71,77 +72,43 @@ function matchesPuzzleFilter(
   }
 }
 
-export function renderPuzzleModalBody(state: PuzzleModalViewState): string {
+function matchesPuzzleSearch(
+  id: PuzzleTrialId,
+  groups: readonly (readonly string[])[],
+): boolean {
+  if (groups.length === 0) return true;
+  const def = PUZZLE_TRIAL_DEFS[id];
+  const mapName = MAP_DEFS[def.mapId].name;
+  const diffLabel = DIFFICULTY_DEFS[def.difficulty].tierLabel;
+  const heroNames = def.placements.map((p) => HERO_DEFS[p.heroId].name).join(' ');
+  const runeNames = def.starterRunes.map((rid) => RUNE_DEFS[rid].name).join(' ');
+  const mutNames = (def.weeklyMutators ?? [])
+    .map((mid) => `${WEEKLY_MUTATOR_DEFS[mid].name} ${WEEKLY_MUTATOR_DEFS[mid].shortTag}`)
+    .join(' ');
+  const hay = `#${def.index} ${def.index} ${def.title} ${def.tagLabel} ${def.subtitle} ${mapName} ${diffLabel} ${heroNames} ${runeNames} ${mutNames}`;
+  return matchesCodexSearch(hay, groups);
+}
+
+/**
+ * Pure inner grid renderer shared with `HudController` for focus- & IME-safe search filtering
+ * without replacing the `<input data-puzzle-search>` element.
+ */
+export function renderPuzzleModalResults(state: PuzzleModalViewState): {
+  readonly resultsHtml: string;
+  readonly matchCount: number;
+  readonly totalCount: number;
+} {
   const completedSet = new Set<PuzzleTrialId>(state.completedPuzzles);
-  const completedCount = ALL_PUZZLE_IDS.filter((id) => completedSet.has(id)).length;
   const totalCount = ALL_PUZZLE_IDS.length;
   const activeFilter: PuzzleGalleryFilter = state.filter ?? 'all';
-
-  let earnedShards = 0;
-  let remainingShards = 0;
-  let nextUnclearedId: PuzzleTrialId | null = null;
-  let normalCount = 0;
-  let inkCount = 0;
-  let abyssCount = 0;
-  let mutatorCount = 0;
-  let mirrorCount = 0;
-  for (let i = 0; i < ALL_PUZZLE_IDS.length; i++) {
-    const id = ALL_PUZZLE_IDS[i]!;
-    const def = PUZZLE_TRIAL_DEFS[id];
-    if (completedSet.has(id)) {
-      earnedShards += def.rewardShards;
-    } else {
-      remainingShards += def.rewardShards;
-      if (nextUnclearedId === null) {
-        nextUnclearedId = id;
-      }
-    }
-    if (def.difficulty === 'normal') normalCount += 1;
-    else if (def.difficulty === 'ink_tribulation') inkCount += 1;
-    else abyssCount += 1;
-    if ((def.weeklyMutators?.length ?? 0) > 0) mutatorCount += 1;
-    if (def.mapId === 'mirror_crossing') mirrorCount += 1;
-  }
-
-  const rewardSummaryText =
-    remainingShards > 0
-      ? `剩余首通可领 +${remainingShards} 墨晶（已领 ${earnedShards}）`
-      : `🏆 全 ${totalCount} 关破阵圆满（累计已领 +${earnedShards} 墨晶）`;
-
-  const nextCtaHtml =
-    nextUnclearedId !== null
-      ? (() => {
-          const nextDef = PUZZLE_TRIAL_DEFS[nextUnclearedId];
-          return `<button class="hud-btn primary mini-btn" type="button" data-role="puzzle-next-cta" data-puzzle-start="${nextDef.id}">▶ 挑战下一关：#${nextDef.index} ${escapeHtml(nextDef.title)}</button>`;
-        })()
-      : '';
-
-  const noticeHtml = state.statusNotice
-    ? `<div class="meta-unlock-feedback" data-role="puzzle-status-notice">${escapeHtml(state.statusNotice)}</div>`
-    : '';
-
-  const filterDefs: readonly { readonly id: PuzzleGalleryFilter; readonly label: string }[] = [
-    { id: 'all', label: `全部 (${totalCount})` },
-    { id: 'todo', label: `未破阵 (${totalCount - completedCount})` },
-    { id: 'cleared', label: `已破阵 (${completedCount})` },
-    { id: 'normal', label: `寻常 (${normalCount})` },
-    { id: 'ink_tribulation', label: `墨劫 (${inkCount})` },
-    { id: 'abyss_seal', label: `绝境 (${abyssCount})` },
-    { id: 'mutators', label: `奇局规则 (${mutatorCount})` },
-    { id: 'mirror', label: `镜湖双渡 (${mirrorCount})` },
-  ];
-  const filterBarHtml = `<div class="rune-filter-bar puzzle-filter-bar" data-role="puzzle-filter-bar">${filterDefs
-    .map(
-      (f) =>
-        `<button class="rune-filter-pill${activeFilter === f.id ? ' active' : ''}" type="button" data-puzzle-filter="${f.id}" aria-pressed="${activeFilter === f.id ? 'true' : 'false'}">${escapeHtml(f.label)}</button>`,
-    )
-    .join('')}</div>`;
-
-  const visibleIds = ALL_PUZZLE_IDS.filter((id) => matchesPuzzleFilter(id, activeFilter, completedSet));
+  const queryGroups = expandCodexSearchGroups(state.searchQuery ?? '');
+  const visibleIds = ALL_PUZZLE_IDS.filter(
+    (id) => matchesPuzzleFilter(id, activeFilter, completedSet) && matchesPuzzleSearch(id, queryGroups),
+  );
 
   const cardsHtml =
     visibleIds.length === 0
-      ? `<div class="meta-empty puzzle-empty-state">当前筛选下暂无残局 · <button class="hud-btn mini-btn" type="button" data-puzzle-filter="all">查看全部 ${totalCount} 关</button></div>`
+      ? `<div class="meta-empty puzzle-empty-state">当前筛选下暂无残局 · <button class="hud-btn mini-btn" type="button" data-action="reset-puzzle-filters" data-puzzle-filter="all">查看全部 ${totalCount} 关</button></div>`
       : visibleIds
           .map((id) => {
             const def = PUZZLE_TRIAL_DEFS[id];
@@ -215,6 +182,90 @@ export function renderPuzzleModalBody(state: PuzzleModalViewState): string {
           })
           .join('');
 
+  return {
+    resultsHtml: `<div class="puzzle-grid">${cardsHtml}</div>`,
+    matchCount: visibleIds.length,
+    totalCount,
+  };
+}
+
+export function renderPuzzleModalBody(state: PuzzleModalViewState): string {
+  const completedSet = new Set<PuzzleTrialId>(state.completedPuzzles);
+  const completedCount = ALL_PUZZLE_IDS.filter((id) => completedSet.has(id)).length;
+  const totalCount = ALL_PUZZLE_IDS.length;
+  const activeFilter: PuzzleGalleryFilter = state.filter ?? 'all';
+  const rawQuery = state.searchQuery ?? '';
+  const hasQuery = rawQuery.trim().length > 0;
+
+  let earnedShards = 0;
+  let remainingShards = 0;
+  let nextUnclearedId: PuzzleTrialId | null = null;
+  let normalCount = 0;
+  let inkCount = 0;
+  let abyssCount = 0;
+  let mutatorCount = 0;
+  let mirrorCount = 0;
+  for (let i = 0; i < ALL_PUZZLE_IDS.length; i++) {
+    const id = ALL_PUZZLE_IDS[i]!;
+    const def = PUZZLE_TRIAL_DEFS[id];
+    if (completedSet.has(id)) {
+      earnedShards += def.rewardShards;
+    } else {
+      remainingShards += def.rewardShards;
+      if (nextUnclearedId === null) {
+        nextUnclearedId = id;
+      }
+    }
+    if (def.difficulty === 'normal') normalCount += 1;
+    else if (def.difficulty === 'ink_tribulation') inkCount += 1;
+    else abyssCount += 1;
+    if ((def.weeklyMutators?.length ?? 0) > 0) mutatorCount += 1;
+    if (def.mapId === 'mirror_crossing') mirrorCount += 1;
+  }
+
+  const rewardSummaryText =
+    remainingShards > 0
+      ? `剩余首通可领 +${remainingShards} 墨晶（已领 ${earnedShards}）`
+      : `🏆 全 ${totalCount} 关破阵圆满（累计已领 +${earnedShards} 墨晶）`;
+
+  const nextCtaHtml =
+    nextUnclearedId !== null
+      ? (() => {
+          const nextDef = PUZZLE_TRIAL_DEFS[nextUnclearedId];
+          return `<button class="hud-btn primary mini-btn" type="button" data-role="puzzle-next-cta" data-puzzle-start="${nextDef.id}">▶ 挑战下一关：#${nextDef.index} ${escapeHtml(nextDef.title)}</button>`;
+        })()
+      : '';
+
+  const noticeHtml = state.statusNotice
+    ? `<div class="meta-unlock-feedback" data-role="puzzle-status-notice">${escapeHtml(state.statusNotice)}</div>`
+    : '';
+
+  const filterDefs: readonly { readonly id: PuzzleGalleryFilter; readonly label: string }[] = [
+    { id: 'all', label: `全部 (${totalCount})` },
+    { id: 'todo', label: `未破阵 (${totalCount - completedCount})` },
+    { id: 'cleared', label: `已破阵 (${completedCount})` },
+    { id: 'normal', label: `寻常 (${normalCount})` },
+    { id: 'ink_tribulation', label: `墨劫 (${inkCount})` },
+    { id: 'abyss_seal', label: `绝境 (${abyssCount})` },
+    { id: 'mutators', label: `奇局规则 (${mutatorCount})` },
+    { id: 'mirror', label: `镜湖双渡 (${mirrorCount})` },
+  ];
+  const filterBarHtml = `<div class="rune-filter-bar puzzle-filter-bar" data-role="puzzle-filter-bar">${filterDefs
+    .map(
+      (f) =>
+        `<button class="rune-filter-pill${activeFilter === f.id ? ' active' : ''}" type="button" data-puzzle-filter="${f.id}" aria-pressed="${activeFilter === f.id ? 'true' : 'false'}">${escapeHtml(f.label)}</button>`,
+    )
+    .join('')}</div>`;
+
+  const { resultsHtml, matchCount } = renderPuzzleModalResults(state);
+  const countText =
+    activeFilter !== 'all' || hasQuery ? `显示 ${matchCount}/${totalCount}` : `共 ${totalCount} 关`;
+  const searchBarHtml = `<div class="codex-search-wrap">
+    <input class="codex-search-input" type="search" data-puzzle-search="1" value="${escapeHtml(rawQuery)}" placeholder="搜关号/标题/山道/英雄/符文/奇局…" aria-label="搜索残局演武" autocomplete="off" />
+    <button class="codex-search-clear${hasQuery ? '' : ' hidden'}" type="button" data-action="clear-puzzle-search" aria-label="清空搜索" title="清空搜索 [Esc]">×</button>
+    <span class="codex-search-count" data-role="puzzle-search-count">${countText}</span>
+  </div>`;
+
   return `
     <div class="puzzle-summary-bar">
       <div class="puzzle-summary-left">
@@ -228,10 +279,10 @@ export function renderPuzzleModalBody(state: PuzzleModalViewState): string {
       </div>
     </div>
     ${noticeHtml}
-    ${filterBarHtml}
+    <div class="codex-toolbar">${searchBarHtml}${filterBarHtml}</div>
     <div class="puzzle-isolation-note">
       ⚔ 60Hz 确定性固定阵容精调残局 · 首通赠一次性局外墨晶（不污染正式榜/图鉴/断点续打）· 最佳通关自动归档复播与 RL2 分享码。
     </div>
-    <div class="puzzle-grid">${cardsHtml}</div>
+    <div data-role="puzzle-results">${resultsHtml}</div>
   `;
 }

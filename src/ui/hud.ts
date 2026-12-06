@@ -84,10 +84,15 @@ import {
   escapeHtml,
   isAchievementFilter,
   isCodexSubTab,
+  isEnemyCodexFilter,
+  isHeroCodexFilter,
   isRuneCodexFilter,
+  renderMetaCodexResults,
   renderMetaModalBody,
   type AchievementFilter,
   type CodexSubTab,
+  type EnemyCodexFilter,
+  type HeroCodexFilter,
   type MetaModalViewState,
   type MetaTab,
   type RuneCodexFilter,
@@ -109,6 +114,7 @@ import {
 import {
   isValidPuzzleGalleryFilter,
   renderPuzzleModalBody,
+  renderPuzzleModalResults,
   type PuzzleGalleryFilter,
   type PuzzleModalViewState,
 } from './puzzleModal';
@@ -596,7 +602,15 @@ export class HudController {
   private lastDraftKey = '';
   private discardConfirmSaveAt: number | null = null;
   private puzzleGalleryFilter: PuzzleGalleryFilter = 'all';
+  private puzzleSearchQuery = '';
+  private puzzleSearchComposing = false;
   private lastPuzzleState: PuzzleModalViewState | null = null;
+  private heroCodexFilter: HeroCodexFilter = 'all';
+  private enemyCodexFilter: EnemyCodexFilter = 'all';
+  private metaSearchQuery = '';
+  private metaSearchComposing = false;
+  private lastMetaSubTab: CodexSubTab = 'heroes';
+  private lastMetaState: MetaModalViewState | null = null;
   private customMutatorFilter: CustomMutatorFilter = 'all';
   private lastCustomState: CustomModalViewState | null = null;
   private lastResumePauseKey = '';
@@ -1376,6 +1390,32 @@ export class HudController {
       'click',
       (e) => {
         const target = e.target as HTMLElement;
+        if (target.closest<HTMLButtonElement>('[data-action="clear-puzzle-search"]')) {
+          this.puzzleSearchComposing = false;
+          this.puzzleSearchQuery = '';
+          const input = this.puzzleBodyEl.querySelector<HTMLInputElement>('[data-puzzle-search]');
+          if (input) {
+            input.value = '';
+            input.focus();
+          }
+          this.patchPuzzleModalResults();
+          return;
+        }
+        if (target.closest<HTMLButtonElement>('[data-action="reset-puzzle-filters"]')) {
+          this.puzzleSearchComposing = false;
+          const hadFilter = this.puzzleGalleryFilter !== 'all';
+          this.puzzleGalleryFilter = 'all';
+          this.puzzleSearchQuery = '';
+          const input = this.puzzleBodyEl.querySelector<HTMLInputElement>('[data-puzzle-search]');
+          if (input) input.value = '';
+          if (hadFilter && this.lastPuzzleState) {
+            this.lastPuzzleKey = '';
+            this.renderPuzzleModal(this.lastPuzzleState);
+          } else {
+            this.patchPuzzleModalResults();
+          }
+          return;
+        }
         const filterBtn = target.closest<HTMLButtonElement>('[data-puzzle-filter]');
         if (filterBtn && isValidPuzzleGalleryFilter(filterBtn.dataset.puzzleFilter)) {
           this.puzzleGalleryFilter = filterBtn.dataset.puzzleFilter;
@@ -1402,6 +1442,37 @@ export class HudController {
         if (target.closest<HTMLButtonElement>('[data-action="puzzle-exit-standard"]')) {
           callbacks.onExitPuzzleMode();
         }
+      },
+      { signal },
+    );
+    this.puzzleBodyEl.addEventListener(
+      'compositionstart',
+      (e) => {
+        if ((e.target as HTMLElement | null)?.matches('[data-puzzle-search]')) {
+          this.puzzleSearchComposing = true;
+        }
+      },
+      { signal },
+    );
+    this.puzzleBodyEl.addEventListener(
+      'compositionend',
+      (e) => {
+        const input = e.target as HTMLInputElement | null;
+        if (input?.matches('[data-puzzle-search]')) {
+          this.puzzleSearchComposing = false;
+          this.puzzleSearchQuery = input.value;
+          this.patchPuzzleModalResults();
+        }
+      },
+      { signal },
+    );
+    this.puzzleBodyEl.addEventListener(
+      'input',
+      (e) => {
+        const input = e.target as HTMLInputElement | null;
+        if (!input?.matches('[data-puzzle-search]') || this.puzzleSearchComposing) return;
+        this.puzzleSearchQuery = input.value;
+        this.patchPuzzleModalResults();
       },
       { signal },
     );
@@ -1992,11 +2063,74 @@ export class HudController {
           }
           return;
         }
+        if (target.closest<HTMLButtonElement>('[data-action="clear-codex-search"]')) {
+          this.metaSearchComposing = false;
+          this.metaSearchQuery = '';
+          const input = this.metaBodyEl.querySelector<HTMLInputElement>('[data-codex-search]');
+          if (input) {
+            input.value = '';
+            input.focus();
+          }
+          this.patchMetaCodexResults();
+          return;
+        }
+        if (target.closest<HTMLButtonElement>('[data-action="reset-codex-filters"]')) {
+          this.metaSearchComposing = false;
+          this.metaSearchQuery = '';
+          const input = this.metaBodyEl.querySelector<HTMLInputElement>('[data-codex-search]');
+          if (input) input.value = '';
+          const state = this.lastMetaState;
+          const sub = state?.codexSubTab;
+          if (sub === 'heroes' && this.heroCodexFilter !== 'all' && state) {
+            this.heroCodexFilter = 'all';
+            this.lastMetaKey = '';
+            this.renderMetaModal(state);
+          } else if (sub === 'enemies' && this.enemyCodexFilter !== 'all' && state) {
+            this.enemyCodexFilter = 'all';
+            this.lastMetaKey = '';
+            this.renderMetaModal(state);
+          } else if (sub === 'runes' && state && state.runeFilter !== 'all') {
+            this.lastMetaKey = '';
+            this.callbacks.onSwitchRuneFilter('all');
+          } else if (sub === 'achievements' && state && (state.achievementFilter ?? 'all') !== 'all') {
+            this.lastMetaKey = '';
+            this.callbacks.onSwitchAchievementFilter('all');
+          } else {
+            this.patchMetaCodexResults();
+          }
+          return;
+        }
         const subTabBtn = target.closest<HTMLButtonElement>('[data-codex-subtab]');
         if (subTabBtn) {
           const val = subTabBtn.dataset.codexSubtab;
           if (isCodexSubTab(val)) {
+            if (val !== this.lastMetaSubTab) {
+              this.metaSearchComposing = false;
+              this.metaSearchQuery = '';
+            }
             this.callbacks.onSwitchCodexSubTab(val);
+          }
+          return;
+        }
+        const heroFilterBtn = target.closest<HTMLButtonElement>('[data-hero-filter]');
+        if (heroFilterBtn) {
+          const val = heroFilterBtn.dataset.heroFilter;
+          if (isHeroCodexFilter(val)) {
+            this.heroCodexFilter = val;
+            if (this.lastMetaState) {
+              this.renderMetaModal(this.lastMetaState);
+            }
+          }
+          return;
+        }
+        const enemyFilterBtn = target.closest<HTMLButtonElement>('[data-enemy-filter]');
+        if (enemyFilterBtn) {
+          const val = enemyFilterBtn.dataset.enemyFilter;
+          if (isEnemyCodexFilter(val)) {
+            this.enemyCodexFilter = val;
+            if (this.lastMetaState) {
+              this.renderMetaModal(this.lastMetaState);
+            }
           }
           return;
         }
@@ -2068,6 +2202,37 @@ export class HudController {
           const area = this.metaBodyEl.querySelector<HTMLTextAreaElement>('[data-role="replay-input"]');
           this.callbacks.onVerifyReplayJson(area?.value ?? '');
         }
+      },
+      { signal },
+    );
+    this.metaBodyEl.addEventListener(
+      'compositionstart',
+      (e) => {
+        if ((e.target as HTMLElement | null)?.matches('[data-codex-search]')) {
+          this.metaSearchComposing = true;
+        }
+      },
+      { signal },
+    );
+    this.metaBodyEl.addEventListener(
+      'compositionend',
+      (e) => {
+        const input = e.target as HTMLInputElement | null;
+        if (input?.matches('[data-codex-search]')) {
+          this.metaSearchComposing = false;
+          this.metaSearchQuery = input.value;
+          this.patchMetaCodexResults();
+        }
+      },
+      { signal },
+    );
+    this.metaBodyEl.addEventListener(
+      'input',
+      (e) => {
+        const input = e.target as HTMLInputElement | null;
+        if (!input?.matches('[data-codex-search]') || this.metaSearchComposing) return;
+        this.metaSearchQuery = input.value;
+        this.patchMetaCodexResults();
       },
       { signal },
     );
@@ -5180,12 +5345,89 @@ export class HudController {
     this.modalReplayStatusEl.textContent = options.endReplayStatus;
   }
 
+  public clearActiveModalSearch(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLInputElement)) return false;
+    if (target.matches('[data-codex-search]') && target.value.length > 0) {
+      this.metaSearchComposing = false;
+      this.metaSearchQuery = '';
+      target.value = '';
+      this.patchMetaCodexResults();
+      return true;
+    }
+    if (target.matches('[data-puzzle-search]') && target.value.length > 0) {
+      this.puzzleSearchComposing = false;
+      this.puzzleSearchQuery = '';
+      target.value = '';
+      this.patchPuzzleModalResults();
+      return true;
+    }
+    return false;
+  }
+
+  private patchMetaCodexResults(): void {
+    if (!this.lastMetaState || !this.lastMetaState.open) return;
+    const enriched: MetaModalViewState = {
+      ...this.lastMetaState,
+      heroFilter: this.heroCodexFilter,
+      enemyFilter: this.enemyCodexFilter,
+      searchQuery: this.metaSearchQuery,
+    };
+    const res = renderMetaCodexResults(enriched);
+    const resultsEl = this.metaBodyEl.querySelector<HTMLElement>('[data-role="codex-results"]');
+    if (!res || !resultsEl) return;
+    resultsEl.innerHTML = res.resultsHtml;
+    const hasQuery = this.metaSearchQuery.trim().length > 0;
+    const clearBtn = this.metaBodyEl.querySelector<HTMLButtonElement>('[data-action="clear-codex-search"]');
+    if (clearBtn) clearBtn.classList.toggle('hidden', !hasQuery);
+    const countEl = this.metaBodyEl.querySelector<HTMLElement>('[data-role="codex-search-count"]');
+    if (countEl) {
+      const isFiltered =
+        (enriched.codexSubTab === 'heroes' && this.heroCodexFilter !== 'all') ||
+        (enriched.codexSubTab === 'runes' && enriched.runeFilter !== 'all') ||
+        (enriched.codexSubTab === 'enemies' && this.enemyCodexFilter !== 'all') ||
+        (enriched.codexSubTab === 'achievements' && (enriched.achievementFilter ?? 'all') !== 'all');
+      countEl.textContent =
+        isFiltered || hasQuery ? `显示 ${res.matchCount}/${res.totalCount}` : `共 ${res.totalCount} 项`;
+    }
+  }
+
+  private patchPuzzleModalResults(): void {
+    if (!this.lastPuzzleState || !this.lastPuzzleState.open) return;
+    const enriched: PuzzleModalViewState = {
+      ...this.lastPuzzleState,
+      filter: this.puzzleGalleryFilter,
+      searchQuery: this.puzzleSearchQuery,
+    };
+    const res = renderPuzzleModalResults(enriched);
+    const resultsEl = this.puzzleBodyEl.querySelector<HTMLElement>('[data-role="puzzle-results"]');
+    if (!resultsEl) return;
+    resultsEl.innerHTML = res.resultsHtml;
+    const hasQuery = this.puzzleSearchQuery.trim().length > 0;
+    const clearBtn = this.puzzleBodyEl.querySelector<HTMLButtonElement>('[data-action="clear-puzzle-search"]');
+    if (clearBtn) clearBtn.classList.toggle('hidden', !hasQuery);
+    const countEl = this.puzzleBodyEl.querySelector<HTMLElement>('[data-role="puzzle-search-count"]');
+    if (countEl) {
+      countEl.textContent =
+        this.puzzleGalleryFilter !== 'all' || hasQuery
+          ? `显示 ${res.matchCount}/${res.totalCount}`
+          : `共 ${res.totalCount} 关`;
+    }
+  }
+
   private renderMetaModal(state: MetaModalViewState): void {
     this.metaBackdropEl.classList.toggle('hidden', !state.open);
     if (!state.open) {
       this.lastMetaKey = '';
+      this.lastMetaState = null;
+      this.metaSearchComposing = false;
       return;
     }
+    if (state.codexSubTab !== this.lastMetaSubTab) {
+      this.metaSearchComposing = false;
+      this.metaSearchQuery = '';
+      this.lastMetaSubTab = state.codexSubTab;
+    }
+    this.lastMetaState = state;
 
     const vKey = Object.entries(state.verifiedRunStatuses)
       .map(([k, v]) => `${k}=${v.ok ? 1 : 0}:${v.text}`)
@@ -5193,33 +5435,63 @@ export class HudController {
     const rKey = state.replayVerifyResult
       ? `${state.replayVerifyResult.ok ? 1 : 0}:${state.replayVerifyResult.isStandardRules ? 1 : 0}:${state.replayVerifyResult.balanceVersion ?? 0}:${state.replayVerifyResult.balanceMismatch ? 1 : 0}:${state.replayVerifyResult.stateHash}:${state.replayVerifyResult.error ?? ''}`
       : 'none';
+    // Only include minute-tick countdown strings on the 'records' tab so minute rollovers never wipe search focus or replay input on other tabs.
     const todayRec = state.metaData.dailyRecords[state.todayDailyDate];
-    const dailyRecKey = `${Object.keys(state.metaData.dailyRecords).length}:${todayRec?.victory ? 1 : 0}:${todayRec?.waveReached ?? -1}:${todayRec?.baseHp ?? -1}:${formatTimeUntilNextDailyReset()}`;
+    const dailyResetKey = state.activeTab === 'records' ? formatTimeUntilNextDailyReset() : '';
+    const dailyRecKey = `${Object.keys(state.metaData.dailyRecords).length}:${todayRec?.victory ? 1 : 0}:${todayRec?.waveReached ?? -1}:${todayRec?.baseHp ?? -1}:${dailyResetKey}`;
     const curWeekKey = state.currentWeeklyKey ?? getWeeklyChallengeKey();
     const curWeekRec = state.metaData.weeklyRecords?.[curWeekKey];
-    const weeklyRecKey = `${curWeekKey}:${Object.keys(state.metaData.weeklyRecords ?? {}).length}:${curWeekRec?.victory ? 1 : 0}:${curWeekRec?.waveReached ?? -1}:${curWeekRec?.baseHp ?? -1}:${curWeekRec?.perfectUlts ?? -1}:${formatTimeUntilNextWeeklyReset()}`;
+    const weeklyResetKey = state.activeTab === 'records' ? formatTimeUntilNextWeeklyReset() : '';
+    const weeklyRecKey = `${curWeekKey}:${Object.keys(state.metaData.weeklyRecords ?? {}).length}:${curWeekRec?.victory ? 1 : 0}:${curWeekRec?.waveReached ?? -1}:${curWeekRec?.baseHp ?? -1}:${curWeekRec?.perfectUlts ?? -1}:${weeklyResetKey}`;
     const tierEndlessKey = ALL_DIFFICULTY_IDS.map((d) => `${d}:${state.metaData.bestEndlessByDifficulty?.[d] ?? 0}`).join(',');
     const mapEndlessKey = ALL_MAP_IDS.map((m) => `${m}:${state.metaData.bestEndlessByMap?.[m] ?? 0}`).join(',');
     const endlessMileKey = (state.metaData.claimedEndlessMilestones ?? []).join(',');
     const codexKey = `${state.metaData.discoveredHeroes.join(',')}|${state.metaData.discoveredRunes.join(',')}|${state.metaData.discoveredEnemies.join(',')}|${state.metaData.discoveredPacts.join(',')}|${state.metaData.unlockedAchievements.join(',')}:${state.metaData.bestVictoryHp}:${state.metaData.totalBossInterrupts}:${state.metaData.bestRunPerfectUlts}:${state.metaData.bestRunPacts}`;
     const dKey = `${state.metaData.totalRuns}:${state.metaData.victories}:${state.metaData.bestWave}:${state.metaData.bestEndlessWave}:${tierEndlessKey}:${mapEndlessKey}:${endlessMileKey}:${state.metaData.totalPerfectUlts}:${state.metaData.inkShards}:${state.metaData.unlockAllOverride ? 1 : 0}:${state.activeHeroPoolCount}/${state.activeRunePoolCount}:${state.metaData.unlockedMilestones.join(',')}:${state.metaData.manualUnlockedHeroes.join(',')}:${state.metaData.pendingSpotlightHeroes.join(',')}:${state.metaData.manualUnlockedRunes.join(',')}:${state.metaData.pendingSpotlightRunes.join(',')}:${state.metaData.clearedDifficulties.join(',')}:${state.metaData.completedPuzzles.join(',')}:${codexKey}:${state.metaData.recentRuns.length}:${state.metaData.recentRuns[0]?.id ?? ''}:${dailyRecKey}:${weeklyRecKey}:${state.unlockFeedback ?? ''}:${state.replayActionNotice ?? ''}`;
-    const key = `${state.activeTab}|${state.codexSubTab}|${state.runeFilter}|${state.achievementFilter ?? 'all'}|${state.runMode}|${state.isCustomMode ? 1 : 0}|${state.isPuzzleMode ? 1 : 0}|${state.todayDailyDate}|${dKey}|${vKey}|${rKey}`;
+    const key = `${state.activeTab}|${state.codexSubTab}|${this.heroCodexFilter}|${state.runeFilter}|${this.enemyCodexFilter}|${state.achievementFilter ?? 'all'}|${state.runMode}|${state.isCustomMode ? 1 : 0}|${state.isPuzzleMode ? 1 : 0}|${state.todayDailyDate}|${dKey}|${vKey}|${rKey}`;
     if (key === this.lastMetaKey) return;
     this.lastMetaKey = key;
 
     for (const btn of this.metaTabBtns) {
-      btn.classList.toggle('primary', btn.dataset.metaTab === state.activeTab);
+      const isAct = btn.dataset.metaTab === state.activeTab;
+      btn.classList.toggle('primary', isAct);
+      btn.setAttribute('aria-pressed', isAct ? 'true' : 'false');
     }
 
-    // Preserve user textarea draft when staying on replay tab and re-rendering verification output
-    const prevTextarea =
+    // Preserve user textarea draft, focus, and caret when staying on replay tab
+    const prevTextareaEl =
       state.activeTab === 'replay'
-        ? this.metaBodyEl.querySelector<HTMLTextAreaElement>('[data-role="replay-input"]')?.value ?? null
+        ? this.metaBodyEl.querySelector<HTMLTextAreaElement>('[data-role="replay-input"]')
         : null;
-    this.metaBodyEl.innerHTML = renderMetaModalBody(state);
+    const prevTextarea = prevTextareaEl?.value ?? null;
+    const prevTextareaFocused = prevTextareaEl !== null && document.activeElement === prevTextareaEl;
+    const prevSelStart = prevTextareaEl?.selectionStart ?? null;
+    const prevSelEnd = prevTextareaEl?.selectionEnd ?? null;
+
+    this.metaSearchComposing = false;
+    this.metaBodyEl.innerHTML = renderMetaModalBody({
+      ...state,
+      heroFilter: this.heroCodexFilter,
+      enemyFilter: this.enemyCodexFilter,
+      searchQuery: this.metaSearchQuery,
+    });
+    if (state.activeTab === 'unlocks') {
+      const activeSubChip = this.metaBodyEl.querySelector<HTMLElement>('.codex-overview-chip.active');
+      if (activeSubChip && typeof activeSubChip.scrollIntoView === 'function') {
+        activeSubChip.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+      }
+    }
     if (prevTextarea !== null) {
       const nextTextarea = this.metaBodyEl.querySelector<HTMLTextAreaElement>('[data-role="replay-input"]');
-      if (nextTextarea) nextTextarea.value = prevTextarea;
+      if (nextTextarea) {
+        nextTextarea.value = prevTextarea;
+        if (prevTextareaFocused) {
+          nextTextarea.focus();
+          if (prevSelStart !== null && prevSelEnd !== null) {
+            nextTextarea.setSelectionRange(prevSelStart, prevSelEnd);
+          }
+        }
+      }
     }
   }
 
@@ -5336,6 +5608,7 @@ export class HudController {
     if (!state.open) {
       this.lastPuzzleKey = '';
       this.lastPuzzleState = null;
+      this.puzzleSearchComposing = false;
       return;
     }
     this.lastPuzzleState = state;
@@ -5346,9 +5619,11 @@ export class HudController {
     const key = `${state.activePuzzleId ?? ''}|${state.completedPuzzles.join(',')}|${recSig}|${state.inkShards}|${state.statusNotice ?? ''}|${this.puzzleGalleryFilter}`;
     if (key === this.lastPuzzleKey) return;
     this.lastPuzzleKey = key;
+    this.puzzleSearchComposing = false;
     this.puzzleBodyEl.innerHTML = renderPuzzleModalBody({
       ...state,
       filter: this.puzzleGalleryFilter,
+      searchQuery: this.puzzleSearchQuery,
     });
   }
 
