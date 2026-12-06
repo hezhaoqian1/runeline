@@ -3179,7 +3179,7 @@ export class HudController {
     const active =
       snapshot.phase === 'wave' &&
       comboSummary.maxSetupTimer > 0 &&
-      (comboSummary.primedCount >= 2 || comboSummary.hasPrimedBoss) &&
+      (comboSummary.primedEffectiveCount >= 2 || comboSummary.hasPrimedBoss) &&
       comboSummary.hasPayoffReadyOrNear;
     const tenths = active ? Math.max(1, Math.ceil(comboSummary.maxSetupTimer * 10)) : 0;
     const key = active

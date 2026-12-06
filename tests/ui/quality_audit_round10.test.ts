@@ -10,7 +10,10 @@ import {
   type UltPreview,
 } from '../../src/sim';
 import { pickRecommendedReward } from '../../src/ui/rewardPreview';
-import { evaluateLiveUltTactics } from '../../src/ui/tacticalFeedback';
+import {
+  evaluateLiveUltTactics,
+  summarizeComboAndResonanceWindow,
+} from '../../src/ui/tacticalFeedback';
 
 function makeEnemy(overrides: Partial<EnemyState> = {}): EnemyState {
   return {
@@ -200,7 +203,111 @@ describe('R10 Quality Audit Regressions (5 P1s + P2 parity)', () => {
     expect(chizhuTactics.isComboPayoff).toBe(false);
   });
 
-  it('[R10 Observability] live RunelineSim populates read-only EnemyState.isSummon and UltPreview.effectiveComboCount', () => {
+  it('[R10 P1-3] summarizeComboAndResonanceWindow gates control_not_exempt, reads exact ultResonanceComboUsed, and weights summons 0.5 in setup window & primer', () => {
+    const sim = new RunelineSim(10003, {
+      mapId: 'star_summit',
+      difficulty: 'abyss_seal',
+      starterHeroes: ['bingzhang', 'yanzhui', 'jinge'],
+    });
+    const base = sim.getSnapshot();
+    const s0 = base.heroes[0]!.slotIndex; // bingzhang (frost control)
+    const s1 = base.heroes[1]!.slotIndex; // yanzhui (non-control)
+    const s2 = base.heroes[2]!.slotIndex; // jinge (setup)
+
+    // (a) Frost control hitting only 1 non-Boss primed mob (comboCount = 1, effectiveComboCount = 1 < 2)
+    // is NOT combo-eligible for ANY hero -> MUST be 'needs_setup_or_wait', NOT 'control_not_exempt'
+    const oneMobSnap: SimSnapshot = {
+      ...base,
+      phase: 'wave',
+      ultResonanceTimer: 2.0,
+      ultResonanceComboUsed: false,
+      enemies: [makeEnemy({ id: 21, ultSetupTimer: 2.5 })],
+    };
+    const oneMobPreviews: (UltPreview | null)[] = Array(8).fill(null);
+    oneMobPreviews[s0] = makePreview({
+      slotIndex: s0,
+      heroId: 'bingzhang',
+      hitCount: 1,
+      effectiveHitCount: 1,
+      comboCount: 1,
+      effectiveComboCount: 1,
+      ultConflict: true,
+    });
+    const oneMobSummary = summarizeComboAndResonanceWindow(oneMobSnap, oneMobPreviews);
+    expect(oneMobSummary.conflictCauseBySlot[s0]).toBe('needs_setup_or_wait');
+    expect(oneMobSummary.resonanceSubtitle).toBe('仅连招 / 首领断技免冲突');
+
+    // (b) Mixed-summon wave with ultResonanceComboUsed === true:
+    // DPS covering 2 real primed mobs + 1 summon has effectiveHitCount < hitCount, yet MUST report 'quota_spent'
+    const spentSnap: SimSnapshot = {
+      ...base,
+      phase: 'wave',
+      ultResonanceTimer: 2.0,
+      ultResonanceComboUsed: true,
+      enemies: [
+        makeEnemy({ id: 31, ultSetupTimer: 2.5, isSummon: false }),
+        makeEnemy({ id: 32, ultSetupTimer: 2.5, isSummon: false }),
+        makeEnemy({ id: 33, ultSetupTimer: 0, isSummon: true }),
+      ],
+    };
+    const spentPreviews: (UltPreview | null)[] = Array(8).fill(null);
+    spentPreviews[s1] = makePreview({
+      slotIndex: s1,
+      heroId: 'yanzhui',
+      hitCount: 3,
+      effectiveHitCount: 2.5,
+      comboCount: 2,
+      effectiveComboCount: 2,
+      ultConflict: true,
+    });
+    const spentSummary = summarizeComboAndResonanceWindow(spentSnap, spentPreviews);
+    expect(spentSummary.conflictCauseBySlot[s1]).toBe('quota_spent');
+    expect(spentSummary.resonanceSubtitle).toContain('本轮连招免冲已用');
+
+    // (c) 2 primed summons (effective weight 1.0 < 2) must report primedEffectiveCount === 1.0,
+    // and setup hero hitting only 2 summons (effectiveHitCount = 1.0 < 2) must NOT be recommended as ①起手 primer
+    const twoSummonsSnap: SimSnapshot = {
+      ...base,
+      phase: 'wave',
+      ultResonanceTimer: 0,
+      enemies: [
+        makeEnemy({ id: 41, ultSetupTimer: 2.0, isSummon: true }),
+        makeEnemy({ id: 42, ultSetupTimer: 2.0, isSummon: true }),
+      ],
+    };
+    const twoSummonsSummary = summarizeComboAndResonanceWindow(twoSummonsSnap, Array(8).fill(null));
+    expect(twoSummonsSummary.primedEffectiveCount).toBeCloseTo(1.0, 5);
+
+    const noSetupSummonsSnap: SimSnapshot = {
+      ...base,
+      phase: 'wave',
+      ultResonanceTimer: 0,
+      enemies: [
+        makeEnemy({ id: 43, ultSetupTimer: 0, isSummon: true }),
+        makeEnemy({ id: 44, ultSetupTimer: 0, isSummon: true }),
+      ],
+    };
+    const summonPrimerPreviews: (UltPreview | null)[] = Array(8).fill(null);
+    summonPrimerPreviews[s2] = makePreview({
+      slotIndex: s2,
+      heroId: 'jinge',
+      grade: 'good',
+      hitCount: 2,
+      effectiveHitCount: 1.0,
+      comboCount: 0,
+    });
+    summonPrimerPreviews[s1] = makePreview({
+      slotIndex: s1,
+      heroId: 'yanzhui',
+      grade: 'good',
+      hitCount: 2,
+      effectiveHitCount: 1.0,
+      comboCount: 0,
+    });
+    expect(summarizeComboAndResonanceWindow(noSetupSummonsSnap, summonPrimerPreviews).recommendedPrimerSlot).toBeNull();
+  });
+
+  it('[R10 Observability] live RunelineSim populates read-only ultResonanceComboUsed, EnemyState.isSummon, and UltPreview.effectiveComboCount', () => {
     const sim = new RunelineSim(10005, {
       mapId: 'qingya_trail',
       difficulty: 'ink_tribulation',
@@ -210,6 +317,8 @@ describe('R10 Quality Audit Regressions (5 P1s + P2 parity)', () => {
       starterRunes: ['rune_wave_charge', 'rune_spring_surge'],
       bonusTagCounts: { 星: 4 },
     });
+    expect(sim.getSnapshot().ultResonanceComboUsed).toBe(false);
+    expect(sim.getRenderSnapshot().ultResonanceComboUsed).toBe(false);
 
     sim.issueCommand({ type: 'start_wave' });
 

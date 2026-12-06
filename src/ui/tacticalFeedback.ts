@@ -1027,6 +1027,7 @@ export type ResonanceConflictCause =
 export interface ComboAndResonanceSummary {
   readonly maxSetupTimer: number;
   readonly primedCount: number;
+  readonly primedEffectiveCount: number;
   readonly hasPrimedBoss: boolean;
   readonly hasPayoffReadyOrNear: boolean;
   readonly chizhuSetupExpiring: boolean;
@@ -1040,10 +1041,10 @@ export interface ComboAndResonanceSummary {
 
 /**
  * Pure live coordinator for:
- * 1) `ultSetupTimer` countdown window (`primedCount`, `hasPrimedBoss`, `chizhu` 0.25s drop-delay cutoff);
+ * 1) `ultSetupTimer` countdown window (`primedCount`, `primedEffectiveCount`, `hasPrimedBoss`, `chizhu` 0.25s drop-delay cutoff);
  * 2) Ascension `ultResonanceTimer` smart exempt hotkeys & exact per-slot conflict cause
- *    (`control_not_exempt` for frost control ults, `quota_spent` vs `0.5`-weight summons);
- * 3) `①起手` primer selection when both a setup hero and a follow-up payoff hero are ready with no active setup window.
+ *    (`control_not_exempt` for frost control ults on combo-eligible hits, exact `quota_spent` via `ultResonanceComboUsed`);
+ * 3) `①起手` primer selection when both a setup hero (`effectiveHitCount >= 2`) and a follow-up payoff hero are ready with no active setup window.
  */
 export function summarizeComboAndResonanceWindow(
   snapshot: SimSnapshot,
@@ -1052,6 +1053,7 @@ export function summarizeComboAndResonanceWindow(
 ): ComboAndResonanceSummary {
   let maxSetupTimer = 0;
   let primedCount = 0;
+  let primedEffectiveCount = 0;
   let hasPrimedBoss = false;
   if (snapshot.phase === 'wave') {
     for (let i = 0; i < snapshot.enemies.length; i++) {
@@ -1059,6 +1061,7 @@ export function summarizeComboAndResonanceWindow(
       const setupT = e.ultSetupTimer ?? 0;
       if (e.hp <= 0 || setupT <= 0) continue;
       primedCount += 1;
+      primedEffectiveCount += e.isSummon ? 0.5 : 1.0;
       if (setupT > maxSetupTimer) maxSetupTimer = setupT;
       if (ENEMY_DEFS[e.type].isBoss) hasPrimedBoss = true;
     }
@@ -1080,7 +1083,7 @@ export function summarizeComboAndResonanceWindow(
     snapshot.phase === 'wave' && maxResWindow > 0 && snapshot.ultResonanceTimer > 0;
   const exemptHotkeys: string[] = [];
   const conflictCauseBySlot: Record<number, ResonanceConflictCause> = {};
-  let anyQuotaSpent = false;
+  let anyQuotaSpent = resonanceActive && snapshot.ultResonanceComboUsed === true;
   let anyControlNotExempt = false;
 
   if (resonanceActive) {
@@ -1094,30 +1097,38 @@ export function summarizeComboAndResonanceWindow(
         conflictCauseBySlot[i] = 'none';
         continue;
       }
-      // Check whether THIS preview's reticle actually covers a primed Boss (matching engine.ts `hasBossCombo`)
+      // Compute exact per-preview combo eligibility (matching engine.ts `effectiveComboCount >= 2 || hasBossCombo`)
       let hitsPrimedBoss = false;
-      if (hasPrimedBoss && p.comboCount > 0) {
+      let liveEffCombo = 0;
+      if (p.comboCount > 0 && (hasPrimedBoss || p.effectiveComboCount === undefined)) {
         const minSetup = p.heroId === 'chizhu' ? CHIZHU_CROSSFIRE_MIN_WINDOW_SEC : 0;
         const rSq = p.radius * p.radius;
         for (let ei = 0; ei < snapshot.enemies.length; ei++) {
           const e = snapshot.enemies[ei]!;
-          if (e.hp <= 0 || (e.ultSetupTimer ?? 0) <= minSetup || !ENEMY_DEFS[e.type].isBoss) continue;
+          if (e.hp <= 0 || (e.ultSetupTimer ?? 0) <= minSetup) continue;
           const dx = e.x - p.x;
           const dy = e.y - p.y;
           if (dx * dx + dy * dy <= rSq) {
-            hitsPrimedBoss = true;
-            break;
+            liveEffCombo += e.isSummon ? 0.5 : 1.0;
+            if (ENEMY_DEFS[e.type].isBoss) {
+              hitsPrimedBoss = true;
+            }
           }
         }
       }
-      if (BANNER_FREEZE_HERO_IDS.has(p.heroId) && (p.comboCount > 0 || hitsPrimedBoss)) {
+      const effCombo =
+        p.effectiveComboCount !== undefined
+          ? p.effectiveComboCount
+          : p.comboCount > 0
+            ? liveEffCombo > 0
+              ? liveEffCombo
+              : p.comboCount
+            : 0;
+      const comboEligible = hitsPrimedBoss || effCombo >= 2;
+      if (BANNER_FREEZE_HERO_IDS.has(p.heroId) && comboEligible) {
         conflictCauseBySlot[i] = 'control_not_exempt';
         anyControlNotExempt = true;
-      } else if (
-        hitsPrimedBoss ||
-        p.comboCount >= 4 ||
-        (p.effectiveHitCount === p.hitCount && p.comboCount >= 2)
-      ) {
+      } else if (comboEligible) {
         conflictCauseBySlot[i] = 'quota_spent';
         anyQuotaSpent = true;
       } else if (p.comboCount >= 2) {
@@ -1129,7 +1140,7 @@ export function summarizeComboAndResonanceWindow(
   }
 
   // Recommend ①起手 primer when no setup marks are active yet and >=2 ready non-conflicting heroes
-  // include at least one setup hero + at least one other non-control follow-up payoff hero.
+  // include at least one setup hero (effectiveHitCount >= 2) + at least one other non-control follow-up payoff hero.
   let recommendedPrimerSlot: number | null = null;
   if (snapshot.phase === 'wave' && maxSetupTimer <= 0) {
     let bestPrimerSlot = -1;
@@ -1143,7 +1154,7 @@ export function summarizeComboAndResonanceWindow(
         nonControlPayoffCount += 1;
         soleNonControlPayoffSlot = i;
       }
-      if (SETUP_ULT_HERO_IDS.has(p.heroId) && p.hitCount >= 2) {
+      if (SETUP_ULT_HERO_IDS.has(p.heroId) && (p.effectiveHitCount ?? p.hitCount) >= 2) {
         const score = (p.grade === 'perfect' ? 1000 : 0) + p.hitCount;
         if (score > bestPrimerScore) {
           bestPrimerScore = score;
@@ -1166,13 +1177,14 @@ export function summarizeComboAndResonanceWindow(
       ? `免冲可放：${exemptHotkeys.slice(0, 3).join(' ')}`
       : anyQuotaSpent
         ? '本轮连招免冲已用 · 仅首领断技免冲'
-        : anyControlNotExempt && primedCount > 0
+        : anyControlNotExempt && (primedEffectiveCount >= 2 || hasPrimedBoss)
           ? '冰控不免冲突 · 待输出位连招或震荡结束'
           : '仅连招 / 首领断技免冲突';
 
   return {
     maxSetupTimer,
     primedCount,
+    primedEffectiveCount,
     hasPrimedBoss,
     hasPayoffReadyOrNear,
     chizhuSetupExpiring,

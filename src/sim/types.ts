@@ -977,6 +977,7 @@ export interface SimSnapshot {
   readonly maxBaseHp: number;
   readonly gateShield: number;
   readonly ultResonanceTimer: number;
+  readonly ultResonanceComboUsed?: boolean;
   readonly mutCrossfireWindowTimer?: number;
   readonly mutCrossfireLastHeroId?: HeroId | null;
   readonly mutCrossfireAsBuffTimer?: number;

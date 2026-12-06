@@ -1182,6 +1182,7 @@ export class RunelineSim {
       maxBaseHp: this.maxBaseHp,
       gateShield: this.gateShield,
       ultResonanceTimer: this.ultResonanceTimer,
+      ultResonanceComboUsed: this.ultResonanceComboUsed,
       ...(this.hasWeeklyMutator('mut_crossfire_tempo')
         ? {
             mutCrossfireWindowTimer: this.mutCrossfireWindowTimer,
@@ -1510,6 +1511,7 @@ export class RunelineSim {
         maxBaseHp: this.maxBaseHp,
         gateShield: this.gateShield,
         ultResonanceTimer: this.ultResonanceTimer,
+        ultResonanceComboUsed: this.ultResonanceComboUsed,
         ...(this.hasWeeklyMutator('mut_crossfire_tempo')
           ? {
               mutCrossfireWindowTimer: this.mutCrossfireWindowTimer,
@@ -1555,6 +1557,7 @@ export class RunelineSim {
       snap.maxBaseHp = this.maxBaseHp;
       snap.gateShield = this.gateShield;
       snap.ultResonanceTimer = this.ultResonanceTimer;
+      snap.ultResonanceComboUsed = this.ultResonanceComboUsed;
       if (this.hasWeeklyMutator('mut_crossfire_tempo')) {
         snap.mutCrossfireWindowTimer = this.mutCrossfireWindowTimer;
         snap.mutCrossfireLastHeroId = this.mutCrossfireLastHeroId;
