@@ -1,6 +1,7 @@
 import {
   ENEMY_DEFS,
   HERO_DEFS,
+  LEAK_DANGER_RATIO,
   computeProjectedHeroRange,
   generateEndlessWave,
   getDifficultyDef,
@@ -761,8 +762,10 @@ export function pickSpotlightUltSlot(
   let bestInterruptAnyHits = -1;
   let bestChargePerfectSlot = -1;
   let bestChargePerfectHits = -1;
-  let bestChargeAnySlot = -1;
-  let bestChargeAnyHits = -1;
+  let bestChargeAnySafeSlot = -1;
+  let bestChargeAnySafeHits = -1;
+  let bestChargeAnyBreakSlot = -1;
+  let bestChargeAnyBreakHits = -1;
   let bestComboPerfectSlot = -1;
   let bestComboPerfectHits = 0;
   let bestCrossfireRelaySlot = -1;
@@ -791,9 +794,15 @@ export function pickSpotlightUltSlot(
         bestChargePerfectHits = p.hitCount;
         bestChargePerfectSlot = i;
       }
-      if (p.hitCount > bestChargeAnyHits) {
-        bestChargeAnyHits = p.hitCount;
-        bestChargeAnySlot = i;
+      const breaksOpenCrossfire = cfTimer > 0 && p.grade !== 'perfect';
+      if (breaksOpenCrossfire) {
+        if (p.hitCount > bestChargeAnyBreakHits) {
+          bestChargeAnyBreakHits = p.hitCount;
+          bestChargeAnyBreakSlot = i;
+        }
+      } else if (p.hitCount > bestChargeAnySafeHits) {
+        bestChargeAnySafeHits = p.hitCount;
+        bestChargeAnySafeSlot = i;
       }
       continue;
     }
@@ -825,11 +834,220 @@ export function pickSpotlightUltSlot(
   if (bestInterruptPerfectSlot >= 0) return bestInterruptPerfectSlot;
   if (bestInterruptAnySlot >= 0) return bestInterruptAnySlot;
   if (bestChargePerfectSlot >= 0) return bestChargePerfectSlot;
-  if (bestChargeAnySlot >= 0) return bestChargeAnySlot;
+  if (bestChargeAnySafeSlot >= 0) return bestChargeAnySafeSlot;
   if (bestComboPerfectSlot >= 0) return bestComboPerfectSlot;
   if (bestCrossfireRelaySlot >= 0) return bestCrossfireRelaySlot;
+  if (bestChargeAnyBreakSlot >= 0) return bestChargeAnyBreakSlot;
   if (bestPerfectSlot >= 0) return bestPerfectSlot;
   return bestSetupSlot;
+}
+
+export interface UltReticleDisplayInput {
+  readonly hotkeyLabel: string;
+  readonly heroName: string;
+  readonly palCss: string;
+  readonly preview: Pick<UltPreview, 'grade' | 'hitCount' | 'maxDangerRatio' | 'ultConflict'>;
+  readonly tactics: LiveUltTactics;
+  readonly crossfire: LiveCrossfireVerdict;
+  readonly rawOcAmpPct: number;
+  readonly lostOc: number;
+  readonly mirrorShare: { readonly partnerHotkey: number; readonly ultEnergyShare: number } | null;
+}
+
+export interface UltReticleDisplayOutput {
+  readonly labelText: string;
+  readonly labelColor: string;
+  readonly isGateInnerPayoff: boolean;
+  readonly isGateInnerShatter: boolean;
+  readonly isGateOuterWarn: boolean;
+  readonly isExecPayoff: boolean;
+  readonly isShellWarn: boolean;
+  readonly isClutchSave: boolean;
+  readonly shownRefund: number;
+  readonly hasOcAmpLabel: boolean;
+  readonly hasAftershockLabel: boolean;
+}
+
+/**
+ * Pure battlefield reticle label/color resolver shared by `BattleScene.drawUltPreviewReticles`
+ * and unit tests so timing warnings (`isEarly`, `isGateOuterWarn`, `mut_crossfire_tempo` break/tax)
+ * stay 100% consistent with `hud.ts` and `engine.ts`.
+ */
+export function formatUltReticleDisplay(input: UltReticleDisplayInput): UltReticleDisplayOutput {
+  const { hotkeyLabel, heroName, palCss, preview, tactics, crossfire, rawOcAmpPct, lostOc, mirrorShare } =
+    input;
+  const isInterrupt = tactics.willInterruptBoss;
+  const isConflict = Boolean(preview.ultConflict);
+  const isEarly = preview.grade === 'early';
+  const isPerfect = preview.grade === 'perfect' && !isConflict;
+  const isChargeShatter = !isInterrupt && tactics.willBreakCharge;
+  const isComboPerfect = !isInterrupt && !isChargeShatter && isPerfect && tactics.isComboPayoff;
+  const isCrossfireRelay =
+    !isInterrupt && !isChargeShatter && !isComboPerfect && crossfire.state === 'relay';
+  const isCrossfireSameRefresh =
+    !isInterrupt && !isChargeShatter && !isComboPerfect && crossfire.state === 'refresh_same';
+  const isCrossfireBreak = !isConflict && crossfire.state === 'break' && crossfire.willClearOpenWindow;
+  const isCrossfireNonPerfectTax =
+    !isConflict && !isEarly && crossfire.state === 'break' && !crossfire.willClearOpenWindow;
+  const isRegularPerfect =
+    !isInterrupt && !isChargeShatter && !isComboPerfect && !isCrossfireRelay && isPerfect;
+  const isSetupPrime =
+    !isInterrupt &&
+    !isChargeShatter &&
+    !isComboPerfect &&
+    !isCrossfireRelay &&
+    !isRegularPerfect &&
+    !isCrossfireBreak &&
+    tactics.isSetupPrime;
+
+  const ocAmpPct = !isConflict && !isEarly ? rawOcAmpPct : 0;
+  const isExecPayoff = !isConflict && !isEarly && tactics.hasExecWindowMut && tactics.execHits > 0;
+  const isShellWarn =
+    !isConflict &&
+    !isEarly &&
+    !isInterrupt &&
+    !isChargeShatter &&
+    !isComboPerfect &&
+    !isCrossfireRelay &&
+    !isSetupPrime &&
+    tactics.hasExecWindowMut &&
+    tactics.execHits === 0 &&
+    tactics.shellHits > 0;
+  const isGateInnerPayoff =
+    !isConflict && !isEarly && tactics.hasGateCrescendoMut && tactics.gateInnerHits > 0;
+  const isGateInnerShatter = isGateInnerPayoff && tactics.gateInnerShieldedHits > 0;
+  const isGateOuterWarn =
+    !isConflict &&
+    !isEarly &&
+    !isInterrupt &&
+    !isChargeShatter &&
+    tactics.hasGateCrescendoMut &&
+    tactics.gateInnerHits === 0 &&
+    tactics.gateOuterHits > 0 &&
+    (tactics.gateMidHits === 0 || tactics.gateOuterHits > tactics.gateMidHits);
+  const isClutchSave =
+    isRegularPerfect &&
+    !isExecPayoff &&
+    !isShellWarn &&
+    !isGateInnerPayoff &&
+    !isGateOuterWarn &&
+    !isCrossfireSameRefresh &&
+    preview.maxDangerRatio >= LEAK_DANGER_RATIO &&
+    preview.hitCount <= 2;
+
+  const liveRefund = crossfire.liveRefundEnergy;
+  const shownRefund = !isConflict && !isEarly && liveRefund >= 15 ? liveRefund : 0;
+  const hasOcAmpLabel = ocAmpPct >= 6;
+  const hasAftershockLabel = !isConflict && !isEarly && tactics.willTriggerAftershock;
+  let payoffSuffix = '';
+  if ((isConflict || isEarly) && lostOc > 0) {
+    payoffSuffix = ` · ⚠失+${lostOc}蓄势能${rawOcAmpPct >= 6 ? `(+${rawOcAmpPct}%伤)` : ''}`;
+    if ((isConflict || isChargeShatter) && crossfire.state === 'break' && crossfire.willClearOpenWindow) {
+      payoffSuffix += ' · 断交锋窗(-15%)';
+    }
+  } else if (isConflict && crossfire.state === 'break' && crossfire.willClearOpenWindow) {
+    payoffSuffix = ' · 断交锋窗(-15%)';
+  } else {
+    if (isChargeShatter && isCrossfireBreak) {
+      payoffSuffix = ' · 断交锋窗(-15%)';
+    } else if (crossfire.state === 'relay') {
+      payoffSuffix = shownRefund >= 15 ? ' · +22%/速+12%' : ' · +22%/+10能/速+12%';
+    }
+    if (shownRefund >= 15) {
+      payoffSuffix += ` · 返${shownRefund}能`;
+    }
+    if (isGateInnerShatter) {
+      payoffSuffix += ' · ≥60% 1.5×盾';
+    } else if (isGateInnerPayoff) {
+      payoffSuffix += ' · ≥60% +20%';
+    }
+    if (isCrossfireNonPerfectTax && (isGateInnerPayoff || isExecPayoff)) {
+      payoffSuffix += ' · 非绝机-15%';
+    }
+    if (hasOcAmpLabel) {
+      payoffSuffix += payoffSuffix ? ` +${ocAmpPct}%蓄` : ` · +${ocAmpPct}%蓄`;
+    }
+    if (hasAftershockLabel) {
+      payoffSuffix += payoffSuffix ? ' ⚡震波' : ' · ⚡震波';
+    }
+    if (mirrorShare) {
+      payoffSuffix += ` ⇄#${mirrorShare.partnerHotkey}+${mirrorShare.ultEnergyShare}能`;
+    }
+  }
+  const baseLabelText = isInterrupt
+    ? `[${hotkeyLabel}] ${heroName} · ⚡ 破招打断! ×${preview.hitCount}`
+    : isChargeShatter
+      ? `[${hotkeyLabel}] ${heroName} · ${isPerfect ? '⚡断冲绝机' : '⚡断冲'} ×${preview.hitCount}`
+      : isComboPerfect
+        ? `[${hotkeyLabel}] ${heroName} · ✦ 连招绝机 ×${preview.hitCount}`
+        : isCrossfireRelay
+          ? `[${hotkeyLabel}] ${heroName} · ⇄ 接力绝机 ×${preview.hitCount}`
+          : isRegularPerfect
+            ? `[${hotkeyLabel}] ${heroName} · ${isCrossfireSameRefresh ? '破阵绝机(同将续窗)' : isGateInnerShatter ? '★临关碎盾' : isGateInnerPayoff ? '★临关绝斩' : isExecPayoff ? '★斩势绝机' : isGateOuterWarn ? '破阵绝机(前段-20%)' : isShellWarn ? '破阵绝机(硬壳)' : isClutchSave ? '★救关绝机' : '破阵绝机'} ×${preview.hitCount}`
+            : isCrossfireBreak
+              ? isEarly
+                ? `[${hotkeyLabel}] ${heroName} · ⚠等聚怪·断窗(-15%) ×${preview.hitCount}`
+                : `[${hotkeyLabel}] ${heroName} · ⚠断交锋窗(-15%) ×${preview.hitCount}`
+              : isSetupPrime
+                ? `[${hotkeyLabel}] ${heroName} · ${isGateOuterWarn ? '◇先手(前段-20%)' : '◇先手起手'} ×${preview.hitCount}`
+                : isGateInnerPayoff
+                  ? `[${hotkeyLabel}] ${heroName} · ${isGateInnerShatter ? '⚔临关碎盾' : '⚔临关+20%'} ×${preview.hitCount}`
+                  : isExecPayoff
+                    ? `[${hotkeyLabel}] ${heroName} · ⚔斩势 ×${preview.hitCount}`
+                    : isGateOuterWarn
+                      ? `[${hotkeyLabel}] ${heroName} · ⚠前段-20% ×${preview.hitCount}`
+                      : isShellWarn
+                        ? `[${hotkeyLabel}] ${heroName} · ⚠硬壳 ×${preview.hitCount}`
+                        : isConflict
+                          ? `[${hotkeyLabel}] ${heroName} · 灵脉冲突 ×${preview.hitCount}`
+                          : isEarly
+                            ? `[${hotkeyLabel}] ${heroName} · 等聚怪(现×${preview.hitCount})·早放降伤`
+                            : crossfire.state === 'break'
+                              ? `[${hotkeyLabel}] ${heroName} · ⚠非绝机-15% ×${preview.hitCount}`
+                              : `[${hotkeyLabel}] ${heroName} · 常规 ×${preview.hitCount}`;
+  const labelText = `${baseLabelText}${payoffSuffix}`;
+
+  const labelColor = isInterrupt
+    ? '#b81d18'
+    : isChargeShatter
+      ? isCrossfireBreak
+        ? '#9e2d1b'
+        : '#b84a00'
+      : isComboPerfect || isCrossfireRelay
+        ? '#0e6b6d'
+        : isRegularPerfect && (isExecPayoff || isGateInnerPayoff)
+          ? '#b83d14'
+          : isRegularPerfect
+            ? '#8c5400'
+            : isCrossfireBreak
+              ? '#9e2d1b'
+              : isSetupPrime
+                ? '#146d6b'
+                : isExecPayoff || isGateInnerPayoff
+                  ? '#b83d14'
+                  : isShellWarn || isGateOuterWarn
+                    ? '#8a5d1c'
+                    : isConflict || isEarly
+                      ? lostOc > 0
+                        ? '#9e2d1b'
+                        : '#6e6559'
+                      : crossfire.state === 'break'
+                        ? '#8a4a24'
+                        : palCss;
+
+  return {
+    labelText,
+    labelColor,
+    isGateInnerPayoff,
+    isGateInnerShatter,
+    isGateOuterWarn,
+    isExecPayoff,
+    isShellWarn,
+    isClutchSave,
+    shownRefund,
+    hasOcAmpLabel,
+    hasAftershockLabel,
+  };
 }
 
 /**

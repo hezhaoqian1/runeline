@@ -26,6 +26,7 @@ import {
   describeSlotMirrorLink,
   evaluateLiveCrossfireUltState,
   evaluateLiveUltTactics,
+  formatUltReticleDisplay,
   getMirrorCordControlOffset,
   getTerrainResonanceExtraRatio,
   getUpcomingWaveTerrainMask,
@@ -201,6 +202,13 @@ export class BattleScene extends Phaser.Scene {
   private prevCrossfireWindowTimer = 0;
   private prevCrossfireLastHeroId: HeroId | null = null;
   private prevCrossfireTick = 0;
+  private readonly reusableCrossfireCtx: { windowTimer: number; lastHeroId: HeroId | null } = {
+    windowTimer: 0,
+    lastHeroId: null,
+  };
+  private lastMirrorShareSlot = -1;
+  private lastMirrorShareTick = -1;
+  private lastMirrorShareResult: ReturnType<typeof describeSlotMirrorLink> = null;
   private mirrorLinkGraphics!: Phaser.GameObjects.Graphics;
   private rangeGraphics!: Phaser.GameObjects.Graphics;
   private zoneGraphics!: Phaser.GameObjects.Graphics;
@@ -315,6 +323,9 @@ export class BattleScene extends Phaser.Scene {
     this.prevCrossfireWindowTimer = 0;
     this.prevCrossfireLastHeroId = null;
     this.prevCrossfireTick = 0;
+    this.lastMirrorShareSlot = -1;
+    this.lastMirrorShareTick = -1;
+    this.lastMirrorShareResult = null;
 
     this.mirrorLinkGraphics = this.add.graphics().setDepth(15);
     this.rangeGraphics = this.add.graphics().setDepth(18);
@@ -528,6 +539,9 @@ export class BattleScene extends Phaser.Scene {
       this.prevCrossfireWindowTimer = 0;
       this.prevCrossfireLastHeroId = null;
       this.prevCrossfireTick = 0;
+      this.lastMirrorShareSlot = -1;
+      this.lastMirrorShareTick = -1;
+      this.lastMirrorShareResult = null;
       this.slotImages = [];
       this.slotHotkeyTexts = [];
       this.mapStaticObjects = [];
@@ -617,6 +631,9 @@ export class BattleScene extends Phaser.Scene {
     this.prevCrossfireWindowTimer = 0;
     this.prevCrossfireLastHeroId = null;
     this.prevCrossfireTick = 0;
+    this.lastMirrorShareSlot = -1;
+    this.lastMirrorShareTick = -1;
+    this.lastMirrorShareResult = null;
     if (this.mirrorLinkGraphics && this.mirrorLinkGraphics.scene) {
       this.mirrorLinkGraphics.clear();
     }
@@ -2641,12 +2658,12 @@ export class BattleScene extends Phaser.Scene {
 
     // Show hovered/selected ready hero preview first; otherwise spotlight Boss interrupt > ⚡断冲 > combo > ⇄连阵接力 > 绝机 > ◇起手!
     const focusSlot = this.hoveredSlot ?? this.selectedSlot;
-    const crossfireCtx = snapshot.weeklyMutators.includes('mut_crossfire_tempo')
-      ? {
-          windowTimer: snapshot.mutCrossfireWindowTimer ?? 0,
-          lastHeroId: snapshot.mutCrossfireLastHeroId ?? null,
-        }
-      : null;
+    let crossfireCtx: { windowTimer: number; lastHeroId: HeroId | null } | null = null;
+    if (snapshot.weeklyMutators.includes('mut_crossfire_tempo')) {
+      this.reusableCrossfireCtx.windowTimer = snapshot.mutCrossfireWindowTimer ?? 0;
+      this.reusableCrossfireCtx.lastHeroId = snapshot.mutCrossfireLastHeroId ?? null;
+      crossfireCtx = this.reusableCrossfireCtx;
+    }
     const previewSlot = pickSpotlightUltSlot(
       ultPreviews,
       focusSlot,
@@ -2669,7 +2686,9 @@ export class BattleScene extends Phaser.Scene {
     const def = HERO_DEFS[hero.id];
     const pal = RUNE_PALETTE[def.color];
     const tactics = ultTactics?.[previewSlot] ?? evaluateLiveUltTactics(snapshot, preview);
-    const crossfire = evaluateLiveCrossfireUltState(snapshot, preview);
+    const crossfire = tactics.hasCrossfireMut
+      ? evaluateLiveCrossfireUltState(snapshot, preview)
+      : tactics.crossfire;
     const isInterrupt = tactics.willInterruptBoss;
     const isConflict = Boolean(preview.ultConflict);
     const isEarly = preview.grade === 'early';
@@ -2677,8 +2696,6 @@ export class BattleScene extends Phaser.Scene {
     const isChargeShatter = !isInterrupt && tactics.willBreakCharge;
     const isComboPerfect = !isInterrupt && !isChargeShatter && isPerfect && tactics.isComboPayoff;
     const isCrossfireRelay = !isInterrupt && !isChargeShatter && !isComboPerfect && crossfire.state === 'relay';
-    const isCrossfireSameRefresh =
-      !isInterrupt && !isChargeShatter && !isComboPerfect && crossfire.state === 'refresh_same';
     const isCrossfireBreak = !isConflict && crossfire.state === 'break' && crossfire.willClearOpenWindow;
     const isRegularPerfect =
       !isInterrupt && !isChargeShatter && !isComboPerfect && !isCrossfireRelay && isPerfect;
@@ -2817,133 +2834,41 @@ export class BattleScene extends Phaser.Scene {
     const rawOcAmpPct = slotHero
       ? computeOverchargeBonusPct(snapshot, Math.max(0, slotHero.energy - slotHero.maxEnergy))
       : 0;
-    const ocAmpPct = !isConflict && !isEarly ? rawOcAmpPct : 0;
     const lostOc =
       slotHero && (isConflict || isEarly) ? computeForfeitedOverchargeEnergy(slotHero) : 0;
-    const isExecPayoff = !isConflict && !isEarly && tactics.hasExecWindowMut && tactics.execHits > 0;
-    const isShellWarn =
-      !isConflict &&
-      !isEarly &&
-      !isInterrupt &&
-      !isChargeShatter &&
-      !isComboPerfect &&
-      !isCrossfireRelay &&
-      !isSetupPrime &&
-      tactics.hasExecWindowMut &&
-      tactics.execHits === 0 &&
-      tactics.shellHits > 0;
-    const isGateInnerPayoff =
-      !isConflict && !isEarly && tactics.hasGateCrescendoMut && tactics.gateInnerHits > 0;
-    const isGateInnerShatter = isGateInnerPayoff && tactics.gateInnerShieldedHits > 0;
-    const isGateOuterWarn =
-      !isConflict &&
-      !isInterrupt &&
-      !isChargeShatter &&
-      tactics.hasGateCrescendoMut &&
-      tactics.gateInnerHits === 0 &&
-      tactics.gateOuterHits > 0 &&
-      (tactics.gateMidHits === 0 || tactics.gateOuterHits > tactics.gateMidHits);
-    const isClutchSave =
-      isRegularPerfect &&
-      !isExecPayoff &&
-      !isShellWarn &&
-      !isGateInnerPayoff &&
-      !isGateOuterWarn &&
-      !isCrossfireSameRefresh &&
-      preview.maxDangerRatio >= LEAK_DANGER_RATIO &&
-      preview.hitCount <= 2;
-    const mirrorShare =
-      isPerfect && !isConflict ? describeSlotMirrorLink(snapshot, previewSlot) : null;
-    const liveRefund = crossfire.liveRefundEnergy;
-    const shownRefund = !isConflict && !isEarly && liveRefund >= 15 ? liveRefund : 0;
-    const hasOcAmpLabel = ocAmpPct >= 6;
-    const hasAftershockLabel = !isConflict && !isEarly && tactics.willTriggerAftershock;
-    let payoffSuffix = '';
-    if ((isConflict || isEarly) && lostOc > 0) {
-      payoffSuffix = ` · ⚠失+${lostOc}蓄势能${rawOcAmpPct >= 6 ? `(+${rawOcAmpPct}%伤)` : ''}`;
-      if (isConflict && crossfire.state === 'break' && crossfire.willClearOpenWindow) {
-        payoffSuffix += ' · 断交锋窗(-15%)';
+    let mirrorShare: ReturnType<typeof describeSlotMirrorLink> = null;
+    if (isPerfect && !isConflict && snapshot.mapId === 'mirror_crossing') {
+      if (previewSlot !== this.lastMirrorShareSlot || snapshot.tick !== this.lastMirrorShareTick) {
+        this.lastMirrorShareSlot = previewSlot;
+        this.lastMirrorShareTick = snapshot.tick;
+        this.lastMirrorShareResult = describeSlotMirrorLink(snapshot, previewSlot);
       }
-    } else if (isConflict && crossfire.state === 'break' && crossfire.willClearOpenWindow) {
-      payoffSuffix = ' · 断交锋窗(-15%)';
-    } else {
-      if (crossfire.state === 'relay') {
-        payoffSuffix = shownRefund >= 15 ? ' · +22%/速+12%' : ' · +22%/+10能/速+12%';
-      }
-      if (shownRefund >= 15) {
-        payoffSuffix += ` · 返${shownRefund}能`;
-      }
-      if (isGateInnerShatter) {
-        payoffSuffix += ' · ≥60% 1.5×盾';
-      } else if (isGateInnerPayoff) {
-        payoffSuffix += ' · ≥60% +20%';
-      }
-      if (hasOcAmpLabel) {
-        payoffSuffix += payoffSuffix ? ` +${ocAmpPct}%蓄` : ` · +${ocAmpPct}%蓄`;
-      }
-      if (hasAftershockLabel) {
-        payoffSuffix += payoffSuffix ? ' ⚡震波' : ' · ⚡震波';
-      }
-      if (mirrorShare) {
-        payoffSuffix += ` ⇄#${mirrorShare.partnerHotkey}+${mirrorShare.ultEnergyShare}能`;
-      }
+      mirrorShare = this.lastMirrorShareResult;
     }
-    const baseLabelText = isInterrupt
-      ? `[${hotkeyLabel}] ${def.name} · ⚡ 破招打断! ×${preview.hitCount}`
-      : isChargeShatter
-        ? `[${hotkeyLabel}] ${def.name} · ${isPerfect ? '⚡断冲绝机' : '⚡断冲'} ×${preview.hitCount}`
-        : isComboPerfect
-          ? `[${hotkeyLabel}] ${def.name} · ✦ 连招绝机 ×${preview.hitCount}`
-          : isCrossfireRelay
-            ? `[${hotkeyLabel}] ${def.name} · ⇄ 接力绝机 ×${preview.hitCount}`
-            : isRegularPerfect
-              ? `[${hotkeyLabel}] ${def.name} · ${isCrossfireSameRefresh ? '破阵绝机(同将续窗)' : isGateInnerShatter ? '★临关碎盾' : isGateInnerPayoff ? '★临关绝斩' : isExecPayoff ? '★斩势绝机' : isGateOuterWarn ? '破阵绝机(前段-20%)' : isShellWarn ? '破阵绝机(硬壳)' : isClutchSave ? '★救关绝机' : '破阵绝机'} ×${preview.hitCount}`
-              : isCrossfireBreak
-                ? `[${hotkeyLabel}] ${def.name} · ⚠断交锋窗(-15%) ×${preview.hitCount}`
-                : isSetupPrime
-                  ? `[${hotkeyLabel}] ${def.name} · ${isGateOuterWarn ? '◇先手(前段-20%)' : '◇先手起手'} ×${preview.hitCount}`
-                  : isGateInnerPayoff
-                    ? `[${hotkeyLabel}] ${def.name} · ${isGateInnerShatter ? '⚔临关碎盾' : '⚔临关+20%'} ×${preview.hitCount}`
-                    : isExecPayoff
-                      ? `[${hotkeyLabel}] ${def.name} · ⚔斩势 ×${preview.hitCount}`
-                      : isGateOuterWarn
-                        ? `[${hotkeyLabel}] ${def.name} · ⚠前段-20% ×${preview.hitCount}`
-                        : isShellWarn
-                          ? `[${hotkeyLabel}] ${def.name} · ⚠硬壳 ×${preview.hitCount}`
-                          : isConflict
-                            ? `[${hotkeyLabel}] ${def.name} · 灵脉冲突 ×${preview.hitCount}`
-                            : isEarly
-                              ? `[${hotkeyLabel}] ${def.name} · 等聚怪(现×${preview.hitCount})·早放降伤`
-                              : crossfire.state === 'break'
-                                ? `[${hotkeyLabel}] ${def.name} · ⚠非绝机-15% ×${preview.hitCount}`
-                                : `[${hotkeyLabel}] ${def.name} · 常规 ×${preview.hitCount}`;
-    const labelText = `${baseLabelText}${payoffSuffix}`;
-
-    const labelColor = isInterrupt
-      ? '#b81d18'
-      : isChargeShatter
-        ? '#b84a00'
-        : isComboPerfect || isCrossfireRelay
-          ? '#0e6b6d'
-          : isRegularPerfect && (isExecPayoff || isGateInnerPayoff)
-            ? '#b83d14'
-            : isRegularPerfect
-              ? '#8c5400'
-              : isCrossfireBreak
-                ? '#9e2d1b'
-                : isSetupPrime
-                  ? '#146d6b'
-                  : isExecPayoff || isGateInnerPayoff
-                    ? '#b83d14'
-                    : isShellWarn || isGateOuterWarn
-                      ? '#8a5d1c'
-                      : isConflict || isEarly
-                        ? lostOc > 0
-                          ? '#9e2d1b'
-                          : '#6e6559'
-                        : crossfire.state === 'break'
-                          ? '#8a4a24'
-                          : pal.css;
+    const reticleDisp = formatUltReticleDisplay({
+      hotkeyLabel,
+      heroName: def.name,
+      palCss: pal.css,
+      preview,
+      tactics,
+      crossfire,
+      rawOcAmpPct,
+      lostOc,
+      mirrorShare,
+    });
+    const {
+      labelText,
+      labelColor,
+      isGateInnerPayoff,
+      isGateInnerShatter,
+      isGateOuterWarn,
+      isExecPayoff,
+      isShellWarn,
+      isClutchSave,
+      shownRefund,
+      hasOcAmpLabel,
+      hasAftershockLabel,
+    } = reticleDisp;
     const metaKey = `${previewSlot}|${hotkeyLabel}|${preview.grade}|${isInterrupt ? 1 : 0}|${isComboPerfect ? 1 : 0}|${crossfire.state}:${crossfire.willClearOpenWindow ? 1 : 0}|${isConflict ? 1 : 0}|${isChargeShatter ? 1 : 0}|${isSetupPrime ? 1 : 0}|${isExecPayoff ? 1 : 0}|${isShellWarn ? 1 : 0}|${isGateInnerPayoff ? 1 : 0}:${isGateInnerShatter ? 1 : 0}:${isGateOuterWarn ? 1 : 0}|${isClutchSave ? 1 : 0}|${hasAftershockLabel ? 1 : 0}|${shownRefund}|${hasOcAmpLabel ? 1 : 0}|${lostOc}|${mirrorShare?.ultEnergyShare ?? 0}`;
     const metaChanged = metaKey !== this.lastReticleMetaKey;
     const minReticleUploadGap = snapshot.enemies.length > 60 ? 0.25 : 0.12;

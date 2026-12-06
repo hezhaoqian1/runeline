@@ -2248,7 +2248,9 @@ export class HudController {
                 : tactics?.willInterruptBoss
                   ? '⚡破招'
                   : tactics?.willBreakCharge
-                    ? '⚡断冲'
+                    ? cf?.state === 'break' && cf.willClearOpenWindow
+                      ? '⚡断冲·断窗'
+                      : '⚡断冲'
                     : p?.grade === 'perfect' && tactics?.isComboPayoff
                       ? '✦连招'
                       : cf?.state === 'relay'
@@ -2716,20 +2718,7 @@ export class HudController {
     }
 
     const hasBench = snapshot.bench.length > 0;
-    const deployedSig = snapshot.heroes.map((h) => `${h.id}@${h.terrain[0]}`).join(',');
-    const benchSig = snapshot.bench.map((b) => b.id).join(',');
-    const key = [
-      snapshot.puzzleId ?? '',
-      snapshot.wave,
-      snapshot.totalWaves,
-      snapshot.endlessMode ? 1 : 0,
-      snapshot.difficulty,
-      snapshot.endlessAffixes.join(','),
-      snapshot.weeklyMutators.join(','),
-      hasBench ? 1 : 0,
-      deployedSig,
-      benchSig,
-    ].join('|');
+    const key = buildPrepWaveIntelCacheKey(snapshot);
     if (key === this.lastPrepWaveIntelKey) return;
     this.lastPrepWaveIntelKey = key;
 
@@ -3923,11 +3912,19 @@ export class HudController {
             refs.statusEl.title = '首领破招且同步触发连阵交锋接力（+22%伤 / +10返能 / 全队3s+12%攻速）';
           }
         } else if (willBreakCharge) {
-          refs.statusEl.className = 'ready-badge charge-break';
+          refs.statusEl.className = isCrossfireBreakWindow
+            ? 'ready-badge crossfire-break'
+            : 'ready-badge charge-break';
           refs.statusEl.textContent =
             preview.grade === 'perfect'
               ? `⚡断冲绝机 ×${preview.hitCount}`
-              : `⚡断冲 ×${preview.hitCount}`;
+              : isCrossfireBreakWindow
+                ? `⚡断冲·断窗 ×${preview.hitCount}`
+                : `⚡断冲 ×${preview.hitCount}`;
+          if (isCrossfireBreakWindow) {
+            refs.statusEl.title =
+              '可打断冲阵角魅，但非破阵绝机将吃连阵交锋 -15% 并清空当前 4.5s 接力窗';
+          }
         } else if (isComboPerfect) {
           refs.statusEl.className = 'ready-badge combo';
           refs.statusEl.textContent = resonanceActive
@@ -4004,15 +4001,26 @@ export class HudController {
         } else if (isGateInnerPayoff) {
           refs.statusEl.className = 'ready-badge exec';
           refs.statusEl.textContent = isGateInnerShatter
-            ? `⚔临关碎盾 ×${preview.hitCount}`
-            : `⚔临关+20% ×${preview.hitCount}`;
+            ? isCrossfireNonPerfectTax
+              ? `⚔临关碎盾(-15%) ×${preview.hitCount}`
+              : `⚔临关碎盾 ×${preview.hitCount}`
+            : isCrossfireNonPerfectTax
+              ? `⚔临关(-15%) ×${preview.hitCount}`
+              : `⚔临关+20% ×${preview.hitCount}`;
+          const cfTaxSuffix = isCrossfireNonPerfectTax
+            ? '（注意：连阵交锋非绝机直伤另乘 -15%，等破阵绝机收益更高）'
+            : '';
           refs.statusEl.title = isGateInnerShatter
-            ? '临关绝斩：命中 ≥60% 后段带盾目标，享 +20% 直伤 × 1.25× 碎盾（合计 1.50× 碎盾）！'
-            : '临关绝斩：命中 ≥60% 后段伏斩区，享 +20% 直伤增幅！';
+            ? `临关绝斩：命中 ≥60% 后段带盾目标，享 +20% 直伤 × 1.25× 碎盾（合计 1.50× 碎盾）！${cfTaxSuffix}`
+            : `临关绝斩：命中 ≥60% 后段伏斩区，享 +20% 直伤增幅！${cfTaxSuffix}`;
         } else if (isExecPayoff) {
           refs.statusEl.className = 'ready-badge exec';
-          refs.statusEl.textContent = `⚔斩势 ×${preview.hitCount}`;
-          refs.statusEl.title = '破壳斩势：命中 ≤45% 血目标，大招享受高额斩势增伤！';
+          refs.statusEl.textContent = isCrossfireNonPerfectTax
+            ? `⚔斩势(-15%) ×${preview.hitCount}`
+            : `⚔斩势 ×${preview.hitCount}`;
+          refs.statusEl.title = isCrossfireNonPerfectTax
+            ? '破壳斩势：命中 ≤45% 血目标，但连阵交锋非绝机直伤另乘 -15%，等破阵绝机收益更高'
+            : '破壳斩势：命中 ≤45% 血目标，大招享受高额斩势增伤！';
         } else if (isGateOuterWarn && preview.grade !== 'early') {
           refs.statusEl.className = 'ready-badge shell-warn';
           refs.statusEl.textContent = `⚠前段-20% ×${preview.hitCount}`;
@@ -5383,6 +5391,32 @@ export function shouldShowWelcomeModal(params: {
 
 export function formatPuzzleModalTitle(): string {
   return `残局演武 · ${ALL_PUZZLE_IDS.length} 关战术破阵录`;
+}
+
+/**
+ * Cache key for `renderPrepWaveIntel` — includes `mapId`, `slotIndex`, and rounded `effectiveRange`
+ * so repositioning between same-terrain slots (e.g., outer `<42%` choke -> inner `>=60%` choke under
+ * `mut_gate_crescendo`, or `mirror_crossing` shared highland range) always refreshes prep warnings.
+ */
+export function buildPrepWaveIntelCacheKey(snapshot: SimSnapshot): string {
+  const hasBench = snapshot.bench.length > 0;
+  const deployedSig = snapshot.heroes
+    .map((h) => `${h.slotIndex}:${h.id}@${h.terrain[0]}:${Math.round(h.effectiveRange)}`)
+    .join(',');
+  const benchSig = snapshot.bench.map((b) => b.id).join(',');
+  return [
+    snapshot.mapId,
+    snapshot.puzzleId ?? '',
+    snapshot.wave,
+    snapshot.totalWaves,
+    snapshot.endlessMode ? 1 : 0,
+    snapshot.difficulty,
+    snapshot.endlessAffixes.join(','),
+    snapshot.weeklyMutators.join(','),
+    hasBench ? 1 : 0,
+    deployedSig,
+    benchSig,
+  ].join('|');
 }
 
 export function resolveWeeklyRuleStripLabel(params: {

@@ -2422,9 +2422,15 @@ function computeRewardFitTag(
   if (impact.tone === 'warn') {
     if (choice.kind === 'hero') {
       const hasEmptySlot = snapshot.slots.some((s) => s === null);
-      return hasEmptySlot
+      if (!hasEmptySlot) {
+        return { label: '⚠ 入备战席', tone: 'warn' };
+      }
+      const alreadyOnBoard = Boolean(
+        choice.heroId && snapshot.heroes.some((h) => h.id === choice.heroId),
+      );
+      return alreadyOnBoard
         ? { label: '⚠ 同名凑星', tone: 'warn' }
-        : { label: '⚠ 入备战席', tone: 'warn' };
+        : { label: '⚠ 绝配已满', tone: 'warn' };
     }
     if (choice.kind === 'pact') {
       if (choice.pactId === 'pact_frost_shatter') {
