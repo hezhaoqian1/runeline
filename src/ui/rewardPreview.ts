@@ -1212,7 +1212,11 @@ export function pickRecommendedReward(
     } else if (c.kind === 'rune' && c.runeId && impact.tone === 'good') {
       const rarity = RUNE_DEFS[c.runeId].rarity;
       const isSatPayoff = energySat.saturated && ASCENSION_SATURATION_PAYOFF_RUNES.has(c.runeId);
-      score = (rarity === 'epic' ? 56 : rarity === 'rare' ? 46 : 34) + (isSatPayoff ? 6 : 0);
+      const isSatCountedEnergy = energySat.saturated && ASCENSION_ENERGY_COUNTED_RUNES.has(c.runeId);
+      score =
+        (rarity === 'epic' ? 56 : rarity === 'rare' ? 46 : 34) +
+        (isSatPayoff ? 14 : 0) -
+        (isSatCountedEnergy ? 12 : 0);
       if (impact.text.includes('下波含') || impact.text.includes('下波首领')) {
         reason = '克制下波';
       } else if (isSatPayoff) {
@@ -1734,7 +1738,11 @@ function computeRewardImpactCore(choice: RewardChoice, snapshot: SimSnapshot): R
       }
       return {
         text: parts.join(' · '),
-        tone: (fullHpOnly && !eff.grantRerolls) || (shieldNoGainWarn && !eff.grantRerolls && !eff.nearGateDamageMult) ? 'warn' : 'good',
+        tone:
+          (fullHpOnly && !eff.grantRerolls && !eff.nearGateDamageMult) ||
+          (shieldNoGainWarn && !eff.grantRerolls && !eff.nearGateDamageMult)
+            ? 'warn'
+            : 'good',
       };
     }
 
@@ -2652,7 +2660,7 @@ function computeRewardFitTag(
       if (runeId === 'rune_blood_pact') {
         return { label: '⚠ 未达血线', tone: 'warn' };
       }
-      if (runeId === 'rune_jade_repair' || runeId === 'rune_vanguard_oath') {
+      if (runeId === 'rune_jade_repair') {
         if (
           !impact.text.includes('满血') &&
           (impact.text.includes('背水破釜') || impact.text.includes('已达上限'))
