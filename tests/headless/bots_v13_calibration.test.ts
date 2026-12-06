@@ -1,0 +1,434 @@
+import { describe, expect, it } from 'vitest';
+import {
+  PUZZLE_TRIAL_DEFS,
+  RUNE_DEFS,
+  RunelineSim,
+  TICK_RATE,
+  type RewardChoice,
+  type SimSnapshot,
+  type UltPreview,
+} from '../../src/sim';
+import {
+  ALL_ARCHETYPE_IDS,
+  BUILD_ARCHETYPES,
+  decideAndCastUlt,
+  runSingleSimulation,
+  scoreRewardChoice,
+  scoreRuneForArchetype,
+} from '../../src/headless';
+
+function makeHeroChoice(
+  heroId: RewardChoice['heroId'],
+  willStarUp: 2 | 3 | null = null,
+  activatesTier: 0 | 2 | 4 | 6 = 0,
+  tag: '焰' | '霜' | '锋' | '盾' | '星' | '影' = '焰',
+): RewardChoice {
+  return {
+    index: 0,
+    kind: 'hero',
+    heroId,
+    title: String(heroId),
+    badge: 'test',
+    color: 'vermilion',
+    headline: 'test',
+    subline: 'test',
+    willStarUp,
+    synergyDeltas:
+      activatesTier > 0
+        ? [
+            {
+              tag,
+              fromCount: activatesTier - 1,
+              toCount: activatesTier,
+              activatesTier,
+              missingForNext: 0,
+            },
+          ]
+        : [],
+  };
+}
+
+function makeRuneChoice(runeId: NonNullable<RewardChoice['runeId']>): RewardChoice {
+  const def = RUNE_DEFS[runeId];
+  return {
+    index: 1,
+    kind: 'rune',
+    runeId,
+    title: def.name,
+    badge: def.rarity,
+    color: def.color,
+    headline: def.shortEffect,
+    subline: def.desc,
+    willStarUp: null,
+    synergyDeltas: [],
+  };
+}
+
+describe('Block 32: v13 Headless Bot Calibration (Frost/Bastion Boss DPS, Rune-Economy Guard, Boss Interrupt Reserve)', () => {
+  it('equips frost_shatter and bastion_guard with core Boss DPS runes without duplicate entries or losing low-HP heal instinct', () => {
+    const baseSnap = new RunelineSim(320101, {
+      mapId: 'qingya_trail',
+      waveSet: 'm1_full',
+      difficulty: 'normal',
+      enableDraft: false,
+      starterHeroes: ['jinge', 'linyan', 'bingzhang', 'xuanpan'],
+    }).getSnapshot();
+
+    // Every archetype's preferredRunes has zero duplicates and stays >= rarityFloor + 4 on baseline
+    for (const archId of ALL_ARCHETYPE_IDS) {
+      const arch = BUILD_ARCHETYPES[archId];
+      expect(new Set(arch.preferredRunes).size).toBe(arch.preferredRunes.length);
+      for (const runeId of arch.preferredRunes) {
+        const rarity = RUNE_DEFS[runeId].rarity;
+        const rarityFloor = rarity === 'epic' ? 19 : rarity === 'rare' ? 16 : 13;
+        expect(scoreRuneForArchetype(runeId, arch, baseSnap)).toBeGreaterThanOrEqual(
+          rarityFloor + 4,
+        );
+      }
+    }
+
+    // frost_shatter now includes Boss DPS / armor-pierce / crit runes while preserving frost signature priorities
+    const frostRunes = BUILD_ARCHETYPES.frost_shatter.preferredRunes;
+    expect(frostRunes).toContain('rune_ink_breaker');
+    expect(frostRunes).toContain('rune_boss_slayer');
+    expect(frostRunes).toContain('rune_crit_edge');
+    expect(frostRunes).toContain('rune_pierce_stone');
+    expect(frostRunes.indexOf('rune_shatter_chill')).toBeLessThan(
+      frostRunes.indexOf('rune_boss_slayer'),
+    );
+    expect(frostRunes.indexOf('rune_echo_reservoir')).toBeLessThan(
+      frostRunes.indexOf('rune_boss_slayer'),
+    );
+
+    // bastion_guard prioritizes Boss/ult scaling ahead of choke knockback and omits full-HP static rune_jade_repair bias
+    const bastion = BUILD_ARCHETYPES.bastion_guard;
+    expect(bastion.preferredRunes).not.toContain('rune_jade_repair');
+    expect(bastion.preferredRunes).toContain('rune_echo_reservoir');
+    expect(bastion.preferredRunes).toContain('rune_crit_edge');
+    expect(bastion.preferredRunes.indexOf('rune_perfect_echo')).toBeLessThan(
+      bastion.preferredRunes.indexOf('rune_choke_knock'),
+    );
+    expect(bastion.preferredRunes.indexOf('rune_ink_breaker')).toBeLessThan(
+      bastion.preferredRunes.indexOf('rune_choke_knock'),
+    );
+    expect(bastion.preferredRunes.indexOf('rune_boss_slayer')).toBeLessThan(
+      bastion.preferredRunes.indexOf('rune_choke_knock'),
+    );
+
+    // At full HP bastion_guard strictly prefers rune_boss_slayer over rune_jade_repair,
+    // while low HP (<=70%) still triggers the dynamic +16 clutch healing boost on rune_jade_repair!
+    const fullHpBossScore = scoreRuneForArchetype('rune_boss_slayer', bastion, baseSnap);
+    const fullHpHealScore = scoreRuneForArchetype('rune_jade_repair', bastion, baseSnap);
+    expect(fullHpBossScore).toBeGreaterThan(fullHpHealScore);
+
+    const lowHpSnap: SimSnapshot = { ...baseSnap, baseHp: 12, maxBaseHp: 20 };
+    const lowHpHealScore = scoreRuneForArchetype('rune_jade_repair', bastion, lowHpSnap);
+    expect(lowHpHealScore - fullHpHealScore).toBe(16);
+  });
+
+  it('prevents late-game rune starvation from dead bench hoarding while preserving early drafting, 3-star merges, and mut_ascendant_stars', () => {
+    const sim = new RunelineSim(320201, {
+      mapId: 'qingya_trail',
+      waveSet: 'm1_full',
+      difficulty: 'normal',
+      enableDraft: false,
+      starterHeroes: ['chizhu', 'chiwei', 'shuangzhu', 'luodun', 'chigang', 'jinsha', 'yanzhui', 'linyan'],
+    });
+    const base = sim.getSnapshot();
+    expect(base.heroes).toHaveLength(8);
+
+    const arch = BUILD_ARCHETYPES.flame_choke;
+    const runeChoice = makeRuneChoice('rune_boss_slayer');
+    const benchDupHero = makeHeroChoice('yanzhui', null, 0);
+    const tierActivatingHero = makeHeroChoice('yanzhui', null, 4, '焰');
+    const twoStarMergeHero = makeHeroChoice('yanzhui', 2, 0);
+    const threeStarMergeHero = makeHeroChoice('yanzhui', 3, 0);
+
+    // Severe rune starvation on Wave 20: 8 deployed heroes (5 already 2★), 2 unrelated bench copies, only 3 runes (expected=8, deficit=5 -> +16 catch-up!)
+    const starvedSnap: SimSnapshot = {
+      ...base,
+      wave: 20,
+      runes: ['rune_emblem_flame', 'rune_choke_furnace', 'rune_burn_spread'],
+      heroes: base.heroes.map((h, idx) => ({ ...h, star: idx < 5 ? 2 : 1 })),
+      bench: [
+        { instanceId: 901, id: 'moyu', star: 1 },
+        { instanceId: 902, id: 'xuanshu', star: 1 },
+      ],
+    };
+    const healthyBenchClearSnap: SimSnapshot = {
+      ...starvedSnap,
+      runes: [
+        'rune_emblem_flame',
+        'rune_choke_furnace',
+        'rune_burn_spread',
+        'rune_splash_edge',
+        'rune_cinder_oil',
+        'rune_wide_seal',
+        'rune_ult_power',
+        'rune_perfect_echo',
+      ],
+      bench: [],
+    };
+    const healthyBenchFullSnap: SimSnapshot = {
+      ...healthyBenchClearSnap,
+      bench: starvedSnap.bench,
+    };
+
+    // Core Epic rune gets +16 catch-up bonus when severely starved and cleanly beats dead bench duplicate
+    const starvedRuneScore = scoreRewardChoice(runeChoice, arch, starvedSnap);
+    const healthyRuneScore = scoreRewardChoice(runeChoice, arch, healthyBenchClearSnap);
+    expect(starvedRuneScore - healthyRuneScore).toBeCloseTo(16, 6);
+
+    const starvedBenchDupScore = scoreRewardChoice(benchDupHero, arch, starvedSnap);
+    const healthyBenchDupScore = scoreRewardChoice(benchDupHero, arch, healthyBenchClearSnap);
+    const healthyFullBenchDupScore = scoreRewardChoice(benchDupHero, arch, healthyBenchFullSnap);
+    expect(starvedBenchDupScore - healthyBenchDupScore).toBeCloseTo(-14, 6);
+    expect(healthyFullBenchDupScore - healthyBenchDupScore).toBeCloseTo(-8, 6);
+    expect(starvedRuneScore).toBeGreaterThan(starvedBenchDupScore);
+
+    // Synergy-tier-activating hero is NOT hit by the dead bench-clutter penalty
+    const starvedTierScore = scoreRewardChoice(tierActivatingHero, arch, starvedSnap);
+    const healthyTierScore = scoreRewardChoice(tierActivatingHero, arch, healthyBenchClearSnap);
+    expect(starvedTierScore).toBeCloseTo(healthyTierScore, 6);
+
+    // 2★ merge softens (+24 -> +8, delta -16) ONLY when >=5 2★ heroes exist & severely starved
+    // (at twoStarCount === 4 it preserves the full +24 carry merge bonus), while 3★ stays +28
+    const fourTwoStarSnap: SimSnapshot = {
+      ...starvedSnap,
+      heroes: base.heroes.map((h, idx) => ({ ...h, star: idx < 4 ? 2 : 1 })),
+    };
+    const healthyFourTwoStarSnap: SimSnapshot = {
+      ...healthyBenchClearSnap,
+      heroes: fourTwoStarSnap.heroes,
+    };
+    expect(scoreRewardChoice(twoStarMergeHero, arch, fourTwoStarSnap)).toBeCloseTo(
+      scoreRewardChoice(twoStarMergeHero, arch, healthyFourTwoStarSnap),
+      6,
+    );
+
+    const starved2StarScore = scoreRewardChoice(twoStarMergeHero, arch, starvedSnap);
+    const healthy2StarScore = scoreRewardChoice(twoStarMergeHero, arch, healthyBenchClearSnap);
+    expect(starved2StarScore - healthy2StarScore).toBeCloseTo(-16, 6);
+
+    const starved3StarScore = scoreRewardChoice(threeStarMergeHero, arch, starvedSnap);
+    expect(starved3StarScore - starved2StarScore).toBeCloseTo(20, 6); // +28 vs +8
+
+    // mut_ascendant_stars disables both dead-bench penalty and 2★ merge softening
+    const ascStarsSnap: SimSnapshot = {
+      ...starvedSnap,
+      weeklyMutators: ['mut_ascendant_stars'],
+    };
+    const ascHealthySnap: SimSnapshot = {
+      ...healthyBenchClearSnap,
+      weeklyMutators: ['mut_ascendant_stars'],
+    };
+    expect(scoreRewardChoice(benchDupHero, arch, ascStarsSnap)).toBe(
+      scoreRewardChoice(benchDupHero, arch, ascHealthySnap),
+    );
+    expect(scoreRewardChoice(twoStarMergeHero, arch, ascStarsSnap)).toBe(
+      scoreRewardChoice(twoStarMergeHero, arch, ascHealthySnap),
+    );
+
+    // Early wave (<10) keeps zero rune-deficit distortion
+    const earlySnap: SimSnapshot = { ...starvedSnap, wave: 7 };
+    const earlyHealthy: SimSnapshot = { ...healthyBenchClearSnap, wave: 7 };
+    expect(scoreRewardChoice(runeChoice, arch, earlySnap)).toBe(
+      scoreRewardChoice(runeChoice, arch, earlyHealthy),
+    );
+  });
+
+  it('reserves the sole ready ult for active Boss red-telegraph interrupts on Normal while releasing on telegraph, 2nd ready ult, overcharge cap, emergency, or spam_ult', () => {
+    const baseSnap = new RunelineSim(320301, {
+      mapId: 'qingya_trail',
+      waveSet: 'm1_full',
+      difficulty: 'normal',
+      enableDraft: false,
+      starterHeroes: ['chizhu', 'xingren'],
+    }).getSnapshot();
+
+    const makeMockSim = (snap: SimSnapshot, preview: UltPreview) => {
+      const castSlots: number[] = [];
+      const sim = {
+        getSnapshot: () => snap,
+        previewUlt: (_slot: number) => preview,
+        issueCommand: (cmd: { type: string; slotIndex?: number }) => {
+          if (cmd.type === 'cast_ult' && typeof cmd.slotIndex === 'number') {
+            castSlots.push(cmd.slotIndex);
+            return true;
+          }
+          return false;
+        },
+      } as unknown as RunelineSim;
+      return { sim, castSlots };
+    };
+
+    const dummyBoss = {
+      id: 1,
+      type: 'boss_w30_ink_sovereign' as const,
+      x: 420,
+      y: 260,
+      angle: 0,
+      progress: 0.48,
+      dangerRatio: 0.48,
+      hp: 24000,
+      maxHp: 30000,
+      shield: 0,
+      maxShield: 0,
+      speed: 26,
+      armor: 30,
+      effectiveArmor: 30,
+      leakDamage: 20,
+      radius: 26,
+      isFlying: false,
+      isStealth: false,
+      revealedTimer: 0,
+      isElite: true,
+      isBoss: true,
+      hasteTimer: 0,
+      bossTelegraphTimer: 0,
+      bossSkillName: '墨印震山',
+      slowRatio: 0,
+      slowTimer: 0,
+      freezeTimer: 0,
+      burnDps: 0,
+      burnTimer: 0,
+      armorBreakTimer: 0,
+      vulnRatio: 0,
+      vulnTimer: 0,
+    };
+
+    const goodPreview: UltPreview = {
+      slotIndex: 0,
+      heroId: 'chizhu',
+      x: 420,
+      y: 260,
+      radius: 130,
+      hitCount: 2,
+      comboCount: 0,
+      maxDangerRatio: 0.48,
+      grade: 'good',
+      willInterruptBoss: false,
+      ultConflict: false,
+      damageMult: 1,
+      refundEnergy: 0,
+      label: '良机',
+    };
+
+    // 1) Sole ready ult (energy 116 < maxOvercharge-2), active Boss NOT telegraphing, safe danger (0.48 < 0.64):
+    //    smart_ult MUST hold this sole ult in reserve!
+    const soleReadySnap: SimSnapshot = {
+      ...baseSnap,
+      phase: 'wave',
+      activeBoss: dummyBoss,
+      anyBossTelegraph: false,
+      enemies: [dummyBoss],
+      heroes: [
+        { ...baseSnap.heroes[0]!, energy: 116, maxEnergy: 100, maxOvercharge: 160 },
+        { ...baseSnap.heroes[1]!, energy: 65, maxEnergy: 100, maxOvercharge: 160 },
+      ],
+    };
+    const m1 = makeMockSim(soleReadySnap, goodPreview);
+    expect(decideAndCastUlt(m1.sim, 'smart_ult')).toBe(false);
+    expect(m1.castSlots).toHaveLength(0);
+
+    // 2) spam_ult is completely unaffected and fires immediately
+    const mSpam = makeMockSim(soleReadySnap, goodPreview);
+    expect(decideAndCastUlt(mSpam.sim, 'spam_ult')).toBe(true);
+    expect(mSpam.castSlots).toEqual([0]);
+
+    // 3) Boss starts red telegraph -> smart_ult interrupts immediately!
+    const telegraphSnap: SimSnapshot = {
+      ...soleReadySnap,
+      anyBossTelegraph: true,
+      activeBoss: { ...dummyBoss, bossTelegraphTimer: 0.9 },
+    };
+    const mTelegraph = makeMockSim(telegraphSnap, {
+      ...goodPreview,
+      grade: 'perfect',
+      willInterruptBoss: true,
+    });
+    expect(decideAndCastUlt(mTelegraph.sim, 'smart_ult')).toBe(true);
+    expect(mTelegraph.castSlots).toEqual([0]);
+
+    // 4) A 2nd hero also reaches 100 energy (readyUltCount === 2) -> safe to spend 1st ult while keeping 2nd in reserve
+    const twoReadySnap: SimSnapshot = {
+      ...soleReadySnap,
+      heroes: [
+        { ...baseSnap.heroes[0]!, energy: 116, maxEnergy: 100, maxOvercharge: 160 },
+        { ...baseSnap.heroes[1]!, energy: 100, maxEnergy: 100, maxOvercharge: 160 },
+      ],
+    };
+    const mTwoReady = makeMockSim(twoReadySnap, goodPreview);
+    expect(decideAndCastUlt(mTwoReady.sim, 'smart_ult')).toBe(true);
+    expect(mTwoReady.castSlots).toEqual([0]);
+
+    // 5) Sole ready ult reaches overcharge cap (maxOvercharge - 2) -> fires to avoid wasting energy
+    const cappedSnap: SimSnapshot = {
+      ...soleReadySnap,
+      heroes: [
+        { ...baseSnap.heroes[0]!, energy: 158, maxEnergy: 100, maxOvercharge: 160 },
+        { ...baseSnap.heroes[1]!, energy: 65, maxEnergy: 100, maxOvercharge: 160 },
+      ],
+    };
+    const mCapped = makeMockSim(cappedSnap, goodPreview);
+    expect(decideAndCastUlt(mCapped.sim, 'smart_ult')).toBe(true);
+    expect(mCapped.castSlots).toEqual([0]);
+
+    // 6) Non-telegraph 'perfect' window still fires immediately even when sole ready ult is reserved from 'good' casts
+    const mPerfect = makeMockSim(soleReadySnap, {
+      ...goodPreview,
+      grade: 'perfect',
+      willInterruptBoss: false,
+      hitCount: 4,
+    });
+    expect(decideAndCastUlt(mPerfect.sim, 'smart_ult')).toBe(true);
+    expect(mPerfect.castSlots).toEqual([0]);
+
+    // 7) Wave emergency (leadingDanger >= 0.64) -> fires immediately to stop leaks
+    const emergencyBoss = { ...dummyBoss, dangerRatio: 0.72, progress: 0.72 };
+    const emergencySnap: SimSnapshot = {
+      ...soleReadySnap,
+      activeBoss: emergencyBoss,
+      enemies: [emergencyBoss],
+    };
+    const mEmerg = makeMockSim(emergencySnap, { ...goodPreview, maxDangerRatio: 0.72 });
+    expect(decideAndCastUlt(mEmerg.sim, 'smart_ult')).toBe(true);
+    expect(mEmerg.castSlots).toEqual([0]);
+  });
+
+  it('beats pz_03_boss_interrupt with smart_ult interrupts and turns previously lost Normal W30 Boss run (s=203086) into a full-HP victory', () => {
+    // Curated Boss-interrupt puzzle (#3): smart_ult cleanly interrupts the Boss and wins
+    const pz3 = PUZZLE_TRIAL_DEFS.pz_03_boss_interrupt;
+    const pzSim = new RunelineSim(pz3.seed, { puzzleId: pz3.id });
+    expect(pzSim.issueCommand({ type: 'start_wave' })).toBe(true);
+    let interrupts = 0;
+    for (let t = 0; t < TICK_RATE * 120 && pzSim.getPhase() === 'wave'; t += 6) {
+      decideAndCastUlt(pzSim, 'smart_ult');
+      pzSim.step(6);
+      for (const ev of pzSim.drainEvents()) {
+        if (ev.type === 'boss_interrupted') interrupts += 1;
+      }
+    }
+    expect(pzSim.getPhase()).toBe('victory');
+    expect(interrupts).toBeGreaterThanOrEqual(2);
+
+    // Previously lost Normal W30 Boss run (seed=203086, qingya_trail, flame_choke) now clears W30 cleanly
+    const res = runSingleSimulation({
+      seed: 203086,
+      archetype: 'flame_choke',
+      ultPolicy: 'smart_ult',
+      placementPolicy: 'optimal',
+      simOptions: {
+        mapId: 'qingya_trail',
+        difficulty: 'normal',
+        waveSet: 'm1_full',
+        enableDraft: true,
+        enableRewards: true,
+      },
+    });
+    expect(res.victory).toBe(true);
+    expect(res.finalWave).toBe(30);
+    expect(res.baseHp).toBe(20);
+    expect(res.finalRunes.length).toBeGreaterThanOrEqual(12);
+  });
+});
