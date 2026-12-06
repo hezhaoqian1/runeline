@@ -140,10 +140,10 @@ const MUT_CROSSFIRE_REFUND = 10;
 const MUT_CROSSFIRE_AS_BUFF_SEC = 3.0;
 const MUT_CROSSFIRE_AS_MULT = 1.12;
 const MUT_CROSSFIRE_ENERGY_RATE_MULT = 0.94;
-const MUT_GATE_CRESCENDO_INNER_RATIO = 0.55;
-const MUT_GATE_CRESCENDO_OUTER_RATIO = 0.35;
-const MUT_GATE_CRESCENDO_INNER_MULT = 1.28;
-const MUT_GATE_CRESCENDO_OUTER_MULT = 0.86;
+const MUT_GATE_CRESCENDO_INNER_RATIO = 0.6;
+const MUT_GATE_CRESCENDO_OUTER_RATIO = 0.42;
+const MUT_GATE_CRESCENDO_INNER_MULT = 1.2;
+const MUT_GATE_CRESCENDO_OUTER_MULT = 0.8;
 const MUT_GATE_CRESCENDO_INNER_SHIELD_MULT = 1.25;
 const BLADE_FOURTH_CLEAVE_RADIUS = 92;
 const BLADE_FOURTH_CLEAVE_RATIO = 0.7;
@@ -4983,7 +4983,7 @@ export class RunelineSim {
       rawHp *= 1.14;
     }
     if (this.hasWeeklyMutator('mut_gate_crescendo')) {
-      rawHp *= 1.09;
+      rawHp *= 1.15;
     }
     if (!def.isBoss && this.hasAscensionMapLeyline('leyline_spiral_vortex')) {
       rawHp *= 1.06;
@@ -5073,7 +5073,7 @@ export class RunelineSim {
       (this.hasWeeklyMutator('mut_aftershock_pulse') ? 1.08 : 1) *
       (this.hasWeeklyMutator('mut_chain_detonation') ? 1.04 : 1) *
       (this.hasWeeklyMutator('mut_crossfire_tempo') ? 1.05 : 1) *
-      (this.hasWeeklyMutator('mut_gate_crescendo') ? 1.05 : 1);
+      (this.hasWeeklyMutator('mut_gate_crescendo') ? 1.06 : 1);
     const leylineSpeedMult = this.hasAscensionMapLeyline('leyline_spring_echo')
       ? 1.04
       : this.hasAscensionMapLeyline('leyline_mirror_tide')
@@ -7379,7 +7379,7 @@ export class RunelineSim {
             : 0.88;
       }
 
-      // 每周奇局·临关绝斩 (mut_gate_crescendo): direct/ult +28% in inner kill-zone (>=55% path), -14% in outer entry (<35% path);
+      // 每周奇局·临关绝斩 (mut_gate_crescendo): direct/ult +20% in inner kill-zone (>=60% path), -20% in outer entry (<42% path);
       // applied AFTER 霜(6) brittle so frost obeys both bands cleanly, while burn DoT is exempt
       if (isDirectHit && this.hasWeeklyMutator('mut_gate_crescendo')) {
         if (enemy.dangerRatio >= MUT_GATE_CRESCENDO_INNER_RATIO) {

@@ -33,7 +33,7 @@ import type { PuzzleTrialDef, PuzzleTrialId } from '../types';
  * 29. Block 25 `mut_chain_detonation` × Map #5 Twin-Bridge inner 2-link burn/frost cascade & 1.35× true shatter (镜湖双渡 · 墨劫)
  * 30. Mirror Crossing Abyss Seal dual-vermilion trial: dual Block 25 vermilion mutators (`mut_chain_detonation` + `mut_execution_window`) × Map #5 3-link burn-crack & <=45% crit execute vs 青崖墨主 (镜湖双渡 · 绝境)
  * 31. Block 28 `mut_crossfire_tempo` × Star Summit `leyline_highland_pierce` 4.5s cross-hero perfect-ult relay & 0.25s `chizhu` telegraph sync vs 裂风墨鹏 (望星雪岭 · 墨劫)
- * 32. Block 28 `mut_gate_crescendo` × Youjian Ravine Abyss Seal `leyline_spring_echo` back-half >=55% ambush (1.60× shatter) & burn-exempt <35% chip vs 焚山炭尊 (幽涧回廊 · 绝境)
+ * 32. Block 28 `mut_gate_crescendo` × Youjian Ravine Abyss Seal `leyline_spring_echo` back-half >=60% ambush (1.50× shatter) & burn-exempt <42% chip vs 焚山炭尊 (幽涧回廊 · 绝境)
  *
  * Every trial is deterministically verified to:
  * - FAIL if played passively (no swaps / no manual ults)
@@ -1145,7 +1145,7 @@ export const PUZZLE_TRIAL_DEFS: Readonly<Record<PuzzleTrialId, PuzzleTrialDef>> 
     id: 'pz_32_gate_crescendo_ambush',
     index: 32,
     title: '临关伏斩',
-    subtitle: '临关绝斩 × 绝境幽涧：四步收缩至后半段伏击防线，灼烧无视前段减伤破血，≥55% 路程 1.60× 碎盾伏斩焚山炭尊',
+    subtitle: '临关绝斩 × 绝境幽涧：四步收缩至近关后段伏击防线，灼烧无视前段减伤破血，≥60% 路程 1.50× 碎盾伏斩焚山炭尊',
     tagLabel: '后段伏斩',
     seed: 133232,
     mapId: 'youjian_ravine',
@@ -1174,8 +1174,8 @@ export const PUZZLE_TRIAL_DEFS: Readonly<Record<PuzzleTrialId, PuzzleTrialDef>> 
         ],
       },
     ],
-    objectiveText: '3层·绝境幽涧回廊「临关绝斩」下四步收缩至后段伏击阵（5/5 绝配），前段灼烧免减伤压血、忍住前段不开大，待敌军过 ≥55% 路程集火破盾并打断斩杀焚山炭尊',
-    tacticalHint: '开局全队 0/5 绝配（金戈 #2 更失位深陷隘口吃绝境 -20% 税），且主力挤在前段 <35% 减伤区！备战四步收网：#1→#6（熔壁入后段隘口）、#2→#8（金戈脱险登后段高台）、#3↔#5（玄磐归中泉、赤烛守 #3 隘口用灼烧无视 -14% 减伤压血）、#4→#7（青梭归后泉享幽泉回潮脉）！战中切忌前段空大，务必把大招与碎盾留给 ≥55% 路程后段伏击区（+28% 直伤 × 1.25× 碎盾），并严密打断焚山炭尊 0.78 秒「炭火夺灵」红警！',
+    objectiveText: '3层·绝境幽涧回廊「临关绝斩」下四步收缩至后段伏击阵（5/5 绝配），前段灼烧免减伤压血、忍住前段不开大，待敌军过 ≥60% 路程集火破盾并打断斩杀焚山炭尊',
+    tacticalHint: '开局全队 0/5 绝配（金戈 #2 更失位深陷隘口吃绝境 -20% 税），且主力挤在前段 <42% 减伤区！备战四步收网：#1→#6（熔壁入后段隘口）、#2→#8（金戈脱险登后段高台）、#3↔#5（玄磐归中泉、赤烛守 #3 隘口用灼烧无视 -20% 减伤压血）、#4→#7（青梭归后泉享幽泉回潮脉）！战中切忌前段空大，务必把大招与碎盾留给 ≥60% 路程近关伏击区（+20% 直伤 × 1.25× 碎盾，合计 1.50× 碎盾），并严密打断焚山炭尊 0.78 秒「炭火夺灵」红警！',
     rewardShards: 65,
   },
 };

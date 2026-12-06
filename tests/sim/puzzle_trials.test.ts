@@ -1022,7 +1022,7 @@ const PUZZLE_SOLUTIONS: Readonly<Record<PuzzleTrialId, PuzzleSolutionPolicy>> = 
   },
 
   // #32 临关伏斩: 4 swaps ([0, 5], [1, 7], [2, 4], [3, 6]) pull the Abyss Seal squad into 5/5 ideal back-half ambush slots;
-  // chizhu burn DoT bypasses <35% outer reduction while ults hold strictly for >=55% inner 1.60x shatter & Ember Titan interrupts!
+  // chizhu burn DoT bypasses <42% outer reduction while ults hold strictly for >=60% inner 1.50x shatter & Ember Titan interrupts!
   pz_32_gate_crescendo_ambush: {
     prepSwaps: [
       [0, 5],
@@ -1049,7 +1049,7 @@ const PUZZLE_SOLUTIONS: Readonly<Record<PuzzleTrialId, PuzzleSolutionPolicy>> = 
         const p = sim.previewUlt(h.slotIndex);
         if (!p) continue;
         if (p.ultConflict && p.maxDangerRatio < 0.86) continue;
-        if (p.maxDangerRatio >= 0.55 && (p.grade === 'perfect' || p.comboCount >= 2)) {
+        if (p.maxDangerRatio >= 0.6 && (p.grade === 'perfect' || p.comboCount >= 2)) {
           return h.slotIndex;
         }
         if (p.maxDangerRatio >= 0.82 && p.grade !== 'early') return h.slotIndex;
@@ -1097,7 +1097,7 @@ function solvePuzzle(puzzleId: PuzzleTrialId, prepWaitTicks = 0) {
           const preview = sim.previewUlt(slot);
           if (sim.issueCommand({ type: 'cast_ult', slotIndex: slot })) {
             if (preview?.crossfireRelay) crossfireRelays += 1;
-            if (preview && preview.maxDangerRatio >= 0.55) innerAmbushUlts += 1;
+            if (preview && preview.maxDangerRatio >= 0.6) innerAmbushUlts += 1;
           }
         }
       }

@@ -23,6 +23,7 @@ import {
 } from '../../src/meta/customChallenge';
 import { encodeReplayShareCode } from '../../src/meta/replayCode';
 import { renderCustomModalBody } from '../../src/ui/customModal';
+import { decideAndCastUlt } from '../../src/headless/bots';
 
 const BLOCK28_MUTATORS: readonly WeeklyMutatorId[] = [
   'mut_crossfire_tempo',
@@ -515,8 +516,8 @@ describe('Block 28: 2 New Purely-Additive Weekly/Custom Mutators (16 -> 18, exac
     expect(verified.hashMatched).toBe(true);
   });
 
-  it('enforces mut_gate_crescendo (+9% HP, +5% speed, <35% outer -14% incl. 霜(6), burn DoT exempt, >=55% inner +28% & 1.25x shield shatter) with bit-exact replay', () => {
-    // 1) Exact +9% HP, +5% speed, and exact 0.86x direct hit in outer entry (<35% path)
+  it('enforces mut_gate_crescendo (+15% HP, +6% speed, <42% outer -20% incl. 霜(6), burn DoT exempt, >=60% inner +20% & 1.25x shield shatter) with bit-exact replay', () => {
+    // 1) Exact +15% HP, +6% speed, and exact 0.80x direct hit in outer entry (<42% path)
     const runOuterHit = (withMut: boolean) => {
       const sim = new RunelineSim(280201, {
         mapId: 'qingya_trail',
@@ -540,7 +541,7 @@ describe('Block 28: 2 New Purely-Additive Weekly/Custom Mutators (16 -> 18, exac
         for (const ev of sim.drainEvents()) {
           if (ev.type === 'damage' && ev.source === 'basic' && ev.heroId === 'jinge') {
             const tgt = pre.get(ev.enemyId);
-            if (tgt && tgt.dangerRatio < 0.35) {
+            if (tgt && tgt.dangerRatio < 0.42) {
               outerDmg = ev.amount;
               return { firstMaxHp, firstSpeed, outerDmg };
             }
@@ -551,12 +552,12 @@ describe('Block 28: 2 New Purely-Additive Weekly/Custom Mutators (16 -> 18, exac
     };
     const baseOuter = runOuterHit(false);
     const mutOuter = runOuterHit(true);
-    expect(mutOuter.firstMaxHp).toBe(Math.round(baseOuter.firstMaxHp * 1.09));
-    expect(mutOuter.firstSpeed).toBeCloseTo(baseOuter.firstSpeed * 1.05, 3);
+    expect(mutOuter.firstMaxHp).toBe(Math.round(baseOuter.firstMaxHp * 1.15));
+    expect(mutOuter.firstSpeed).toBeCloseTo(baseOuter.firstSpeed * 1.06, 3);
     expect(baseOuter.outerDmg).toBeGreaterThan(0);
-    expect(mutOuter.outerDmg).toBeCloseTo(baseOuter.outerDmg * 0.86, 4);
+    expect(mutOuter.outerDmg).toBeCloseTo(baseOuter.outerDmg * 0.8, 4);
 
-    // 2) Exact 1.28x direct hit in inner kill-zone (>=55% path) + exact 1.28 * 1.25 = 1.60x shield shatter on shielded ward_turtle
+    // 2) Exact 1.20x direct hit in inner kill-zone (>=60% path) + exact 1.20 * 1.25 = 1.50x shield shatter on shielded ward_turtle
     const runInnerHits = (withMut: boolean) => {
       const sim = new RunelineSim(280202, {
         mapId: 'qingya_trail',
@@ -565,7 +566,7 @@ describe('Block 28: 2 New Purely-Additive Weekly/Custom Mutators (16 -> 18, exac
         starterHeroes: ['jinge'],
         weeklyMutators: withMut ? ['mut_gate_crescendo'] : [],
       });
-      // Move jinge to far back slot 7 (near gate, dangerRatio >= 0.55) so first hits land strictly in inner kill-zone!
+      // Move jinge to far back slot 7 (near gate, dangerRatio >= 0.60) so first hits land strictly in inner kill-zone!
       sim.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 7 });
       sim.issueCommand({ type: 'start_wave' });
       let innerUnshieldedDmg = 0;
@@ -579,7 +580,7 @@ describe('Block 28: 2 New Purely-Additive Weekly/Custom Mutators (16 -> 18, exac
           if (ev.type === 'damage' && ev.source === 'basic' && ev.heroId === 'jinge') {
             const p0 = pre.get(ev.enemyId);
             const p1 = post.get(ev.enemyId);
-            if (!p0 || p0.dangerRatio < 0.55) continue;
+            if (!p0 || p0.dangerRatio < 0.6) continue;
             if (innerUnshieldedDmg === 0 && p0.type === 'ink_runner' && p0.shield === 0) {
               innerUnshieldedDmg = ev.amount;
             }
@@ -602,12 +603,12 @@ describe('Block 28: 2 New Purely-Additive Weekly/Custom Mutators (16 -> 18, exac
     const baseInner = runInnerHits(false);
     const mutInner = runInnerHits(true);
     expect(baseInner.innerUnshieldedDmg).toBeGreaterThan(0);
-    expect(mutInner.innerUnshieldedDmg).toBeCloseTo(baseInner.innerUnshieldedDmg * 1.28, 3);
+    expect(mutInner.innerUnshieldedDmg).toBeCloseTo(baseInner.innerUnshieldedDmg * 1.2, 3);
     expect(baseInner.innerTurtleShieldDrop).toBeGreaterThan(0);
-    // Inner kill-zone combines +28% damage AND 1.25x shield shatter = exact 1.60x shield strip!
-    expect(mutInner.innerTurtleShieldDrop).toBeCloseTo(baseInner.innerTurtleShieldDrop * 1.6, 3);
+    // Inner kill-zone combines +20% damage AND 1.25x shield shatter = exact 1.50x shield strip!
+    expect(mutInner.innerTurtleShieldDrop).toBeCloseTo(baseInner.innerTurtleShieldDrop * 1.5, 3);
 
-    // 3) 霜(6) brittle obeys outer 0.86x penalty AND burn DoT in outer entry (<35%) is strictly exempt (1.000x)
+    // 3) 霜(6) brittle obeys outer 0.80x penalty AND burn DoT in outer entry (<42%) is strictly exempt (1.000x)
     const runFrostOuter = (withMut: boolean) => {
       const sim = new RunelineSim(280203, {
         mapId: 'qingya_trail',
@@ -626,7 +627,7 @@ describe('Block 28: 2 New Purely-Additive Weekly/Custom Mutators (16 -> 18, exac
           if (ev.type === 'damage' && ev.source === 'basic' && ev.heroId === 'linyan') {
             hits += 1;
             const tgt = pre.get(ev.enemyId);
-            if (hits === 2 && tgt && tgt.slowTimer > 0 && tgt.dangerRatio < 0.35) {
+            if (hits === 2 && tgt && tgt.slowTimer > 0 && tgt.dangerRatio < 0.42) {
               const syn = sim.getSnapshot().synergyBonuses;
               return {
                 dmg: ev.amount,
@@ -645,16 +646,16 @@ describe('Block 28: 2 New Purely-Additive Weekly/Custom Mutators (16 -> 18, exac
     const fMut = runFrostOuter(true)!;
     expect(fBase).not.toBeNull();
     expect(fMut).not.toBeNull();
-    // Exact post-brittle 0.86x outer-band check (accounts for +9% enemy HP scaling on 霜(6) current-HP brittle term!)
+    // Exact post-brittle 0.80x outer-band check (accounts for +15% enemy HP scaling on 霜(6) current-HP brittle term!)
     const expectedPostBrittleOuterDmg =
-      0.86 *
+      0.8 *
       (fBase.dmg +
         fMut.brittleRatio *
           (fMut.preHp - fBase.preHp) *
           (100 / (100 + fMut.armor)) *
           (1 + fMut.vulnRatio));
     expect(fMut.dmg).toBeCloseTo(expectedPostBrittleOuterDmg, 2);
-    expect(fMut.dmg).toBeLessThan(fBase.dmg * 0.92);
+    expect(fMut.dmg).toBeLessThan(fBase.dmg * 0.88);
 
     const runOuterBurnTick = (withMut: boolean) => {
       const sim = new RunelineSim(280204, {
@@ -671,7 +672,7 @@ describe('Block 28: 2 New Purely-Additive Weekly/Custom Mutators (16 -> 18, exac
         for (const ev of sim.drainEvents()) {
           if (ev.type === 'damage' && ev.source === 'burn') {
             const tgt = pre.get(ev.enemyId);
-            if (tgt && tgt.dangerRatio < 0.35) return ev.amount;
+            if (tgt && tgt.dangerRatio < 0.42) return ev.amount;
           }
         }
       }
@@ -766,5 +767,151 @@ describe('Block 28: 2 New Purely-Additive Weekly/Custom Mutators (16 -> 18, exac
 
     // Live submission rejects old 16-mutator pair (enforces current 18-mutator weekly rotation)
     expect(verifyWeeklyRunSubmission(legacyDiffWeek, legReplay, legHash).ok).toBe(false);
+  });
+
+  it('[Audit R7 P1-1 & P1-2] enforces mut_gate_crescendo vermilion pressure discipline and prevents bots.ts good-ult deadlock when no crossfire window is active', () => {
+    // 1) [P1-2] Under mut_crossfire_tempo with mutCrossfireWindowTimer === 0 (no active relay window to protect),
+    // smart_ult must still cast a high-value 'good' setup opener when a burst ally is ready (instead of deadlocking),
+    // while strictly holding non-emergency 'good' ults once mutCrossfireWindowTimer > 0.
+    const sim = new RunelineSim(280701, {
+      mapId: 'qingya_trail',
+      waveSet: 'm1_full',
+      difficulty: 'ink_tribulation',
+      startWave: 3,
+      starterHeroes: ['qingsuo', 'xingren'],
+      weeklyMutators: ['mut_crossfire_tempo'],
+    });
+    sim.issueCommand({ type: 'start_wave' });
+
+    let foundUnarmedGoodSetup = false;
+    let castUnarmedGoodSetup = false;
+    for (let t = 0; t < TICK_RATE * 55 && sim.getPhase() === 'wave'; t++) {
+      sim.step(1);
+      const snap = sim.getSnapshot();
+      const qHero = snap.heroes.find((h) => h.slotIndex === 0);
+      const xHero = snap.heroes.find((h) => h.slotIndex === 1);
+      if (!qHero || !xHero || qHero.energy < qHero.maxEnergy || xHero.energy < xHero.maxEnergy) {
+        continue;
+      }
+      const qPreview = sim.previewUlt(0);
+      const xPreview = sim.previewUlt(1);
+      if (
+        (snap.mutCrossfireWindowTimer ?? 0) === 0 &&
+        qPreview &&
+        xPreview &&
+        qPreview.grade === 'good' &&
+        !qPreview.ultConflict &&
+        qPreview.hitCount >= 3 &&
+        qPreview.maxDangerRatio < 0.55 &&
+        xPreview.grade !== 'perfect' &&
+        !xPreview.willInterruptBoss &&
+        xPreview.maxDangerRatio < 0.55
+      ) {
+        foundUnarmedGoodSetup = true;
+        castUnarmedGoodSetup = decideAndCastUlt(sim, 'smart_ult');
+        break;
+      }
+    }
+    expect(foundUnarmedGoodSetup).toBe(true);
+    expect(castUnarmedGoodSetup).toBe(true);
+
+    // Once a clean 破阵绝机 arms the 4.5s relay window, a non-emergency 'good' ult must still be held to protect the window!
+    const simArmed = new RunelineSim(280702, {
+      mapId: 'qingya_trail',
+      waveSet: 'm1_full',
+      difficulty: 'normal',
+      startWave: 6,
+      starterHeroes: ['luodun', 'qingsuo', 'xingren'],
+      weeklyMutators: ['mut_crossfire_tempo'],
+    });
+    simArmed.issueCommand({ type: 'start_wave' });
+    let armedWindow = false;
+    let heldGoodWhileArmed = false;
+    for (let t = 0; t < TICK_RATE * 55 && simArmed.getPhase() === 'wave'; t++) {
+      simArmed.step(1);
+      const snap = simArmed.getSnapshot();
+      if (!armedWindow) {
+        // Arm the 4.5s relay window with luodun (non-setup hero) once qingsuo & xingren are also full energy
+        const allReady = snap.heroes.every((h) => h.energy >= h.maxEnergy);
+        const lp = simArmed.previewUlt(0);
+        if (allReady && lp && lp.grade === 'perfect' && !lp.ultConflict && lp.maxDangerRatio < 0.6) {
+          expect(simArmed.issueCommand({ type: 'cast_ult', slotIndex: 0 })).toBe(true);
+          armedWindow = (simArmed.getSnapshot().mutCrossfireWindowTimer ?? 0) > 0;
+        }
+        continue;
+      }
+      if ((snap.mutCrossfireWindowTimer ?? 0) <= 0.5) continue;
+      // Look for a state where qingsuo (setup) & xingren (burst) are ready with 'good' (and NO ready hero has 'perfect')
+      const readyPreviews = snap.heroes
+        .filter((h) => h.energy >= h.maxEnergy)
+        .map((h) => simArmed.previewUlt(h.slotIndex))
+        .filter((p): p is NonNullable<typeof p> => p !== null);
+      const hasGood = readyPreviews.some(
+        (p) => p.grade === 'good' && !p.ultConflict && p.maxDangerRatio < 0.58 && p.hitCount >= 3,
+      );
+      const hasPerfect = readyPreviews.some(
+        (p) => p.grade === 'perfect' || p.willInterruptBoss || p.maxDangerRatio >= 0.62,
+      );
+      if (hasGood && !hasPerfect) {
+        const cast = decideAndCastUlt(simArmed, 'smart_ult');
+        expect(cast).toBe(false);
+        heldGoodWhileArmed = true;
+        break;
+      }
+    }
+    expect(armedWindow).toBe(true);
+    expect(heldGoodWhileArmed).toBe(true);
+
+    // 2) [P1-1] mut_gate_crescendo vermilion pressure discipline:
+    // inner zone (>=60%) net HP-adjusted direct multiplier must stay <= 1.06 (no free +17% DPS inflation),
+    // while outer zone (<42%) suppresses direct hits to 0.80x and enemy HP scales to 1.15x.
+    const measureZone = (withMut: boolean, nearGate: boolean) => {
+      const s = new RunelineSim(280703, {
+        mapId: 'qingya_trail',
+        waveSet: 'm1_full',
+        startWave: 1,
+        starterHeroes: ['jinge'],
+        weeklyMutators: withMut ? ['mut_gate_crescendo'] : [],
+      });
+      if (nearGate) {
+        s.issueCommand({ type: 'swap_slot', fromSlot: 0, toSlot: 7 });
+      }
+      s.issueCommand({ type: 'start_wave' });
+      let maxHp = 0;
+      let dmg = 0;
+      for (let t = 0; t < TICK_RATE * 65 && s.getPhase() === 'wave'; t++) {
+        const pre = new Map(s.getSnapshot().enemies.map((e) => [e.id, e]));
+        if (maxHp === 0 && s.getSnapshot().enemies.length > 0) {
+          maxHp = s.getSnapshot().enemies[0]!.maxHp;
+        }
+        s.step(1);
+        for (const ev of s.drainEvents()) {
+          if (ev.type === 'damage' && ev.source === 'basic' && ev.heroId === 'jinge') {
+            const tgt = pre.get(ev.enemyId);
+            if (!tgt) continue;
+            if (!nearGate && tgt.dangerRatio < 0.42) {
+              dmg = ev.amount;
+              return { maxHp, dmg };
+            }
+            if (nearGate && tgt.dangerRatio >= 0.6) {
+              dmg = ev.amount;
+              return { maxHp, dmg };
+            }
+          }
+        }
+      }
+      return { maxHp, dmg };
+    };
+    const bOut = measureZone(false, false);
+    const mOut = measureZone(true, false);
+    const bIn = measureZone(false, true);
+    const mIn = measureZone(true, true);
+    const hpRatio = mOut.maxHp / bOut.maxHp;
+    const outerDmgRatio = mOut.dmg / bOut.dmg;
+    const innerDmgRatio = mIn.dmg / bIn.dmg;
+    expect(mOut.maxHp).toBe(Math.round(bOut.maxHp * 1.15));
+    expect(outerDmgRatio).toBeCloseTo(0.8, 3);
+    expect(innerDmgRatio).toBeCloseTo(1.2, 3);
+    expect(innerDmgRatio / hpRatio).toBeLessThanOrEqual(1.06);
   });
 });

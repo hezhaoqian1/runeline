@@ -1138,7 +1138,7 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
           priority = -Infinity;
         }
       }
-      // Under mut_gate_crescendo, briefly wait if a safe non-Boss burst ult would fire before the >=55% inner ambush zone
+      // Under mut_gate_crescendo, briefly wait if a safe non-Boss burst ult would fire before the >=60% inner ambush zone
       if (
         priority > -Infinity &&
         hasGateCrescendoMut &&
@@ -1147,16 +1147,18 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
         !waveEmergency &&
         !preview.willInterruptBoss &&
         !isResonanceFollowUp &&
-        preview.maxDangerRatio < 0.52 &&
+        preview.maxDangerRatio < 0.57 &&
         h.energy < h.maxOvercharge - 8
       ) {
         priority = -Infinity;
       }
     } else if (preview.grade === 'good') {
+      const crossfireWindowActive =
+        hasCrossfireTempoMut && (snap.mutCrossfireWindowTimer ?? 0) > 0;
       if (waveEmergency) {
         priority = 92 + (isSetup ? 12 : 0) + preview.maxDangerRatio * 22;
-      } else if (hasCrossfireTempoMut) {
-        // Under mut_crossfire_tempo, non-perfect ults suffer -15% tax and break any active relay window
+      } else if (crossfireWindowActive) {
+        // Under mut_crossfire_tempo, never break an active 4.5s relay window with a non-perfect ult
         priority = -Infinity;
       } else if (
         snap.gateShield <= 0 &&
@@ -1164,10 +1166,12 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
         SHIELD_ULT_HEROES.has(h.id) &&
         preview.maxDangerRatio >= 0.35
       ) {
-        priority = 96 + preview.hitCount * 4;
+        priority = (hasCrossfireTempoMut ? 82 : 96) + preview.hitCount * 4;
       } else if (isSetup && hasReadyBurstAlly && (preview.hitCount >= 3 || hasActiveBoss)) {
-        priority = 95 + preview.hitCount * 5;
+        // When no relay window is active yet, allow a setup opener so the ready burst ally can land a clean 破阵绝机
+        priority = (hasCrossfireTempoMut ? 86 : 95) + preview.hitCount * 5;
       } else if (
+        !hasCrossfireTempoMut &&
         snap.ultResonanceTimer === 0 &&
         hasActiveBoss &&
         !hasReadySetup &&
@@ -1176,6 +1180,7 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
       ) {
         priority = 84 + preview.hitCount * 4 + preview.maxDangerRatio * 10;
       } else if (
+        !hasCrossfireTempoMut &&
         !hasOverchargeAmp &&
         snap.ultResonanceTimer === 0 &&
         preview.maxDangerRatio >= 0.5 &&
@@ -1183,7 +1188,7 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
       ) {
         priority = 78 + preview.hitCount * 4;
       } else if (h.energy >= h.maxOvercharge - 4) {
-        priority = 65 + preview.hitCount * 4;
+        priority = (hasCrossfireTempoMut ? 58 : 65) + preview.hitCount * 4;
       }
     } else if (!preview.ultConflict && isLastDitch) {
       priority = 98 + preview.maxDangerRatio * 20;
