@@ -1360,7 +1360,7 @@ export function verifyWeeklyRunSubmission(
   replay: SimReplay,
   stateHash: string,
 ): WeeklyVerifyResult {
-  // Enforce current week's official 12-mutator ruleset while allowing runs started prior to a
+  // Enforce current week's official rotating weekly mutator ruleset while allowing runs started prior to a
   // purely additive hero/rune catalog expansion (e.g. 40->44->48->52 runes) to finish and certify cleanly.
   const cfgCheck = validateWeeklyReplayConfig(weekKey, replay, { allowLegacyCatalogPool: true });
   if (!cfgCheck.ok) {

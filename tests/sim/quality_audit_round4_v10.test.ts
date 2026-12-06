@@ -133,7 +133,7 @@ describe('Round-4 Strict 4-Axis Quality Audit (v10) Regression Suite', () => {
     expect(earlyDur).toBeGreaterThan(0);
     expect(perfectDur).toBeGreaterThan(earlyDur * 1.3);
 
-    // 2) mut_execution_window: perfect ult vs >=70% target gets softened 0.90x (vs 0.82x on early)
+    // 2) mut_execution_window: perfect ult vs unshielded >=70% target gets softened 0.94x (vs 0.88x on non-perfect)
     const measureFirstUltHitOnFullHp = (withExecMut: boolean) => {
       const sim = new RunelineSim(40302, {
         waveSet: 'm1_full',
@@ -167,8 +167,8 @@ describe('Round-4 Strict 4-Axis Quality Audit (v10) Regression Suite', () => {
     const baseHit = measureFirstUltHitOnFullHp(false);
     const execHit = measureFirstUltHitOnFullHp(true);
     expect(baseHit).toBeGreaterThan(0);
-    // Softened 0.90x on perfect ult vs full-HP enemies (strictly > old 0.82x)
-    expect(execHit / baseHit).toBeGreaterThan(0.86);
+    // Softened 0.94x on perfect ult vs full-HP unshielded enemies (harmonized in f1653c5; strictly > 0.88x non-perfect)
+    expect(execHit / baseHit).toBeCloseTo(0.94, 2);
 
     // 3) mut_execution_window <=45% HP: non-early perfect ult earns 1.28 * 1.25 = 1.60x vs base ult!
     const measureLowHpBossUlt = (withExecMut: boolean) => {

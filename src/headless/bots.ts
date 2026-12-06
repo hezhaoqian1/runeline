@@ -1,4 +1,5 @@
 import {
+  DIFFICULTY_DEFS,
   HERO_DEFS,
   MIRROR_CROSSING_PAIRS,
   RUNE_DEFS,
@@ -287,7 +288,7 @@ export function scoreHeroForArchetype(
 
   const prefIdx = archetype.preferredHeroes.indexOf(heroId);
   if (prefIdx >= 0) {
-    score += 18 - prefIdx * 1.6;
+    score += Math.max(2, 18 - prefIdx * 1.6);
   }
 
   for (const tag of def.tags) {
@@ -326,6 +327,23 @@ export function scoreHeroForArchetype(
   const hasSplash = snapshot.heroes.some((h) => HERO_DEFS[h.id].splashRadius > 0);
   if (!hasSplash && def.splashRadius > 0) {
     score += 9;
+  }
+
+  // On Ascension (ink_tribulation/abyss_seal) or mut_ideal_resonance, avoid drafting new single-target
+  // heroes past the map's highland+spring capacity (which would force neutral choke -12%/-20% penalties)
+  const diffMismatchMult = DIFFICULTY_DEFS[snapshot.difficulty].mismatchedTerrainDamageMult;
+  const hasNeutralPenalty =
+    diffMismatchMult < 1 || snapshot.weeklyMutators.includes('mut_ideal_resonance');
+  if (hasNeutralPenalty && ownedCopies1 === 0) {
+    const nonChokeSlots = getMapDef(snapshot.mapId).slots.filter((s) => s.terrain !== 'choke').length;
+    const singleTargetCount =
+      snapshot.heroes.filter((h) => HERO_DEFS[h.id].splashRadius === 0).length +
+      snapshot.bench.filter((b) => HERO_DEFS[b.id].splashRadius === 0).length;
+    if (def.splashRadius === 0 && singleTargetCount >= nonChokeSlots) {
+      score -= diffMismatchMult <= 0.82 ? 20 : 14;
+    } else if (def.splashRadius > 0 && singleTargetCount >= nonChokeSlots - 1) {
+      score += 8;
+    }
   }
 
   // Ascension map-signature leyline adaptation (Block 8)
@@ -369,7 +387,7 @@ export function scoreRuneForArchetype(
   let score = def.rarity === 'epic' ? 19 : def.rarity === 'rare' ? 16 : 13;
   const prefIdx = archetype.preferredRunes.indexOf(runeId);
   if (prefIdx >= 0) {
-    score += 24 - prefIdx * 1.8;
+    score += Math.max(4, 24 - prefIdx * 1.5);
   }
 
   // Value Synergy Emblem runes highly when matching our board or activating a 2/4/6 tier
@@ -742,17 +760,20 @@ function scoreHeroSlotPlacement(
   const terrain = slot.terrain;
   const fit = getHeroTerrainFit(heroId, terrain).fit;
   const hasIdealResMut = snapshot.weeklyMutators.includes('mut_ideal_resonance');
-  const fitScore = hasIdealResMut
-    ? fit === 'ideal'
-      ? 58
+  const diffMismatchMult = DIFFICULTY_DEFS[snapshot.difficulty].mismatchedTerrainDamageMult;
+  const neutralPenalty =
+    (hasIdealResMut ? -22 : 0) +
+    (diffMismatchMult < 1 ? (diffMismatchMult <= 0.82 ? -26 : -16) : 0);
+  const fitScore =
+    fit === 'ideal'
+      ? hasIdealResMut
+        ? 58
+        : 42
       : fit === 'good'
         ? 16
-        : -22
-    : fit === 'ideal'
-      ? 42
-      : fit === 'good'
-        ? 16
-        : 2;
+        : neutralPenalty < 0
+          ? neutralPenalty
+          : 2;
   const owned = new Set(snapshot.runes);
 
   let runeTerrainBonus = 0;

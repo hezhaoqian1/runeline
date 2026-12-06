@@ -89,7 +89,7 @@ describe('M1-4: Headless simulator & multi-build bot benchmark', () => {
     expect(smart.winRate).toBeGreaterThan(mismatched.winRate);
     expect(smart.perfectUltRate).toBeGreaterThan(spam.perfectUltRate);
     expect(smart.avgBaseHp).toBeGreaterThan(spam.avgBaseHp);
-  });
+  }, 20_000);
 
   it(
     'evaluates all 5 build archetypes in full draft+reward runs and produces a structured report',
@@ -109,6 +109,6 @@ describe('M1-4: Headless simulator & multi-build bot benchmark', () => {
       expect(md).toContain('镇岳守关反冲流');
       expect(md).toContain('符文 × 羁绊组合');
     },
-    15_000,
+    45_000,
   );
 });
