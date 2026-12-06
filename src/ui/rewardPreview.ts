@@ -16,6 +16,7 @@ import {
   getWaveDef,
   isValidEndlessAffixId,
   isValidWeeklyMutatorId,
+  type DifficultyId,
   type EndlessAffixId,
   type HeroId,
   type MapId,
@@ -25,6 +26,7 @@ import {
   type Tag,
   type TerrainType,
   type WaveDef,
+  type WeeklyMutatorId,
 } from '../sim';
 import {
   computeEffectiveOverchargeAmpPer10,
@@ -112,6 +114,18 @@ const SHIELD_PROVIDER_HERO_IDS: ReadonlySet<HeroId> = new Set([
   'xuanpan',
   'qingsuo',
   'chigang',
+]);
+
+// Heroes whose splash basic attacks continuously spread burn/slow/armor-break/vuln across packs
+const SPLASH_STATUS_HERO_IDS: ReadonlySet<HeroId> = new Set([
+  'luodun',
+  'bingzhang',
+  'shuangxing',
+  'xuanpan',
+  'moyu',
+  'shuangzhu',
+  'chiwei',
+  'xuanshu',
 ]);
 
 const CONDITIONAL_SETUP_ULT_HERO_IDS: ReadonlySet<HeroId> = new Set([
@@ -494,15 +508,28 @@ function computePerfectUltMult(snapshot: SimSnapshot, extraPerfect = 0): number 
   return snapshot.weeklyMutators.includes('mut_resonance_surge') ? baseMult * 1.3 : baseMult;
 }
 
+export interface DraftCandidateFitCue {
+  readonly label: string;
+  readonly tone: 'good' | 'warn' | 'mirror';
+}
+
+export interface DraftCandidateContext {
+  readonly difficulty?: DifficultyId;
+  readonly weeklyMutators?: readonly WeeklyMutatorId[];
+}
+
 export interface DraftCandidatePreview {
   readonly recTerrain: TerrainType;
   readonly recTerrainLabel: string;
   readonly mapTerrainSlots: number;
+  readonly remainingTerrainSlots: number;
   readonly role: string;
   readonly ultShort: string;
+  readonly concisePassive: string;
   readonly activatesTags: readonly Tag[];
   readonly isDoubleSynergy: boolean;
   readonly synergyPillText: string;
+  readonly fitCue: DraftCandidateFitCue | null;
 }
 
 export function recommendedTerrainType(heroId: HeroId): TerrainType {
@@ -527,28 +554,44 @@ export function recommendedTerrainLabel(heroId: HeroId): string {
 
 /**
  * Computes 2-second scannable preview metadata for an opening 5-choose-3 draft candidate:
- * exact map terrain slot count for its ideal terrain, verified role/ult summary,
- * and live synergy activation preview given currently picked heroes.
+ * exact map terrain slot count + remaining slots for its ideal terrain, verified role/ult/passive,
+ * live synergy activation preview, and single highest-signal map/leyline/mutator fit cue.
  */
 export function computeDraftCandidatePreview(
   heroId: HeroId,
   pickedIds: readonly HeroId[],
   mapId: MapId,
+  context?: DraftCandidateContext,
 ): DraftCandidatePreview {
   const recTerrain = recommendedTerrainType(heroId);
   const recTerrainLabel = getTerrainBonus(recTerrain).label;
   const mapTerrainSlots = getMapDef(mapId).slots.filter((s) => s.terrain === recTerrain).length;
   const summary = HERO_CARD_SUMMARY[heroId];
+  const concisePassive = HERO_CONCISE_PASSIVE[heroId];
+
+  const pickedUnique: HeroId[] = [];
+  const seenPicked = new Set<HeroId>();
+  for (let i = 0; i < pickedIds.length; i++) {
+    const pid = pickedIds[i]!;
+    if (seenPicked.has(pid)) continue;
+    seenPicked.add(pid);
+    pickedUnique.push(pid);
+  }
+  const isPicked = seenPicked.has(heroId);
+
+  let pickedSameTerrain = 0;
+  for (let i = 0; i < pickedUnique.length; i++) {
+    if (recommendedTerrainType(pickedUnique[i]!) === recTerrain) {
+      pickedSameTerrain += 1;
+    }
+  }
+  const remainingTerrainSlots = Math.max(0, mapTerrainSlots - pickedSameTerrain);
 
   const activatesTags: Tag[] = [];
-  if (!pickedIds.includes(heroId)) {
+  if (!isPicked) {
     const tagCounts = new Map<Tag, number>();
-    const seenPicked = new Set<HeroId>();
-    for (let i = 0; i < pickedIds.length; i++) {
-      const pid = pickedIds[i]!;
-      if (seenPicked.has(pid)) continue;
-      seenPicked.add(pid);
-      for (const tag of HERO_DEFS[pid].tags) {
+    for (let i = 0; i < pickedUnique.length; i++) {
+      for (const tag of HERO_DEFS[pickedUnique[i]!].tags) {
         tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
       }
     }
@@ -569,15 +612,102 @@ export function computeDraftCandidatePreview(
     synergyPillText = `✦ 启 ${tag}(2)「${tier2Label}」`;
   }
 
+  let fitCue: DraftCandidateFitCue | null = null;
+  if (!isPicked) {
+    const diffDef = context?.difficulty ? getDifficultyDef(context.difficulty) : null;
+    const tier = diffDef?.tier ?? 1;
+    const muts = context?.weeklyMutators ?? [];
+    const hasIdealResMut = muts.includes('mut_ideal_resonance');
+    const hasChokeMasteryMut = muts.includes('mut_choke_mastery');
+    const heroDef = HERO_DEFS[heroId];
+
+    if (remainingTerrainSlots <= 0 && (tier >= 2 || hasIdealResMut || hasChokeMasteryMut)) {
+      fitCue = { label: '⚠ 绝配位已满', tone: 'warn' };
+    } else if (mapId === 'qingya_trail' && tier >= 2 && pickedUnique.length > 0) {
+      const pickedTerrains = new Set<TerrainType>();
+      for (let i = 0; i < pickedUnique.length; i++) {
+        pickedTerrains.add(recommendedTerrainType(pickedUnique[i]!));
+      }
+      if (!pickedTerrains.has(recTerrain)) {
+        fitCue =
+          pickedTerrains.size >= 2
+            ? { label: '✦ 补齐三才阵', tone: 'good' }
+            : { label: `✦ 补三才·${recTerrainLabel}`, tone: 'good' };
+      }
+    }
+
+    if (!fitCue && mapId === 'mirror_crossing' && pickedUnique.length > 0) {
+      const mirrorPartners: HeroId[] = [];
+      for (let i = 0; i < pickedUnique.length; i++) {
+        const pid = pickedUnique[i]!;
+        if (heroDef.tags.some((t) => HERO_DEFS[pid].tags.includes(t))) {
+          mirrorPartners.push(pid);
+        }
+      }
+      if (mirrorPartners.length === 1) {
+        fitCue = { label: `⇄ 镜映(${HERO_DEFS[mirrorPartners[0]!].name})`, tone: 'mirror' };
+      } else if (mirrorPartners.length >= 2) {
+        fitCue = { label: `⇄ 镜映(${HERO_DEFS[mirrorPartners[0]!].name}等)`, tone: 'mirror' };
+      }
+    }
+
+    if (!fitCue && tier >= 2) {
+      if (mapId === 'youjian_ravine' && recTerrain === 'spring') {
+        fitCue = { label: '✦ 契合幽泉脉', tone: 'good' };
+      } else if (mapId === 'star_summit' && recTerrain === 'highland') {
+        fitCue = { label: '✦ 契合孤峰高台', tone: 'good' };
+      } else if (mapId === 'ink_spiral' && recTerrain === 'choke') {
+        fitCue = { label: '✦ 契合墨涡隘口', tone: 'good' };
+      }
+    }
+
+    if (!fitCue) {
+      if (
+        muts.includes('mut_bastion_fervor') &&
+        (SHIELD_PROVIDER_HERO_IDS.has(heroId) || heroDef.tags.includes('盾'))
+      ) {
+        fitCue = { label: '✦ 契合玄盾激锋', tone: 'good' };
+      } else if (
+        muts.includes('mut_overcharge_tide') &&
+        (recTerrain === 'spring' || heroDef.tags.includes('星'))
+      ) {
+        fitCue = { label: '✦ 契合蓄势潮涌', tone: 'good' };
+      } else if (muts.includes('mut_resonance_surge') && SETUP_ULT_HERO_IDS.has(heroId)) {
+        fitCue = { label: '✦ 起手连携核', tone: 'good' };
+      } else if (
+        muts.includes('mut_status_amplify') &&
+        (BURN_HERO_IDS.has(heroId) || DEBUFF_HERO_IDS.has(heroId))
+      ) {
+        fitCue = { label: '✦ 契合蚀墨烈痕', tone: 'good' };
+      } else if (muts.includes('mut_chain_detonation') && SPLASH_STATUS_HERO_IDS.has(heroId)) {
+        fitCue = { label: '✦ 群挂状态殉爆', tone: 'good' };
+      } else if (
+        muts.includes('mut_execution_window') &&
+        (BURN_HERO_IDS.has(heroId) || heroDef.tags.includes('影'))
+      ) {
+        fitCue = { label: '✦ 破壳/斩势核', tone: 'good' };
+      } else if (
+        diffDef?.affixes.includes('veiled_raiders') &&
+        heroDef.canDetectStealth &&
+        !pickedUnique.some((pid) => HERO_DEFS[pid].canDetectStealth)
+      ) {
+        fitCue = { label: '✦ 反隐破暗雾', tone: 'good' };
+      }
+    }
+  }
+
   return {
     recTerrain,
     recTerrainLabel,
     mapTerrainSlots,
+    remainingTerrainSlots,
     role: summary.role,
     ultShort: summary.ultShort,
+    concisePassive,
     activatesTags,
     isDoubleSynergy,
     synergyPillText,
+    fitCue,
   };
 }
 
@@ -1792,19 +1922,25 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
     switch (choice.pactId) {
       case 'pact_star_ascend':
         return choice.willStarUp !== null
-          ? { text: `立刻提升主力至 ${choice.willStarUp}★ · 代价：敌军移速永久 +6%`, tone: 'good' }
-          : { text: '全员已 3★ · 转为全队伤 +22%（代价：敌速永久 +6%）', tone: 'good' };
+          ? { text: `立刻提升主力至 ${choice.willStarUp}★`, tone: 'good' }
+          : { text: '全员已 3★ · 转为全队伤 +22%', tone: 'good' };
       case 'pact_tag_imprint': {
         const delta = choice.synergyDeltas[0];
         if (!delta) {
-          return { text: '六脉已满 6 阶 · 转为全队伤 +15%（无副作用）', tone: 'good' };
+          return { text: '六脉已满 6 阶 · 转为全队伤 +15%', tone: 'good' };
         }
         return delta.activatesTier > 0
-          ? { text: `立即激活 ${delta.tag}(${delta.activatesTier}) 阶羁绊 · 无副作用`, tone: 'good' }
-          : { text: `「${delta.tag}」计数 ${delta.fromCount}→${delta.toCount}（差${delta.missingForNext}进下阶 · 无副作用）`, tone: 'good' };
+          ? { text: `立即激活 ${delta.tag}(${delta.activatesTier}) 阶羁绊`, tone: 'good' }
+          : { text: `「${delta.tag}」计数 ${delta.fromCount}→${delta.toCount}（差${delta.missingForNext}进下阶）`, tone: 'good' };
       }
-      case 'pact_overdrive_ult':
-        return { text: '破阵绝机再 +35% & 2.2×碎盾 · 代价：散阵再 ×0.75', tone: 'good' };
+      case 'pact_overdrive_ult': {
+        const curMult = computePerfectUltMult(snapshot, 0);
+        const nextMult = computePerfectUltMult(snapshot, 0.35);
+        return {
+          text: `破阵绝机 ${curMult.toFixed(2)}×→${nextMult.toFixed(2)}× · 大招碎盾 2.2×`,
+          tone: 'good',
+        };
+      }
       case 'pact_gate_fortify': {
         const afterHp = Math.min(snapshot.maxBaseHp, snapshot.baseHp + 5);
         const hpStr =
@@ -1858,14 +1994,14 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
           : '';
         if (enablers === 0) {
           return {
-            text: '⚠ 场上 0 名控场/破甲手（+25%伤暂未触发 · 代价：敌甲永久 +10）',
+            text: '⚠ 场上 0 名控场/破甲手（+25%伤暂未触发）',
             tone: 'warn',
           };
         }
         return {
           text: frostHeartWarn
-            ? `场上有 ${enablers} 名控场/破甲手 · 注意冰心抗脉轮次（代价：敌甲永久 +10）${statusPactNote}`
-            : `场上有 ${enablers} 名控场/破甲手享 +25% 伤 & 破招返 35% 能（代价：敌甲 +10）${statusPactNote}`,
+            ? `场上有 ${enablers} 名控场/破甲手 · 注意冰心抗脉轮次${statusPactNote}`
+            : `场上有 ${enablers} 名控场/破甲手享 +25% 伤 & 破招返 35% 能${statusPactNote}`,
           tone: enablers >= 2 && !frostHeartWarn ? 'good' : 'neutral',
         };
       }
@@ -1878,7 +2014,7 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
             ? ' · 联动地脉同调（绝配+12%暴击/+15%穿甲/+10%回能）'
             : '';
         return {
-          text: `当前 ${idealCount}/${snapshot.heroes.length} 名英雄处绝配地形 · 攻速 +15% & 地形加成 +50%${idealResPactNote}（代价：敌血 +10%）`,
+          text: `当前 ${idealCount}/${snapshot.heroes.length} 名英雄处绝配地形 · 攻速 +15% & 地形加成 +50%${idealResPactNote}`,
           tone: idealCount >= 3 ? 'good' : 'neutral',
         };
       }
@@ -1906,8 +2042,8 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         const nearTwin = nextTwinWave - snapshot.wave <= 4;
         return {
           text: nearTwin
-            ? `对精英/首领 +${nextPct}% 伤 & 破招全队+${nextStacks * 10}能/+${nextStacks}命（直克第 ${nextTwinWave} 波双王！代价：常规怪血 +12%）`
-            : `对精英/首领 +${nextPct}% 伤 & 破招全队+${nextStacks * 10}能/+${nextStacks}命（代价：常规怪血 +12%）`,
+            ? `对精英/首领 +${nextPct}% 伤 & 破招全队+${nextStacks * 10}能/+${nextStacks}命（直克第 ${nextTwinWave} 波双王！）`
+            : `对精英/首领 +${nextPct}% 伤 & 破招全队+${nextStacks * 10}能/+${nextStacks}命`,
           tone: 'good',
         };
       }

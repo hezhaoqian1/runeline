@@ -510,6 +510,8 @@ export class HudController {
   private readonly puzzleGalleryBtn: HTMLButtonElement;
   private readonly replaySameBtn: HTMLButtonElement;
   private readonly replayNewBtn: HTMLButtonElement;
+  private readonly endOpenUnlocksBtn: HTMLButtonElement;
+  private readonly endOpenMetaBtn: HTMLButtonElement;
 
   private readonly metaBackdropEl: HTMLElement;
   private readonly metaBodyEl: HTMLElement;
@@ -797,7 +799,7 @@ export class HudController {
           <div class="modal-stats" data-role="modal-stats"></div>
           <div class="modal-heroes" data-role="modal-heroes"></div>
           <div class="modal-replay-bar">
-            <button class="hud-btn primary mini-btn" type="button" data-action="watch-current-replay">▶ 观看回放</button>
+            <button class="hud-btn mini-btn" type="button" data-action="watch-current-replay">▶ 观看回放</button>
             <button class="hud-btn mini-btn" type="button" data-action="copy-replay">复制分享码</button>
             <button class="hud-btn mini-btn" type="button" data-action="copy-replay-link" title="复制点开即自动观战的网页分享链接">🔗 复制链接</button>
             <button class="hud-btn mini-btn" type="button" data-action="export-run-card" title="生成含完整可用 RL2 分享码的宣纸水墨战绩图 PNG">🖼 战绩图 PNG</button>
@@ -986,6 +988,10 @@ export class HudController {
     this.puzzleGalleryBtn = root.querySelector('[data-action="puzzle-gallery"]') as HTMLButtonElement;
     this.replaySameBtn = root.querySelector('[data-action="replay-same"]') as HTMLButtonElement;
     this.replayNewBtn = root.querySelector('[data-action="replay-new"]') as HTMLButtonElement;
+    this.endOpenUnlocksBtn = root.querySelector(
+      '[data-action="end-open-unlocks"]',
+    ) as HTMLButtonElement;
+    this.endOpenMetaBtn = root.querySelector('[data-action="end-open-meta"]') as HTMLButtonElement;
 
     this.metaBackdropEl = root.querySelector('[data-role="meta-modal"]') as HTMLElement;
     this.metaBodyEl = root.querySelector('[data-role="meta-body"]') as HTMLElement;
@@ -1529,12 +1535,12 @@ export class HudController {
       },
       { signal },
     );
-    (root.querySelector('[data-action="end-open-unlocks"]') as HTMLButtonElement).addEventListener(
+    this.endOpenUnlocksBtn.addEventListener(
       'click',
       () => callbacks.onOpenMeta('unlocks', 'heroes'),
       { signal },
     );
-    (root.querySelector('[data-action="end-open-meta"]') as HTMLButtonElement).addEventListener(
+    this.endOpenMetaBtn.addEventListener(
       'click',
       () => callbacks.onOpenMeta('records'),
       { signal },
@@ -2995,10 +3001,22 @@ export class HudController {
               </div>`;
             })
             .join('');
-    const timelineHtml = renderWaveTimelineHtml(timeline, mode, snapshot.wave);
+    const skipSingleWaveTimeline =
+      mode === 'end' && snapshot.puzzleId !== undefined && snapshot.totalWaves <= 1;
+    const timelineHtml = skipSingleWaveTimeline
+      ? ''
+      : renderWaveTimelineHtml(timeline, mode, snapshot.wave);
+    const omitLeakedInEndHead =
+      mode === 'end' && snapshot.puzzleId !== undefined && snapshot.runes.length === 0;
+    const headSummary =
+      mode === 'end'
+        ? omitLeakedInEndHead
+          ? `总伤 ${analytics.totalHeroDamage.toLocaleString()}`
+          : `总伤 ${analytics.totalHeroDamage.toLocaleString()} · 漏怪 ${analytics.enemiesLeaked}`
+        : `总伤 ${analytics.totalHeroDamage.toLocaleString()} · 绝机 ${analytics.perfectUlts}/${analytics.ultCasts} (${analytics.perfectUltPct}%) · 漏怪 ${analytics.enemiesLeaked}`;
     return `<div class="analytics-panel" data-role="run-analytics-panel">
       <div class="analytics-head">
-        <span><strong>战局伤害复盘</strong> · 总伤 ${analytics.totalHeroDamage.toLocaleString()} · 绝机 ${analytics.perfectUlts}/${analytics.ultCasts} (${analytics.perfectUltPct}%) · 漏怪 ${analytics.enemiesLeaked}</span>
+        <span><strong>战局伤害复盘</strong> · ${headSummary}</span>
         ${synHtml}
       </div>
       ${rowsHtml}
@@ -3699,7 +3717,7 @@ export class HudController {
       ? `${options.activeCustomConfig.seed}:${options.activeCustomConfig.mapId}:${options.activeCustomConfig.difficulty}:${options.activeCustomConfig.mutators.join(',')}`
       : 'std';
     const puzzleCount = metaData.completedPuzzles.length;
-    const key = `${snapshot.mapId}|${snapshot.difficulty}|${clearedKey}|${metaData.unlockAllOverride ? 1 : 0}|${metaData.bestWave}|${metaData.victories}|${metaData.inkShards}|${puzzleCount}|${cheapestLockedCost ?? 'none'}|${cheapestLockedRuneCost ?? 'none'}|${metaData.pendingSpotlightHeroes.join(',')}|${spotlightRunesInPool.join(',')}|${spotlightDiffs.join(',')}|${options.lockedDifficultyNotice}|${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${customSig}|${dailyKey}|${weeklyKeySig}|${resumeKey}|${poolCount}|${options.activeRunePoolCount}|${newUnlockKey}|${isGuidedDraft ? 1 : 0}`;
+    const key = `${snapshot.mapId}|${snapshot.difficulty}|${snapshot.weeklyMutators.join(',')}|${clearedKey}|${metaData.unlockAllOverride ? 1 : 0}|${metaData.bestWave}|${metaData.victories}|${metaData.inkShards}|${puzzleCount}|${cheapestLockedCost ?? 'none'}|${cheapestLockedRuneCost ?? 'none'}|${metaData.pendingSpotlightHeroes.join(',')}|${spotlightRunesInPool.join(',')}|${spotlightDiffs.join(',')}|${options.lockedDifficultyNotice}|${draft.candidates.join(',')}|${draft.picked.join(',')}|${options.runMode}|${customSig}|${dailyKey}|${weeklyKeySig}|${resumeKey}|${poolCount}|${options.activeRunePoolCount}|${newUnlockKey}|${isGuidedDraft ? 1 : 0}`;
     if (key === this.lastDraftKey) return;
     this.lastDraftKey = key;
     this.draftCustomBtn.classList.toggle('hidden', isGuidedDraft);
@@ -4058,6 +4076,10 @@ export class HudController {
       ? pickRecommendedDraftHero(draft.candidates, draft.picked, snapshot.mapId)
       : null;
 
+    const draftPreviewCtx = {
+      difficulty: snapshot.difficulty,
+      weeklyMutators: snapshot.weeklyMutators,
+    };
     this.draftCardsEl.innerHTML = draft.candidates
       .map((heroId, idx) => {
         const def = HERO_DEFS[heroId];
@@ -4065,30 +4087,46 @@ export class HudController {
         const isNew =
           options.sessionNewUnlockIds.has(heroId) || spotlightInDraft.includes(heroId);
         const isGuidedRec = !picked && guidedRecommendedHero === heroId;
-        const preview = computeDraftCandidatePreview(heroId, draft.picked, snapshot.mapId);
+        const preview = computeDraftCandidatePreview(
+          heroId,
+          draft.picked,
+          snapshot.mapId,
+          draftPreviewCtx,
+        );
         const synGlowCls = !picked && preview.activatesTags.length > 0 ? ' draft-syn-glow' : '';
         const recCls = isGuidedRec ? ' draft-rec-card' : '';
         const synPillHtml =
           !picked && preview.synergyPillText
             ? `<div class="draft-card-syn-badge${preview.isDoubleSynergy ? ' double-syn' : ''}">${escapeHtml(preview.synergyPillText)}</div>`
             : '';
+        const fitCueHtml =
+          !picked && preview.fitCue
+            ? `<div class="draft-fit-cue tone-${preview.fitCue.tone}">${escapeHtml(preview.fitCue.label)}</div>`
+            : '';
+        const slotFull = !picked && preview.remainingTerrainSlots <= 0;
+        const terrainChipLabel = slotFull
+          ? `宜${preview.recTerrainLabel}·位满`
+          : preview.remainingTerrainSlots < preview.mapTerrainSlots
+            ? `宜${preview.recTerrainLabel}·余${preview.remainingTerrainSlots}/${preview.mapTerrainSlots}`
+            : `宜${preview.recTerrainLabel}·图×${preview.mapTerrainSlots}`;
         return `<button class="draft-card color-${def.color}${picked ? ' picked' : ''}${synGlowCls}${recCls}${isNew ? ' new-unlock-card' : ''}" type="button" data-draft-hero="${heroId}" data-new-unlock="${isNew ? '1' : '0'}" data-draft-syn="${preview.activatesTags.length}" data-guided-rec="${isGuidedRec ? '1' : '0'}" ${picked ? 'disabled' : ''}>
           <div class="choice-top-row">
             <span class="hotkey-chip">${idx + 1}</span>
             <span class="choice-top-badges">
               ${isGuidedRec ? '<span class="draft-rec-badge">首局推荐</span>' : ''}
               ${isNew ? '<span class="new-unlock-badge">新解锁</span>' : ''}
-              <span class="terrain-chip terrain-${preview.recTerrain}">宜${preview.recTerrainLabel}·图×${preview.mapTerrainSlots}</span>
+              <span class="terrain-chip terrain-${preview.recTerrain}${slotFull ? ' slot-full' : ''}">${terrainChipLabel}</span>
             </span>
           </div>
           <div class="draft-name-row">
             <span class="draft-hero-title">${def.name}</span>
             <span class="reward-role-chip">${escapeHtml(preview.role)}</span>
           </div>
-          <div class="draft-tags">${def.tags.map((t) => `<span class="tag-pill">${t}</span>`).join('')}<span class="draft-hero-sub">${def.title}</span></div>
+          <div class="draft-tags">${def.tags.map((t) => `<span class="tag-pill">${t}</span>`).join('')}</div>
           ${synPillHtml}
+          ${fitCueHtml}
           <div class="draft-ult-summary">${escapeHtml(preview.ultShort)}</div>
-          <div class="choice-desc draft-passive">被动：${escapeHtml(def.passiveDesc)}</div>
+          <div class="choice-desc draft-passive">${escapeHtml(preview.concisePassive)}</div>
           <div class="draft-pick-foot">${picked ? '已入选 ✓' : '点击点将'}</div>
         </button>`;
       })
@@ -4163,6 +4201,7 @@ export class HudController {
       .map((p) => `<span class="ctx-pill tone-${p.tone}">${escapeHtml(p.text)}</span>`)
       .join('');
     this.rewardContextEl.title = shardDetailTitle;
+    this.rewardRunesCodexBtn.classList.toggle('hidden', isPactModal);
     this.rewardRunesCodexBtn.textContent = `本局符文池 (${runePoolCount}/${ALL_RUNE_IDS.length})`;
     this.rewardRerollBtn.disabled = snapshot.rerolls <= 0;
     this.rewardRerollBtn.textContent = `重随（剩 ${snapshot.rerolls} 次）[${rerollKeyLabel}]`;
@@ -4215,9 +4254,10 @@ export class HudController {
           .map((t) => `<span class="reward-tag-chip">${escapeHtml(t)}</span>`)
           .join('');
         const isPact = c.kind === 'pact';
-        const roleChipHtml = meta.roleLabel
-          ? `<span class="reward-role-chip${c.kind === 'rune' ? ' is-rune' : isPact ? ' is-pact' : ''}">${escapeHtml(meta.roleLabel)}</span>`
-          : '';
+        const roleChipHtml =
+          meta.roleLabel && !(isPact && meta.badgeText === '无尽奇策')
+            ? `<span class="reward-role-chip${c.kind === 'rune' ? ' is-rune' : isPact ? ' is-pact' : ''}">${escapeHtml(meta.roleLabel)}</span>`
+            : '';
         // Suppress redundant fitTag when reward-badge already announces a star-up or synergy activation (always keep warn!)
         const hideRedundantFitTag =
           display.fitTag.tone !== 'warn' && (meta.badgeKind === 'star' || meta.badgeKind === 'syn');
@@ -4235,6 +4275,8 @@ export class HudController {
         } else if (isPact && display.caveatLine) {
           const costBody = display.caveatLine.replace(/^代价[：:]\s*/, '');
           detailHtml = `<div class="choice-desc pact-tradeoff pact-cost-line"><span class="pact-cost-badge">代价</span><span>${escapeHtml(costBody)}</span></div>`;
+        } else if (isPact) {
+          detailHtml = `<div class="choice-desc pact-tradeoff pact-zero-cost-line"><span class="pact-safe-badge">无代价</span><span>纯正面强化 · 无副作用</span></div>`;
         } else if (display.caveatLine) {
           detailHtml = `<div class="reward-caveat">${escapeHtml(display.caveatLine)}</div>`;
         }
@@ -4375,7 +4417,9 @@ export class HudController {
       this.enterEndlessBtn.textContent = '续战无尽（第 31+ 波）';
       this.enterEndlessBtn.title = '';
     }
-    this.replaySameBtn.classList.toggle('primary', !showNextPuzzle);
+    this.replaySameBtn.classList.toggle('primary', !showNextPuzzle && !canEnterEndless);
+    this.endOpenUnlocksBtn.classList.toggle('hidden', isPuzzle);
+    this.endOpenMetaBtn.classList.toggle('hidden', isPuzzle);
     this.replaySameBtn.textContent = isPuzzle
       ? '↻ 重试本关'
       : options.isCustomMode
@@ -4415,63 +4459,97 @@ export class HudController {
           ? `${diffLabel}已破 ${snapshot.totalWaves} 波正战 · 无尽余潮坚持至第 ${snapshot.wave} 波（种子 ${snapshot.seed}）`
           : `${modeLabel}止步第 ${snapshot.wave} 波（种子 ${snapshot.seed}）— 抓准破阵绝机与三地形摆位可逆转战局`;
 
-    const badges: string[] = [];
+    const badges: Array<{ text: string; tone: 'celebrate' | 'tip' | 'warn' | 'muted' }> = [];
     if (isPuzzle) {
       if (snapshot.phase === 'victory') {
         if (puzzleOutcome && !puzzleOutcome.ok) {
-          badges.push(`⚠ 残局回放复核未通过：${puzzleOutcome.error ?? '校验异常'}`);
+          badges.push({
+            text: `⚠ 残局回放复核未通过：${puzzleOutcome.error ?? '校验异常'}`,
+            tone: 'warn',
+          });
         } else if (puzzleOutcome?.ok && puzzleOutcome.firstClear) {
-          badges.push(
-            `🏆 首通破阵盖印（${puzzleOutcome.completedCount}/${puzzleOutcome.totalPuzzles}）！获赠一次性局外墨晶 +${puzzleOutcome.shardsEarned}（当前余额 ${endMeta.inkShards}）`,
-          );
+          badges.push({
+            text: `🏆 首通破阵盖印（${puzzleOutcome.completedCount}/${puzzleOutcome.totalPuzzles}）！获赠一次性局外墨晶 +${puzzleOutcome.shardsEarned}（当前余额 ${endMeta.inkShards}）`,
+            tone: 'celebrate',
+          });
         } else if (puzzleOutcome?.ok && puzzleOutcome.isNewBest) {
-          badges.push(
-            `✨ 刷新本关最佳破阵纪录（剩余阵眼 ${snapshot.baseHp}/${snapshot.maxBaseHp} · 已归档可随时复播）`,
-          );
+          badges.push({
+            text: `✨ 刷新本关最佳破阵纪录（剩余阵眼 ${snapshot.baseHp}/${snapshot.maxBaseHp} · 已归档可随时复播）`,
+            tone: 'celebrate',
+          });
         } else {
-          badges.push(
-            `✓ 破阵成功（已获本关印章 · 累计 ${endMeta.completedPuzzles.length}/${ALL_PUZZLE_IDS.length}）· 可复制紧凑 RL2 分享码晒解`,
-          );
+          badges.push({
+            text: `✓ 破阵成功（已获本关印章 · 累计 ${endMeta.completedPuzzles.length}/${ALL_PUZZLE_IDS.length}）· 可复制紧凑 RL2 分享码晒解`,
+            tone: 'muted',
+          });
         }
         if (puzzleOutcome?.ok && puzzleOutcome.newlyUnlockedAchievements && puzzleOutcome.newlyUnlockedAchievements.length > 0) {
           const names = puzzleOutcome.newlyUnlockedAchievements.map((a) => `「${a.title}」`).join('、');
-          badges.push(
-            `🏅 解锁成就：${names}（额外 +${puzzleOutcome.achievementShardsEarned ?? 0} 墨晶 · 当前余额 ${endMeta.inkShards}）`,
-          );
+          badges.push({
+            text: `🏅 解锁成就：${names}（额外 +${puzzleOutcome.achievementShardsEarned ?? 0} 墨晶 · 当前余额 ${endMeta.inkShards}）`,
+            tone: 'celebrate',
+          });
         }
       } else {
-        badges.push(`💡 破阵提示：${puzzleDef.tacticalHint}`);
+        badges.push({
+          text: `💡 破阵提示：${puzzleDef.tacticalHint}`,
+          tone: 'tip',
+        });
       }
     } else if (options.isCustomMode) {
-      badges.push('⚙ 自定义奇局（沙盒演武）：不计入正式战绩、图鉴点亮与成就；可导出回放与战绩图分享');
+      badges.push({
+        text: '⚙ 自定义奇局（沙盒演武）：不计入正式战绩、图鉴点亮与成就；可导出回放与战绩图分享',
+        tone: 'muted',
+      });
     }
     if (outcome?.newlyUnlockedDifficulty) {
       const unlockedDiff = DIFFICULTY_DEFS[outcome.newlyUnlockedDifficulty];
-      badges.push(`🔓 已解锁下一层飞升：「${unlockedDiff.tierLabel}」（${unlockedDiff.shortDesc}）`);
+      badges.push({
+        text: `🔓 已解锁下一层飞升：「${unlockedDiff.tierLabel}」（${unlockedDiff.shortDesc}）`,
+        tone: 'celebrate',
+      });
     }
-    if (outcome?.isNewBestWave) badges.push(`新纪录：最高抵达第 ${Math.min(snapshot.totalWaves, outcome.record.waveReached)} 波!`);
+    if (outcome?.isNewBestWave) {
+      badges.push({
+        text: `新纪录：最高抵达第 ${Math.min(snapshot.totalWaves, outcome.record.waveReached)} 波!`,
+        tone: 'celebrate',
+      });
+    }
     if (outcome?.isNewBestEndlessWave) {
-      badges.push(`新纪录：无尽余潮最高抵达第 ${outcome.record.waveReached} 波!`);
+      badges.push({
+        text: `新纪录：无尽余潮最高抵达第 ${outcome.record.waveReached} 波!`,
+        tone: 'celebrate',
+      });
     } else if (outcome?.isNewBestEndlessMapWave) {
-      badges.push(
-        `分图新纪录：${MAP_DEFS[snapshot.mapId].name}无尽最高抵达第 ${outcome.record.waveReached} 波!`,
-      );
+      badges.push({
+        text: `分图新纪录：${MAP_DEFS[snapshot.mapId].name}无尽最高抵达第 ${outcome.record.waveReached} 波!`,
+        tone: 'celebrate',
+      });
     }
     if (outcome?.newlyClaimedEndlessMilestones && outcome.newlyClaimedEndlessMilestones.length > 0) {
       const emTitles = outcome.newlyClaimedEndlessMilestones
         .map((m) => `「${m.title} W${m.targetWave}」`)
         .join(' ');
-      badges.push(
-        `♾ 达成无尽里程碑 ${emTitles}：额外获赠 +${outcome.endlessMilestoneShardsEarned ?? 0} 墨晶（当前余额 ${endMeta.inkShards}）`,
-      );
+      badges.push({
+        text: `♾ 达成无尽里程碑 ${emTitles}：额外获赠 +${outcome.endlessMilestoneShardsEarned ?? 0} 墨晶（当前余额 ${endMeta.inkShards}）`,
+        tone: 'celebrate',
+      });
     }
-    if (outcome?.isNewDailyBest) badges.push('刷新今日挑战最佳战绩!');
+    if (outcome?.isNewDailyBest) {
+      badges.push({ text: '刷新今日挑战最佳战绩!', tone: 'celebrate' });
+    }
     if (outcome?.isNewWeeklyBest) {
-      badges.push('🏆 刷新本周挑战最佳战绩（已通过 60Hz 确定性回放复核并存档）!');
+      badges.push({
+        text: '🏆 刷新本周挑战最佳战绩（已通过 60Hz 确定性回放复核并存档）!',
+        tone: 'celebrate',
+      });
     } else if (outcome?.weeklyVerified === true) {
-      badges.push('✓ 本周挑战成绩已通过 60Hz 确定性回放复核');
+      badges.push({ text: '✓ 本周挑战成绩已通过 60Hz 确定性回放复核', tone: 'muted' });
     } else if (outcome?.weeklyVerified === false) {
-      badges.push(`⚠ 周赛回放复核未通过：${outcome.weeklyVerifyError ?? '数据异常'}`);
+      badges.push({
+        text: `⚠ 周赛回放复核未通过：${outcome.weeklyVerifyError ?? '数据异常'}`,
+        tone: 'warn',
+      });
     }
     if (outcome && outcome.newlyUnlockedMilestones.length > 0) {
       const mTitles = outcome.newlyUnlockedMilestones.map((m) => `「${m.title}」`).join(' ');
@@ -4487,18 +4565,23 @@ export class HudController {
         runeNames ? `符文 ${runeNames}${runeMore}` : '',
       ].filter(Boolean);
       const spotlightHint = hasAnyQueuedSpotlight ? '（下局点将与首波三选一即刻亮相）' : '';
-      badges.push(`新解锁里程碑 ${mTitles}：${rewardParts.join(' · ')}${spotlightHint}`);
+      badges.push({
+        text: `新解锁里程碑 ${mTitles}：${rewardParts.join(' · ')}${spotlightHint}`,
+        tone: 'celebrate',
+      });
     }
     if (outcome && outcome.newlyUnlockedAchievements.length > 0) {
       const achTitles = outcome.newlyUnlockedAchievements.map((a) => `「${a.title}」`).join(' ');
-      badges.push(
-        `🏆 达成成就 ${achTitles}：获赠 +${outcome.achievementShardsEarned} 墨晶（当前余额 ${endMeta.inkShards}）`,
-      );
+      badges.push({
+        text: `🏆 达成成就 ${achTitles}：获赠 +${outcome.achievementShardsEarned} 墨晶（当前余额 ${endMeta.inkShards}）`,
+        tone: 'celebrate',
+      });
     }
     if (outcome && outcome.inkShardsEarned > 0) {
-      badges.push(
-        `获得局外墨晶 +${outcome.inkShardsEarned}（当前余额 ${endMeta.inkShards}，可在「查看图鉴」直接解锁英雄与符文）`,
-      );
+      badges.push({
+        text: `获得局外墨晶 +${outcome.inkShardsEarned}（当前余额 ${endMeta.inkShards}，可在「查看图鉴」直接解锁英雄与符文）`,
+        tone: 'celebrate',
+      });
     }
     if (extraQueuedHeroes.length > 0 || extraQueuedRunes.length > 0 || extraQueuedDiffs.length > 0) {
       const queuedParts = [
@@ -4506,36 +4589,45 @@ export class HudController {
         extraQueuedHeroes.length > 0 ? `英雄 ${extraQueuedHeroes.join('、')}` : '',
         extraQueuedRunes.length > 0 ? `符文 ${extraQueuedRunes.join('、')}` : '',
       ].filter(Boolean);
-      badges.push(
-        `✦ 待下局亮相：${queuedParts.join(' · ')}（点击下方「同种子重战」或「换种子开局」即刻可见）`,
-      );
+      badges.push({
+        text: `✦ 待下局亮相：${queuedParts.join(' · ')}（点击下方「同种子重战」或「换种子开局」即刻可见）`,
+        tone: 'muted',
+      });
     }
     if (nextAscensionGoal) {
-      badges.push(
-        `下一层飞升「${nextAscensionGoal.tierLabel}」：${nextAscensionGoal.conditionDesc}（${nextAscensionGoal.progressText}）`,
-      );
+      badges.push({
+        text: `下一层飞升「${nextAscensionGoal.tierLabel}」：${nextAscensionGoal.conditionDesc}（${nextAscensionGoal.progressText}）`,
+        tone: 'tip',
+      });
     }
     if (canEnterEndless && validNextForVictory.length > 0) {
       const previewParts = validNextForVictory.map((id) => {
         const a = ENDLESS_AFFIX_DEFS[id];
         return `${a.shortTag}（${a.counterHint}）`;
       });
-      badges.push(`✦ 续战无尽 W31–35 预告天象：${previewParts.join(' · ')}`);
+      badges.push({
+        text: `✦ 续战无尽 W31–35 预告天象：${previewParts.join(' · ')}`,
+        tone: 'tip',
+      });
     }
     this.modalUnlocksEl.classList.toggle('hidden', badges.length === 0);
     this.modalUnlocksEl.innerHTML = badges
-      .map((b) => `<div class="unlock-toast">${escapeHtml(b)}</div>`)
+      .map((b) => `<div class="unlock-toast tone-${b.tone}">${escapeHtml(b.text)}</div>`)
       .join('');
 
     const perfPct =
       snapshot.stats.ultCasts > 0
         ? Math.round((snapshot.stats.perfectUlts / snapshot.stats.ultCasts) * 100)
         : 0;
+    const fourthStatHtml =
+      isPuzzle && snapshot.runes.length === 0
+        ? `<div class="modal-stat-item">漏怪数：<b>${snapshot.stats.enemiesLeaked}</b></div>`
+        : `<div class="modal-stat-item">已获符文：<b>${snapshot.runes.length} 块</b></div>`;
     this.modalStatsEl.innerHTML = `
       <div class="modal-stat-item">剩余阵眼：<b>${snapshot.baseHp} / ${snapshot.maxBaseHp}</b></div>
       <div class="modal-stat-item">破阵绝机：<b>${snapshot.stats.perfectUlts} / ${snapshot.stats.ultCasts} 次 (${perfPct}%)</b></div>
       <div class="modal-stat-item">斩灭山魅：<b>${snapshot.stats.enemiesKilled}</b></div>
-      <div class="modal-stat-item">已获符文：<b>${snapshot.runes.length} 块</b></div>
+      ${fourthStatHtml}
     `;
 
     this.modalHeroesEl.innerHTML = this.renderAnalyticsHtml(snapshot, options.runTimeline, 'end');

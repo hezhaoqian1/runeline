@@ -1523,4 +1523,170 @@ describe('M5-2: Post-wave 3-choose-1 2-second readability preview & live impact 
       '联动玄盾激锋',
     );
   });
+
+  it('M18-12: computes context-aware Opening Draft fit cues, remaining ideal slots, concise passives & clean Endless Pact live impacts', () => {
+    // 1) Map #1 (qingya_trail) Ascension Tri-Balance progression: 0 picked -> no spam, 1 picked -> 补三才·地形, 2 picked -> 补齐三才阵
+    const pTri0 = computeDraftCandidatePreview('luodun', [], 'qingya_trail', {
+      difficulty: 'ink_tribulation',
+    });
+    expect(pTri0.fitCue).toBeNull();
+    expect(pTri0.remainingTerrainSlots).toBe(3);
+    expect(pTri0.concisePassive).toContain('被动：');
+
+    const pTri1 = computeDraftCandidatePreview('luodun', ['jinge'], 'qingya_trail', {
+      difficulty: 'ink_tribulation',
+    });
+    expect(pTri1.fitCue).toEqual({ label: '✦ 补三才·隘口', tone: 'good' });
+
+    const pTri2 = computeDraftCandidatePreview('luodun', ['jinge', 'linyan'], 'qingya_trail', {
+      difficulty: 'ink_tribulation',
+    });
+    expect(pTri2.fitCue).toEqual({ label: '✦ 补齐三才阵', tone: 'good' });
+
+    // Terrain saturation warning when remaining ideal slots reach 0 on Ascension or terrain mutators
+    // qingya_trail has 2 spring slots; picking 2 spring heroes saturates spring for a 3rd spring candidate
+    const pFull = computeDraftCandidatePreview('shuangxing', ['linyan', 'xuanpan'], 'qingya_trail', {
+      difficulty: 'ink_tribulation',
+    });
+    expect(pFull.remainingTerrainSlots).toBe(0);
+    expect(pFull.fitCue).toEqual({ label: '⚠ 绝配位已满', tone: 'warn' });
+
+    // Already-picked hero never shows stale fitCue
+    const pAlreadyPicked = computeDraftCandidatePreview('linyan', ['linyan', 'jinge'], 'qingya_trail', {
+      difficulty: 'ink_tribulation',
+    });
+    expect(pAlreadyPicked.fitCue).toBeNull();
+
+    // 2) Map #5 (mirror_crossing) cross-bank Mirror Link partner detection (even at Tier 1!)
+    const pMirror = computeDraftCandidatePreview('chigang', ['shuangzhu'], 'mirror_crossing', {
+      difficulty: 'normal',
+    });
+    expect(pMirror.fitCue).toEqual({ label: '⇄ 镜映(霜烛)', tone: 'mirror' });
+
+    // 3) Map #2/3/4 Ascension leyline ideal-terrain match
+    expect(
+      computeDraftCandidatePreview('linyan', [], 'youjian_ravine', { difficulty: 'ink_tribulation' })
+        .fitCue,
+    ).toEqual({ label: '✦ 契合幽泉脉', tone: 'good' });
+    expect(
+      computeDraftCandidatePreview('jinge', [], 'star_summit', { difficulty: 'ink_tribulation' })
+        .fitCue,
+    ).toEqual({ label: '✦ 契合孤峰高台', tone: 'good' });
+    expect(
+      computeDraftCandidatePreview('luodun', [], 'ink_spiral', { difficulty: 'ink_tribulation' })
+        .fitCue,
+    ).toEqual({ label: '✦ 契合墨涡隘口', tone: 'good' });
+
+    // 4) Mutator & Tier-3 veiled_raiders counter cues (stealth cue stops once 1 detector is picked)
+    expect(
+      computeDraftCandidatePreview('luodun', [], 'qingya_trail', {
+        difficulty: 'normal',
+        weeklyMutators: ['mut_bastion_fervor'],
+      }).fitCue,
+    ).toEqual({ label: '✦ 契合玄盾激锋', tone: 'good' });
+    expect(
+      computeDraftCandidatePreview('linyan', [], 'qingya_trail', {
+        difficulty: 'abyss_seal',
+      }).fitCue,
+    ).toEqual({ label: '✦ 反隐破暗雾', tone: 'good' });
+    // Once 1 stealth detector is picked, another stealth hero won't redundantly show 反隐破暗雾 (here Tri-Balance or null)
+    const pAfterStealth = computeDraftCandidatePreview('jinsha', ['linyan'], 'star_summit', {
+      difficulty: 'abyss_seal',
+    });
+    expect(pAfterStealth.fitCue?.label).not.toBe('✦ 反隐破暗雾');
+
+    // 5) Endless Pact computeRewardImpact: live computePerfectUltMult on pact_overdrive_ult & no duplicate static 代价 on cost-line pacts
+    const pactSnap = new RunelineSim(181201, {
+      waveSet: 'm1_full',
+      difficulty: 'ink_tribulation', // diffBonus = +0.10 -> 1.60x base perfect ult
+      enableDraft: false,
+      starterHeroes: ['jinge', 'linyan', 'luodun'],
+    }).getSnapshot();
+    const mkPact = (pactId: (typeof ALL_ENDLESS_PACT_IDS)[number]): RewardChoice => ({
+      index: 0,
+      kind: 'pact',
+      pactId,
+      title: ENDLESS_PACT_DEFS[pactId].name,
+      badge: '无尽奇策',
+      color: ENDLESS_PACT_DEFS[pactId].color,
+      headline: ENDLESS_PACT_DEFS[pactId].headline,
+      subline: ENDLESS_PACT_DEFS[pactId].subline,
+      willStarUp: pactId === 'pact_star_ascend' ? 3 : null,
+      synergyDeltas: [],
+    });
+
+    const overdriveImp = computeRewardImpact(mkPact('pact_overdrive_ult'), pactSnap);
+    expect(overdriveImp.text).toBe('破阵绝机 1.60×→1.95× · 大招碎盾 2.2×');
+    expect(overdriveImp.text).not.toContain('代价');
+
+    for (const pid of [
+      'pact_star_ascend',
+      'pact_frost_shatter',
+      'pact_terrain_resonance',
+      'pact_blood_forge',
+    ] as const) {
+      expect(computeRewardImpact(mkPact(pid), pactSnap).text).not.toContain('代价');
+    }
+
+    // 6) Edge cases: duplicate pickedIds dedup, 2+ Mirror partners, Tier-1 terrain mutator saturation,
+    //    splash-only mut_chain_detonation contrast, and stacked/flux/resonance_surge pact_overdrive_ult
+    const pDupPicked = computeDraftCandidatePreview(
+      'shuangxing',
+      ['linyan', 'linyan'],
+      'qingya_trail',
+      { difficulty: 'ink_tribulation' },
+    );
+    expect(pDupPicked.remainingTerrainSlots).toBe(1);
+    expect(pDupPicked.fitCue?.tone).not.toBe('warn');
+
+    const pMultiMirror = computeDraftCandidatePreview(
+      'shuangzhu',
+      ['chigang', 'bingzhang'],
+      'mirror_crossing',
+      { difficulty: 'normal' },
+    );
+    expect(pMultiMirror.fitCue).toEqual({ label: '⇄ 镜映(赤罡等)', tone: 'mirror' });
+
+    const pTier1MutFull = computeDraftCandidatePreview(
+      'shuangxing',
+      ['linyan', 'xuanpan'],
+      'qingya_trail',
+      { difficulty: 'normal', weeklyMutators: ['mut_ideal_resonance'] },
+    );
+    expect(pTier1MutFull.fitCue).toEqual({ label: '⚠ 绝配位已满', tone: 'warn' });
+
+    const pTier1ChokeFull = computeDraftCandidatePreview(
+      'shuangxing',
+      ['linyan', 'xuanpan'],
+      'qingya_trail',
+      { difficulty: 'normal', weeklyMutators: ['mut_choke_mastery'] },
+    );
+    expect(pTier1ChokeFull.fitCue).toEqual({ label: '⚠ 绝配位已满', tone: 'warn' });
+
+    // mut_chain_detonation highlights splash basic-attack status spreaders (luodun) and stays clean on ult-only debuffers (jinge)
+    expect(
+      computeDraftCandidatePreview('luodun', [], 'qingya_trail', {
+        difficulty: 'normal',
+        weeklyMutators: ['mut_chain_detonation'],
+      }).fitCue,
+    ).toEqual({ label: '✦ 群挂状态殉爆', tone: 'good' });
+    expect(
+      computeDraftCandidatePreview('jinge', [], 'qingya_trail', {
+        difficulty: 'normal',
+        weeklyMutators: ['mut_chain_detonation'],
+      }).fitCue,
+    ).toBeNull();
+
+    // pact_overdrive_ult with stacked pact + resonance_flux (+0.25) + mut_resonance_surge (1.3x)
+    const stackedFluxSnap: SimSnapshot = {
+      ...pactSnap,
+      endlessPacts: ['pact_overdrive_ult'],
+      endlessAffixes: ['resonance_flux'],
+      weeklyMutators: ['mut_resonance_surge'],
+    };
+    // base = (1.5 + 0.35 + 0.10 + 0.25) * 1.3 = 2.20 * 1.3 = 2.86 -> next = 2.55 * 1.3 = 3.315 -> 3.32x
+    expect(computeRewardImpact(mkPact('pact_overdrive_ult'), stackedFluxSnap).text).toBe(
+      '破阵绝机 2.86×→3.32× · 大招碎盾 2.2×',
+    );
+  });
 });
