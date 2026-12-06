@@ -735,7 +735,27 @@ export function computeDraftCandidatePreview(
         (BURN_HERO_IDS.has(heroId) || heroDef.tags.includes('影'))
       ) {
         fitCue = { label: '✦ 破壳/斩势核', tone: 'good' };
-      } else if (
+      } else if (muts.includes('mut_crossfire_tempo')) {
+        if (heroDef.tags.includes('星') || heroId === 'xuanpan' || heroId === 'chiwei') {
+          fitCue = { label: '✦ 接力充能核', tone: 'good' };
+        } else if (
+          SETUP_ULT_HERO_IDS.has(heroId) &&
+          !pickedUnique.some((pid) => SETUP_ULT_HERO_IDS.has(pid))
+        ) {
+          fitCue = { label: '✦ 补起手铺窗', tone: 'good' };
+        }
+      }
+      if (!fitCue && muts.includes('mut_gate_crescendo')) {
+        if (heroId === 'chigang') {
+          fitCue = { label: '✦ 临关灼烧核', tone: 'good' };
+        } else if (BURN_HERO_IDS.has(heroId)) {
+          fitCue = { label: '✦ 灼烧免前段税', tone: 'good' };
+        } else if (heroId === 'xuanshu' || heroId === 'qingsuo') {
+          fitCue = { label: '✦ 后段碎盾核', tone: 'good' };
+        }
+      }
+      if (
+        !fitCue &&
         diffDef?.affixes.includes('veiled_raiders') &&
         heroDef.canDetectStealth &&
         !pickedUnique.some((pid) => HERO_DEFS[pid].canDetectStealth)
@@ -1154,8 +1174,13 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       const hasStar2 =
         snapshot.heroes.some((h) => h.id === heroId && h.star >= 2) ||
         snapshot.bench.some((b) => b.id === heroId && b.star >= 2);
+      const crossfireDupNote = snapshot.weeklyMutators.includes('mut_crossfire_tempo')
+        ? '，且同名不触异将接力'
+        : '';
       return {
-        text: hasStar2 ? '同名重复上阵（不叠羁绊，可攒 3★）' : '同名重复上阵（不叠羁绊，可凑 2★）',
+        text: hasStar2
+          ? `同名重复上阵（不叠羁绊${crossfireDupNote}，可攒 3★）`
+          : `同名重复上阵（不叠羁绊${crossfireDupNote}，可凑 2★）`,
         tone: 'warn',
       };
     }
@@ -1258,6 +1283,26 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
           : '联动地脉同调',
       );
     }
+    if (snapshot.weeklyMutators.includes('mut_crossfire_tempo')) {
+      const heroDef = HERO_DEFS[heroId];
+      if (heroDef.tags.includes('星') || heroId === 'xuanpan' || heroId === 'chiwei') {
+        extraCues.push('联动连阵交锋（充能接力）');
+      } else if (
+        SETUP_ULT_HERO_IDS.has(heroId) &&
+        !snapshot.heroes.some((h) => SETUP_ULT_HERO_IDS.has(h.id))
+      ) {
+        extraCues.push('联动连阵交锋（补起手铺窗）');
+      }
+    }
+    if (snapshot.weeklyMutators.includes('mut_gate_crescendo')) {
+      if (heroId === 'chigang') {
+        extraCues.push('联动临关绝斩（灼烧+近关双吃）');
+      } else if (BURN_HERO_IDS.has(heroId)) {
+        extraCues.push('联动临关绝斩（灼烧免<42%减伤）');
+      } else if (heroId === 'xuanshu' || heroId === 'qingsuo') {
+        extraCues.push('联动临关绝斩（≥60%叠1.50×碎盾）');
+      }
+    }
     const extraStr = extraCues.length > 0 ? ` · ${extraCues.join(' · ')}` : '';
     const warnSaturated =
       idealSaturated &&
@@ -1346,12 +1391,18 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         secNote = `每波盾 ${curSh}→${nxtSh}`;
       } else if (eff.burnDamageMult) {
         const burnCnt = snapshot.heroes.filter((h) => BURN_HERO_IDS.has(h.id)).length;
-        secNote = `灼烧伤+${Math.round(eff.burnDamageMult * 100)}%(${burnCnt}名)`;
+        const gateBurnNote = snapshot.weeklyMutators.includes('mut_gate_crescendo')
+          ? ' · 联动临关绝斩(免前段-20%)'
+          : '';
+        secNote = `灼烧伤+${Math.round(eff.burnDamageMult * 100)}%(${burnCnt}名)${gateBurnNote}`;
       } else if (eff.controlDurationMult) {
         const ccCnt = snapshot.heroes.filter((h) => FROST_CONTROL_HERO_IDS.has(h.id)).length;
         secNote = `控时+${Math.round(eff.controlDurationMult * 100)}%(${ccCnt}名)`;
       } else if (eff.energyGainMult) {
-        secNote = `回能+${Math.round(eff.energyGainMult * 100)}%`;
+        const cfTaxNote = snapshot.weeklyMutators.includes('mut_crossfire_tempo')
+          ? ' · 抵连阵-6%回能税'
+          : '';
+        secNote = `回能+${Math.round(eff.energyGainMult * 100)}%${cfTaxNote}`;
       }
       if (delta && delta.activatesTier > 0) {
         return {
@@ -1427,6 +1478,7 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         hasIdealResonance && spHeroes.some((h) => isSlotIdealResonant(snapshot, h.slotIndex));
       const links: string[] = [];
       if (snapshot.weeklyMutators.includes('mut_overcharge_tide')) links.push('蓄势潮涌');
+      if (snapshot.weeklyMutators.includes('mut_crossfire_tempo')) links.push('连阵交锋');
       if (snapshot.activeMapLeyline?.id === 'leyline_spring_echo') links.push('幽泉回潮脉');
       const tideNote = links.length > 0 ? `（联动${links.join('+')}）` : '';
       const idealNote = hasSpIdeal ? idealResFullNote : '';
@@ -1493,6 +1545,9 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       } else if (eff.nearGateDamageMult) {
         parts.push(`近阵眼+${Math.round(eff.nearGateDamageMult * 100)}%伤`);
       }
+      if (eff.nearGateDamageMult && snapshot.weeklyMutators.includes('mut_gate_crescendo')) {
+        parts.push('联动临关绝斩（≥78%叠+20%临关伤）');
+      }
       if (eff.attackSpeedMult) {
         const curAtkPct = Math.round((computeTeamAttackSpeedMult(snapshot, 0) - 1) * 100);
         const nextAtkPct = Math.round(
@@ -1511,6 +1566,8 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
     const hasExecutionWindow = snapshot.weeklyMutators.includes('mut_execution_window');
     const hasStatusAmplify = snapshot.weeklyMutators.includes('mut_status_amplify');
     const hasBastionFervor = snapshot.weeklyMutators.includes('mut_bastion_fervor');
+    const hasCrossfireTempo = snapshot.weeklyMutators.includes('mut_crossfire_tempo');
+    const hasGateCrescendo = snapshot.weeklyMutators.includes('mut_gate_crescendo');
     if (eff.burnDamageMult || eff.extraBurnExplodeRatio || eff.vsBurningDamageMult) {
       const ids = snapshot.heroes.filter((h) => BURN_HERO_IDS.has(h.id)).map((h) => h.id);
       const suffix = eff.vsBurningDamageMult
@@ -1519,12 +1576,16 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
           ? ` · 穿甲+${Math.round(eff.armorPenetration * 100)}%`
           : '';
       const chainSuffix = hasChainDetonation ? ' · 联动蚀痕殉爆' : '';
-      // mut_status_amplify +25% applies to burn DoT only (not vsBurningDamageMult direct-hit rune_burn_catalyst)
+      // mut_status_amplify +25% and mut_gate_crescendo <42% exemption apply to burn DoT only (not vsBurningDamageMult direct-hit rune_burn_catalyst)
       const statusBurnSuffix =
         hasStatusAmplify && Boolean(eff.burnDamageMult) ? ' · 联动蚀墨烈痕（灼烧+25%）' : '';
+      const gateBurnSuffix =
+        hasGateCrescendo && Boolean(eff.burnDamageMult)
+          ? ' · 联动临关绝斩（灼烧DoT免前段<42%-20%）'
+          : '';
       if (ids.length > 0) {
         return {
-          text: `当前灼烧英雄：${ids.length} 名${formatHeroNameList(ids)}${suffix}${chainSuffix}${statusBurnSuffix}`,
+          text: `当前灼烧英雄：${ids.length} 名${formatHeroNameList(ids)}${suffix}${chainSuffix}${statusBurnSuffix}${gateBurnSuffix}`,
           tone: 'good',
         };
       }
@@ -1565,24 +1626,25 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       const allSetupIds = snapshot.heroes.filter((h) => SETUP_ULT_HERO_IDS.has(h.id)).map((h) => h.id);
       const coreSetupIds = allSetupIds.filter((id) => !CONDITIONAL_SETUP_ULT_HERO_IDS.has(id));
       const condSetupIds = allSetupIds.filter((id) => CONDITIONAL_SETUP_ULT_HERO_IDS.has(id));
+      const cfSuffix = hasCrossfireTempo ? ' · 联动连阵交锋（+6%回能抵税+连携绝机）' : '';
       if (coreSetupIds.length > 0) {
         return {
-          text: `当前起手将：${allSetupIds.length} 名${formatHeroNameList(allSetupIds)} · 连携+16%伤 / 回能+6%`,
+          text: `当前起手将：${allSetupIds.length} 名${formatHeroNameList(allSetupIds)} · 连携+16%伤 / 回能+6%${cfSuffix}`,
           tone: 'good',
         };
       }
       if (condSetupIds.length > 0) {
         return teamCount >= 2
           ? {
-              text: `当前先手起手将：${condSetupIds.length} 名${formatHeroNameList(condSetupIds)}（先开大起手）· 连携+16%伤 / 回能+6%`,
+              text: `当前先手起手将：${condSetupIds.length} 名${formatHeroNameList(condSetupIds)}（先开大起手）· 连携+16%伤 / 回能+6%${cfSuffix}`,
               tone: 'good',
             }
           : {
-              text: `先手起手将：${condSetupIds.length} 名${formatHeroNameList(condSetupIds)}（缺队友连携 · 仍享回能+6%）`,
+              text: `先手起手将：${condSetupIds.length} 名${formatHeroNameList(condSetupIds)}（缺队友连携 · 仍享回能+6%）${cfSuffix}`,
               tone: 'neutral',
             };
       }
-      return { text: '当前无起手大招英雄（仍享全队回能+6%）', tone: 'neutral' };
+      return { text: `当前无起手大招英雄（仍享全队回能+6%）${cfSuffix}`, tone: 'neutral' };
     }
     if (eff.controlDurationMult || eff.vsControlledDamageMult) {
       const ids = snapshot.heroes.filter((h) => FROST_CONTROL_HERO_IDS.has(h.id)).map((h) => h.id);
@@ -1599,23 +1661,24 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       const kbIds = snapshot.heroes.filter((h) => KNOCKBACK_HERO_IDS.has(h.id)).map((h) => h.id);
       const chokeIds = snapshot.heroes.filter((h) => h.terrain === 'choke').map((h) => h.id);
       const chargerSuffix = threats.hasCharger ? ' · 下波含冲阵角魅' : '';
+      const gateKbWarn = hasGateCrescendo ? ' · ⚠ 临关绝斩勿在前段<42%早推' : '';
       if (kbIds.length > 0) {
         const chokePart =
           chokeIds.length > 0
             ? ` · 隘口 ${chokeIds.length} 名${formatHeroNameList(chokeIds)}`
             : ' · 隘口 0 名';
         return {
-          text: `当前击退大招：${kbIds.length} 名${formatHeroNameList(kbIds)}${chokePart}${chargerSuffix}`,
+          text: `当前击退大招：${kbIds.length} 名${formatHeroNameList(kbIds)}${chokePart}${chargerSuffix}${gateKbWarn}`,
           tone: 'good',
         };
       }
       if (chokeIds.length > 0) {
         return {
-          text: `无击退大招 · 隘口 ${chokeIds.length} 名${formatHeroNameList(chokeIds)}享+14%伤${chargerSuffix}`,
+          text: `无击退大招 · 隘口 ${chokeIds.length} 名${formatHeroNameList(chokeIds)}享+14%伤${chargerSuffix}${gateKbWarn}`,
           tone: 'good',
         };
       }
-      return { text: `当前无击退大招且隘口 0 名${chargerSuffix}`, tone: 'warn' };
+      return { text: `当前无击退大招且隘口 0 名${chargerSuffix}${gateKbWarn}`, tone: 'warn' };
     }
     if (eff.splashSecondaryBonus) {
       const ids = snapshot.heroes.filter((h) => HERO_DEFS[h.id].splashRadius > 0).map((h) => h.id);
@@ -1634,9 +1697,10 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
     }
     if (eff.ultTriHitRefundRatio) {
       const curBest = Math.round(snapshot.runeBonuses.ultTriHitRefundRatio * 100);
+      const cfSuffix = hasCrossfireTempo ? ' · 联动连阵交锋（叠接力+10能反超-6%税）' : '';
       return curBest >= 28
         ? { text: '已拥有同档返能（上限 28%）', tone: 'warn' }
-        : { text: `全队 ${teamCount} 名英雄大招 ≥3 敌返能保底 28%`, tone: 'good' };
+        : { text: `全队 ${teamCount} 名英雄大招 ≥3 敌返能保底 28%${cfSuffix}`, tone: 'good' };
     }
 
     // 6) Ult combo & energy amplification runes (live numeric caps & synergy awareness)
@@ -1644,13 +1708,14 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       const curMult = computePerfectUltMult(snapshot, 0);
       const nextMult = computePerfectUltMult(snapshot, eff.perfectUltExtraMult);
       const setupIds = snapshot.heroes.filter((h) => SETUP_ULT_HERO_IDS.has(h.id)).map((h) => h.id);
+      const cfSuffix = hasCrossfireTempo ? ' · 联动连阵交锋（叠异将接力+22%/返10能）' : '';
       return setupIds.length > 0
         ? {
-            text: `破阵绝机 ${curMult.toFixed(2)}×→${nextMult.toFixed(2)}× · 当前起手将 ${setupIds.length} 名${formatHeroNameList(setupIds)}`,
+            text: `破阵绝机 ${curMult.toFixed(2)}×→${nextMult.toFixed(2)}× · 当前起手将 ${setupIds.length} 名${formatHeroNameList(setupIds)}${cfSuffix}`,
             tone: 'good',
           }
         : {
-            text: `破阵绝机 ${curMult.toFixed(2)}×→${nextMult.toFixed(2)}× · 全队 ${teamCount} 名大招吃满`,
+            text: `破阵绝机 ${curMult.toFixed(2)}×→${nextMult.toFixed(2)}× · 全队 ${teamCount} 名大招吃满${cfSuffix}`,
             tone: 'good',
           };
     }
@@ -1665,6 +1730,7 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       if (snapshot.runes.includes('rune_spring_surge')) linkedSources.push('泉眼涌流');
       if (snapshot.runes.includes('rune_echo_reservoir')) linkedSources.push('余韵蓄灵');
       if (hasOverchargeTide) linkedSources.push('蓄势潮涌');
+      if (hasGateCrescendo) linkedSources.push('临关绝斩(≥60%满蓄)');
       const springIds = snapshot.heroes.filter((h) => h.terrain === 'spring').map((h) => h.id);
       if (linkedSources.length > 0) {
         return {
@@ -1689,21 +1755,23 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         return { text: '需至少 2 名上阵英雄方可为友军充能', tone: 'warn' };
       }
       const hasStar4 = snapshot.synergies.some((s) => s.tag === '星' && s.activeTier >= 4);
+      const cfSuffix = hasCrossfireTempo ? ' · 联动连阵交锋（助异将4.5s内续接）' : '';
       return hasStar4
         ? {
-            text: `每次绝机为 ${allyCount} 名友军各 +${eff.perfectUltAllyEnergy} 能（与星(4)共享2秒10能上限）`,
+            text: `每次绝机为 ${allyCount} 名友军各 +${eff.perfectUltAllyEnergy} 能（与星(4)共享2秒10能上限）${cfSuffix}`,
             tone: 'good',
           }
         : {
-            text: `每次绝机为 ${allyCount} 名友军各 +${eff.perfectUltAllyEnergy} 能（共 +${allyCount * eff.perfectUltAllyEnergy} 能）`,
+            text: `每次绝机为 ${allyCount} 名友军各 +${eff.perfectUltAllyEnergy} 能（共 +${allyCount * eff.perfectUltAllyEnergy} 能）${cfSuffix}`,
             tone: 'good',
           };
     }
     if (eff.ultDamageMult) {
       const curUlt = snapshot.runeBonuses.ultDamageMult;
       const nextUlt = curUlt + eff.ultDamageMult;
+      const gateUltNote = hasGateCrescendo ? ' · 联动临关绝斩（≥60%后段享×1.20）' : '';
       return {
-        text: `全队大招倍率 ×${curUlt.toFixed(2)}→×${nextUlt.toFixed(2)}（与绝机/蓄势乘算）`,
+        text: `全队大招倍率 ×${curUlt.toFixed(2)}→×${nextUlt.toFixed(2)}（与绝机/蓄势乘算）${gateUltNote}`,
         tone: 'good',
       };
     }
@@ -1727,9 +1795,10 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       };
     }
     if (eff.waveStartEnergy) {
+      const cfWaveSuffix = hasCrossfireTempo ? ' · 联动连阵交锋（抢先铺首轮4.5s窗）' : '';
       if (threats.hasBoss) {
         return {
-          text: `下波首领战 · 开波 ${teamCount} 名英雄各 +${eff.waveStartEnergy} 能，抢先蓄满破招`,
+          text: `下波首领战 · 开波 ${teamCount} 名英雄各 +${eff.waveStartEnergy} 能，抢先蓄满破招${cfWaveSuffix}`,
           tone: 'good',
         };
       }
@@ -1741,12 +1810,12 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
               ? '冲阵角魅'
               : '墨幡魅';
         return {
-          text: `下波含${threatLabel} · 开波 ${teamCount} 名英雄各 +${eff.waveStartEnergy} 能抢先手`,
+          text: `下波含${threatLabel} · 开波 ${teamCount} 名英雄各 +${eff.waveStartEnergy} 能抢先手${cfWaveSuffix}`,
           tone: 'good',
         };
       }
       return {
-        text: `开波全队 ${teamCount} 名各 +${eff.waveStartEnergy} 能量（共 +${teamCount * eff.waveStartEnergy} 能）`,
+        text: `开波全队 ${teamCount} 名各 +${eff.waveStartEnergy} 能量（共 +${teamCount * eff.waveStartEnergy} 能）${cfWaveSuffix}`,
         tone: 'good',
       };
     }
@@ -1757,14 +1826,15 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
           tone: 'warn',
         };
       }
+      const cfKillSuffix = hasCrossfireTempo ? ' · 抵连阵-6%回能税' : '';
       if (snapshot.weeklyMutators.includes('mut_horde_surge')) {
         return {
-          text: `全队 ${teamCount} 名击杀 +${eff.killEnergyBonus} 能（叠墨潮 +2/杀，1.5s上限10能）`,
+          text: `全队 ${teamCount} 名击杀 +${eff.killEnergyBonus} 能（叠墨潮 +2/杀，1.5s上限10能）${cfKillSuffix}`,
           tone: 'good',
         };
       }
       return {
-        text: `全队 ${teamCount} 名击杀非召唤敌 +${eff.killEnergyBonus} 能（1.5s内上限10能）`,
+        text: `全队 ${teamCount} 名击杀非召唤敌 +${eff.killEnergyBonus} 能（1.5s内上限10能）${cfKillSuffix}`,
         tone: 'good',
       };
     }
@@ -1796,13 +1866,16 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       const curPenPct = Math.round(curPen * 100);
       const nextPenPct = Math.round(computeTeamArmorPen(snapshot, eff.armorPenetration ?? 0) * 100);
       const penCapNote = curPen >= 1 ? '（已满100%）' : curPen >= 0.85 ? '（上限100%）' : '';
+      const gateShatterSuffix = hasGateCrescendo
+        ? ' · 联动临关绝斩（≥60%后段叠1.50×碎盾）'
+        : '';
       return threats.hasShield
         ? {
-            text: `下波含墨盾敌 · 全队碎盾 +45% · 穿甲 ${curPenPct}%→${nextPenPct}%${penCapNote}`,
+            text: `下波含墨盾敌 · 全队碎盾 +45% · 穿甲 ${curPenPct}%→${nextPenPct}%${penCapNote}${gateShatterSuffix}`,
             tone: 'good',
           }
         : {
-            text: `全队 ${teamCount} 名英雄对墨盾伤 +45% · 穿甲 ${curPenPct}%→${nextPenPct}%${penCapNote}`,
+            text: `全队 ${teamCount} 名英雄对墨盾伤 +45% · 穿甲 ${curPenPct}%→${nextPenPct}%${penCapNote}${gateShatterSuffix}`,
             tone: 'good',
           };
     }
@@ -1831,19 +1904,23 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
             ? '（联动蓄势潮涌）'
             : '（联动蓄势增伤）'
           : '';
+      const cfEchoSuffix = hasCrossfireTempo
+        ? ' · 联动连阵交锋（3s余韵叠+12%攻速/抵-6%能税）'
+        : '';
       return {
-        text: `溢出上限 +${curBuf}→+${nextBuf}${ampNote} · 绝机连携/≥4敌全队 3s +16%攻速/+20%回能`,
+        text: `溢出上限 +${curBuf}→+${nextBuf}${ampNote} · 绝机连携/≥4敌全队 3s +16%攻速/+20%回能${cfEchoSuffix}`,
         tone: 'good',
       };
     }
     if (eff.bossInterruptTeamEnergy) {
+      const cfIntSuffix = hasCrossfireTempo ? ' · 联动连阵交锋（破招全队+15能续接4.5s窗）' : '';
       return threats.hasBoss || threats.hasElite
         ? {
-            text: `下波含首领/精英 · 破招全队+${eff.bossInterruptTeamEnergy}能/3s易伤25% · 攻坚暴击+10%`,
+            text: `下波含首领/精英 · 破招全队+${eff.bossInterruptTeamEnergy}能/3s易伤25% · 攻坚暴击+10%${cfIntSuffix}`,
             tone: 'good',
           }
         : {
-            text: `首领破招全队+${eff.bossInterruptTeamEnergy}能/3s易伤25% · 对精英/首领+10%暴击`,
+            text: `首领破招全队+${eff.bossInterruptTeamEnergy}能/3s易伤25% · 对精英/首领+10%暴击${cfIntSuffix}`,
             tone: 'good',
           };
     }
@@ -1937,8 +2014,9 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       );
       const shadowNote = snapshot.synergyBonuses.lowHpDamageMult > 1 ? '（叠影2斩血）' : '';
       const execSuffix = hasExecutionWindow ? ' · 联动破壳斩势（≤45%叠+28%伤）' : '';
+      const gateLowSuffix = hasGateCrescendo ? ' · 联动临关绝斩（≥60%后段残血收割）' : '';
       return {
-        text: `≤45%血 +36%伤${shadowNote} · 全队攻速 +${curAtkPct}%→+${nextAtkPct}%${execSuffix}`,
+        text: `≤45%血 +36%伤${shadowNote} · 全队攻速 +${curAtkPct}%→+${nextAtkPct}%${execSuffix}${gateLowSuffix}`,
         tone: 'good',
       };
     }
@@ -2072,8 +2150,16 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
       case 'pact_overdrive_ult': {
         const curMult = computePerfectUltMult(snapshot, 0);
         const nextMult = computePerfectUltMult(snapshot, 0.35);
+        const mutNotes: string[] = [];
+        if (snapshot.weeklyMutators.includes('mut_crossfire_tempo')) {
+          mutNotes.push('联动连阵交锋(+22%/返10能)');
+        }
+        if (snapshot.weeklyMutators.includes('mut_gate_crescendo')) {
+          mutNotes.push('联动临关绝斩(≥60%叠1.50×碎盾)');
+        }
+        const mutSuffix = mutNotes.length > 0 ? ` · ${mutNotes.join(' · ')}` : '';
         return {
-          text: `破阵绝机 ${curMult.toFixed(2)}×→${nextMult.toFixed(2)}× · 大招碎盾 2.2×`,
+          text: `破阵绝机 ${curMult.toFixed(2)}×→${nextMult.toFixed(2)}× · 大招碎盾 2.2×${mutSuffix}`,
           tone: 'good',
         };
       }
@@ -2092,11 +2178,15 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
           tone: afterHp > snapshot.baseHp ? 'good' : 'neutral',
         };
       }
-      case 'pact_spirit_reforge':
+      case 'pact_spirit_reforge': {
+        const cfNote = snapshot.weeklyMutators.includes('mut_crossfire_tempo')
+          ? ' · 联动连阵交锋（反超-6%回能税）'
+          : '';
         return {
-          text: `重随 ${snapshot.rerolls}→${snapshot.rerolls + 3} · 全队回能永久 +15%`,
+          text: `重随 ${snapshot.rerolls}→${snapshot.rerolls + 3} · 全队回能永久 +15%${cfNote}`,
           tone: 'good',
         };
+      }
       case 'pact_ember_frenzy': {
         let existingStacks = 0;
         for (let i = 0; i < snapshot.endlessPacts.length; i++) {
@@ -2120,8 +2210,11 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
           ? '暴击 95%（满上限）'
           : `暴击 ${curCritPct}%→${nextCritPct}%${nextCritPct >= 95 ? '（满上限）' : ''}`;
         const lowCap = afterMax <= 8;
+        const gateBurnNote = snapshot.weeklyMutators.includes('mut_gate_crescendo')
+          ? ' · 联动临关绝斩（延长免前段减伤灼烧DoT）'
+          : '';
         return {
-          text: `${critText} & ${durText} · 阵眼上限 ${snapshot.maxBaseHp}→${afterMax}（现 ${afterHp}）`,
+          text: `${critText} & ${durText} · 阵眼上限 ${snapshot.maxBaseHp}→${afterMax}（现 ${afterHp}）${gateBurnNote}`,
           tone: lowCap || critCapped ? 'warn' : 'good',
         };
       }
@@ -2181,8 +2274,11 @@ export function computeRewardImpact(choice: RewardChoice, snapshot: SimSnapshot)
         const curCap = computeEffectiveUltGateShieldCap(snapshot, 0, 0);
         const afterCap = computeEffectiveUltGateShieldCap(snapshot, 0, 1);
         const nextPct = Math.round(Math.min(0.8, 0.32 + existingStacks * 0.24) * 100);
+        const cfEchoNote = snapshot.weeklyMutators.includes('mut_crossfire_tempo')
+          ? ' · 联动连阵交锋（返能续接4.5s窗）'
+          : '';
         return {
-          text: `绝机≥3敌触发 ${nextPct}% 破甲余震（碎盾 1.5×）& 返 ${Math.min(14, (existingStacks + 1) * 8)} 能 · 盾上限 ${curCap}→${afterCap}`,
+          text: `绝机≥3敌触发 ${nextPct}% 破甲余震（碎盾 1.5×）& 返 ${Math.min(14, (existingStacks + 1) * 8)} 能 · 盾上限 ${curCap}→${afterCap}${cfEchoNote}`,
           tone: afterCap <= 2 && snapshot.baseHp <= Math.round(snapshot.maxBaseHp * 0.5) ? 'warn' : 'good',
         };
       }
@@ -2294,6 +2390,14 @@ function getRuneCaveatLine(runeId: RuneId, snapshot: SimSnapshot): string {
       return '碎盾/额外穿甲仅单体普攻暴击生效（保底碎12盾）';
     case 'rune_echo_reservoir':
       return '需无灵脉冲突的破阵绝机触发，重复触发刷新3秒时长';
+    case 'rune_choke_knock':
+      return snapshot.weeklyMutators.includes('mut_gate_crescendo')
+        ? '临关绝斩前段<42%直伤-20%，避免过早击退把敌群推回减伤区'
+        : '';
+    case 'rune_first_strike':
+      return snapshot.weeklyMutators.includes('mut_gate_crescendo')
+        ? '临关绝斩前段<42%直伤-20%会抵消开场增伤，打后段≥60%满血首领/精英更佳'
+        : '';
     default:
       return '';
   }

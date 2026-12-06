@@ -548,12 +548,34 @@ body {
   box-shadow: 0 0 8px rgba(197, 84, 34, 0.22);
 }
 
-/* Ascension Ult Resonance Shock Countdown Pill (amber-ochre, docked cleanly above 1~8 ult bar) */
-.resonance-pill {
+/* Ascension Ult Resonance & Crossfire Tempo Live Status Dock (docked cleanly above 1~8 ult bar, zero overlap) */
+.wave-status-dock {
   position: absolute;
   bottom: 106px;
-  left: 50%;
+  left: calc(50% - 109px);
   transform: translateX(-50%);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 8px;
+  pointer-events: none;
+  z-index: 9;
+  max-width: calc(100% - 234px);
+}
+
+.wave-status-dock.hidden {
+  display: none;
+}
+
+.wave-status-dock.above-bench {
+  bottom: 148px;
+}
+
+.wave-status-dock.above-replay {
+  bottom: 218px;
+}
+
+.resonance-pill {
   width: 214px;
   padding: 4px 10px;
   border-radius: 6px;
@@ -561,15 +583,113 @@ body {
   background: rgba(254, 247, 232, 0.96);
   box-shadow: 0 3px 12px rgba(130, 74, 18, 0.22);
   pointer-events: none;
-  z-index: 9;
+  flex-shrink: 0;
 }
 
 .resonance-pill.hidden {
   display: none;
 }
 
-.resonance-pill.above-replay {
-  bottom: 218px;
+.crossfire-pill {
+  width: 286px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border-color: #16797b;
+  background: rgba(238, 252, 250, 0.96);
+  box-shadow: 0 3px 12px rgba(22, 121, 123, 0.24);
+  pointer-events: none;
+  flex-shrink: 0;
+}
+
+.crossfire-pill.hidden {
+  display: none;
+}
+
+.crossfire-pill.urgent {
+  border-color: #c87a14;
+  background: rgba(255, 249, 234, 0.98);
+  box-shadow: 0 0 14px rgba(217, 138, 24, 0.45);
+}
+
+.crossfire-pill.buff-only {
+  border-color: #1f8a68;
+  background: rgba(238, 252, 246, 0.96);
+}
+
+.crossfire-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 0.8em;
+  font-weight: 700;
+  margin-bottom: 3px;
+}
+
+.crossfire-title {
+  color: #0d5a5c;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.crossfire-pill.urgent .crossfire-title {
+  color: #8f4b08;
+}
+
+.crossfire-as-chip {
+  font-size: 0.86em;
+  padding: 0 5px;
+  border-radius: 99px;
+  background: rgba(31, 138, 104, 0.16);
+  border: 1px solid rgba(31, 138, 104, 0.45);
+  color: #106046;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.crossfire-as-chip.hidden {
+  display: none;
+}
+
+.crossfire-time {
+  color: #0e6b6d;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.crossfire-pill.urgent .crossfire-time {
+  color: #b84a08;
+}
+
+.crossfire-track {
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(22, 121, 123, 0.16);
+  overflow: hidden;
+  margin-bottom: 3px;
+}
+
+.crossfire-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #1f8a8c, #e5a92a);
+  border-radius: 99px;
+}
+
+.crossfire-pill.urgent .crossfire-fill {
+  background: linear-gradient(90deg, #d98218, #c5422c);
+}
+
+.crossfire-pill.buff-only .crossfire-fill {
+  background: linear-gradient(90deg, #1f8a68, #58b892);
+}
+
+.crossfire-sub {
+  font-size: 0.72em;
+  color: #21595b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .resonance-head {
@@ -1274,6 +1394,22 @@ body {
   transform: translateY(-7px);
 }
 
+.slot-card.timing-crossfire {
+  border-color: #168082;
+  background: rgba(238, 252, 250, 0.98);
+  box-shadow: 0 0 18px rgba(22, 128, 130, 0.76), inset 0 0 0 1.5px rgba(232, 167, 27, 0.85);
+  transform: translateY(-7px);
+}
+
+.slot-card.timing-crossfire-break {
+  border-color: #b24228;
+  border-style: dashed;
+  background: rgba(253, 241, 236, 0.94);
+  box-shadow: none;
+  opacity: 0.9;
+  transform: translateY(0);
+}
+
 .slot-card.timing-interrupt {
   border-color: #c92a24;
   background: rgba(255, 241, 238, 0.98);
@@ -1507,6 +1643,14 @@ body {
 
 .ready-badge.combo {
   color: #0e6b6d;
+}
+
+.ready-badge.crossfire {
+  color: #0b6b6e;
+}
+
+.ready-badge.crossfire-break {
+  color: #9e2d1b;
 }
 
 .ready-badge.perfect {
@@ -4844,14 +4988,16 @@ body {
 }
 
 .weekly-rule-chip {
-  display: inline-flex;
-  align-items: center;
+  display: block;
   padding: 1px 7px;
   border-radius: 4px;
   font-size: 0.79em;
   font-weight: 700;
   cursor: help;
   white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .weekly-rule-chip.color-cyan {
@@ -5058,6 +5204,11 @@ body {
   grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.12fr);
   gap: 10px;
   align-items: start;
+}
+
+.custom-workshop-layout > .settings-section:first-child {
+  position: sticky;
+  top: 0;
 }
 
 .custom-map-grid {
@@ -5415,9 +5566,10 @@ body {
 
 .custom-mutator-head {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 6px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 2px 6px;
   font-size: 0.82em;
 }
 
@@ -5428,10 +5580,11 @@ body {
 }
 
 .custom-mutator-head span {
-  font-size: 0.86em;
+  flex: 1 1 100%;
+  font-size: 0.84em;
   font-weight: 700;
   color: #64498a;
-  text-align: right;
+  text-align: left;
   line-height: 1.25;
 }
 
@@ -5439,6 +5592,16 @@ body {
   font-size: 0.72em;
   color: var(--ink-muted);
   line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.custom-mutator-btn.active .custom-mutator-desc {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
 }
 
 .weekly-mutator-grid.custom-brief-muts {
@@ -6212,6 +6375,10 @@ body {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .custom-workshop-layout > .settings-section:first-child {
+    position: static;
+  }
+
   .settings-main-section {
     order: 1;
   }
@@ -6675,8 +6842,9 @@ body {
     margin: 0 4px;
   }
 
-  .resonance-pill,
-  .resonance-pill.above-replay {
+  .wave-status-dock,
+  .wave-status-dock.above-bench,
+  .wave-status-dock.above-replay {
     position: static;
     bottom: auto;
     left: auto;
@@ -6684,8 +6852,16 @@ body {
     order: 4;
     flex: 0 0 auto;
     align-self: center;
-    width: min(320px, calc(100% - 16px));
+    flex-wrap: wrap;
+    width: min(360px, calc(100% - 16px));
+    max-width: none;
     margin: 2px auto;
+    gap: 4px;
+  }
+
+  .resonance-pill,
+  .crossfire-pill {
+    width: 100%;
   }
 
   .low-fps-suggest {
@@ -7658,6 +7834,20 @@ body {
   color: #166a78;
 }
 
+.slot-payoff-pill.crossfire {
+  color: #0b585a;
+  background: rgba(22, 128, 130, 0.14);
+  padding: 0 3px;
+  border-radius: 3px;
+}
+
+.slot-payoff-pill.crossfire-warn {
+  color: #9e2d1b;
+  background: rgba(183, 50, 34, 0.12);
+  padding: 0 3px;
+  border-radius: 3px;
+}
+
 .slot-payoff-pill {
   font-size: 0.94em;
   letter-spacing: -0.2px;
@@ -8118,6 +8308,7 @@ body {
   .hud-bottom .slot-card.timing-charge-break,
   .hud-bottom .slot-card.timing-setup,
   .hud-bottom .slot-card.timing-exec,
+  .hud-bottom .slot-card.timing-crossfire,
   .hud-bottom .slot-card.swap-target-ideal {
     transform: none;
   }

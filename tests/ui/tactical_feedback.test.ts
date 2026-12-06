@@ -11,10 +11,13 @@ import { MetaProgressStore } from '../../src/meta/storage';
 import { renderMetaModalBody } from '../../src/ui/metaModal';
 import {
   BANNER_FREEZE_HERO_IDS,
+  BURN_HERO_IDS,
+  BURN_ULT_HERO_IDS,
   CHARGE_SHATTER_ULT_HERO_IDS,
   SETUP_ULT_HERO_IDS,
   SHIELD_ULT_HERO_IDS,
   buildPrepWaveIntel,
+  classifySlotGateCrescendoZone,
   computeEffectiveOverchargeAmpPer10,
   computeForfeitedOverchargeEnergy,
   computeMirrorLinkPreview,
@@ -22,8 +25,10 @@ import {
   computeOverchargeBonusPct,
   computeSlotMismatchDamageMult,
   describeActiveMapLeylineForSlot,
+  describeGateCrescendoSlotChip,
   describeSlotMirrorLink,
   describeSwapFitBadge,
+  evaluateLiveCrossfireUltState,
   evaluateLiveUltTactics,
   formatBossTelegraphBanner,
   formatPrepSwapHint,
@@ -1395,5 +1400,236 @@ describe('M17-1: Battlefield Positioning & Manual Ult Timing Tactical Evaluators
       }).getSnapshot(),
     );
     expect(execIntel?.readinessHint).toContain('≥70% 无盾硬壳');
+  });
+
+  it('M18-16: guards mut_crossfire_tempo live relay/refresh/break/chizhu-cutoff & mut_gate_crescendo 42%/60% zones, swap cues & live tactics', () => {
+    // 1) evaluateLiveCrossfireUltState: all 4 states + cross-v13 stale preview.crossfireRelay +10 refund correction + chizhu 0.25s boundary
+    const baseSnap = new RunelineSim(181601, {
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['qingsuo', 'chizhu', 'jinge'],
+      weeklyMutators: ['mut_crossfire_tempo'],
+    }).getSnapshot();
+
+    // Non-mutator -> 'none'
+    const plainSnap = { ...baseSnap, weeklyMutators: [] as const };
+    const plainRes = evaluateLiveCrossfireUltState(
+      plainSnap,
+      makePreview({ slotIndex: 0, heroId: 'jinge', grade: 'perfect', refundEnergy: 22 }),
+    );
+    expect(plainRes.state).toBe('none');
+    expect(plainRes.liveRefundEnergy).toBe(22);
+
+    // Active 4.5s window from qingsuo -> different hero jinge clean perfect triggers 'relay'
+    const openWinSnap = {
+      ...baseSnap,
+      mutCrossfireWindowTimer: 2.8,
+      mutCrossfireLastHeroId: 'qingsuo' as const,
+      mutCrossfireAsBuffTimer: 0,
+    };
+    const relayRes = evaluateLiveCrossfireUltState(
+      openWinSnap,
+      makePreview({
+        slotIndex: 2,
+        heroId: 'jinge',
+        grade: 'perfect',
+        crossfireRelay: true,
+        refundEnergy: 32,
+      }),
+    );
+    expect(relayRes.state).toBe('relay');
+    expect(relayRes.liveRefundEnergy).toBe(32);
+
+    // Same hero qingsuo clean perfect -> 'refresh_same' (no +10 refund, strips stale +10 if cached)
+    const sameRes = evaluateLiveCrossfireUltState(
+      openWinSnap,
+      makePreview({
+        slotIndex: 0,
+        heroId: 'qingsuo',
+        grade: 'perfect',
+        crossfireRelay: true,
+        refundEnergy: 32,
+      }),
+    );
+    expect(sameRes.state).toBe('refresh_same');
+    expect(sameRes.liveRefundEnergy).toBe(22);
+
+    // chizhu 0.25s telegraph cutoff: 0.25 + 1e-8 -> relay; exactly 0.25 -> open (chizhuWindowExpired: true) & strips stale +10!
+    const chizhuJustIn = evaluateLiveCrossfireUltState(
+      { ...openWinSnap, mutCrossfireWindowTimer: 0.25 + 1e-8 },
+      makePreview({
+        slotIndex: 1,
+        heroId: 'chizhu',
+        grade: 'perfect',
+        crossfireRelay: true,
+        refundEnergy: 32,
+      }),
+    );
+    expect(chizhuJustIn.state).toBe('relay');
+    expect(chizhuJustIn.liveRefundEnergy).toBe(32);
+
+    const chizhuTooLate = evaluateLiveCrossfireUltState(
+      { ...openWinSnap, mutCrossfireWindowTimer: 0.25 },
+      makePreview({
+        slotIndex: 1,
+        heroId: 'chizhu',
+        grade: 'perfect',
+        crossfireRelay: true,
+        refundEnergy: 32,
+      }),
+    );
+    expect(chizhuTooLate.state).toBe('open');
+    expect(chizhuTooLate.chizhuWindowExpired).toBe(true);
+    expect(chizhuTooLate.liveRefundEnergy).toBe(22);
+
+    // Window expired on live snapshot while cached preview still has crossfireRelay: true -> reverts to 'open' & strips +10!
+    const staleExpired = evaluateLiveCrossfireUltState(
+      { ...openWinSnap, mutCrossfireWindowTimer: 0, mutCrossfireLastHeroId: null },
+      makePreview({
+        slotIndex: 2,
+        heroId: 'jinge',
+        grade: 'perfect',
+        crossfireRelay: true,
+        refundEnergy: 32,
+      }),
+    );
+    expect(staleExpired.state).toBe('open');
+    expect(staleExpired.liveRefundEnergy).toBe(22);
+
+    // Non-perfect 'good' or ultConflict -> 'break' with willClearOpenWindow reflecting live timer
+    const breakOpen = evaluateLiveCrossfireUltState(
+      openWinSnap,
+      makePreview({ slotIndex: 2, heroId: 'jinge', grade: 'good', refundEnergy: 0 }),
+    );
+    expect(breakOpen.state).toBe('break');
+    expect(breakOpen.willClearOpenWindow).toBe(true);
+
+    const breakNoWin = evaluateLiveCrossfireUltState(
+      { ...openWinSnap, mutCrossfireWindowTimer: 0, mutCrossfireLastHeroId: null },
+      makePreview({ slotIndex: 2, heroId: 'jinge', grade: 'good', refundEnergy: 0 }),
+    );
+    expect(breakNoWin.state).toBe('break');
+    expect(breakNoWin.willClearOpenWindow).toBe(false);
+
+    // 2) pickSpotlightUltSlot prioritizes live crossfire relay over same-hero refresh and regular perfect (respecting chizhu 0.25s cutoff)
+    const previewsForSpot: (UltPreview | null)[] = [
+      makePreview({ slotIndex: 0, heroId: 'qingsuo', grade: 'perfect', hitCount: 9 }), // same hero
+      makePreview({ slotIndex: 1, heroId: 'chizhu', grade: 'perfect', hitCount: 8 }), // different hero (0.25s cutoff)
+      makePreview({ slotIndex: 2, heroId: 'jinge', grade: 'perfect', hitCount: 5 }), // different hero instant
+    ];
+    expect(
+      pickSpotlightUltSlot(previewsForSpot, null, undefined, {
+        windowTimer: 2.0,
+        lastHeroId: 'qingsuo',
+      }),
+    ).toBe(1); // chizhu hits 8 > jinge 5 and windowTimer 2.0 > 0.25
+    expect(
+      pickSpotlightUltSlot(previewsForSpot, null, undefined, {
+        windowTimer: 0.2,
+        lastHeroId: 'qingsuo',
+      }),
+    ).toBe(2); // chizhu misses 0.25s cutoff -> jinge wins spotlight over qingsuo (hitCount 9)
+
+    // 3) mut_gate_crescendo zone classification on Puzzle #32 (youjian_ravine) + prep hints/badges/inspector + live tactics
+    const pz32Sim = new RunelineSim(133232, { puzzleId: 'pz_32_gate_crescendo_ambush' });
+    const pz32Snap = pz32Sim.getSnapshot();
+    // Front slots #0/#1 -> 'outer'; rear slots #5/#6/#7 -> 'inner'
+    expect(classifySlotGateCrescendoZone(pz32Snap, 1, 'jinge')).toBe('outer');
+    expect(classifySlotGateCrescendoZone(pz32Snap, 7, 'jinge')).toBe('inner');
+    expect(classifySlotGateCrescendoZone(pz32Snap, 5, 'luodun')).toBe('inner');
+    expect(classifySlotGateCrescendoZone(pz32Snap, 6, 'qingsuo')).toBe('inner');
+
+    // Inspector chip warns non-burn outer hero #2 jinge, but reassures burn outer hero #1 luodun
+    const jingeChip = describeGateCrescendoSlotChip(pz32Snap, 1)!;
+    expect(jingeChip.tone).toBe('warn');
+    expect(jingeChip.text).toContain('仅覆前段 <42%');
+    const luodunChip = describeGateCrescendoSlotChip(pz32Snap, 0)!;
+    expect(luodunChip.tone).toBe('info');
+    expect(luodunChip.text).toContain('灼烧持续伤免减伤');
+
+    // Prep swap hint & swap badge surface >=60% ambush gain and <42% outer penalty
+    expect(formatPrepSwapHint(pz32Snap, 1, null, 7)!).toContain('✦覆≥60%伏斩区(+20%·1.5×盾)');
+    expect(
+      describeSwapFitBadge('jinge', 'highland', 'abyss_seal', false, undefined, undefined, [
+        'mut_gate_crescendo',
+      ], false, false, false, null, false, 'inner').label,
+    ).toContain('·伏斩');
+    expect(
+      describeSwapFitBadge('jinge', 'choke', 'abyss_seal', false, undefined, undefined, [
+        'mut_gate_crescendo',
+      ], false, false, false, null, false, 'outer_warn').label,
+    ).toContain('·⚠前段');
+
+    // Prep wave intel warns about non-burn heroes trapped in outer <42% even on boss wave (#32)
+    expect(buildPrepWaveIntel(pz32Snap)?.readinessHint).toContain('前段<42%');
+
+    // evaluateLiveUltTactics accurately counts gateInnerHits, gateInnerShieldedHits, gateOuterHits & gateMidHits
+    const mkEnemy = (id: number, x: number, y: number, dangerRatio: number, shield: number): EnemyState => ({
+      id,
+      type: 'ward_turtle',
+      x,
+      y,
+      angle: 0,
+      progress: dangerRatio * 2000,
+      dangerRatio,
+      hp: 400,
+      maxHp: 400,
+      shield,
+      maxShield: shield,
+      speed: 40,
+      armor: 20,
+      effectiveArmor: 20,
+      leakDamage: 1,
+      radius: 14,
+      isFlying: false,
+      isStealth: false,
+      revealedTimer: 0,
+      isElite: false,
+      isBoss: false,
+      hasteTimer: 0,
+      bossTelegraphTimer: 0,
+      bossSkillName: '',
+      slowRatio: 0,
+      slowTimer: 0,
+      freezeTimer: 0,
+      burnDps: 0,
+      burnTimer: 0,
+      armorBreakTimer: 0,
+      vulnRatio: 0,
+      vulnTimer: 0,
+    });
+    const gateTacticsSnap = {
+      ...pz32Snap,
+      enemies: [
+        mkEnemy(1, 500, 300, 0.65, 120), // inner + shielded
+        mkEnemy(2, 510, 305, 0.72, 0), // inner unshielded
+        mkEnemy(3, 520, 300, 0.25, 0), // outer
+        mkEnemy(4, 515, 310, 0.5, 0), // mid
+      ],
+    };
+    const gateTactics = evaluateLiveUltTactics(
+      gateTacticsSnap,
+      makePreview({ slotIndex: 7, heroId: 'jinge', x: 505, y: 302, radius: 100, grade: 'perfect' }),
+    );
+    expect(gateTactics.hasGateCrescendoMut).toBe(true);
+    expect(gateTactics.gateInnerHits).toBe(2);
+    expect(gateTactics.gateInnerShieldedHits).toBe(1);
+    expect(gateTactics.gateOuterHits).toBe(1);
+    expect(gateTactics.gateMidHits).toBe(1);
+    expect(BURN_HERO_IDS.has('yanzhui')).toBe(true);
+    expect(BURN_ULT_HERO_IDS.has('yanzhui')).toBe(true); // yanzhui non-early/non-conflict ult both detonates burn (isDirectHitOverride=false) and applies 3.5s burn DoT
+    expect(BURN_ULT_HERO_IDS.has('chizhu')).toBe(true);
+
+    // Mid-dominant slots (e.g. youjian_ravine #4 luodun: outer=5, mid=6, inner=0; qingya_trail #2 linyan) must classify as 'mid', NOT 'outer'
+    const qingyaGateSnap = new RunelineSim(181620, {
+      mapId: 'qingya_trail',
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['linyan', 'jinge'],
+      weeklyMutators: ['mut_gate_crescendo'],
+    }).getSnapshot();
+    expect(classifySlotGateCrescendoZone(qingyaGateSnap, 1, 'linyan')).toBe('mid');
+    expect(classifySlotGateCrescendoZone(qingyaGateSnap, 1, 'jinge')).toBe('mid');
+    expect(classifySlotGateCrescendoZone(pz32Snap, 3, 'luodun')).toBe('mid');
   });
 });

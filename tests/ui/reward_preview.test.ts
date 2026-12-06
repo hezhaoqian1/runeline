@@ -1922,4 +1922,157 @@ describe('M5-2: Post-wave 3-choose-1 2-second readability preview & live impact 
       '早放/冲突清空蓄势',
     );
   });
+
+  it('M18-16: wires Block 28 exact R7 values (mut_crossfire_tempo & mut_gate_crescendo) across draft, hero, rune, caveat & pact previews', () => {
+    const mkRuneChoice = (runeId: RuneId): RewardChoice => ({
+      index: 0,
+      kind: 'rune',
+      runeId,
+      title: RUNE_DEFS[runeId].name,
+      badge: '符文',
+      color: RUNE_DEFS[runeId].color,
+      headline: RUNE_DEFS[runeId].shortEffect,
+      subline: RUNE_DEFS[runeId].desc,
+      willStarUp: null,
+      synergyDeltas: [],
+    });
+    const mkHeroChoice = (heroId: HeroId): RewardChoice => ({
+      index: 0,
+      kind: 'hero',
+      heroId,
+      title: HERO_DEFS[heroId].name,
+      badge: '招募英雄',
+      color: HERO_DEFS[heroId].color,
+      headline: '',
+      subline: '',
+      willStarUp: null,
+      synergyDeltas: [],
+    });
+    const mkPactChoice = (pactId: (typeof ALL_ENDLESS_PACT_IDS)[number]): RewardChoice => ({
+      index: 0,
+      kind: 'pact',
+      pactId,
+      title: ENDLESS_PACT_DEFS[pactId].name,
+      badge: '无尽奇策',
+      color: ENDLESS_PACT_DEFS[pactId].color,
+      headline: ENDLESS_PACT_DEFS[pactId].headline,
+      subline: ENDLESS_PACT_DEFS[pactId].subline,
+      willStarUp: null,
+      synergyDeltas: [],
+    });
+
+    // 1) Draft fitCues for mut_crossfire_tempo & mut_gate_crescendo
+    expect(
+      computeDraftCandidatePreview('qingsuo', [], 'star_summit', {
+        difficulty: 'normal',
+        weeklyMutators: ['mut_crossfire_tempo'],
+      }).fitCue,
+    ).toEqual({ label: '✦ 接力充能核', tone: 'good' });
+    expect(
+      computeDraftCandidatePreview('jinge', ['xingren'], 'star_summit', {
+        difficulty: 'normal',
+        weeklyMutators: ['mut_crossfire_tempo'],
+      }).fitCue,
+    ).toEqual({ label: '✦ 补起手铺窗', tone: 'good' });
+    expect(
+      computeDraftCandidatePreview('chigang', [], 'youjian_ravine', {
+        difficulty: 'normal',
+        weeklyMutators: ['mut_gate_crescendo'],
+      }).fitCue,
+    ).toEqual({ label: '✦ 临关灼烧核', tone: 'good' });
+    expect(
+      computeDraftCandidatePreview('chizhu', [], 'youjian_ravine', {
+        difficulty: 'normal',
+        weeklyMutators: ['mut_gate_crescendo'],
+      }).fitCue,
+    ).toEqual({ label: '✦ 灼烧免前段税', tone: 'good' });
+    expect(
+      computeDraftCandidatePreview('xuanshu', [], 'youjian_ravine', {
+        difficulty: 'normal',
+        weeklyMutators: ['mut_gate_crescendo'],
+      }).fitCue,
+    ).toEqual({ label: '✦ 后段碎盾核', tone: 'good' });
+    // Dual Block 28 mutators: non-crossfire heroes fall through to mut_gate_crescendo cues; moxiao has no shield-shatter mechanic
+    expect(
+      computeDraftCandidatePreview('chigang', ['qingsuo'], 'youjian_ravine', {
+        difficulty: 'normal',
+        weeklyMutators: ['mut_crossfire_tempo', 'mut_gate_crescendo'],
+      }).fitCue,
+    ).toEqual({ label: '✦ 临关灼烧核', tone: 'good' });
+    expect(
+      computeDraftCandidatePreview('luodun', ['qingsuo'], 'youjian_ravine', {
+        difficulty: 'normal',
+        weeklyMutators: ['mut_crossfire_tempo', 'mut_gate_crescendo'],
+      }).fitCue,
+    ).toEqual({ label: '✦ 灼烧免前段税', tone: 'good' });
+    expect(
+      computeDraftCandidatePreview('moxiao', [], 'youjian_ravine', {
+        difficulty: 'normal',
+        weeklyMutators: ['mut_gate_crescendo'],
+      }).fitCue,
+    ).toBeNull();
+
+    // 2) mut_crossfire_tempo: duplicate hero warns 同名不触异将接力, synergistic runes & pacts surface exact +22%/+10/-6%/4.5s values
+    const cfSnap = new RunelineSim(181611, {
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['jinge', 'chizhu'],
+      weeklyMutators: ['mut_crossfire_tempo'],
+    }).getSnapshot();
+    expect(computeRewardImpact(mkHeroChoice('jinge'), cfSnap).text).toContain('同名不触异将接力');
+    expect(computeRewardImpact(mkHeroChoice('qingsuo'), cfSnap).text).toContain('联动连阵交锋');
+    expect(computeRewardImpact(mkRuneChoice('rune_perfect_echo'), cfSnap).text).toContain(
+      '联动连阵交锋（叠异将接力+22%/返10能）',
+    );
+    expect(computeRewardImpact(mkRuneChoice('rune_combo_chain'), cfSnap).text).toContain(
+      '助异将4.5s内续接',
+    );
+    expect(computeRewardImpact(mkRuneChoice('rune_echo_reservoir'), cfSnap).text).toContain(
+      '3s余韵叠+12%攻速/抵-6%能税',
+    );
+    expect(computeRewardImpact(mkRuneChoice('rune_emblem_star'), cfSnap).text).toContain(
+      '抵连阵-6%回能税',
+    );
+    expect(computeRewardImpact(mkPactChoice('pact_overdrive_ult'), cfSnap).text).toContain(
+      '联动连阵交锋(+22%/返10能)',
+    );
+    expect(computeRewardImpact(mkPactChoice('pact_spirit_reforge'), cfSnap).text).toContain(
+      '反超-6%回能税',
+    );
+
+    // 3) mut_gate_crescendo: exact R7 >=60% 1.50x shatter & <42% -20% burn DoT exemption (strictly excluding direct-hit rune_burn_catalyst!)
+    const gateSnap = new RunelineSim(181612, {
+      waveSet: 'm1_full',
+      enableDraft: false,
+      starterHeroes: ['chizhu', 'luodun', 'jinge'],
+      weeklyMutators: ['mut_gate_crescendo'],
+    }).getSnapshot();
+    expect(computeRewardImpact(mkRuneChoice('rune_cinder_oil'), gateSnap).text).toContain(
+      '灼烧DoT免前段<42%-20%',
+    );
+    expect(computeRewardImpact(mkRuneChoice('rune_burn_catalyst'), gateSnap).text).not.toContain(
+      '灼烧DoT免前段',
+    );
+    expect(computeRewardImpact(mkRuneChoice('rune_ink_breaker'), gateSnap).text).toContain(
+      '≥60%后段叠1.50×碎盾',
+    );
+    expect(computeRewardImpact(mkRuneChoice('rune_gate_bastion'), gateSnap).text).toContain(
+      '≥78%叠+20%临关伤',
+    );
+    expect(computeRewardImpact(mkRuneChoice('rune_choke_knock'), gateSnap).text).toContain(
+      '⚠ 临关绝斩勿在前段<42%早推',
+    );
+    expect(formatRewardCardDisplay(mkRuneChoice('rune_choke_knock'), gateSnap).caveatLine).toContain(
+      '推回减伤区',
+    );
+    expect(formatRewardCardDisplay(mkRuneChoice('rune_first_strike'), gateSnap).caveatLine).toContain(
+      '<42%直伤-20%',
+    );
+    expect(computeRewardImpact(mkPactChoice('pact_overdrive_ult'), gateSnap).text).toContain(
+      '≥60%叠1.50×碎盾',
+    );
+    expect(computeRewardImpact(mkPactChoice('pact_ember_frenzy'), gateSnap).text).toContain(
+      '免前段减伤灼烧DoT',
+    );
+  });
 });

@@ -10,6 +10,7 @@ import {
   getPuzzleDef,
   getTerrainBonus,
   getWaveDef,
+  sampleMapPathInto,
   type DifficultyId,
   type EndlessPactId,
   type EnemyId,
@@ -339,6 +340,225 @@ export const SHIELD_ULT_HERO_IDS: ReadonlySet<HeroId> = new Set<HeroId>([
   'chigang',
 ]);
 
+/** Exact 7 heroes whose kit applies burn DoT (exempt from mut_gate_crescendo <42% direct-hit penalty). */
+export const BURN_HERO_IDS: ReadonlySet<HeroId> = new Set<HeroId>([
+  'chizhu',
+  'yanzhui',
+  'luodun',
+  'jinsha',
+  'shuangzhu',
+  'chiwei',
+  'chigang',
+]);
+
+/**
+ * Exact 7 heroes whose non-early/non-conflict manual ult either applies burn DoT or detonates burn
+ * (`isDirectHitOverride = false` in `engine.ts:4205-4249` for `yanzhui`, plus 3.5s ult burn DoT),
+ * so those burn components are exempt from `mut_gate_crescendo`'s `<42%` `-20%` direct-hit penalty.
+ */
+export const BURN_ULT_HERO_IDS: ReadonlySet<HeroId> = new Set<HeroId>([
+  'chizhu',
+  'yanzhui',
+  'luodun',
+  'jinsha',
+  'shuangzhu',
+  'chiwei',
+  'chigang',
+]);
+
+export type CrossfireUltState = 'none' | 'open' | 'relay' | 'refresh_same' | 'break';
+
+export interface LiveCrossfireVerdict {
+  readonly state: CrossfireUltState;
+  readonly willClearOpenWindow: boolean;
+  readonly chizhuWindowExpired: boolean;
+  readonly lastHeroId: HeroId | null;
+  readonly liveRefundEnergy: number;
+}
+
+const CHIZHU_CROSSFIRE_MIN_WINDOW_SEC = 0.25 + 1e-9;
+
+/**
+ * Evaluates live `mut_crossfire_tempo` (连阵交锋) ult state strictly against the current frame's
+ * `snapshot.mutCrossfireWindowTimer` & `mutCrossfireLastHeroId` (protecting against cached
+ * `UltPreview.crossfireRelay` / `+10` refund staleness across v13 preview cache windows and
+ * `chizhu`'s 0.25s telegraph cutoff).
+ */
+export function evaluateLiveCrossfireUltState(
+  snapshot: Pick<
+    SimSnapshot,
+    'weeklyMutators' | 'mutCrossfireWindowTimer' | 'mutCrossfireLastHeroId'
+  >,
+  preview: Pick<UltPreview, 'heroId' | 'grade' | 'ultConflict' | 'crossfireRelay' | 'refundEnergy'>,
+): LiveCrossfireVerdict {
+  const baseRefund = Math.round(preview.refundEnergy);
+  if (!snapshot.weeklyMutators.includes('mut_crossfire_tempo')) {
+    return {
+      state: 'none',
+      willClearOpenWindow: false,
+      chizhuWindowExpired: false,
+      lastHeroId: null,
+      liveRefundEnergy: baseRefund,
+    };
+  }
+  const windowTimer = snapshot.mutCrossfireWindowTimer ?? 0;
+  const lastHeroId = snapshot.mutCrossfireLastHeroId ?? null;
+  const isPerfectClean = preview.grade === 'perfect' && !preview.ultConflict;
+  if (!isPerfectClean) {
+    const adjustedRefund = preview.crossfireRelay ? Math.max(0, baseRefund - 10) : baseRefund;
+    return {
+      state: 'break',
+      willClearOpenWindow: windowTimer > 0,
+      chizhuWindowExpired: false,
+      lastHeroId,
+      liveRefundEnergy: adjustedRefund,
+    };
+  }
+  if (windowTimer > 0 && lastHeroId !== null) {
+    if (lastHeroId === preview.heroId) {
+      const adjustedRefund = preview.crossfireRelay ? Math.max(0, baseRefund - 10) : baseRefund;
+      return {
+        state: 'refresh_same',
+        willClearOpenWindow: false,
+        chizhuWindowExpired: false,
+        lastHeroId,
+        liveRefundEnergy: adjustedRefund,
+      };
+    }
+    const minSec = preview.heroId === 'chizhu' ? CHIZHU_CROSSFIRE_MIN_WINDOW_SEC : 0;
+    if (windowTimer > minSec) {
+      return {
+        state: 'relay',
+        willClearOpenWindow: false,
+        chizhuWindowExpired: false,
+        lastHeroId,
+        liveRefundEnergy: baseRefund,
+      };
+    }
+    const adjustedRefund = preview.crossfireRelay ? Math.max(0, baseRefund - 10) : baseRefund;
+    return {
+      state: 'open',
+      willClearOpenWindow: false,
+      chizhuWindowExpired: preview.heroId === 'chizhu',
+      lastHeroId,
+      liveRefundEnergy: adjustedRefund,
+    };
+  }
+  const adjustedRefund = preview.crossfireRelay ? Math.max(0, baseRefund - 10) : baseRefund;
+  return {
+    state: 'open',
+    willClearOpenWindow: false,
+    chizhuWindowExpired: false,
+    lastHeroId,
+    liveRefundEnergy: adjustedRefund,
+  };
+}
+
+export type GateCrescendoSlotZone = 'outer' | 'mid' | 'inner';
+
+const GATE_ZONE_SAMPLE_PT = { x: 0, y: 0, angle: 0 };
+const GATE_ZONE_COUNTS = { outerHits: 0, midHits: 0, innerHits: 0 };
+
+function sampleSlotGateCrescendoBands(
+  snapshot: Pick<SimSnapshot, 'mapId' | 'runeBonuses' | 'weeklyMutators' | 'endlessPacts'>,
+  slotIndex: number,
+  heroId: HeroId,
+  projectedRange?: number,
+): { outerHits: number; midHits: number; innerHits: number } {
+  GATE_ZONE_COUNTS.outerHits = 0;
+  GATE_ZONE_COUNTS.midHits = 0;
+  GATE_ZONE_COUNTS.innerHits = 0;
+  const mapDef = getMapDef(snapshot.mapId);
+  const slot = mapDef.slots[slotIndex];
+  if (!slot) return GATE_ZONE_COUNTS;
+  const range =
+    projectedRange ??
+    computeProjectedHeroRange(
+      heroId,
+      slot.terrain,
+      snapshot.runeBonuses,
+      snapshot.weeklyMutators,
+      getTerrainResonanceExtraRatio(snapshot.endlessPacts),
+    );
+  const rSq = range * range;
+  const totalLen = mapDef.totalLength;
+  const samples = 40;
+  for (let i = 0; i <= samples; i++) {
+    const ratio = i / samples;
+    sampleMapPathInto(snapshot.mapId, ratio * totalLen, GATE_ZONE_SAMPLE_PT);
+    const dx = GATE_ZONE_SAMPLE_PT.x - slot.x;
+    const dy = GATE_ZONE_SAMPLE_PT.y - slot.y;
+    if (dx * dx + dy * dy > rSq) continue;
+    if (ratio >= 0.6) GATE_ZONE_COUNTS.innerHits += 1;
+    else if (ratio < 0.42) GATE_ZONE_COUNTS.outerHits += 1;
+    else GATE_ZONE_COUNTS.midHits += 1;
+  }
+  return GATE_ZONE_COUNTS;
+}
+
+/**
+ * Classifies which `mut_gate_crescendo` path band (`<42%` outer -20%, `42%-60%` mid, `>=60%` inner +20%/1.5x shatter)
+ * a hero's range primarily covers from `slotIndex` on `snapshot.mapId` using 40 uniform zero-alloc path samples.
+ */
+export function classifySlotGateCrescendoZone(
+  snapshot: Pick<SimSnapshot, 'mapId' | 'runeBonuses' | 'weeklyMutators' | 'endlessPacts'>,
+  slotIndex: number,
+  heroId: HeroId,
+  projectedRange?: number,
+): GateCrescendoSlotZone {
+  const { outerHits, midHits, innerHits } = sampleSlotGateCrescendoBands(
+    snapshot,
+    slotIndex,
+    heroId,
+    projectedRange,
+  );
+  if (innerHits > 0 && (outerHits === 0 || innerHits >= outerHits)) return 'inner';
+  if (innerHits === 0 && outerHits > 0 && outerHits > midHits) return 'outer';
+  return 'mid';
+}
+
+/**
+ * Concise 1-line `mut_gate_crescendo` path-zone chip for the Slot Inspector.
+ */
+export function describeGateCrescendoSlotChip(
+  snapshot: SimSnapshot,
+  slotIndex: number,
+): { readonly text: string; readonly tone: 'active' | 'warn' | 'info' } | null {
+  if (!snapshot.weeklyMutators.includes('mut_gate_crescendo')) return null;
+  const hero = snapshot.slots[slotIndex];
+  if (!hero) return null;
+  const bands = sampleSlotGateCrescendoBands(snapshot, slotIndex, hero.id, hero.effectiveRange);
+  const zone: GateCrescendoSlotZone =
+    bands.innerHits > 0 && (bands.outerHits === 0 || bands.innerHits >= bands.outerHits)
+      ? 'inner'
+      : bands.innerHits === 0 && bands.outerHits > 0 && bands.outerHits > bands.midHits
+        ? 'outer'
+        : 'mid';
+  if (zone === 'inner') {
+    return {
+      text: '✦ 临关绝斩：射程覆 ≥60% 后段伏斩区（直伤+20% · 1.50×碎盾）',
+      tone: 'active',
+    };
+  }
+  if (zone === 'outer') {
+    if (BURN_HERO_IDS.has(hero.id)) {
+      return {
+        text: '临关绝斩：射程处前段 <42%（直伤-20%，本将灼烧持续伤免减伤）',
+        tone: 'info',
+      };
+    }
+    const prefix = bands.midHits === 0 ? '仅覆' : '主覆';
+    return {
+      text: `⚠ 临关绝斩：${prefix}前段 <42%（直伤-20%），建议后撤至 ≥60% 伏斩区`,
+      tone: 'warn',
+    };
+  }
+  return {
+    text: '临关绝斩：射程跨中段（42%–60% 常规区 · 大招留至 ≥60% 享+20%/1.50×碎盾）',
+    tone: 'info',
+  };
+}
+
 export interface LiveUltTactics {
   readonly willInterruptBoss: boolean;
   readonly willBreakCharge: boolean;
@@ -351,6 +571,13 @@ export interface LiveUltTactics {
   readonly hasExecWindowMut: boolean;
   readonly execHits: number;
   readonly shellHits: number;
+  readonly hasGateCrescendoMut: boolean;
+  readonly gateInnerHits: number;
+  readonly gateInnerShieldedHits: number;
+  readonly gateOuterHits: number;
+  readonly gateMidHits: number;
+  readonly hasCrossfireMut: boolean;
+  readonly crossfire: LiveCrossfireVerdict;
   readonly willTriggerAftershock: boolean;
 }
 
@@ -406,6 +633,9 @@ export function evaluateLiveUltTactics(
 ): LiveUltTactics {
   const notConflict = !preview.ultConflict;
   const hasExecWindowMut = snapshot.weeklyMutators.includes('mut_execution_window');
+  const hasGateCrescendoMut = snapshot.weeklyMutators.includes('mut_gate_crescendo');
+  const hasCrossfireMut = snapshot.weeklyMutators.includes('mut_crossfire_tempo');
+  const crossfire = evaluateLiveCrossfireUltState(snapshot, preview);
   const hasAftershockRule =
     snapshot.weeklyMutators.includes('mut_aftershock_pulse') ||
     snapshot.endlessPacts.includes('pact_dual_echo');
@@ -425,6 +655,10 @@ export function evaluateLiveUltTactics(
   let shieldedHits = 0;
   let execHits = 0;
   let shellHits = 0;
+  let gateInnerHits = 0;
+  let gateInnerShieldedHits = 0;
+  let gateOuterHits = 0;
+  let gateMidHits = 0;
 
   for (let i = 0; i < enemies.length; i++) {
     const e = enemies[i]!;
@@ -440,6 +674,16 @@ export function evaluateLiveUltTactics(
       const hpRatio = e.hp / e.maxHp;
       if (hpRatio <= 0.45) execHits += 1;
       else if (e.shield <= 0 && hpRatio >= 0.7) shellHits += 1;
+    }
+    if (hasGateCrescendoMut) {
+      if (e.dangerRatio >= 0.6) {
+        gateInnerHits += 1;
+        if (e.shield > 0) gateInnerShieldedHits += 1;
+      } else if (e.dangerRatio < 0.42) {
+        gateOuterHits += 1;
+      } else {
+        gateMidHits += 1;
+      }
     }
     if (canBreakCharge && !willBreakCharge && e.type === 'horn_charger' && e.hasteTimer > 0) {
       willBreakCharge = true;
@@ -474,10 +718,17 @@ export function evaluateLiveUltTactics(
     isSetupPrime,
     isChigangDoubleShield,
     shieldedHits,
-    refundEnergy: Math.round(preview.refundEnergy),
+    refundEnergy: crossfire.liveRefundEnergy,
     hasExecWindowMut,
     execHits,
     shellHits,
+    hasGateCrescendoMut,
+    gateInnerHits,
+    gateInnerShieldedHits,
+    gateOuterHits,
+    gateMidHits,
+    hasCrossfireMut,
+    crossfire,
     willTriggerAftershock,
   };
 }
@@ -495,12 +746,15 @@ export function pickSpotlightUltSlot(
   ultPreviews: readonly (UltPreview | null)[],
   focusSlot: number | null,
   chargerXY?: readonly number[],
+  crossfireCtx?: { readonly windowTimer: number; readonly lastHeroId: HeroId | null } | null,
 ): number {
   if (focusSlot !== null && focusSlot >= 0 && focusSlot < ultPreviews.length && ultPreviews[focusSlot]) {
     return focusSlot;
   }
 
   const hasChargers = chargerXY !== undefined && chargerXY.length >= 2;
+  const cfTimer = crossfireCtx?.windowTimer ?? 0;
+  const cfLastHero = crossfireCtx?.lastHeroId ?? null;
   let bestInterruptPerfectSlot = -1;
   let bestInterruptPerfectHits = -1;
   let bestInterruptAnySlot = -1;
@@ -511,6 +765,8 @@ export function pickSpotlightUltSlot(
   let bestChargeAnyHits = -1;
   let bestComboPerfectSlot = -1;
   let bestComboPerfectHits = 0;
+  let bestCrossfireRelaySlot = -1;
+  let bestCrossfireRelayHits = 0;
   let bestPerfectSlot = -1;
   let bestPerfectHits = 0;
   let bestSetupSlot = -1;
@@ -546,6 +802,16 @@ export function pickSpotlightUltSlot(
         bestComboPerfectHits = p.hitCount;
         bestComboPerfectSlot = i;
       }
+      const minSec = p.heroId === 'chizhu' ? CHIZHU_CROSSFIRE_MIN_WINDOW_SEC : 0;
+      if (
+        cfTimer > minSec &&
+        cfLastHero !== null &&
+        cfLastHero !== p.heroId &&
+        p.hitCount > bestCrossfireRelayHits
+      ) {
+        bestCrossfireRelayHits = p.hitCount;
+        bestCrossfireRelaySlot = i;
+      }
       if (p.hitCount > bestPerfectHits) {
         bestPerfectHits = p.hitCount;
         bestPerfectSlot = i;
@@ -561,6 +827,7 @@ export function pickSpotlightUltSlot(
   if (bestChargePerfectSlot >= 0) return bestChargePerfectSlot;
   if (bestChargeAnySlot >= 0) return bestChargeAnySlot;
   if (bestComboPerfectSlot >= 0) return bestComboPerfectSlot;
+  if (bestCrossfireRelaySlot >= 0) return bestCrossfireRelaySlot;
   if (bestPerfectSlot >= 0) return bestPerfectSlot;
   return bestSetupSlot;
 }
@@ -621,6 +888,7 @@ export function describeSwapFitBadge(
   willMirrorLink?: boolean,
   triBalanceDelta?: 'activates' | 'breaks' | null,
   breaksMirrorLink = false,
+  gateZone?: 'inner' | 'outer_warn' | null,
 ): SwapFitBadge {
   const fit = getHeroTerrainFit(heroId, targetTerrain).fit;
   const ascMult = getDifficultyDef(difficulty).mismatchedTerrainDamageMult;
@@ -710,6 +978,30 @@ export function describeSwapFitBadge(
       tone: 'mismatch',
       label: `${base.shortLabel}·⚠断镜映`,
       shortLabel: `${base.shortLabel}·断镜映`,
+    };
+  }
+  if (gateZone === 'inner') {
+    const compactLead =
+      base.tone === 'ideal'
+        ? hasIdealResMut
+          ? '✦同调'
+          : '✦绝配'
+        : base.tone === 'mismatch'
+          ? `⚠${base.shortLabel}`
+          : base.tone === 'good'
+            ? '适配'
+            : action;
+    return {
+      tone: base.tone === 'neutral' ? 'good' : base.tone,
+      label: `${compactLead}·伏斩`,
+      shortLabel: `${base.shortLabel}·伏斩`,
+    };
+  }
+  if (gateZone === 'outer_warn') {
+    return {
+      tone: base.tone === 'ideal' ? base.tone : 'mismatch',
+      label: `${base.shortLabel}·⚠前段`,
+      shortLabel: `${base.shortLabel}·前段`,
     };
   }
 
@@ -1050,6 +1342,18 @@ export function formatPrepSwapHint(
         mirrorInfo.sharedHighland,
       ),
     );
+    const gateZoneSuffix = snapshot.weeklyMutators.includes('mut_gate_crescendo')
+      ? (() => {
+          const z = classifySlotGateCrescendoZone(snapshot, hoveredSlot, benchHero.id, projRange);
+          if (z === 'inner') return ' · ✦覆≥60%伏斩区(+20%·1.5×盾)';
+          if (z === 'outer') {
+            return BURN_HERO_IDS.has(benchHero.id)
+              ? ' · 前段<42%(灼烧DoT免-20%)'
+              : ' · ⚠仅覆前段<42%(直伤-20%)';
+          }
+          return '';
+        })()
+      : '';
     const mirrorSuffix = mirrorInfo.linkedPartnerName
       ? ` · ✦镜映连结(${mirrorInfo.linkedPartnerName})`
       : '';
@@ -1064,7 +1368,7 @@ export function formatPrepSwapHint(
           ? ' · ⚠将断三才镇岳阵'
           : '';
     const replaceSuffix = targetHero ? `（替换 ${HERO_DEFS[targetHero.id].name} 入备战）` : '';
-    return `点击部署至 #${hoveredSlot + 1} ${targetSlot.label}：${def.name}「${badge.shortLabel}」· 射程 ${projRange}px${bonusPart}${mirrorSuffix}${brokenMirrorSuffix}${triSuffix}${replaceSuffix}`;
+    return `点击部署至 #${hoveredSlot + 1} ${targetSlot.label}：${def.name}「${badge.shortLabel}」· 射程 ${projRange}px${bonusPart}${gateZoneSuffix}${mirrorSuffix}${brokenMirrorSuffix}${triSuffix}${replaceSuffix}`;
   }
 
   if (selectedSlot !== null && selectedSlot !== hoveredSlot && selectedSlot >= 0 && selectedSlot < mapSlots.length) {
@@ -1121,6 +1425,18 @@ export function formatPrepSwapHint(
         : targetHero
           ? ''
           : ` · 射程 ${nextRange}px`;
+    const gateZoneSuffix = snapshot.weeklyMutators.includes('mut_gate_crescendo')
+      ? (() => {
+          const z = classifySlotGateCrescendoZone(snapshot, hoveredSlot, srcHero.id, nextRange);
+          if (z === 'inner') return ' · ✦覆≥60%伏斩区(+20%·1.5×盾)';
+          if (z === 'outer') {
+            return BURN_HERO_IDS.has(srcHero.id)
+              ? ' · 前段<42%(灼烧DoT免-20%)'
+              : ' · ⚠仅覆前段<42%(直伤-20%)';
+          }
+          return '';
+        })()
+      : '';
     const mirrorSuffix = mirrorInfo.linkedPartnerName
       ? ` · ✦镜映(${mirrorInfo.linkedPartnerName})`
       : '';
@@ -1153,9 +1469,9 @@ export function formatPrepSwapHint(
         snapshot.weeklyMutators,
         partnerMirrorInfo.sharedIdealTerrain,
       );
-      return `点击互换：${srcDef.name}→#${hoveredSlot + 1}${targetSlot.label}(${srcBadge.shortLabel}${rangePart}${bonusPart}${mirrorSuffix}${brokenMirrorSuffix}${triSuffix}) ⇄ ${partnerDef.name}→#${selectedSlot + 1}${srcSlot.label}(${partnerBadge.shortLabel})`;
+      return `点击互换：${srcDef.name}→#${hoveredSlot + 1}${targetSlot.label}(${srcBadge.shortLabel}${rangePart}${bonusPart}${gateZoneSuffix}${mirrorSuffix}${brokenMirrorSuffix}${triSuffix}) ⇄ ${partnerDef.name}→#${selectedSlot + 1}${srcSlot.label}(${partnerBadge.shortLabel})`;
     }
-    return `点击移至 #${hoveredSlot + 1} ${targetSlot.label}：${srcDef.name}「${srcBadge.shortLabel}」${rangePart}${bonusPart}${mirrorSuffix}${brokenMirrorSuffix}${triSuffix}`;
+    return `点击移至 #${hoveredSlot + 1} ${targetSlot.label}：${srcDef.name}「${srcBadge.shortLabel}」${rangePart}${bonusPart}${gateZoneSuffix}${mirrorSuffix}${brokenMirrorSuffix}${triSuffix}`;
   }
 
   return null;
@@ -1626,6 +1942,14 @@ export function buildPrepWaveIntel(snapshot: SimSnapshot): PrepWaveIntel | null 
   const hasHeroOnHighland = snapshot.heroes.some((h) => h.terrain === 'highland');
   const hasShadowHero = snapshot.heroes.some((h) => HERO_DEFS[h.id].tags.includes('影'));
   const hasChargeBreaker = snapshot.heroes.some((h) => CHARGE_SHATTER_ULT_HERO_IDS.has(h.id));
+  const hasGateCrescendo = snapshot.weeklyMutators.includes('mut_gate_crescendo');
+  const gateOuterNonBurnCount = hasGateCrescendo
+    ? snapshot.heroes.filter(
+        (h) =>
+          !BURN_HERO_IDS.has(h.id) &&
+          classifySlotGateCrescendoZone(snapshot, h.slotIndex, h.id, h.effectiveRange) === 'outer',
+      ).length
+    : 0;
   if (hasFlying && !hasHeroOnHighland && snapshot.heroes.length > 0) {
     readinessHint = '💡 本波含飞行怪，当前高台无人值守，建议换位上高台防空';
   } else if (hasStealth && !hasShadowHero && snapshot.heroes.length > 0) {
@@ -1641,18 +1965,40 @@ export function buildPrepWaveIntel(snapshot: SimSnapshot): PrepWaveIntel | null 
     const fluxTelegraphMult =
       snapshot.endlessMode && snapshot.endlessAffixes.includes('resonance_flux') ? 0.85 : 1;
     const telegraphSec = Number((1.2 * diffDef.bossTelegraphMult * fluxTelegraphMult).toFixed(2));
+    const gateNote =
+      gateOuterNonBurnCount > 0
+        ? ` · ⚠ 临关绝斩 ${gateOuterNonBurnCount} 名直伤将处前段<42%(-20%)，建议后撤至≥60%伏斩区`
+        : snapshot.weeklyMutators.includes('mut_crossfire_tempo')
+          ? ' · 奇局连阵交锋：异将 4.5s 接力绝机 +22%/返10能，严禁非绝机断窗'
+          : '';
     readinessHint =
       bossSkills.length >= 2
-        ? `💡 双王压境！留满能紧盯「${bossSkills.join(' / ')}」${telegraphSec}s 红警，轮流破招强晕`
-        : `💡 留满能盯紧「${boss.skillName}」${telegraphSec}s 红警，按大招键立刻破招强晕`;
+        ? `💡 双王压境！留满能紧盯「${bossSkills.join(' / ')}」${telegraphSec}s 红警，轮流破招强晕${gateNote}`
+        : `💡 留满能盯紧「${boss.skillName}」${telegraphSec}s 红警，按大招键立刻破招强晕${gateNote}`;
   } else {
     const triStatus = getTriBalanceStatus(snapshot);
     if (triStatus && !triStatus.active && snapshot.heroes.length >= 3) {
       const missStr = triStatus.missing.map((t) => TERRAIN_CN_LABELS[t]).join('/');
       readinessHint = `💡 飞升地脉「三才镇岳阵」缺非错配${missStr}，调位补齐即可激活全队绝机+12%与+1护盾`;
+    } else if (hasGateCrescendo) {
+      readinessHint =
+        gateOuterNonBurnCount > 0
+          ? `💡 奇局「临关绝斩」：${gateOuterNonBurnCount} 名直伤将仅覆前段<42%(-20%)，调至≥60%后段伏斩享 +20%伤与 1.50×碎盾（灼烧DoT免前段减伤）`
+          : '💡 奇局「临关绝斩」：前段 <42% 直伤 -20%（灼烧持续伤免减伤），大招留至 ≥60% 后段伏斩享 +20% 与 1.50× 碎盾';
+    } else if (snapshot.weeklyMutators.includes('mut_crossfire_tempo')) {
+      readinessHint =
+        '💡 奇局「连阵交锋」：先手破阵绝机开 4.5s 窗，异将续接绝机享 +22%伤/返10能/3s全队+12%攻速，严禁非绝机断窗(-15%)';
     } else if (snapshot.weeklyMutators.includes('mut_execution_window')) {
       readinessHint = '💡 奇局「破壳斩势」：先用普攻/灼烧压破 ≥70% 无盾硬壳，待 ≤45% 血开大享高额斩势爆发';
     }
+  }
+  if (
+    hasGateCrescendo &&
+    gateOuterNonBurnCount > 0 &&
+    readinessHint !== null &&
+    !readinessHint.includes('临关绝斩')
+  ) {
+    readinessHint = `${readinessHint} · ⚠ 临关绝斩 ${gateOuterNonBurnCount} 名直伤将处前段<42%(-20%)，建议后撤至≥60%伏斩区`;
   }
 
   const countBoostedLabel =

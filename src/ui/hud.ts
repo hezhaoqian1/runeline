@@ -18,6 +18,7 @@ import {
   RUNE_SLOTS,
   SYNERGY_DEFS,
   WEEKLY_MUTATOR_DEFS,
+  computeProjectedHeroRange,
   getDifficultyDef,
   getEndlessCycleRange,
   getEndlessPhaseInfo,
@@ -136,9 +137,12 @@ import {
   shouldHighlightNextCycleForecast,
 } from './rewardPreview';
 import {
+  BURN_HERO_IDS,
+  BURN_ULT_HERO_IDS,
   CHARGE_SHATTER_ULT_HERO_IDS,
   SHIELD_ULT_HERO_IDS,
   buildPrepWaveIntel,
+  classifySlotGateCrescendoZone,
   computeEffectiveOverchargeAmpPer10,
   computeForfeitedOverchargeEnergy,
   computeMirrorLinkPreview,
@@ -146,8 +150,10 @@ import {
   computeOverchargeBonusPct,
   computeSlotMismatchDamageMult,
   describeActiveMapLeylineForSlot,
+  describeGateCrescendoSlotChip,
   describeSlotMirrorLink,
   describeSwapFitBadge,
+  evaluateLiveCrossfireUltState,
   evaluateLiveUltTactics,
   formatBossTelegraphBanner,
   formatPrepSwapHint,
@@ -468,9 +474,16 @@ export class HudController {
   private readonly bossShieldFillEl: HTMLElement;
   private readonly bossThresholdLayerEl: HTMLElement;
   private readonly bossTelegraphEl: HTMLElement;
+  private readonly waveStatusDockEl: HTMLElement;
   private readonly resonancePillEl: HTMLElement;
   private readonly resonanceTimeEl: HTMLElement;
   private readonly resonanceFillEl: HTMLElement;
+  private readonly crossfirePillEl: HTMLElement;
+  private readonly crossfireTitleEl: HTMLElement;
+  private readonly crossfireTimeEl: HTMLElement;
+  private readonly crossfireFillEl: HTMLElement;
+  private readonly crossfireSubEl: HTMLElement;
+  private readonly crossfireAsChipEl: HTMLElement;
   private readonly hudRightEl: HTMLElement;
   private readonly synergyListEl: HTMLElement;
   private readonly runeCountEl: HTMLElement;
@@ -569,6 +582,10 @@ export class HudController {
   private lastUnlockToastKey = '';
   private lastBossKey = '';
   private lastResonanceKey = '';
+  private lastCrossfireKey = '';
+  private lastResonanceVisible = false;
+  private lastCrossfireVisible = false;
+  private lastWaveDockKey = '';
   private lastSynergyKey = '';
   private lastRuneKey = '';
   private lastInspectorKey = '';
@@ -671,15 +688,29 @@ export class HudController {
         <div class="boss-telegraph hidden" data-role="boss-telegraph"></div>
       </div>
 
-      <div class="resonance-pill hud-panel hidden" data-role="resonance-pill">
-        <div class="resonance-head">
-          <span class="resonance-title">灵脉震荡</span>
-          <span class="resonance-time" data-role="resonance-time">0.0s</span>
+      <div class="wave-status-dock hidden" data-role="wave-status-dock">
+        <div class="resonance-pill hud-panel hidden" data-role="resonance-pill">
+          <div class="resonance-head">
+            <span class="resonance-title">灵脉震荡</span>
+            <span class="resonance-time" data-role="resonance-time">0.0s</span>
+          </div>
+          <div class="resonance-track">
+            <div class="resonance-fill" data-role="resonance-fill"></div>
+          </div>
+          <div class="resonance-sub">仅连招 / 首领断技免冲突</div>
         </div>
-        <div class="resonance-track">
-          <div class="resonance-fill" data-role="resonance-fill"></div>
+
+        <div class="crossfire-pill hud-panel hidden" data-role="crossfire-pill">
+          <div class="crossfire-head">
+            <span class="crossfire-title" data-role="crossfire-title">⇄ 连阵接力窗</span>
+            <span class="crossfire-as-chip hidden" data-role="crossfire-as-chip"></span>
+            <span class="crossfire-time" data-role="crossfire-time">0.0s</span>
+          </div>
+          <div class="crossfire-track">
+            <div class="crossfire-fill" data-role="crossfire-fill"></div>
+          </div>
+          <div class="crossfire-sub" data-role="crossfire-sub"></div>
         </div>
-        <div class="resonance-sub">仅连招 / 首领断技免冲突</div>
       </div>
 
       <aside class="hud-right">
@@ -956,9 +987,16 @@ export class HudController {
     this.bossShieldFillEl = root.querySelector('[data-role="boss-shield"]') as HTMLElement;
     this.bossThresholdLayerEl = root.querySelector('[data-role="boss-thresholds"]') as HTMLElement;
     this.bossTelegraphEl = root.querySelector('[data-role="boss-telegraph"]') as HTMLElement;
+    this.waveStatusDockEl = root.querySelector('[data-role="wave-status-dock"]') as HTMLElement;
     this.resonancePillEl = root.querySelector('[data-role="resonance-pill"]') as HTMLElement;
     this.resonanceTimeEl = root.querySelector('[data-role="resonance-time"]') as HTMLElement;
     this.resonanceFillEl = root.querySelector('[data-role="resonance-fill"]') as HTMLElement;
+    this.crossfirePillEl = root.querySelector('[data-role="crossfire-pill"]') as HTMLElement;
+    this.crossfireTitleEl = root.querySelector('[data-role="crossfire-title"]') as HTMLElement;
+    this.crossfireTimeEl = root.querySelector('[data-role="crossfire-time"]') as HTMLElement;
+    this.crossfireFillEl = root.querySelector('[data-role="crossfire-fill"]') as HTMLElement;
+    this.crossfireSubEl = root.querySelector('[data-role="crossfire-sub"]') as HTMLElement;
+    this.crossfireAsChipEl = root.querySelector('[data-role="crossfire-as-chip"]') as HTMLElement;
     this.hudRightEl = root.querySelector('.hud-right') as HTMLElement;
     this.synergyListEl = root.querySelector('[data-role="synergies"]') as HTMLElement;
     this.runeCountEl = root.querySelector('[data-role="rune-count"]') as HTMLElement;
@@ -2127,6 +2165,8 @@ export class HudController {
     this.renderLiveUnlockToast(options.liveUnlockToast, toastPlacement);
     this.renderBossBar(snapshot, options.ultPreviews, activeBoss, options.keybindings);
     this.renderResonancePill(snapshot, isReplay);
+    this.renderCrossfirePill(snapshot, isReplay);
+    this.syncWaveStatusDock(snapshot, isReplay);
     this.renderSynergies(snapshot);
     this.renderRunes(snapshot);
     this.renderInspector(
@@ -2187,6 +2227,22 @@ export class HudController {
               const tactics = p
                 ? (options.ultTactics?.[h.slotIndex] ?? evaluateLiveUltTactics(snapshot, p))
                 : null;
+              const cf = p ? evaluateLiveCrossfireUltState(snapshot, p) : null;
+              const isGateInner = Boolean(
+                tactics?.hasGateCrescendoMut &&
+                  !p?.ultConflict &&
+                  p?.grade !== 'early' &&
+                  tactics.gateInnerHits > 0,
+              );
+              const isGateOuter = Boolean(
+                tactics?.hasGateCrescendoMut &&
+                  !p?.ultConflict &&
+                  !tactics.willInterruptBoss &&
+                  !tactics.willBreakCharge &&
+                  tactics.gateInnerHits === 0 &&
+                  tactics.gateOuterHits > 0 &&
+                  (tactics.gateMidHits === 0 || tactics.gateOuterHits > tactics.gateMidHits),
+              );
               const mark = p?.ultConflict
                 ? '⚠冲突'
                 : tactics?.willInterruptBoss
@@ -2195,24 +2251,34 @@ export class HudController {
                     ? '⚡断冲'
                     : p?.grade === 'perfect' && tactics?.isComboPayoff
                       ? '✦连招'
-                      : p?.grade === 'perfect' && tactics?.hasExecWindowMut && tactics.execHits > 0
-                        ? '★斩势'
-                        : p?.grade === 'perfect'
-                          ? tactics?.willTriggerAftershock
-                            ? '★绝机·震波'
-                            : '★绝机'
-                          : tactics?.isSetupPrime
-                            ? '◇起手'
-                            : tactics?.hasExecWindowMut && tactics.execHits > 0 && p?.grade !== 'early'
-                              ? '⚔斩势'
-                              : tactics?.hasExecWindowMut &&
-                                  tactics.execHits === 0 &&
-                                  tactics.shellHits > 0 &&
-                                  p?.grade !== 'early'
-                                ? '(⚠硬壳)'
-                                : p?.grade === 'early'
-                                  ? '(等聚怪)'
-                                  : '';
+                      : cf?.state === 'relay'
+                        ? '⇄接力'
+                        : p?.grade === 'perfect' && isGateInner
+                          ? '★临关'
+                          : p?.grade === 'perfect' && tactics?.hasExecWindowMut && tactics.execHits > 0
+                            ? '★斩势'
+                            : p?.grade === 'perfect'
+                              ? tactics?.willTriggerAftershock
+                                ? '★绝机·震波'
+                                : '★绝机'
+                              : cf?.state === 'break' && cf.willClearOpenWindow
+                                ? '⚠断窗'
+                                : tactics?.isSetupPrime
+                                  ? '◇起手'
+                                  : isGateInner
+                                    ? '⚔临关'
+                                    : tactics?.hasExecWindowMut && tactics.execHits > 0 && p?.grade !== 'early'
+                                      ? '⚔斩势'
+                                      : isGateOuter && p?.grade !== 'early'
+                                        ? '(⚠前段)'
+                                        : tactics?.hasExecWindowMut &&
+                                            tactics.execHits === 0 &&
+                                            tactics.shellHits > 0 &&
+                                            p?.grade !== 'early'
+                                          ? '(⚠硬壳)'
+                                          : p?.grade === 'early'
+                                            ? '(等聚怪)'
+                                            : '';
               const slotAction = SLOT_KEY_ACTIONS[h.slotIndex] ?? 'slot1';
               const slotKeyLabel = formatKeyCodeLabel(options.keybindings[slotAction]);
               return `[${slotKeyLabel}]${HERO_DEFS[h.id].name}${mark}`;
@@ -2462,7 +2528,14 @@ export class HudController {
           mutatorCount: validWeeklyMutators.length,
           replayLabel: options.replayState?.label ?? null,
         });
-        const compactMut = hasActiveBoss || validWeeklyMutators.length >= 3;
+        const mutShortLen = validWeeklyMutators.reduce(
+          (sum, id) => sum + WEEKLY_MUTATOR_DEFS[id].shortTag.length,
+          0,
+        );
+        const compactMut =
+          hasActiveBoss ||
+          validWeeklyMutators.length >= 3 ||
+          (validWeeklyMutators.length >= 2 && mutShortLen > 48);
         const mutHtml = validWeeklyMutators
           .map((id) => {
             const m = WEEKLY_MUTATOR_DEFS[id];
@@ -2793,10 +2866,14 @@ export class HudController {
     const shInt = Math.ceil(boss.shield);
     const telTenths = Math.ceil(boss.bossTelegraphTimer * 10);
     const hasExecMut = snapshot.weeklyMutators.includes('mut_execution_window');
+    const hasGateMut = snapshot.weeklyMutators.includes('mut_gate_crescendo');
     const hasShadow6 = snapshot.synergyBonuses.executeThreshold >= 0.18;
     const hpRatio = boss.maxHp > 0 ? boss.hp / boss.maxHp : 1;
     const inExecWindow = hasExecMut && hpRatio <= 0.45;
     const inShellWindow = hasExecMut && boss.shield <= 0 && hpRatio >= 0.7;
+    const inGateInner = hasGateMut && boss.dangerRatio >= 0.6;
+    const inGateOuter = hasGateMut && boss.dangerRatio < 0.42;
+    const gateBand = inGateInner ? 'in' : inGateOuter ? 'out' : 'mid';
     const breakerKey =
       telTenths > 0
         ? getBossBreakerHotkeys(ultPreviews)
@@ -2806,7 +2883,7 @@ export class HudController {
             })
             .join(',')
         : '';
-    const key = `${boss.id}|${hpInt}/${boss.maxHp}|${shInt}/${boss.maxShield}|${telTenths}|${breakerKey}|${boss.isStealth ? 1 : 0}|${hasExecMut ? 1 : 0}:${hasShadow6 ? 1 : 0}:${inExecWindow ? 1 : 0}:${inShellWindow ? 1 : 0}`;
+    const key = `${boss.id}|${hpInt}/${boss.maxHp}|${shInt}/${boss.maxShield}|${telTenths}|${breakerKey}|${boss.isStealth ? 1 : 0}|${hasExecMut ? 1 : 0}:${hasShadow6 ? 1 : 0}:${inExecWindow ? 1 : 0}:${inShellWindow ? 1 : 0}|${hasGateMut ? gateBand : '0'}`;
     if (key === this.lastBossKey) return;
     this.lastBossKey = key;
 
@@ -2817,6 +2894,8 @@ export class HudController {
     if (boss.isStealth) tags.push('隐身·影/大招破隐');
     if (inExecWindow) tags.push('⚔斩势≤45%');
     else if (inShellWindow) tags.push('硬壳≥70%');
+    if (inGateInner) tags.push('⚔临关≥60%(+20%·1.5×盾)');
+    else if (inGateOuter) tags.push('前段<42%(-20%直伤)');
     const tagStr = tags.length > 0 ? ` [${tags.join(' | ')}]` : '';
     this.bossNameEl.textContent = `首领 · ${def.name}${tagStr}`;
     this.bossNumbersEl.textContent =
@@ -2829,7 +2908,7 @@ export class HudController {
         : 0;
     this.bossHpFillEl.style.width = `${hpPct}%`;
     this.bossShieldFillEl.style.width = `${shPct}%`;
-    this.bossBarEl.classList.toggle('exec-window-open', inExecWindow);
+    this.bossBarEl.classList.toggle('exec-window-open', inExecWindow || inGateInner);
 
     const ticks: string[] = [];
     if (hasShadow6) {
@@ -2868,14 +2947,72 @@ export class HudController {
     const key = active ? `${snapshot.difficulty}:${tenths}:${isReplay ? 1 : 0}` : 'off';
     if (key === this.lastResonanceKey) return;
     this.lastResonanceKey = key;
+    this.lastResonanceVisible = active;
 
     this.resonancePillEl.classList.toggle('hidden', !active);
-    this.resonancePillEl.classList.toggle('above-replay', active && isReplay);
     if (!active) return;
 
     this.resonanceTimeEl.textContent = `${(tenths / 10).toFixed(1)}s`;
     const pct = Math.max(0, Math.min(100, Math.round((snapshot.ultResonanceTimer / maxWindow) * 100)));
     this.resonanceFillEl.style.width = `${pct}%`;
+  }
+
+  private renderCrossfirePill(snapshot: SimSnapshot, isReplay: boolean): void {
+    const hasMut = snapshot.weeklyMutators.includes('mut_crossfire_tempo');
+    const winTimer = hasMut && snapshot.phase === 'wave' ? (snapshot.mutCrossfireWindowTimer ?? 0) : 0;
+    const asTimer = hasMut && snapshot.phase === 'wave' ? (snapshot.mutCrossfireAsBuffTimer ?? 0) : 0;
+    const lastHeroId = hasMut ? (snapshot.mutCrossfireLastHeroId ?? null) : null;
+    const active = winTimer > 0 || asTimer > 0;
+    const winTenths = winTimer > 0 ? Math.max(1, Math.ceil(winTimer * 10)) : 0;
+    const asTenths = asTimer > 0 ? Math.max(1, Math.ceil(asTimer * 10)) : 0;
+    const key = active ? `${winTenths}:${asTenths}:${lastHeroId ?? ''}:${isReplay ? 1 : 0}` : 'off';
+    if (key === this.lastCrossfireKey) return;
+    this.lastCrossfireKey = key;
+    this.lastCrossfireVisible = active;
+
+    this.crossfirePillEl.classList.toggle('hidden', !active);
+    if (!active) return;
+
+    const windowOpen = winTimer > 0;
+    const urgent = windowOpen && winTimer <= 0.8;
+    this.crossfirePillEl.classList.toggle('urgent', urgent);
+    this.crossfirePillEl.classList.toggle('buff-only', !windowOpen);
+    if (windowOpen) {
+      const heroName = lastHeroId ? HERO_DEFS[lastHeroId].name : '前将';
+      this.crossfireTitleEl.textContent = `⇄ 接力 · 上将:${heroName}`;
+      this.crossfireTimeEl.textContent = `${(winTenths / 10).toFixed(1)}s`;
+      const pct = Math.max(0, Math.min(100, Math.round((winTimer / 4.5) * 100)));
+      this.crossfireFillEl.style.width = `${pct}%`;
+      this.crossfireSubEl.textContent = '异将绝机 +22%/+10能/全队速+12% · 非绝机断窗';
+      this.crossfireAsChipEl.classList.toggle('hidden', asTenths <= 0);
+      if (asTenths > 0) {
+        this.crossfireAsChipEl.textContent = `⚡速+12% ${(asTenths / 10).toFixed(1)}s`;
+      }
+    } else {
+      this.crossfireTitleEl.textContent = '⚡ 连阵激速 · 全队攻速+12%';
+      this.crossfireTimeEl.textContent = `${(asTenths / 10).toFixed(1)}s`;
+      const pct = Math.max(0, Math.min(100, Math.round((asTimer / 3.0) * 100)));
+      this.crossfireFillEl.style.width = `${pct}%`;
+      this.crossfireSubEl.textContent = '再打破阵绝机重开 4.5s 异将接力窗';
+      this.crossfireAsChipEl.classList.add('hidden');
+    }
+  }
+
+  private syncWaveStatusDock(snapshot: SimSnapshot, isReplay: boolean): void {
+    const anyVisible = this.lastResonanceVisible || this.lastCrossfireVisible;
+    const dockKey = anyVisible
+      ? isReplay
+        ? 'replay'
+        : snapshot.bench.length > 0
+          ? 'bench'
+          : 'base'
+      : 'off';
+    if (dockKey === this.lastWaveDockKey) return;
+    this.lastWaveDockKey = dockKey;
+    this.waveStatusDockEl.classList.toggle('hidden', !anyVisible);
+    if (!anyVisible) return;
+    this.waveStatusDockEl.classList.toggle('above-replay', isReplay);
+    this.waveStatusDockEl.classList.toggle('above-bench', !isReplay && snapshot.bench.length > 0);
   }
 
   private renderSynergies(snapshot: SimSnapshot): void {
@@ -2986,9 +3123,11 @@ export class HudController {
       : 'none';
     const leylineInfo = describeActiveMapLeylineForSlot(snapshot, slotIndex);
     const leylineKey = leylineInfo ? `${leylineInfo.tone}:${leylineInfo.text}` : 'none';
+    const gateChip = hero ? describeGateCrescendoSlotChip(snapshot, slotIndex) : null;
+    const gateChipKey = gateChip ? `${gateChip.tone}:${gateChip.text}` : 'none';
 
     const key = hero
-      ? `${snapshot.mapId}:${snapshot.difficulty}:${doubleTerrainBit}:${idealResMutBit}:${isResonant ? 1 : 0}:${terrainResExtra}:${slotIndex}:${hero.id}:${hero.star}:${Math.round(hero.effectiveRange)}:${canMoveBench ? 1 : 0}:${mobileActive ? 1 : 0}:${mirrorKey}:${leylineKey}`
+      ? `${snapshot.mapId}:${snapshot.difficulty}:${doubleTerrainBit}:${idealResMutBit}:${isResonant ? 1 : 0}:${terrainResExtra}:${slotIndex}:${hero.id}:${hero.star}:${Math.round(hero.effectiveRange)}:${canMoveBench ? 1 : 0}:${mobileActive ? 1 : 0}:${mirrorKey}:${leylineKey}:${gateChipKey}`
       : `${snapshot.mapId}:${snapshot.difficulty}:${doubleTerrainBit}:${idealResMutBit}:${terrainResExtra}:${slotIndex}:empty:${snapshot.phase}:0:${leylineKey}`;
     const statsText = hero
       ? `伤 ${Math.round(hero.totalDamage)} · 杀 ${hero.kills} · 招 ${hero.ultCasts}`
@@ -3047,12 +3186,16 @@ export class HudController {
     const mirrorHtml = mirrorInfo
       ? `<div class="inspector-mirror-chip${mirrorInfo.leylineActive ? ' leyline' : ''}" title="${escapeHtml(mirrorInfo.tooltip)}">${escapeHtml(mirrorInfo.inspectorSummary)}</div>`
       : '';
+    const gateChipHtml = gateChip
+      ? `<div class="inspector-leyline-chip tone-${gateChip.tone}">${escapeHtml(gateChip.text)}</div>`
+      : '';
 
     this.inspectorEl.innerHTML = `
       <div class="panel-heading"><span>${def.name}${starText} · ${def.tags.join('/')}</span><span>#${slotDef.hotkey} ${terrain.label}</span></div>
       <div class="inspector-fit fit-${fitTone}"><b>${fitLabel}</b> · ${fit.reason}</div>
       ${mirrorHtml}
       ${leylineHtml}
+      ${gateChipHtml}
       <div class="inspector-meta">${def.title} · 射程 ${Math.round(hero.effectiveRange)}</div>
       <div class="inspector-line"><b>被动·${def.passiveName}</b>：${def.passiveDesc}</div>
       <div class="inspector-line"><b>大招·${def.ultName}</b>：${def.ultDesc}</div>
@@ -3442,6 +3585,23 @@ export class HudController {
           selectedBench === null ? selectedSlot : null,
           selectedBench === null ? (hero?.id ?? null) : null,
         );
+        const gateZoneForBadge: 'inner' | 'outer_warn' | null =
+          snapshot.weeklyMutators.includes('mut_gate_crescendo')
+            ? (() => {
+                const projRange = computeProjectedHeroRange(
+                  selectedHeroId,
+                  slotDef.terrain,
+                  snapshot.runeBonuses,
+                  snapshot.weeklyMutators,
+                  getTerrainResonanceExtraRatio(snapshot.endlessPacts),
+                  destMirrorPrev?.sharedHighland ?? false,
+                );
+                const z = classifySlotGateCrescendoZone(snapshot, i, selectedHeroId, projRange);
+                if (z === 'inner') return 'inner';
+                if (z === 'outer' && !BURN_HERO_IDS.has(selectedHeroId)) return 'outer_warn';
+                return null;
+              })()
+            : null;
         swapBadge = describeSwapFitBadge(
           selectedHeroId,
           slotDef.terrain,
@@ -3455,6 +3615,7 @@ export class HudController {
           destMirrorPrev?.linkedPartnerSlot !== null && destMirrorPrev !== null,
           triDelta,
           breaksMirrorLink,
+          gateZoneForBadge,
         );
       }
       const swapKey = swapBadge ? `${swapBadge.tone}:${swapBadge.label}` : 'none';
@@ -3507,6 +3668,7 @@ export class HudController {
         isReady && preview
           ? (ultTactics?.[i] ?? evaluateLiveUltTactics(snapshot, preview))
           : null;
+      const crossfire = isReady && preview ? evaluateLiveCrossfireUltState(snapshot, preview) : null;
       const willInterrupt = Boolean(tactics?.willInterruptBoss);
       const willBreakCharge = Boolean(tactics?.willBreakCharge && !willInterrupt && !preview?.ultConflict);
       const isComboPerfect = Boolean(
@@ -3517,16 +3679,29 @@ export class HudController {
           preview?.grade === 'perfect' &&
           tactics?.isComboPayoff,
       );
+      const isCrossfireRelay = Boolean(
+        isReady && !preview?.ultConflict && crossfire?.state === 'relay',
+      );
+      const isCrossfireSameRefresh = Boolean(
+        isReady && !preview?.ultConflict && crossfire?.state === 'refresh_same',
+      );
+      const isCrossfireBreakWindow = Boolean(
+        isReady && !preview?.ultConflict && crossfire?.state === 'break' && crossfire.willClearOpenWindow,
+      );
+      const isCrossfireNonPerfectTax = Boolean(
+        isReady && !preview?.ultConflict && crossfire?.state === 'break' && !crossfire.willClearOpenWindow,
+      );
       const isSetupPrime = Boolean(
         isReady &&
           !willInterrupt &&
           !willBreakCharge &&
           !isComboPerfect &&
+          !isCrossfireBreakWindow &&
           !preview?.ultConflict &&
           preview?.grade !== 'perfect' &&
           tactics?.isSetupPrime,
       );
-      const refundEnergy = tactics?.refundEnergy ?? 0;
+      const refundEnergy = crossfire ? crossfire.liveRefundEnergy : (tactics?.refundEnergy ?? 0);
       const isChigangDoubleShield = Boolean(tactics?.isChigangDoubleShield);
       const willHitBanner = Boolean(tactics?.willHitBanner);
       const hasExecWindowMut = Boolean(tactics?.hasExecWindowMut);
@@ -3551,6 +3726,29 @@ export class HudController {
           !isSetupPrime &&
           preview.grade !== 'early',
       );
+      const hasGateCrescendoMut = Boolean(tactics?.hasGateCrescendoMut);
+      const isGateInnerPayoff = Boolean(
+        isReady &&
+          preview &&
+          !preview.ultConflict &&
+          preview.grade !== 'early' &&
+          hasGateCrescendoMut &&
+          (tactics?.gateInnerHits ?? 0) > 0,
+      );
+      const isGateInnerShatter = Boolean(
+        isGateInnerPayoff && (tactics?.gateInnerShieldedHits ?? 0) > 0,
+      );
+      const isGateOuterWarn = Boolean(
+        isReady &&
+          preview &&
+          !preview.ultConflict &&
+          !willInterrupt &&
+          !willBreakCharge &&
+          hasGateCrescendoMut &&
+          (tactics?.gateInnerHits ?? 0) === 0 &&
+          (tactics?.gateOuterHits ?? 0) > 0 &&
+          ((tactics?.gateMidHits ?? 0) === 0 || (tactics?.gateOuterHits ?? 0) > (tactics?.gateMidHits ?? 0)),
+      );
       const willTriggerAftershock = Boolean(tactics?.willTriggerAftershock);
       const isConflict = isReady && Boolean(preview?.ultConflict);
       const isEarly = isReady && !isConflict && preview?.grade === 'early';
@@ -3569,13 +3767,15 @@ export class HudController {
           !willInterrupt &&
           !willBreakCharge &&
           !isComboPerfect &&
+          !isCrossfireRelay &&
+          !isCrossfireSameRefresh &&
           preview.maxDangerRatio >= LEAK_DANGER_RATIO &&
           preview.hitCount <= 2,
       );
       const mirrorInfo = describeSlotMirrorLink(snapshot, i);
       const gradeKey =
         isReady && preview
-          ? `${preview.grade}:${isConflict ? 1 : 0}:${willBreakCharge ? 1 : 0}:${isComboPerfect ? 1 : 0}:${isSetupPrime ? 1 : 0}:${willHitBanner ? 1 : 0}:${isChigangDoubleShield ? 1 : 0}:${isExecPayoff ? 1 : 0}:${isShellWarn ? 1 : 0}:${willTriggerAftershock ? 1 : 0}:${refundEnergy}:${ocAmpPct}:${rawOcAmpPct}:${lostOc}:${isClutchSave ? 1 : 0}:${mirrorInfo?.ultEnergyShare ?? 0}:${isAtOcCap ? 1 : 0}:${preview.hitCount}`
+          ? `${preview.grade}:${isConflict ? 1 : 0}:${willBreakCharge ? 1 : 0}:${isComboPerfect ? 1 : 0}:${crossfire?.state ?? 'none'}:${crossfire?.willClearOpenWindow ? 1 : 0}:${crossfire?.chizhuWindowExpired ? 1 : 0}:${isSetupPrime ? 1 : 0}:${willHitBanner ? 1 : 0}:${isChigangDoubleShield ? 1 : 0}:${isExecPayoff ? 1 : 0}:${isShellWarn ? 1 : 0}:${isGateInnerPayoff ? 1 : 0}:${isGateInnerShatter ? 1 : 0}:${isGateOuterWarn ? 1 : 0}:${willTriggerAftershock ? 1 : 0}:${refundEnergy}:${ocAmpPct}:${rawOcAmpPct}:${lostOc}:${isClutchSave ? 1 : 0}:${mirrorInfo?.ultEnergyShare ?? 0}:${isAtOcCap ? 1 : 0}:${preview.hitCount}`
           : 'none';
 
       const mirrorKey = mirrorInfo
@@ -3608,32 +3808,52 @@ export class HudController {
       const interruptCls = willInterrupt ? ' timing-interrupt' : '';
       const chargeBreakCls = !willInterrupt && willBreakCharge ? ' timing-charge-break' : '';
       const comboCls = isComboPerfect ? ' timing-combo' : '';
+      const crossfireCls =
+        !willInterrupt && !willBreakCharge && !isComboPerfect && isCrossfireRelay
+          ? ' timing-crossfire'
+          : '';
+      const crossfireBreakCls =
+        !willInterrupt && !willBreakCharge && !isConflict && isCrossfireBreakWindow
+          ? ' timing-crossfire-break'
+          : '';
       const execCls =
         !willInterrupt &&
         !willBreakCharge &&
         !isComboPerfect &&
-        isExecPayoff &&
-        (preview?.grade === 'perfect' || !isSetupPrime)
+        !isCrossfireRelay &&
+        (isExecPayoff || isGateInnerPayoff) &&
+        (preview?.grade === 'perfect' || !isSetupPrime) &&
+        !isCrossfireBreakWindow
           ? ' timing-exec'
           : '';
       const perfectCls =
         !willInterrupt &&
         !willBreakCharge &&
         !isComboPerfect &&
+        !isCrossfireRelay &&
         !isExecPayoff &&
+        !isGateInnerPayoff &&
         isReady &&
         preview?.grade === 'perfect'
           ? ' timing-perfect'
           : '';
       const setupCls = isSetupPrime ? ' timing-setup' : '';
-      const earlyCls = isEarly && !willInterrupt && !willBreakCharge ? ' timing-early' : '';
+      const earlyCls =
+        isEarly && !willInterrupt && !willBreakCharge && !isCrossfireBreakWindow
+          ? ' timing-early'
+          : '';
       const resonanceCls = isConflict
         ? ' timing-conflict'
-        : isResonanceExempt && !willInterrupt && !willBreakCharge && !isComboPerfect
+        : isResonanceExempt &&
+            !willInterrupt &&
+            !willBreakCharge &&
+            !isComboPerfect &&
+            !isCrossfireRelay &&
+            !isCrossfireBreakWindow
           ? ' timing-exempt'
           : '';
       const readyClass = isReady
-        ? ` ready-${def.color}${interruptCls}${chargeBreakCls}${comboCls}${execCls}${perfectCls}${setupCls}${earlyCls}${resonanceCls}`
+        ? ` ready-${def.color}${interruptCls}${chargeBreakCls}${comboCls}${crossfireCls}${crossfireBreakCls}${execCls}${perfectCls}${setupCls}${earlyCls}${resonanceCls}`
         : '';
       const prepMismatchCls = isPrepMismatch ? ' prep-mismatch' : '';
       const swapTargetCls = swapBadge ? ` swap-target-${swapBadge.tone}` : '';
@@ -3684,15 +3904,24 @@ export class HudController {
         if (preview.ultConflict) {
           refs.statusEl.className = 'ready-badge conflict';
           refs.statusEl.textContent = `灵脉冲突 ×${preview.hitCount}`;
+          const cfConflictNote =
+            crossfire?.state === 'break'
+              ? crossfire.willClearOpenWindow
+                ? '；且连阵交锋大招 -15% 并清窗'
+                : '；且连阵交锋非绝机大招 -15%'
+              : '';
           refs.statusEl.title =
             lostOc > 0
-              ? `灵脉冲突：震荡期内连续非连携开大将大幅降伤且清空已存 +${lostOc} 蓄势能${rawOcAmpPct >= 6 ? `（痛失 +${rawOcAmpPct}% 蓄势伤）` : ''}，待震荡结束或先起手连携`
-              : '灵脉冲突：飞升震荡期内连续非连携开大将大幅降伤且不返能，待震荡结束或先起手连携';
+              ? `灵脉冲突：震荡期内连续非连携开大将大幅降伤且清空已存 +${lostOc} 蓄势能${rawOcAmpPct >= 6 ? `（痛失 +${rawOcAmpPct}% 蓄势伤）` : ''}${cfConflictNote}，待震荡结束或先起手连携`
+              : `灵脉冲突：飞升震荡期内连续非连携开大将大幅降伤且不返能${cfConflictNote}，待震荡结束或先起手连携`;
         } else if (willInterrupt) {
           refs.statusEl.className = 'ready-badge interrupt';
           refs.statusEl.textContent = resonanceActive
             ? `⚡破招·免冲 ×${preview.hitCount}`
             : `⚡破招 ×${preview.hitCount}`;
+          if (isCrossfireRelay) {
+            refs.statusEl.title = '首领破招且同步触发连阵交锋接力（+22%伤 / +10返能 / 全队3s+12%攻速）';
+          }
         } else if (willBreakCharge) {
           refs.statusEl.className = 'ready-badge charge-break';
           refs.statusEl.textContent =
@@ -3704,31 +3933,92 @@ export class HudController {
           refs.statusEl.textContent = resonanceActive
             ? `✦连招·免冲 ×${preview.hitCount}`
             : `✦连招 ×${preview.hitCount}`;
+          if (isCrossfireRelay) {
+            refs.statusEl.title = '✦连招绝机叠连阵交锋异将接力（+22%伤 / +10返能 / 全队3s+12%攻速）';
+          }
+        } else if (isCrossfireRelay) {
+          refs.statusEl.className = 'ready-badge crossfire';
+          refs.statusEl.textContent = `⇄接力绝机 ×${preview.hitCount}`;
+          refs.statusEl.title =
+            '奇局「连阵交锋」异将接力：伤害 +22%、返还 +10 能量、全队 3 秒 +12% 攻速并续 4.5s 接力窗！';
         } else if (preview.grade === 'perfect') {
-          refs.statusEl.className = isExecPayoff ? 'ready-badge exec' : 'ready-badge perfect';
+          refs.statusEl.className =
+            isExecPayoff || isGateInnerPayoff ? 'ready-badge exec' : 'ready-badge perfect';
           refs.statusEl.textContent = resonanceActive
             ? `★绝机·免冲 ×${preview.hitCount}`
-            : isExecPayoff
-              ? `★斩势绝机 ×${preview.hitCount}`
-              : willHitBanner
-                ? `⚑断幡绝机 ×${preview.hitCount}`
-                : isShellWarn
-                  ? `★绝机(壳) ×${preview.hitCount}`
-                  : isClutchSave
-                    ? `★救关绝机 ×${preview.hitCount}`
-                    : `★破阵绝机 ×${preview.hitCount}`;
-          if (isShellWarn) {
+            : isCrossfireSameRefresh
+              ? `★续窗绝机 ×${preview.hitCount}`
+              : isGateInnerShatter
+                ? `★临关碎盾 ×${preview.hitCount}`
+                : isGateInnerPayoff
+                  ? `★临关绝斩 ×${preview.hitCount}`
+                  : isExecPayoff
+                    ? `★斩势绝机 ×${preview.hitCount}`
+                    : willHitBanner
+                      ? `⚑断幡绝机 ×${preview.hitCount}`
+                      : isGateOuterWarn
+                        ? `★绝机(-20%) ×${preview.hitCount}`
+                        : isShellWarn
+                          ? `★绝机(壳) ×${preview.hitCount}`
+                          : isClutchSave
+                            ? `★救关绝机 ×${preview.hitCount}`
+                            : `★破阵绝机 ×${preview.hitCount}`;
+          if (isCrossfireSameRefresh) {
+            refs.statusEl.title =
+              '连阵交锋：同将续打绝机仅刷新 4.5s 接力窗（无惩罚，但不触 +22%/+10能/全队攻速，需异将接力）';
+          } else if (isGateInnerShatter) {
+            refs.statusEl.title =
+              '临关绝斩：命中 ≥60% 后段墨盾目标，直伤 +20% × 1.25× 碎盾（合计 1.50× 碎盾）！';
+          } else if (isGateInnerPayoff) {
+            refs.statusEl.title = '临关绝斩：命中 ≥60% 近关后段伏击区，大招直伤 +20%！';
+          } else if (isGateOuterWarn) {
+            refs.statusEl.title = BURN_ULT_HERO_IDS.has(hero.id)
+              ? '临关绝斩：目标仍处前段 <42%，大招直击 -20%（仅后续灼烧持续伤免减伤），留至 ≥60% 后段享 +20% 与 1.50× 碎盾'
+              : '临关绝斩：目标仍处前段 <42%（直伤/大招 -20%），建议等敌推进至 ≥60% 近关后段再开大';
+          } else if (crossfire?.state === 'open') {
+            refs.statusEl.title = crossfire.chizhuWindowExpired
+              ? '连阵交锋：余窗 ≤0.25s 赶不上赤烛落火，本招将重开 4.5s 接力窗供队友续接'
+              : '连阵交锋：本招破阵绝机将铺开 4.5s 接力窗，供异将续接 +22%/+10能/全队+12%攻速';
+          } else if (isShellWarn) {
             refs.statusEl.title = '破壳斩势：命中含无盾 ≥70% 血硬壳且尚无 ≤45% 斩势目标（绝机软化至 0.94×），待压至 ≤45% 血开大可达 1.60× 斩势爆发';
           } else if (isClutchSave) {
             refs.statusEl.title = '危急救场：敌军逼近阵眼（≥78% 路程），少怪仍享满额破阵绝机倍率与返能！';
           }
+        } else if (isCrossfireBreakWindow) {
+          refs.statusEl.className = 'ready-badge crossfire-break';
+          refs.statusEl.textContent = isEarly
+            ? `等聚怪·断窗 ×${preview.hitCount}`
+            : `⚠断窗-15% ×${preview.hitCount}`;
+          refs.statusEl.title =
+            '奇局「连阵交锋」警告：当前 4.5s 接力窗已开启，此时施放非绝机大招将吃 -15% 直伤并立即清空接力窗！请等破阵绝机或由可接力异将施放';
         } else if (isSetupPrime) {
           refs.statusEl.className = 'ready-badge setup';
-          refs.statusEl.textContent = `◇先手起手 ×${preview.hitCount}`;
+          refs.statusEl.textContent = isGateOuterWarn
+            ? `◇先手(-20%) ×${preview.hitCount}`
+            : `◇先手起手 ×${preview.hitCount}`;
+          if (isGateOuterWarn) {
+            refs.statusEl.title = BURN_ULT_HERO_IDS.has(hero.id)
+              ? '临关绝斩：起手挂阵但目标处前段 <42%，大招直击 -20%（后续灼烧持续伤免减伤）'
+              : '临关绝斩：目标处前段 <42%（直伤/大招 -20%），可等敌过 42%/60% 再起手连招';
+          }
+        } else if (isGateInnerPayoff) {
+          refs.statusEl.className = 'ready-badge exec';
+          refs.statusEl.textContent = isGateInnerShatter
+            ? `⚔临关碎盾 ×${preview.hitCount}`
+            : `⚔临关+20% ×${preview.hitCount}`;
+          refs.statusEl.title = isGateInnerShatter
+            ? '临关绝斩：命中 ≥60% 后段带盾目标，享 +20% 直伤 × 1.25× 碎盾（合计 1.50× 碎盾）！'
+            : '临关绝斩：命中 ≥60% 后段伏斩区，享 +20% 直伤增幅！';
         } else if (isExecPayoff) {
           refs.statusEl.className = 'ready-badge exec';
           refs.statusEl.textContent = `⚔斩势 ×${preview.hitCount}`;
           refs.statusEl.title = '破壳斩势：命中 ≤45% 血目标，大招享受高额斩势增伤！';
+        } else if (isGateOuterWarn && preview.grade !== 'early') {
+          refs.statusEl.className = 'ready-badge shell-warn';
+          refs.statusEl.textContent = `⚠前段-20% ×${preview.hitCount}`;
+          refs.statusEl.title = BURN_ULT_HERO_IDS.has(hero.id)
+            ? '临关绝斩：目标处前段 <42%，大招直击 -20%（仅后续灼烧持续伤免减伤），留至 ≥60% 后段享 +20% 与 1.50× 碎盾'
+            : '临关绝斩：目标处前段 <42%（直伤与大招 -20%），建议忍住等敌入 ≥60% 后段伏斩区再开大';
         } else if (isShellWarn) {
           refs.statusEl.className = 'ready-badge shell-warn';
           refs.statusEl.textContent = `⚠硬壳 ×${preview.hitCount}`;
@@ -3736,10 +4026,16 @@ export class HudController {
         } else if (preview.grade === 'early') {
           refs.statusEl.className = 'ready-badge early';
           refs.statusEl.textContent = `等聚怪 ×${preview.hitCount}`;
+          const cfEarlyNote = isCrossfireNonPerfectTax ? '（且连阵交锋非绝机再 -15%）' : '';
           refs.statusEl.title =
             lostOc > 0
-              ? `过早散阵：当前仅命中 ${preview.hitCount} 名普通敌人，早放伤害大幅降低、不返能且清空已存 +${lostOc} 蓄势能${rawOcAmpPct >= 6 ? `（痛失 +${rawOcAmpPct}% 蓄势伤）` : ''}；等 ≥3 敌聚拢、连招、≥40重甲/首领或近关救场再放`
-              : `过早散阵：当前仅命中 ${preview.hitCount} 名普通敌人，早放伤害大幅降低且不返能，等 ≥3 敌聚拢、连招、≥40重甲/首领或近关救场再放`;
+              ? `过早散阵：当前仅命中 ${preview.hitCount} 名普通敌人，早放伤害大幅降低${cfEarlyNote}、不返能且清空已存 +${lostOc} 蓄势能${rawOcAmpPct >= 6 ? `（痛失 +${rawOcAmpPct}% 蓄势伤）` : ''}；等 ≥3 敌聚拢、连招、≥40重甲/首领或近关救场再放`
+              : `过早散阵：当前仅命中 ${preview.hitCount} 名普通敌人，早放伤害大幅降低${cfEarlyNote}且不返能，等 ≥3 敌聚拢、连招、≥40重甲/首领或近关救场再放`;
+        } else if (isCrossfireNonPerfectTax) {
+          refs.statusEl.className = 'ready-badge shell-warn';
+          refs.statusEl.textContent = `⚠非绝机-15% ×${preview.hitCount}`;
+          refs.statusEl.title =
+            '奇局「连阵交锋」：非破阵绝机大招伤害 -15% 且不开接力窗，建议等破阵绝机铺开 4.5s 窗';
         } else {
           refs.statusEl.className = isResonanceExempt ? 'ready-badge exempt' : 'ready-badge';
           refs.statusEl.textContent = isResonanceExempt
@@ -3759,6 +4055,22 @@ export class HudController {
         refs.pctEl.className = 'slot-payoff-pill oc-loss';
         refs.pctEl.textContent = `⚠失+${lostOc}能`;
         refs.pctEl.title = `此时强放将清空已存 +${lostOc} 蓄势能${rawOcAmpPct >= 6 ? `与 +${rawOcAmpPct}% 蓄势大招增伤` : ''}`;
+      } else if (isCrossfireBreakWindow) {
+        refs.pctEl.className = 'slot-payoff-pill crossfire-warn';
+        refs.pctEl.textContent = '⚠-15%';
+        refs.pctEl.title = '非绝机大招将吃 -15% 直伤并立即中断 4.5s 连阵接力窗';
+      } else if (isReady && preview && isCrossfireRelay && (willInterrupt || willBreakCharge || isComboPerfect)) {
+        refs.pctEl.className = 'slot-payoff-pill crossfire';
+        refs.pctEl.textContent = refundEnergy >= 15 ? `⇄+22%·返${refundEnergy}` : '⇄+22%·速';
+        refs.pctEl.title = `同步触发连阵交锋接力：伤害 +22%、返还 ${refundEnergy} 能、全队 3 秒 +12% 攻速`;
+      } else if (isReady && preview && isCrossfireRelay) {
+        refs.pctEl.className = 'slot-payoff-pill crossfire';
+        refs.pctEl.textContent = refundEnergy >= 15 ? `+22%·返${refundEnergy}` : '+22%·速';
+        refs.pctEl.title = `连阵交锋接力：伤害 +22%、返还 ${refundEnergy} 能量、全队 3 秒 +12% 攻速`;
+      } else if (isReady && preview && !isConflict && !isEarly && isGateInnerShatter && refundEnergy < 15 && ocAmpPct < 8) {
+        refs.pctEl.className = 'slot-payoff-pill';
+        refs.pctEl.textContent = '1.5×盾';
+        refs.pctEl.title = '临关绝斩 ≥60% 后段：直伤 +20% × 1.25× 碎盾（合计 1.50× 碎盾）';
       } else if (isReady && preview && !isConflict && !isEarly && preview.grade === 'perfect' && mirrorInfo) {
         if (ocAmpPct >= 8) {
           refs.pctEl.className = isAtOcCap ? 'slot-payoff-pill oc-cap' : 'slot-payoff-pill mirror';

@@ -356,5 +356,19 @@ describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15 / Block 19 / Block 22 /
     // Under mutatorFilter: 'selected', strictly 2 mutator cards render (each showing counterHint)
     expect(customAsc.match(/class="custom-mutator-btn /g)?.length).toBe(2);
     expect(customAsc).toContain('class="custom-mutator-counter"');
+
+    // M18-16: Custom Workshop exposes exact 18 mutators (6 cyan / 6 gold / 6 vermilion) incl. Block 28
+    const customAll = renderCustomModalBody({
+      open: true,
+      draftConfig: defaultCustomChallengeConfig(20261212),
+      statusMessage: '',
+      mutatorFilter: 'all',
+    });
+    expect(customAll).toContain('全部 (18)');
+    expect(customAll).toContain('青·战术 (6)');
+    expect(customAll).toContain('金·地脉 (6)');
+    expect(customAll).toContain('朱·高压 (6)');
+    expect(customAll).toContain('data-custom-mutator="mut_crossfire_tempo"');
+    expect(customAll).toContain('data-custom-mutator="mut_gate_crescendo"');
   });
 });
