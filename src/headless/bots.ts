@@ -107,9 +107,13 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
       'rune_sky_hunter',
       'rune_combo_tempo',
       'rune_echo_reservoir',
+      'rune_ink_breaker',
+      'rune_boss_slayer',
       'rune_pierce_afterburn',
       'rune_mirror_harmony',
       'rune_keen_blade',
+      'rune_crit_edge',
+      'rune_pierce_stone',
       'rune_wide_seal',
       'rune_execute_seal',
     ],
@@ -170,19 +174,20 @@ export const BUILD_ARCHETYPES: Readonly<Record<BuildArchetypeId, BuildArchetype>
     preferredRunes: [
       'rune_emblem_shield',
       'rune_gate_bastion',
-      'rune_ult_shield',
-      'rune_choke_knock',
       'rune_perfect_echo',
       'rune_ult_tri_refund',
       'rune_ink_breaker',
-      'rune_shield_bulwark',
       'rune_boss_slayer',
+      'rune_ult_shield',
+      'rune_shield_bulwark',
+      'rune_echo_reservoir',
       'rune_interrupt_surge',
+      'rune_combo_chain',
       'rune_mirror_harmony',
       'rune_debuff_surge',
+      'rune_crit_edge',
+      'rune_choke_knock',
       'rune_vanguard_oath',
-      'rune_jade_repair',
-      'rune_combo_chain',
       'rune_tri_terrain',
     ],
     preferredTerrainWeight: { choke: 1.25, spring: 1.2, highland: 1.0 },
@@ -645,23 +650,57 @@ export function scoreRewardChoice(
   archetype: BuildArchetype,
   snapshot: SimSnapshot,
 ): number {
+  const hasAscendantStars = snapshot.weeklyMutators.includes('mut_ascendant_stars');
+  const expectedRunes = Math.min(10, Math.floor(snapshot.wave * 0.4));
+  const runeDeficit = snapshot.wave >= 10 ? Math.max(0, expectedRunes - snapshot.runes.length) : 0;
+
   if (choice.kind === 'rune' && choice.runeId) {
     let score = scoreRuneForArchetype(choice.runeId, archetype, snapshot);
     // Once we have 5+ deployed heroes, combo runes carry huge multiplicative value
     if (snapshot.heroes.length >= 5) score += 6;
+    // Catch-up bonus only when board is populated (>=6) and multiplicative runes severely lag wave pace
+    if (snapshot.heroes.length >= 6 && runeDeficit >= 2) {
+      score += Math.min(16, runeDeficit * 4);
+    }
     return score;
   }
   if (choice.kind === 'hero' && choice.heroId) {
     let score = scoreHeroForArchetype(choice.heroId, archetype, snapshot);
-    if (choice.willStarUp !== null) score += 24;
+    const twoStarCount = snapshot.heroes.filter((h) => h.star >= 2).length;
+    if (choice.willStarUp !== null) {
+      // Preserve strong 2★/3★ carry merge priority; only soften non-3★ merges when 5+ 2★ heroes exist
+      // and the run is severely rune-starved (preventing 8x2★ + 4-rune late-game collapses).
+      const starUpExtra =
+        choice.willStarUp === 3
+          ? 28
+          : !hasAscendantStars && twoStarCount >= 5 && runeDeficit >= 3
+            ? 8
+            : 24;
+      score += starUpExtra;
+    }
+    let activatesAnyTier = false;
     for (const d of choice.synergyDeltas) {
       if (d.activatesTier > 0) {
+        activatesAnyTier = true;
         const tierBoost = archetype.primaryTags.includes(d.tag) ? 22 : 13;
         score += tierBoost + (d.activatesTier >= 4 ? 10 : 0);
       }
     }
     // Filling the board up to 5-6 units early is critical
     if (snapshot.heroes.length < 5) score += 10;
+    // Avoid hoarding non-merging bench duplicates on a full 8-slot board when runes lag behind
+    if (
+      snapshot.heroes.length >= 8 &&
+      choice.willStarUp === null &&
+      !activatesAnyTier &&
+      !hasAscendantStars
+    ) {
+      if (runeDeficit >= 2) {
+        score -= 14;
+      } else if (snapshot.bench.length >= 2) {
+        score -= 8;
+      }
+    }
     return score;
   }
   if (choice.kind === 'pact' && choice.pactId) {
@@ -1041,6 +1080,14 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
   }
   const waveEmergency = leadingDanger >= 0.64;
   const hasActiveBoss = snap.activeBoss !== null && snap.activeBoss !== undefined;
+  let readyUltCount = 0;
+  for (let i = 0; i < snap.heroes.length; i++) {
+    if (snap.heroes[i]!.energy >= snap.heroes[i]!.maxEnergy) readyUltCount++;
+  }
+  // Keep 1 ready ult in reserve to interrupt an active Boss's upcoming red telegraph
+  // instead of dumping the sole ready bar on a low-priority 'good' cast during safe waves.
+  const reserveBossInterrupt =
+    hasActiveBoss && !snap.anyBossTelegraph && !waveEmergency && readyUltCount <= 1;
 
   let bestSlot = -1;
   let bestPriority = -Infinity;
@@ -1159,6 +1206,9 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
         priority = 92 + (isSetup ? 12 : 0) + preview.maxDangerRatio * 22;
       } else if (crossfireWindowActive) {
         // Under mut_crossfire_tempo, never break an active 4.5s relay window with a non-perfect ult
+        priority = -Infinity;
+      } else if (reserveBossInterrupt && h.energy < h.maxOvercharge - 2) {
+        // Hold the sole ready ult for the active Boss's red telegraph interrupt (or a perfect window)
         priority = -Infinity;
       } else if (
         snap.gateShield <= 0 &&
