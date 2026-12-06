@@ -109,7 +109,7 @@ export class ReplayPlayer {
     replay: SimReplay,
     expectedHash?: string,
     label = '',
-    balanceVersion = CURRENT_BALANCE_VERSION,
+    balanceVersion?: number,
     precomputedTimeline?: ReplayTimelineSummary | null,
   ) {
     if (!Number.isInteger(replay.totalTicks) || replay.totalTicks < 0) {
@@ -118,7 +118,9 @@ export class ReplayPlayer {
     this.replay = replay;
     this.expectedHash = expectedHash === undefined ? null : expectedHash.trim();
     this.label = label;
-    this.balanceVersion = resolveBalanceVersion(balanceVersion);
+    this.balanceVersion = resolveBalanceVersion(
+      balanceVersion ?? replay.options?.balanceVersion ?? CURRENT_BALANCE_VERSION,
+    );
     this.balanceVersionNotice = formatBalanceVersionNotice(this.balanceVersion);
     this.balanceVersionMismatch = this.balanceVersionNotice !== null;
     this.cachedTimeline =
@@ -137,7 +139,10 @@ export class ReplayPlayer {
   }
 
   private resetInternal(): void {
-    this.sim = new RunelineSim(this.replay.seed, this.replay.options);
+    this.sim = new RunelineSim(this.replay.seed, {
+      ...this.replay.options,
+      balanceVersion: this.balanceVersion,
+    });
     this.cursor = 0;
     this.currentTick = 0;
     this.finished = false;
@@ -205,7 +210,7 @@ export class ReplayPlayer {
    */
   getTimeline(): ReplayTimelineSummary {
     if (!this.cachedTimeline) {
-      this.cachedTimeline = analyzeReplayTimeline(this.replay);
+      this.cachedTimeline = analyzeReplayTimeline(this.replay, this.balanceVersion);
     }
     return this.cachedTimeline;
   }

@@ -11,6 +11,7 @@ import {
   type SimEvent,
   type SimReplay,
 } from '../sim';
+import { isValidBalanceVersion } from './balanceVersion';
 
 export interface WaveTimelineEntry {
   readonly wave: number;
@@ -381,17 +382,26 @@ export class WaveTimelineCollector {
  * Replays a validated `SimReplay` in fast event-only chunks to build both a live
  * `WaveTimelineCollector` (useful when restoring a mid-run save) and its summary.
  */
-export function collectTimelineFromReplay(replay: SimReplay): {
+export function collectTimelineFromReplay(
+  replay: SimReplay,
+  balanceVersion?: number,
+): {
   readonly collector: WaveTimelineCollector;
   readonly summary: ReplayTimelineSummary;
 } {
-  if (RunelineSim.validateReplayPayload(replay) !== null) {
+  if (
+    RunelineSim.validateReplayPayload(replay) !== null ||
+    (balanceVersion !== undefined && !isValidBalanceVersion(balanceVersion))
+  ) {
     const emptyCollector = new WaveTimelineCollector(0);
     return { collector: emptyCollector, summary: EMPTY_TIMELINE };
   }
 
   const ordered: RecordedCommand[] = [...replay.commands].sort((a, b) => a.tick - b.tick);
-  const sim = new RunelineSim(replay.seed, replay.options);
+  const effectiveBv = balanceVersion ?? replay.options?.balanceVersion;
+  const simOpts =
+    effectiveBv !== undefined ? { ...replay.options, balanceVersion: effectiveBv } : replay.options;
+  const sim = new RunelineSim(replay.seed, simOpts);
   const initSnap = sim.getSnapshot();
   const collector = new WaveTimelineCollector(initSnap.baseHp, replay.options);
 
@@ -443,8 +453,11 @@ export function collectTimelineFromReplay(replay: SimReplay): {
   };
 }
 
-export function analyzeReplayTimeline(replay: SimReplay): ReplayTimelineSummary {
-  return collectTimelineFromReplay(replay).summary;
+export function analyzeReplayTimeline(
+  replay: SimReplay,
+  balanceVersion?: number,
+): ReplayTimelineSummary {
+  return collectTimelineFromReplay(replay, balanceVersion).summary;
 }
 
 /**
