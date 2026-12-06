@@ -235,6 +235,7 @@ export class BattleScene extends Phaser.Scene {
     primerSlot: null,
   };
   private lastWaveUrgencyTick = -1;
+  private lastWaveUrgencySig = -1;
   private lastWaveUrgencyPreviews: readonly (UltPreview | null)[] | null = null;
   private cachedWaveBossReserve: BossInterruptReserveSummary | null = null;
   private cachedWaveComboSummary: ComboAndResonanceSummary | null = null;
@@ -574,6 +575,11 @@ export class BattleScene extends Phaser.Scene {
       this.lastMirrorShareSlot = -1;
       this.lastMirrorShareTick = -1;
       this.lastMirrorShareResult = null;
+      this.lastWaveUrgencyTick = -1;
+      this.lastWaveUrgencySig = -1;
+      this.lastWaveUrgencyPreviews = null;
+      this.cachedWaveBossReserve = null;
+      this.cachedWaveComboSummary = null;
       this.slotImages = [];
       this.slotHotkeyTexts = [];
       this.mapStaticObjects = [];
@@ -666,6 +672,11 @@ export class BattleScene extends Phaser.Scene {
     this.lastMirrorShareSlot = -1;
     this.lastMirrorShareTick = -1;
     this.lastMirrorShareResult = null;
+    this.lastWaveUrgencyTick = -1;
+    this.lastWaveUrgencySig = -1;
+    this.lastWaveUrgencyPreviews = null;
+    this.cachedWaveBossReserve = null;
+    this.cachedWaveComboSummary = null;
     if (this.mirrorLinkGraphics && this.mirrorLinkGraphics.scene) {
       this.mirrorLinkGraphics.clear();
     }
@@ -744,25 +755,37 @@ export class BattleScene extends Phaser.Scene {
         }
       }
       if (hasReadyPreview) {
-        if (
-          snapshot.tick !== this.lastWaveUrgencyTick ||
-          ultPreviews !== this.lastWaveUrgencyPreviews
-        ) {
+        const hasBoss = snapshot.activeBoss !== null;
+        const urgencySig =
+          (hasBoss ? 1 : 0) |
+          (snapshot.anyBossTelegraph ? 2 : 0) |
+          (snapshot.ultResonanceTimer > 0 ? 4 : 0) |
+          (snapshot.ultResonanceComboUsed ? 8 : 0);
+        // Throttle dense-wave scans to ultPreviews refresh cadence, instant state flips, or 6-tick resonance/boss cadence
+        const needsRefresh =
+          ultPreviews !== this.lastWaveUrgencyPreviews ||
+          urgencySig !== this.lastWaveUrgencySig ||
+          ((hasBoss || snapshot.ultResonanceTimer > 0) &&
+            Math.abs(snapshot.tick - this.lastWaveUrgencyTick) >= 6);
+        if (needsRefresh) {
           this.lastWaveUrgencyTick = snapshot.tick;
+          this.lastWaveUrgencySig = urgencySig;
           this.lastWaveUrgencyPreviews = ultPreviews;
-          this.cachedWaveBossReserve = evaluateBossInterruptReserve(snapshot);
+          this.cachedWaveBossReserve = hasBoss ? evaluateBossInterruptReserve(snapshot) : null;
           this.cachedWaveComboSummary = summarizeComboAndResonanceWindow(snapshot, ultPreviews);
         }
         waveBossReserve = this.cachedWaveBossReserve;
         waveComboSummary = this.cachedWaveComboSummary;
-      } else {
+      } else if (this.lastWaveUrgencyTick !== -1) {
         this.lastWaveUrgencyTick = -1;
+        this.lastWaveUrgencySig = -1;
         this.lastWaveUrgencyPreviews = null;
         this.cachedWaveBossReserve = null;
         this.cachedWaveComboSummary = null;
       }
     } else if (this.lastWaveUrgencyTick !== -1) {
       this.lastWaveUrgencyTick = -1;
+      this.lastWaveUrgencySig = -1;
       this.lastWaveUrgencyPreviews = null;
       this.cachedWaveBossReserve = null;
       this.cachedWaveComboSummary = null;
@@ -2915,13 +2938,27 @@ export class BattleScene extends Phaser.Scene {
       return;
     }
 
+    // Early exit when no hero has an active preview (avoids scanning enemies before pickSpotlightUltSlot returns -1)
+    let anyPreview = false;
+    for (let i = 0; i < ultPreviews.length; i++) {
+      if (ultPreviews[i]) {
+        anyPreview = true;
+        break;
+      }
+    }
+    if (!anyPreview) {
+      if (this.reticleLabel.visible) this.reticleLabel.setVisible(false);
+      return;
+    }
+
     // Populate zero-alloc reserved-slot flags for tight Boss interrupt reserve demotion
-    const reserve = bossReserve ?? evaluateBossInterruptReserve(snapshot);
+    const reserve =
+      bossReserve ?? (snapshot.activeBoss !== null ? evaluateBossInterruptReserve(snapshot) : null);
     const combo = comboSummary ?? summarizeComboAndResonanceWindow(snapshot, ultPreviews);
     for (let i = 0; i < this.reusableReservedSlots.length; i++) {
       const p = ultPreviews[i];
       const h = snapshot.slots[i];
-      if (p && h && reserve.status === 'tight') {
+      if (p && h && reserve && reserve.status === 'tight') {
         const t = ultTactics?.[i] ?? evaluateLiveUltTactics(snapshot, p);
         this.reusableReservedSlots[i] = shouldHoldUltForBossReserve(reserve, h, p, t, snapshot);
       } else {
