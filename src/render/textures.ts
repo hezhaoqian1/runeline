@@ -21,28 +21,67 @@ export const RUNE_PALETTE: Readonly<Record<RuneColor, { hex: number; css: string
   vermilion: { hex: 0xc5422c, css: '#c5422c', soft: '#ee7559' },
 };
 
+const HERO_TEX_KEY_CACHE: Partial<Record<HeroSilhouette, Partial<Record<RuneColor, string>>>> = {};
+const ENEMY_TEX_KEY_CACHE: Partial<Record<EnemyId, string>> = {};
+const SLOT_TEX_KEY_MAP: Readonly<Record<TerrainType, string>> = {
+  highland: 'slot_highland',
+  choke: 'slot_choke',
+  spring: 'slot_spring',
+};
+const PROJ_TEX_KEY_MAP: Readonly<Record<RuneColor, string>> = {
+  cyan: 'proj_cyan',
+  gold: 'proj_gold',
+  vermilion: 'proj_vermilion',
+};
+const UI_DOT_TEX_KEY_MAP: Readonly<Record<RuneColor, string>> = {
+  cyan: 'ui_dot_cyan',
+  gold: 'ui_dot_gold',
+  vermilion: 'ui_dot_vermilion',
+};
+const STATIC_MAP_TEX_KEY_CACHE: Partial<Record<MapId, string>> = {};
+
 export function heroTextureKey(silhouette: HeroSilhouette, color: RuneColor): string {
-  return `hero_${silhouette}_${color}`;
+  let byColor = HERO_TEX_KEY_CACHE[silhouette];
+  if (byColor === undefined) {
+    byColor = {};
+    HERO_TEX_KEY_CACHE[silhouette] = byColor;
+  }
+  let key = byColor[color];
+  if (key === undefined) {
+    key = `hero_${silhouette}_${color}`;
+    byColor[color] = key;
+  }
+  return key;
 }
 
 export function enemyTextureKey(type: EnemyId): string {
-  return `enemy_${type}`;
+  let key = ENEMY_TEX_KEY_CACHE[type];
+  if (key === undefined) {
+    key = `enemy_${type}`;
+    ENEMY_TEX_KEY_CACHE[type] = key;
+  }
+  return key;
 }
 
 export function slotTextureKey(terrain: TerrainType): string {
-  return `slot_${terrain}`;
+  return SLOT_TEX_KEY_MAP[terrain];
 }
 
 export function projectileTextureKey(color: RuneColor): string {
-  return `proj_${color}`;
+  return PROJ_TEX_KEY_MAP[color];
 }
 
 export function uiDotTextureKey(color: RuneColor): string {
-  return `ui_dot_${color}`;
+  return UI_DOT_TEX_KEY_MAP[color];
 }
 
 export function staticMapTextureKey(mapId: MapId): string {
-  return `static_map_${mapId}`;
+  let key = STATIC_MAP_TEX_KEY_CACHE[mapId];
+  if (key === undefined) {
+    key = `static_map_${mapId}`;
+    STATIC_MAP_TEX_KEY_CACHE[mapId] = key;
+  }
+  return key;
 }
 
 function traceRoundedRect(

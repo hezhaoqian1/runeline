@@ -20,6 +20,7 @@ import {
   type UltPreview,
 } from '../sim';
 import {
+  buildReticleMetaKey,
   classifyUltVisualUrgency,
   computeForfeitedOverchargeEnergy,
   computeMirrorLinkPreview,
@@ -38,11 +39,14 @@ import {
   predictTriBalanceAfterMove,
   resolveCanvasBannerPosition,
   shouldHoldUltForBossReserve,
+  shouldUploadReticleText,
   summarizeComboAndResonanceWindow,
   type BossInterruptReserveSummary,
   type ComboAndResonanceSummary,
+  type LiveCrossfireVerdict,
   type LiveUltTactics,
   type MirrorLinkPreview,
+  type UltVisualUrgency,
 } from '../ui/tacticalFeedback';
 import type { GraphicsQuality } from '../meta/settings';
 import {
@@ -142,7 +146,11 @@ export class BattleScene extends Phaser.Scene {
   private hoveredSlot: number | null = null;
   private selectedHeroId: HeroId | null = null;
   private pulseTime = 0;
-  private frameStamp = 0;
+  private enemyFrameStamp = 0;
+  private projFrameStamp = 0;
+  private lastSyncedWaveTick = -1;
+  private lastSyncedWaveQuality: GraphicsQuality = 'high';
+  private lastSyncedWaveMap: MapId = DEFAULT_MAP_ID;
   private currentMapId: MapId = DEFAULT_MAP_ID;
   private mapStaticObjects: Phaser.GameObjects.GameObject[] = [];
 
@@ -209,7 +217,8 @@ export class BattleScene extends Phaser.Scene {
   private gateCrescendoGraphics!: Phaser.GameObjects.Graphics;
   private gate42Label!: Phaser.GameObjects.Text;
   private gate60Label!: Phaser.GameObjects.Text;
-  private lastGateOverlayKey = '';
+  private lastGateOverlayMapId: MapId | null = null;
+  private lastGateOverlayActive = false;
   private prevCrossfireWindowTimer = 0;
   private prevCrossfireLastHeroId: HeroId | null = null;
   private prevCrossfireTick = 0;
@@ -227,11 +236,23 @@ export class BattleScene extends Phaser.Scene {
     false,
     false,
   ];
+  private readonly reusableComboPayoffSlots: boolean[] = [
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+  ];
   private readonly reusableSpotlightOpts: {
     reservedSlots: boolean[];
+    comboPayoffSlots: boolean[];
     primerSlot: number | null;
   } = {
     reservedSlots: this.reusableReservedSlots,
+    comboPayoffSlots: this.reusableComboPayoffSlots,
     primerSlot: null,
   };
   private lastWaveUrgencyTick = -1;
@@ -239,6 +260,48 @@ export class BattleScene extends Phaser.Scene {
   private lastWaveUrgencyPreviews: readonly (UltPreview | null)[] | null = null;
   private cachedWaveBossReserve: BossInterruptReserveSummary | null = null;
   private cachedWaveComboSummary: ComboAndResonanceSummary | null = null;
+  private lastSlotUrgencyTick = -1;
+  private lastSlotUrgencyPreviews: readonly (UltPreview | null)[] | null = null;
+  private lastSlotUrgencyTactics: readonly (LiveUltTactics | null)[] | null = null;
+  private lastSlotUrgencyBossReserve: BossInterruptReserveSummary | null = null;
+  private lastSlotUrgencyCombo: ComboAndResonanceSummary | null = null;
+  private readonly cachedSlotUrgencies: (UltVisualUrgency | null)[] = [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+  ];
+  private readonly cachedSlotCrossfires: (LiveCrossfireVerdict | undefined)[] = [
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+  ];
+  private readonly reusableUrgencyOpts: {
+    isBossReserveHold: boolean;
+    isRecommendedPrimer: boolean;
+    liveCrossfire?: LiveCrossfireVerdict;
+  } = {
+    isBossReserveHold: false,
+    isRecommendedPrimer: false,
+  };
+  private lastReticleEvalTick = -1;
+  private lastReticleEvalSlot = -1;
+  private lastReticleEvalHotkey = '';
+  private lastReticleEvalPreviews: readonly (UltPreview | null)[] | null = null;
+  private lastReticleEvalTactics: readonly (LiveUltTactics | null)[] | null = null;
+  private lastReticleEvalCombo: ComboAndResonanceSummary | null = null;
+  private lastReticleEvalReserveHold = false;
+  private lastReticleEvalDisp: ReturnType<typeof formatUltReticleDisplay> | null = null;
+  private lastReticleEvalMetaKey = '';
   private lastMirrorShareSlot = -1;
   private lastMirrorShareTick = -1;
   private lastMirrorShareResult: ReturnType<typeof describeSlotMirrorLink> = null;
@@ -352,7 +415,8 @@ export class BattleScene extends Phaser.Scene {
       .setOrigin(0.5, 0.5)
       .setDepth(13)
       .setVisible(false);
-    this.lastGateOverlayKey = '';
+    this.lastGateOverlayMapId = null;
+    this.lastGateOverlayActive = false;
     this.prevCrossfireWindowTimer = 0;
     this.prevCrossfireLastHeroId = null;
     this.prevCrossfireTick = 0;
@@ -568,7 +632,8 @@ export class BattleScene extends Phaser.Scene {
       this.activeChargerBuf = [];
       this.cachedPrepCueKey = '';
       this.cachedPrepCueMask = 0;
-      this.lastGateOverlayKey = '';
+      this.lastGateOverlayMapId = null;
+      this.lastGateOverlayActive = false;
       this.prevCrossfireWindowTimer = 0;
       this.prevCrossfireLastHeroId = null;
       this.prevCrossfireTick = 0;
@@ -580,6 +645,8 @@ export class BattleScene extends Phaser.Scene {
       this.lastWaveUrgencyPreviews = null;
       this.cachedWaveBossReserve = null;
       this.cachedWaveComboSummary = null;
+      this.lastSyncedWaveTick = -1;
+      this.clearFrameUltCaches();
       this.slotImages = [];
       this.slotHotkeyTexts = [];
       this.mapStaticObjects = [];
@@ -615,6 +682,27 @@ export class BattleScene extends Phaser.Scene {
       this.projectileFreePool.push(spr);
     }
     this.projectileMap.clear();
+  }
+
+  private clearFrameUltCaches(): void {
+    this.lastSlotUrgencyTick = -1;
+    this.lastSlotUrgencyPreviews = null;
+    this.lastSlotUrgencyTactics = null;
+    this.lastSlotUrgencyBossReserve = null;
+    this.lastSlotUrgencyCombo = null;
+    for (let i = 0; i < this.cachedSlotUrgencies.length; i++) {
+      this.cachedSlotUrgencies[i] = null;
+      this.cachedSlotCrossfires[i] = undefined;
+    }
+    this.lastReticleEvalTick = -1;
+    this.lastReticleEvalSlot = -1;
+    this.lastReticleEvalHotkey = '';
+    this.lastReticleEvalPreviews = null;
+    this.lastReticleEvalTactics = null;
+    this.lastReticleEvalCombo = null;
+    this.lastReticleEvalReserveHold = false;
+    this.lastReticleEvalDisp = null;
+    this.lastReticleEvalMetaKey = '';
   }
 
   resetEffects(): void {
@@ -677,6 +765,8 @@ export class BattleScene extends Phaser.Scene {
     this.lastWaveUrgencyPreviews = null;
     this.cachedWaveBossReserve = null;
     this.cachedWaveComboSummary = null;
+    this.lastSyncedWaveTick = -1;
+    this.clearFrameUltCaches();
     if (this.mirrorLinkGraphics && this.mirrorLinkGraphics.scene) {
       this.mirrorLinkGraphics.clear();
     }
@@ -738,12 +828,23 @@ export class BattleScene extends Phaser.Scene {
     }
     this.syncGateCrescendoOverlay(snapshot);
 
-    this.frameStamp += 1;
     this.textUploadsThisFrame = 0;
     this.consumeEvents(events, snapshot);
     this.syncHeroes(snapshot, dtSec);
-    this.syncEnemies(snapshot);
-    this.syncProjectiles(snapshot, dtSec);
+    // On 120Hz+ display-refresh frames where sim steps === 0 (identical wave tick & zero events),
+    // skip redundant 400-enemy sprite/health-bar rebuilds and idle projectile redraws while keeping VFX smooth.
+    const isSameWaveTick =
+      snapshot.phase === 'wave' &&
+      events.length === 0 &&
+      snapshot.tick === this.lastSyncedWaveTick &&
+      this.quality === this.lastSyncedWaveQuality &&
+      snapshot.mapId === this.lastSyncedWaveMap;
+    if (!isSameWaveTick) {
+      this.syncEnemies(snapshot);
+      this.syncProjectiles(snapshot, dtSec);
+    } else if (this.attackFlashes.length > 0) {
+      this.syncProjectiles(snapshot, dtSec);
+    }
     let waveBossReserve: BossInterruptReserveSummary | null = null;
     let waveComboSummary: ComboAndResonanceSummary | null = null;
     if (snapshot.phase === 'wave' && snapshot.enemies.length > 0) {
@@ -782,6 +883,7 @@ export class BattleScene extends Phaser.Scene {
         this.lastWaveUrgencyPreviews = null;
         this.cachedWaveBossReserve = null;
         this.cachedWaveComboSummary = null;
+        this.clearFrameUltCaches();
       }
     } else if (this.lastWaveUrgencyTick !== -1) {
       this.lastWaveUrgencyTick = -1;
@@ -789,10 +891,16 @@ export class BattleScene extends Phaser.Scene {
       this.lastWaveUrgencyPreviews = null;
       this.cachedWaveBossReserve = null;
       this.cachedWaveComboSummary = null;
+      this.clearFrameUltCaches();
     }
     this.drawRangeAndSlotOverlays(snapshot, ultPreviews, ultTactics, waveBossReserve, waveComboSummary);
     this.drawZonesAndBursts(snapshot, dtSec);
-    this.drawGateAndEnemyOverlays(snapshot);
+    if (!isSameWaveTick) {
+      this.drawGateAndEnemyOverlays(snapshot);
+      this.lastSyncedWaveTick = snapshot.phase === 'wave' ? snapshot.tick : -1;
+      this.lastSyncedWaveQuality = this.quality;
+      this.lastSyncedWaveMap = snapshot.mapId;
+    }
     this.drawUltPreviewReticles(snapshot, ultPreviews, ultTactics, waveBossReserve, waveComboSummary);
     this.updateFloatingLabels(dtSec);
 
@@ -823,6 +931,8 @@ export class BattleScene extends Phaser.Scene {
 
   private rebuildMapStaticLayer(mapId: MapId): void {
     this.releaseActiveEntityPools();
+    this.lastSyncedWaveTick = -1;
+    this.clearFrameUltCaches();
     for (let i = 0; i < this.mapStaticObjects.length; i++) {
       this.mapStaticObjects[i]!.destroy();
     }
@@ -835,15 +945,18 @@ export class BattleScene extends Phaser.Scene {
     this.heroSprites.clear();
     this.heroAttackKick.clear();
     this.currentMapId = mapId;
-    this.lastGateOverlayKey = '';
+    this.lastGateOverlayMapId = null;
+    this.lastGateOverlayActive = false;
     this.buildMapStaticLayer(mapId);
   }
 
   private syncGateCrescendoOverlay(snapshot: SimSnapshot): void {
     const hasGate = snapshot.weeklyMutators.includes('mut_gate_crescendo');
-    const key = `${snapshot.mapId}:${hasGate ? 1 : 0}`;
-    if (key === this.lastGateOverlayKey) return;
-    this.lastGateOverlayKey = key;
+    if (snapshot.mapId === this.lastGateOverlayMapId && hasGate === this.lastGateOverlayActive) {
+      return;
+    }
+    this.lastGateOverlayMapId = snapshot.mapId;
+    this.lastGateOverlayActive = hasGate;
 
     const g = this.gateCrescendoGraphics;
     g.clear();
@@ -1536,7 +1649,8 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private syncEnemies(snapshot: SimSnapshot): void {
-    const stamp = this.frameStamp;
+    this.enemyFrameStamp += 1;
+    const stamp = this.enemyFrameStamp;
     const isLow = this.quality === 'low';
     const denseLow = isLow && snapshot.enemies.length > 80;
     const ultraLow = isLow && snapshot.enemies.length > 150;
@@ -1652,7 +1766,8 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private syncProjectiles(snapshot: SimSnapshot, dtSec: number): void {
-    const stamp = this.frameStamp;
+    this.projFrameStamp += 1;
+    const stamp = this.projFrameStamp;
     const trails = this.projectileTrailGraphics;
     const drawTrails = this.quality !== 'low';
     const drawInnerGlow = this.quality === 'high';
@@ -2351,6 +2466,25 @@ export class BattleScene extends Phaser.Scene {
       }
     }
 
+    const slotUrgencyDirty =
+      snapshot.phase === 'wave' &&
+      (snapshot.tick !== this.lastSlotUrgencyTick ||
+        (ultPreviews ?? null) !== this.lastSlotUrgencyPreviews ||
+        (ultTactics ?? null) !== this.lastSlotUrgencyTactics ||
+        (bossReserve ?? null) !== this.lastSlotUrgencyBossReserve ||
+        (comboSummary ?? null) !== this.lastSlotUrgencyCombo);
+    if (slotUrgencyDirty) {
+      this.lastSlotUrgencyTick = snapshot.tick;
+      this.lastSlotUrgencyPreviews = ultPreviews ?? null;
+      this.lastSlotUrgencyTactics = ultTactics ?? null;
+      this.lastSlotUrgencyBossReserve = bossReserve ?? null;
+      this.lastSlotUrgencyCombo = comboSummary ?? null;
+      for (let s = 0; s < this.cachedSlotUrgencies.length; s++) {
+        this.cachedSlotUrgencies[s] = null;
+        this.cachedSlotCrossfires[s] = undefined;
+      }
+    }
+
     let starAuraIdx = 0;
     let ringIdx = 0;
     let dotIdx = 0;
@@ -2441,29 +2575,34 @@ export class BattleScene extends Phaser.Scene {
       if (!faceDot.visible) faceDot.setVisible(true);
 
       if (snapshot.phase === 'wave' && hero.energy >= hero.maxEnergy) {
-        const preview = ultPreviews?.[hero.slotIndex] ?? null;
-        const tactics = preview
-          ? (ultTactics?.[hero.slotIndex] ?? evaluateLiveUltTactics(snapshot, preview))
-          : null;
-        const isReserveHold = Boolean(
-          bossReserve &&
-            preview &&
-            tactics &&
-            shouldHoldUltForBossReserve(bossReserve, hero, preview, tactics, snapshot),
-        );
-        const isPrimer = Boolean(comboSummary && hero.slotIndex === comboSummary.recommendedPrimerSlot);
-        const liveCf =
-          preview && tactics?.hasCrossfireMut
-            ? evaluateLiveCrossfireUltState(snapshot, preview)
-            : undefined;
-        const urgency =
-          preview && tactics
-            ? classifyUltVisualUrgency(preview, tactics, pal.hex, {
-                isBossReserveHold: isReserveHold,
-                isRecommendedPrimer: isPrimer,
-                liveCrossfire: liveCf,
-              })
+        let urgency = this.cachedSlotUrgencies[hero.slotIndex] ?? null;
+        if (slotUrgencyDirty) {
+          const preview = ultPreviews?.[hero.slotIndex] ?? null;
+          const tactics = preview
+            ? (ultTactics?.[hero.slotIndex] ?? evaluateLiveUltTactics(snapshot, preview))
             : null;
+          const isReserveHold = Boolean(
+            bossReserve &&
+              preview &&
+              tactics &&
+              shouldHoldUltForBossReserve(bossReserve, hero, preview, tactics, snapshot),
+          );
+          const isPrimer = Boolean(comboSummary && hero.slotIndex === comboSummary.recommendedPrimerSlot);
+          const liveCf =
+            preview && tactics?.hasCrossfireMut
+              ? evaluateLiveCrossfireUltState(snapshot, preview)
+              : undefined;
+          this.cachedSlotCrossfires[hero.slotIndex] = liveCf;
+          if (preview && tactics) {
+            this.reusableUrgencyOpts.isBossReserveHold = isReserveHold;
+            this.reusableUrgencyOpts.isRecommendedPrimer = isPrimer;
+            this.reusableUrgencyOpts.liveCrossfire = liveCf;
+            urgency = classifyUltVisualUrgency(preview, tactics, pal.hex, this.reusableUrgencyOpts);
+          } else {
+            urgency = null;
+          }
+          this.cachedSlotUrgencies[hero.slotIndex] = urgency;
+        }
         if (urgency?.isHold) {
           // Muted dashed plinth ring for HOLD ults (early/conflict/warn/reserve) — immediately distinct from pulsing CAST NOW rings
           g.lineStyle(2.0, urgency.ringColorHex, 0.62);
@@ -2951,17 +3090,22 @@ export class BattleScene extends Phaser.Scene {
       return;
     }
 
-    // Populate zero-alloc reserved-slot flags for tight Boss interrupt reserve demotion
+    // Populate zero-alloc reserved-slot & combo-payoff flags (handles 1-target primed Bosses & summon weights)
     const reserve =
       bossReserve ?? (snapshot.activeBoss !== null ? evaluateBossInterruptReserve(snapshot) : null);
     const combo = comboSummary ?? summarizeComboAndResonanceWindow(snapshot, ultPreviews);
     for (let i = 0; i < this.reusableReservedSlots.length; i++) {
       const p = ultPreviews[i];
       const h = snapshot.slots[i];
-      if (p && h && reserve && reserve.status === 'tight') {
+      if (p && h) {
         const t = ultTactics?.[i] ?? evaluateLiveUltTactics(snapshot, p);
-        this.reusableReservedSlots[i] = shouldHoldUltForBossReserve(reserve, h, p, t, snapshot);
+        this.reusableComboPayoffSlots[i] = t.isComboPayoff;
+        this.reusableReservedSlots[i] =
+          reserve !== null && reserve.status === 'tight'
+            ? shouldHoldUltForBossReserve(reserve, h, p, t, snapshot)
+            : false;
       } else {
+        this.reusableComboPayoffSlots[i] = false;
         this.reusableReservedSlots[i] = false;
       }
     }
@@ -2998,16 +3142,29 @@ export class BattleScene extends Phaser.Scene {
     const def = HERO_DEFS[hero.id];
     const pal = RUNE_PALETTE[def.color];
     const tactics = ultTactics?.[previewSlot] ?? evaluateLiveUltTactics(snapshot, preview);
-    const crossfire = tactics.hasCrossfireMut
-      ? evaluateLiveCrossfireUltState(snapshot, preview)
-      : tactics.crossfire;
     const isBossReserveHold = this.reusableReservedSlots[previewSlot] ?? false;
     const isRecommendedPrimer = previewSlot === combo.recommendedPrimerSlot;
-    const urgency = classifyUltVisualUrgency(preview, tactics, pal.hex, {
-      isBossReserveHold,
-      isRecommendedPrimer,
-      liveCrossfire: crossfire,
-    });
+    const canReuseSlotCache =
+      this.lastSlotUrgencyTick === snapshot.tick &&
+      this.lastSlotUrgencyPreviews === ultPreviews &&
+      this.lastSlotUrgencyTactics === (ultTactics ?? null) &&
+      this.lastSlotUrgencyBossReserve === (bossReserve ?? null) &&
+      this.lastSlotUrgencyCombo === (comboSummary ?? null) &&
+      this.cachedSlotUrgencies[previewSlot] !== null;
+    const crossfire = canReuseSlotCache
+      ? (this.cachedSlotCrossfires[previewSlot] ?? tactics.crossfire)
+      : tactics.hasCrossfireMut
+        ? evaluateLiveCrossfireUltState(snapshot, preview)
+        : tactics.crossfire;
+    let urgency: UltVisualUrgency;
+    if (canReuseSlotCache) {
+      urgency = this.cachedSlotUrgencies[previewSlot]!;
+    } else {
+      this.reusableUrgencyOpts.isBossReserveHold = isBossReserveHold;
+      this.reusableUrgencyOpts.isRecommendedPrimer = isRecommendedPrimer;
+      this.reusableUrgencyOpts.liveCrossfire = crossfire;
+      urgency = classifyUltVisualUrgency(preview, tactics, pal.hex, this.reusableUrgencyOpts);
+    }
     const isInterrupt = tactics.willInterruptBoss;
     const isConflict = Boolean(preview.ultConflict);
     const isEarly = preview.grade === 'early';
@@ -3180,58 +3337,100 @@ export class BattleScene extends Phaser.Scene {
     }
 
     const hotkeyLabel = this.slotHotkeyLabels[previewSlot] ?? String(previewSlot + 1);
-    const slotHero = snapshot.slots[previewSlot];
-    const rawOcAmpPct = slotHero
-      ? computeOverchargeBonusPct(snapshot, Math.max(0, slotHero.energy - slotHero.maxEnergy))
-      : 0;
-    const lostOc =
-      slotHero && (isConflict || isEarly) ? computeForfeitedOverchargeEnergy(slotHero) : 0;
-    let mirrorShare: ReturnType<typeof describeSlotMirrorLink> = null;
-    if (isPerfect && !isConflict && snapshot.mapId === 'mirror_crossing') {
-      if (previewSlot !== this.lastMirrorShareSlot || snapshot.tick !== this.lastMirrorShareTick) {
-        this.lastMirrorShareSlot = previewSlot;
-        this.lastMirrorShareTick = snapshot.tick;
-        this.lastMirrorShareResult = describeSlotMirrorLink(snapshot, previewSlot);
+    const reticleEvalHit =
+      this.lastReticleEvalDisp !== null &&
+      this.lastReticleEvalTick === snapshot.tick &&
+      this.lastReticleEvalSlot === previewSlot &&
+      this.lastReticleEvalHotkey === hotkeyLabel &&
+      this.lastReticleEvalPreviews === ultPreviews &&
+      this.lastReticleEvalTactics === (ultTactics ?? null) &&
+      this.lastReticleEvalCombo === combo &&
+      this.lastReticleEvalReserveHold === isBossReserveHold;
+    let reticleDisp: ReturnType<typeof formatUltReticleDisplay>;
+    let metaKey: string;
+    if (reticleEvalHit) {
+      reticleDisp = this.lastReticleEvalDisp!;
+      metaKey = this.lastReticleEvalMetaKey;
+    } else {
+      const slotHero = snapshot.slots[previewSlot];
+      const rawOcAmpPct = slotHero
+        ? computeOverchargeBonusPct(snapshot, Math.max(0, slotHero.energy - slotHero.maxEnergy))
+        : 0;
+      const lostOc =
+        slotHero && (isConflict || isEarly) ? computeForfeitedOverchargeEnergy(slotHero) : 0;
+      let mirrorShare: ReturnType<typeof describeSlotMirrorLink> = null;
+      if (isPerfect && !isConflict && snapshot.mapId === 'mirror_crossing') {
+        if (previewSlot !== this.lastMirrorShareSlot || snapshot.tick !== this.lastMirrorShareTick) {
+          this.lastMirrorShareSlot = previewSlot;
+          this.lastMirrorShareTick = snapshot.tick;
+          this.lastMirrorShareResult = describeSlotMirrorLink(snapshot, previewSlot);
+        }
+        mirrorShare = this.lastMirrorShareResult;
       }
-      mirrorShare = this.lastMirrorShareResult;
+      reticleDisp = formatUltReticleDisplay({
+        hotkeyLabel,
+        heroName: def.name,
+        palCss: pal.css,
+        preview,
+        tactics,
+        crossfire,
+        rawOcAmpPct,
+        lostOc,
+        mirrorShare,
+        isBossReserveHold,
+        resonanceTimer: combo.resonanceTimer,
+        isRecommendedPrimer,
+      });
+      metaKey = buildReticleMetaKey({
+        previewSlot,
+        hotkeyLabel,
+        grade: preview.grade,
+        damageMult: preview.damageMult,
+        multLabel: urgency.multLabel,
+        isInterrupt,
+        isComboPerfect,
+        crossfireState: crossfire.state,
+        crossfireWillClearOpenWindow: crossfire.willClearOpenWindow,
+        isConflict,
+        isBossReserveHold,
+        isRecommendedPrimer,
+        isChargeShatter,
+        isSetupPrime,
+        isExecPayoff: reticleDisp.isExecPayoff,
+        isShellWarn: reticleDisp.isShellWarn,
+        isGateInnerPayoff: reticleDisp.isGateInnerPayoff,
+        isGateInnerShatter: reticleDisp.isGateInnerShatter,
+        isGateOuterWarn: reticleDisp.isGateOuterWarn,
+        isClutchSave: reticleDisp.isClutchSave,
+        hasAftershockLabel: reticleDisp.hasAftershockLabel,
+        shownRefund: reticleDisp.shownRefund,
+        hasOcAmpLabel: reticleDisp.hasOcAmpLabel,
+        lostOc,
+        mirrorUltShare: mirrorShare?.ultEnergyShare ?? 0,
+      });
+      this.lastReticleEvalTick = snapshot.tick;
+      this.lastReticleEvalSlot = previewSlot;
+      this.lastReticleEvalHotkey = hotkeyLabel;
+      this.lastReticleEvalPreviews = ultPreviews;
+      this.lastReticleEvalTactics = ultTactics ?? null;
+      this.lastReticleEvalCombo = combo;
+      this.lastReticleEvalReserveHold = isBossReserveHold;
+      this.lastReticleEvalDisp = reticleDisp;
+      this.lastReticleEvalMetaKey = metaKey;
     }
-    const reticleDisp = formatUltReticleDisplay({
-      hotkeyLabel,
-      heroName: def.name,
-      palCss: pal.css,
-      preview,
-      tactics,
-      crossfire,
-      rawOcAmpPct,
-      lostOc,
-      mirrorShare,
-      isBossReserveHold,
-      resonanceTimer: combo.resonanceTimer,
-      isRecommendedPrimer,
-    });
-    const {
+    const { labelText, labelColor } = reticleDisp;
+    const metaChanged = metaKey !== this.lastReticleMetaKey;
+    const needsReticleUpload = shouldUploadReticleText(
       labelText,
       labelColor,
-      isGateInnerPayoff,
-      isGateInnerShatter,
-      isGateOuterWarn,
-      isExecPayoff,
-      isShellWarn,
-      isClutchSave,
-      shownRefund,
-      hasOcAmpLabel,
-      hasAftershockLabel,
-    } = reticleDisp;
-    // Keep resonance countdown updates subject to minReticleUploadGap (4Hz cap on dense >60-enemy waves)
-    const metaKey = `${previewSlot}|${hotkeyLabel}|${preview.grade}|${isInterrupt ? 1 : 0}|${isComboPerfect ? 1 : 0}|${crossfire.state}:${crossfire.willClearOpenWindow ? 1 : 0}|${isConflict ? 1 : 0}|${isBossReserveHold ? 1 : 0}|${isRecommendedPrimer ? 1 : 0}|${urgency.multLabel}|${isChargeShatter ? 1 : 0}|${isSetupPrime ? 1 : 0}|${isExecPayoff ? 1 : 0}|${isShellWarn ? 1 : 0}|${isGateInnerPayoff ? 1 : 0}:${isGateInnerShatter ? 1 : 0}:${isGateOuterWarn ? 1 : 0}|${isClutchSave ? 1 : 0}|${hasAftershockLabel ? 1 : 0}|${shownRefund}|${hasOcAmpLabel ? 1 : 0}|${lostOc}|${mirrorShare?.ultEnergyShare ?? 0}`;
-    const metaChanged = metaKey !== this.lastReticleMetaKey;
-    const minReticleUploadGap = snapshot.enemies.length > 60 ? 0.25 : 0.12;
-    const canUploadHitDelta =
-      this.lastReticleUploadTime < 0 ||
-      this.pulseTime - this.lastReticleUploadTime >= minReticleUploadGap;
-    const needsReticleUpload =
-      (labelText !== this.lastReticleText || labelColor !== this.lastReticleColor) &&
-      (metaChanged || canUploadHitDelta);
+      metaKey,
+      this.lastReticleText,
+      this.lastReticleColor,
+      this.lastReticleMetaKey,
+      this.pulseTime,
+      this.lastReticleUploadTime,
+      snapshot.enemies.length,
+    );
     if (needsReticleUpload) {
       // Stagger non-interrupt reticle text rasterization by 1 rAF (~8-16ms) when an ult banner + impact callout already uploaded textures this frame
       if (this.textUploadsThisFrame >= 2 && !isInterrupt) {

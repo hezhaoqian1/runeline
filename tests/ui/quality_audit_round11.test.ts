@@ -16,9 +16,12 @@ import {
 } from '../../src/ui/rewardPreview';
 import {
   buildPrepWaveIntel,
+  buildReticleMetaKey,
   evaluateBossInterruptReserve,
   evaluateLiveUltTactics,
   pickSpotlightUltSlot,
+  shouldUploadReticleText,
+  summarizeComboAndResonanceWindow,
   ultPreviewWillPrimeSetup,
 } from '../../src/ui/tacticalFeedback';
 
@@ -335,5 +338,171 @@ describe('R11 Quality Audit Regressions + M18-19 Polish', () => {
       synergyDeltas: [],
     };
     expect(computeRewardImpact(heroChoice, fullBoardSnap).text).toContain('差1连合3★');
+  });
+
+  it('[R11 #4 Part A] summarizeComboAndResonanceWindow avoids O(8xN) enemy re-scans on 400-enemy primed Boss waves', () => {
+    const sim = new RunelineSim(11004, {
+      mapId: 'qingya_trail',
+      difficulty: 'abyss_seal',
+      waveSet: 'm1_full',
+      starterHeroes: ['bingzhang', 'yanzhui', 'chizhu', 'jinge', 'linyan', 'xingren', 'moxiao', 'qingsuo'],
+    });
+    const base = sim.getSnapshot();
+    const rawEnemies: EnemyState[] = [
+      makeEnemy({
+        id: 1,
+        type: 'boss_w5_rocklord',
+        isBoss: true,
+        ultSetupTimer: 2.5,
+        x: 420,
+        y: 260,
+      }),
+    ];
+    for (let i = 2; i <= 400; i++) {
+      rawEnemies.push(makeEnemy({ id: i, x: 100 + (i % 50) * 10, y: 120 }));
+    }
+    let enemyReads = 0;
+    const countedEnemies = new Proxy(rawEnemies, {
+      get(target, prop, receiver) {
+        if (typeof prop === 'string' && /^\d+$/.test(prop)) {
+          enemyReads += 1;
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    const snap: SimSnapshot = {
+      ...base,
+      phase: 'wave',
+      ultResonanceTimer: 2.5,
+      ultResonanceComboUsed: true,
+      enemies: countedEnemies,
+    };
+    const previews: (UltPreview | null)[] = Array.from({ length: 8 }, (_, idx) =>
+      makePreview({
+        slotIndex: idx,
+        heroId: base.heroes[idx]?.id ?? 'yanzhui',
+        hitCount: 2,
+        effectiveHitCount: 2,
+        comboCount: 1,
+        effectiveComboCount: 1,
+        ultConflict: true,
+      }),
+    );
+
+    const summary = summarizeComboAndResonanceWindow(snap, previews);
+    expect(summary.hasPrimedBoss).toBe(true);
+    expect(summary.conflictCauseBySlot[0]).toBe('control_not_exempt');
+    // Must stay O(N + 8*B) (~400 array reads), NEVER O(N + 8*N) (3,600 reads)!
+    expect(enemyReads).toBeLessThanOrEqual(450);
+  });
+
+  it('[R11 #3] buildReticleMetaKey & shouldUploadReticleText cap dense-wave (>60 enemies) reticle uploads to <=4Hz even under 20Hz ticking lostOc / multLabel / refund', () => {
+    let lastText = '';
+    let lastColor = '';
+    let lastMetaKey = '';
+    let lastUploadTime = -1;
+    let uploads = 0;
+
+    // Simulate 20 ticks over 1.0s (50ms steps) with lostOc climbing 1..20 & multLabel climbing 1.5x..2.9x on 120-enemy wave
+    for (let step = 0; step < 20; step++) {
+      const pulseTime = step * 0.05;
+      const lostOc = step + 1;
+      const mult = 1.5 + step * 0.05;
+      const multLabel = `${mult.toFixed(1)}×`;
+      const labelText = `[1] 赤烛 · 灵脉冲突 ×12 · 失蓄-${lostOc}`;
+      const labelColor = '#9e2d1b';
+      const metaKey = buildReticleMetaKey({
+        previewSlot: 0,
+        hotkeyLabel: '1',
+        grade: 'good',
+        damageMult: mult,
+        multLabel,
+        isInterrupt: false,
+        isComboPerfect: false,
+        crossfireState: 'none',
+        crossfireWillClearOpenWindow: false,
+        isConflict: true,
+        isBossReserveHold: false,
+        isRecommendedPrimer: false,
+        isChargeShatter: false,
+        isSetupPrime: false,
+        isExecPayoff: false,
+        isShellWarn: false,
+        isGateInnerPayoff: false,
+        isGateInnerShatter: false,
+        isGateOuterWarn: false,
+        isClutchSave: false,
+        hasAftershockLabel: false,
+        shownRefund: 10 + (step % 5),
+        hasOcAmpLabel: false,
+        lostOc,
+        mirrorUltShare: 0,
+      });
+      if (
+        shouldUploadReticleText(
+          labelText,
+          labelColor,
+          metaKey,
+          lastText,
+          lastColor,
+          lastMetaKey,
+          pulseTime,
+          lastUploadTime,
+          120,
+        )
+      ) {
+        uploads += 1;
+        lastText = labelText;
+        lastColor = labelColor;
+        lastMetaKey = metaKey;
+        lastUploadTime = pulseTime;
+      }
+    }
+
+    // Initial draw (t=0) + <=4 periodic uploads across 1.0s (t=0.25, 0.50, 0.75) = 4 uploads (strictly <= 5, NOT 20!)
+    expect(uploads).toBeLessThanOrEqual(5);
+    expect(uploads).toBeGreaterThanOrEqual(3);
+
+    // Structural state flip (isConflict true -> false) MUST upload immediately even within 0.05s of previous upload
+    const flippedKey = buildReticleMetaKey({
+      previewSlot: 0,
+      hotkeyLabel: '1',
+      grade: 'perfect',
+      damageMult: 1.8,
+      multLabel: '1.8×',
+      isInterrupt: false,
+      isComboPerfect: true,
+      crossfireState: 'none',
+      crossfireWillClearOpenWindow: false,
+      isConflict: false,
+      isBossReserveHold: false,
+      isRecommendedPrimer: false,
+      isChargeShatter: false,
+      isSetupPrime: false,
+      isExecPayoff: false,
+      isShellWarn: false,
+      isGateInnerPayoff: false,
+      isGateInnerShatter: false,
+      isGateOuterWarn: false,
+      isClutchSave: false,
+      hasAftershockLabel: false,
+      shownRefund: 22,
+      hasOcAmpLabel: false,
+      lostOc: 0,
+      mirrorUltShare: 0,
+    });
+    expect(
+      shouldUploadReticleText(
+        '[1] 赤烛 · ✦连招绝机 ×12',
+        '#0e6b6d',
+        flippedKey,
+        lastText,
+        lastColor,
+        lastMetaKey,
+        lastUploadTime + 0.05,
+        lastUploadTime,
+        120,
+      ),
+    ).toBe(true);
   });
 });

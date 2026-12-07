@@ -15,6 +15,7 @@ import {
   type DifficultyId,
   type EndlessPactId,
   type EnemyId,
+  type EnemyState,
   type HeroId,
   type SimSnapshot,
   type Tag,
@@ -1075,11 +1076,14 @@ export interface ComboAndResonanceSummary {
  *    (`control_not_exempt` for frost control ults on combo-eligible hits, exact `quota_spent` via `ultResonanceComboUsed`);
  * 3) `①起手` primer selection when both a setup hero (`effectiveHitCount >= 2`) and a follow-up payoff hero are ready with no active setup window.
  */
+const scratchPrimedBosses: EnemyState[] = [];
+
 export function summarizeComboAndResonanceWindow(
   snapshot: SimSnapshot,
   ultPreviews: readonly (UltPreview | null)[],
   keybindings?: KeyBindings,
 ): ComboAndResonanceSummary {
+  scratchPrimedBosses.length = 0;
   let maxSetupTimer = 0;
   let primedCount = 0;
   let primedEffectiveCount = 0;
@@ -1092,7 +1096,10 @@ export function summarizeComboAndResonanceWindow(
       primedCount += 1;
       primedEffectiveCount += e.isSummon ? 0.5 : 1.0;
       if (setupT > maxSetupTimer) maxSetupTimer = setupT;
-      if (ENEMY_DEFS[e.type].isBoss) hasPrimedBoss = true;
+      if (ENEMY_DEFS[e.type].isBoss) {
+        hasPrimedBoss = true;
+        scratchPrimedBosses.push(e);
+      }
     }
   }
 
@@ -1129,18 +1136,32 @@ export function summarizeComboAndResonanceWindow(
       // Compute exact per-preview combo eligibility (matching engine.ts `effectiveComboCount >= 2 || hasBossCombo`)
       let hitsPrimedBoss = false;
       let liveEffCombo = 0;
-      if (p.comboCount > 0 && (hasPrimedBoss || p.effectiveComboCount === undefined)) {
+      if (p.comboCount > 0) {
         const minSetup = p.heroId === 'chizhu' ? CHIZHU_CROSSFIRE_MIN_WINDOW_SEC : 0;
         const rSq = p.radius * p.radius;
-        for (let ei = 0; ei < snapshot.enemies.length; ei++) {
-          const e = snapshot.enemies[ei]!;
-          if (e.hp <= 0 || (e.ultSetupTimer ?? 0) <= minSetup) continue;
-          const dx = e.x - p.x;
-          const dy = e.y - p.y;
-          if (dx * dx + dy * dy <= rSq) {
-            liveEffCombo += e.isSummon ? 0.5 : 1.0;
-            if (ENEMY_DEFS[e.type].isBoss) {
+        if (p.effectiveComboCount !== undefined) {
+          // O(1..2) primed-Boss-only scan instead of O(8 x N) full-enemy re-scan on dense waves!
+          for (let bi = 0; bi < scratchPrimedBosses.length; bi++) {
+            const e = scratchPrimedBosses[bi]!;
+            if ((e.ultSetupTimer ?? 0) <= minSetup) continue;
+            const dx = e.x - p.x;
+            const dy = e.y - p.y;
+            if (dx * dx + dy * dy <= rSq) {
               hitsPrimedBoss = true;
+              break;
+            }
+          }
+        } else {
+          for (let ei = 0; ei < snapshot.enemies.length; ei++) {
+            const e = snapshot.enemies[ei]!;
+            if (e.hp <= 0 || (e.ultSetupTimer ?? 0) <= minSetup) continue;
+            const dx = e.x - p.x;
+            const dy = e.y - p.y;
+            if (dx * dx + dy * dy <= rSq) {
+              liveEffCombo += e.isSummon ? 0.5 : 1.0;
+              if (ENEMY_DEFS[e.type].isBoss) {
+                hitsPrimedBoss = true;
+              }
             }
           }
         }
@@ -1167,6 +1188,7 @@ export function summarizeComboAndResonanceWindow(
       }
     }
   }
+  scratchPrimedBosses.length = 0;
 
   // Recommend ①起手 primer when no setup marks are active yet and >=2 ready non-conflicting heroes
   // include at least one setup hero (effectiveHitCount >= 2) + at least one other non-control follow-up payoff hero.
@@ -1792,6 +1814,68 @@ export function formatUltReticleDisplay(input: UltReticleDisplayInput): UltRetic
     hasOcAmpLabel,
     hasAftershockLabel,
   };
+}
+
+export interface ReticleMetaKeyInput {
+  readonly previewSlot: number;
+  readonly hotkeyLabel: string;
+  readonly grade: UltPreview['grade'];
+  readonly damageMult: number;
+  readonly multLabel: string;
+  readonly isInterrupt: boolean;
+  readonly isComboPerfect: boolean;
+  readonly crossfireState: LiveCrossfireVerdict['state'];
+  readonly crossfireWillClearOpenWindow: boolean;
+  readonly isConflict: boolean;
+  readonly isBossReserveHold: boolean;
+  readonly isRecommendedPrimer: boolean;
+  readonly isChargeShatter: boolean;
+  readonly isSetupPrime: boolean;
+  readonly isExecPayoff: boolean;
+  readonly isShellWarn: boolean;
+  readonly isGateInnerPayoff: boolean;
+  readonly isGateInnerShatter: boolean;
+  readonly isGateOuterWarn: boolean;
+  readonly isClutchSave: boolean;
+  readonly hasAftershockLabel: boolean;
+  readonly shownRefund: number;
+  readonly hasOcAmpLabel: boolean;
+  readonly lostOc: number;
+  readonly mirrorUltShare: number;
+}
+
+/**
+ * Builds the structural change key for the battlefield ult reticle label.
+ * Keeps rapidly ticking numeric deltas (`lostOc`, `multLabel` magnitude, `shownRefund`, resonance countdown)
+ * out of the structural key so dense waves (>60 enemies) strictly obey the 4Hz (0.25s) text upload cap,
+ * while structural state flips (0 <-> >0, buff <-> penalty, tier transitions) still upload immediately.
+ */
+export function buildReticleMetaKey(input: ReticleMetaKeyInput): string {
+  const multPolarity = input.multLabel === '' ? 0 : input.damageMult >= 1 ? 1 : -1;
+  return `${input.previewSlot}|${input.hotkeyLabel}|${input.grade}|${input.isInterrupt ? 1 : 0}|${input.isComboPerfect ? 1 : 0}|${input.crossfireState}:${input.crossfireWillClearOpenWindow ? 1 : 0}|${input.isConflict ? 1 : 0}|${input.isBossReserveHold ? 1 : 0}|${input.isRecommendedPrimer ? 1 : 0}|${multPolarity}|${input.isChargeShatter ? 1 : 0}|${input.isSetupPrime ? 1 : 0}|${input.isExecPayoff ? 1 : 0}|${input.isShellWarn ? 1 : 0}|${input.isGateInnerPayoff ? 1 : 0}:${input.isGateInnerShatter ? 1 : 0}:${input.isGateOuterWarn ? 1 : 0}|${input.isClutchSave ? 1 : 0}|${input.hasAftershockLabel ? 1 : 0}|${input.shownRefund > 0 ? 1 : 0}|${input.hasOcAmpLabel ? 1 : 0}|${input.lostOc > 0 ? 1 : 0}|${input.mirrorUltShare > 0 ? 1 : 0}`;
+}
+
+/**
+ * Pure upload-throttle gate for `BattleScene.reticleLabel.setText` (Canvas2D + WebGL texImage2D):
+ * structural `metaKey` changes upload immediately; numeric text deltas obey `0.25s` (4Hz) on dense waves (>60)
+ * and `0.12s` (~8.3Hz) on normal waves.
+ */
+export function shouldUploadReticleText(
+  labelText: string,
+  labelColor: string,
+  metaKey: string,
+  lastText: string,
+  lastColor: string,
+  lastMetaKey: string,
+  pulseTime: number,
+  lastUploadTime: number,
+  enemyCount: number,
+): boolean {
+  if (labelText === lastText && labelColor === lastColor) return false;
+  if (metaKey !== lastMetaKey) return true;
+  if (lastUploadTime < 0) return true;
+  const minGap = enemyCount > 60 ? 0.25 : 0.12;
+  return pulseTime - lastUploadTime >= minGap;
 }
 
 /**
