@@ -784,12 +784,32 @@ export function scoreRewardChoice(
         }
         return score;
       }
-      case 'pact_overdrive_ult':
-        return 48;
-      case 'pact_gate_fortify':
-        return snapshot.baseHp <= Math.round(snapshot.maxBaseHp * 0.65) ? 56 : 34;
-      case 'pact_spirit_reforge':
-        return 42;
+      case 'pact_overdrive_ult': {
+        const hasShieldOrFlux =
+          snapshot.endlessAffixes.includes('shield_tide') ||
+          snapshot.endlessAffixes.includes('resonance_flux') ||
+          snapshot.endlessAffixes.includes('banner_vanguard');
+        const hasUltBuild =
+          archetype.id === 'star_chain' ||
+          snapshot.runes.includes('rune_perfect_echo') ||
+          snapshot.runes.includes('rune_ult_power');
+        return hasShieldOrFlux ? 53 : hasUltBuild ? 50 : 48;
+      }
+      case 'pact_gate_fortify': {
+        if (snapshot.baseHp <= Math.round(snapshot.maxBaseHp * 0.65)) return 56;
+        const shieldPayoff =
+          snapshot.runeBonuses.shieldedDamageMult > 1 ||
+          snapshot.weeklyMutators.includes('mut_bastion_fervor') ||
+          snapshot.synergies.some((s) => s.tag === '盾' && s.activeTier >= 4);
+        if (shieldPayoff) return 50;
+        return snapshot.baseHp <= Math.round(snapshot.maxBaseHp * 0.8) ? 47 : 40;
+      }
+      case 'pact_spirit_reforge': {
+        const isNormalCadence = DIFFICULTY_DEFS[snapshot.difficulty].ultResonanceWindowSec === 0;
+        let score = isNormalCadence ? 47 : 45;
+        if (snapshot.rerolls <= 1) score += 5;
+        return score;
+      }
       case 'pact_ember_frenzy': {
         const hasFireOrShadow = snapshot.synergies.some(
           (s) => (s.tag === '焰' || s.tag === '影') && s.activeTier >= 2,
@@ -814,11 +834,17 @@ export function scoreRewardChoice(
         const hasShieldTide = snapshot.endlessAffixes.includes('shield_tide');
         const lowHp = snapshot.baseHp <= Math.round(snapshot.maxBaseHp * 0.45);
         if (lowHp && snapshot.gateShield <= 1) return 36;
-        return hasResonanceFlux || hasShieldTide ? 54 : 49;
+        return hasResonanceFlux || hasShieldTide ? 54 : 51;
       }
       case 'pact_blood_forge': {
-        const nearTwinBoss = snapshot.wave >= 46;
-        return nearTwinBoss ? 56 : 47;
+        // engine.ts increments wave before generating Endless pact rewards, so post-W35/W40/W45/W50
+        // Boss pact choices observe snapshot.wave === 36/41/46/51 (46 prepares directly for W50 Twin Bosses).
+        if (snapshot.wave >= 46) return 56;
+        const wantsBossSustain =
+          snapshot.wave >= 41 ||
+          snapshot.baseHp <= Math.round(snapshot.maxBaseHp * 0.8) ||
+          snapshot.runes.includes('rune_interrupt_surge');
+        return wantsBossSustain ? 51 : 47;
       }
     }
   }

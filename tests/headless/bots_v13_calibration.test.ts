@@ -937,4 +937,75 @@ describe('Block 32: v13 Headless Bot Calibration (Frost/Bastion Boss DPS, Rune-E
     expect(decideAndCastUlt(capRelease.sim, 'smart_ult')).toBe(true);
     expect(capRelease.issued).toEqual([1]);
   });
+
+  it('Block 38: contextual Endless pact scoring prevents underpicking strong pacts without crowding out pact_dual_echo', () => {
+    const makePactChoice = (pactId: NonNullable<RewardChoice['pactId']>): RewardChoice => ({
+      index: 0,
+      kind: 'pact',
+      pactId,
+      title: pactId,
+      badge: 'pact',
+      color: 'cyan',
+      headline: 'test',
+      subline: 'test',
+      synergyDeltas: [],
+      willStarUp: null,
+    });
+    const makePactSnap = (overrides: Partial<SimSnapshot> = {}): SimSnapshot =>
+      ({
+        difficulty: 'normal',
+        wave: 36,
+        baseHp: 20,
+        maxBaseHp: 20,
+        gateShield: 2,
+        rerolls: 3,
+        runes: [],
+        weeklyMutators: [],
+        endlessAffixes: [],
+        synergies: [],
+        heroes: [],
+        bench: [],
+        runeBonuses: { shieldedDamageMult: 1 },
+        ...overrides,
+      }) as unknown as SimSnapshot;
+
+    const flame = BUILD_ARCHETYPES.flame_choke;
+    const star = BUILD_ARCHETYPES.star_chain;
+
+    // 1. pact_spirit_reforge scales with Normal cadence (+2 vs Ink) and reroll starvation (+5 when rerolls <= 1)
+    expect(scoreRewardChoice(makePactChoice('pact_spirit_reforge'), flame, makePactSnap({ difficulty: 'normal', rerolls: 1 }))).toBe(52);
+    expect(scoreRewardChoice(makePactChoice('pact_spirit_reforge'), flame, makePactSnap({ difficulty: 'normal', rerolls: 3 }))).toBe(47);
+    expect(scoreRewardChoice(makePactChoice('pact_spirit_reforge'), flame, makePactSnap({ difficulty: 'ink_tribulation', rerolls: 3 }))).toBe(45);
+
+    // 2. pact_overdrive_ult rises under shield/flux affixes (53) and ult-focused builds (50) while staying 48 baseline
+    expect(scoreRewardChoice(makePactChoice('pact_overdrive_ult'), flame, makePactSnap({ endlessAffixes: ['shield_tide'] }))).toBe(53);
+    expect(scoreRewardChoice(makePactChoice('pact_overdrive_ult'), flame, makePactSnap({ endlessAffixes: ['banner_vanguard'] }))).toBe(53);
+    expect(scoreRewardChoice(makePactChoice('pact_overdrive_ult'), star, makePactSnap())).toBe(50);
+    expect(scoreRewardChoice(makePactChoice('pact_overdrive_ult'), flame, makePactSnap({ runes: ['rune_perfect_echo'] }))).toBe(50);
+    expect(scoreRewardChoice(makePactChoice('pact_overdrive_ult'), flame, makePactSnap())).toBe(48);
+
+    // 3. pact_dual_echo stays above baseline pact_overdrive_ult (51 > 48/50) and keeps its low-HP shield guard (36)
+    expect(scoreRewardChoice(makePactChoice('pact_dual_echo'), flame, makePactSnap())).toBe(51);
+    expect(scoreRewardChoice(makePactChoice('pact_dual_echo'), flame, makePactSnap({ endlessAffixes: ['resonance_flux'] }))).toBe(54);
+    expect(scoreRewardChoice(makePactChoice('pact_dual_echo'), flame, makePactSnap({ baseHp: 8, maxBaseHp: 20, gateShield: 1 }))).toBe(36);
+
+    // 4. pact_blood_forge triggers Twin-Boss preparation at post-W45 Boss reward (wave=46 -> 56) and values W40/interrupt/sustain (51)
+    expect(scoreRewardChoice(makePactChoice('pact_blood_forge'), flame, makePactSnap({ wave: 46 }))).toBe(56);
+    expect(scoreRewardChoice(makePactChoice('pact_blood_forge'), flame, makePactSnap({ wave: 41 }))).toBe(51);
+    expect(scoreRewardChoice(makePactChoice('pact_blood_forge'), flame, makePactSnap({ wave: 36, runes: ['rune_interrupt_surge'] }))).toBe(51);
+    expect(scoreRewardChoice(makePactChoice('pact_blood_forge'), flame, makePactSnap({ wave: 36 }))).toBe(47);
+
+    // 5. pact_gate_fortify values shield-DPS payoff at full HP (50), moderate HP loss (47), and critical HP (56)
+    expect(scoreRewardChoice(makePactChoice('pact_gate_fortify'), flame, makePactSnap({ baseHp: 12, maxBaseHp: 20 }))).toBe(56);
+    expect(scoreRewardChoice(makePactChoice('pact_gate_fortify'), flame, makePactSnap({ runeBonuses: { shieldedDamageMult: 1.15 } as SimSnapshot['runeBonuses'] }))).toBe(50);
+    expect(
+      scoreRewardChoice(
+        makePactChoice('pact_gate_fortify'),
+        flame,
+        makePactSnap({ synergies: [{ tag: '盾', count: 4, activeTier: 4, nextTier: 6 }] as SimSnapshot['synergies'] }),
+      ),
+    ).toBe(50);
+    expect(scoreRewardChoice(makePactChoice('pact_gate_fortify'), flame, makePactSnap({ baseHp: 16, maxBaseHp: 20 }))).toBe(47);
+    expect(scoreRewardChoice(makePactChoice('pact_gate_fortify'), flame, makePactSnap())).toBe(40);
+  });
 });
