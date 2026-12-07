@@ -97,3 +97,25 @@ export function formatBalanceVersionNotice(
   }
   return `此回放来自更新版本，结果可能不同（平衡 v${resolved} ≠ 当前 v${currentVersion}）`;
 }
+
+export function formatImportedReplayVersionSuffix(
+  replayBalanceVersion: number,
+  verify: {
+    readonly ok: boolean;
+    readonly hashMatched?: boolean;
+    readonly totalWaves: number;
+    readonly stateHash: string;
+  },
+  currentVersion = CURRENT_BALANCE_VERSION,
+): string {
+  const resolved = resolveBalanceVersion(replayBalanceVersion);
+  const versionNotice = formatBalanceVersionNotice(resolved, currentVersion);
+  if (!versionNotice) return '';
+  if (verify.ok && verify.hashMatched === true) {
+    return ` · ✓ 兼容一致 (v${resolved})`;
+  }
+  if (verify.totalWaves > 0 && verify.stateHash.length > 0) {
+    return ` · ⚠ ${versionNotice}`;
+  }
+  return '';
+}

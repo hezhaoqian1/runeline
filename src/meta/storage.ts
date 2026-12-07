@@ -1669,6 +1669,22 @@ function isNonNegInt(v: unknown): v is number {
   return typeof v === 'number' && Number.isInteger(v) && v >= 0;
 }
 
+function hasConsistentRecordBalanceVersion(
+  topBv: number | undefined,
+  innerBv: number | undefined,
+): boolean {
+  return topBv === undefined || innerBv === undefined || topBv === innerBv;
+}
+
+function normalizeRecordBalanceVersion(
+  topBv: number | undefined,
+  innerBv: number | undefined,
+): number | undefined {
+  if (topBv !== undefined && isValidBalanceVersion(topBv)) return topBv;
+  if (innerBv !== undefined && isValidBalanceVersion(innerBv)) return innerBv;
+  return undefined;
+}
+
 function isValidReplayObject(v: unknown): v is SimReplay {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
   const r = v as Partial<SimReplay>;
@@ -1745,7 +1761,8 @@ export function isValidRunRecord(r: unknown): r is RunRecord {
           (s as RunSynergyBadge).tier === 4 ||
           (s as RunSynergyBadge).tier === 6),
     ) &&
-    isValidReplayObject(rec.replay)
+    isValidReplayObject(rec.replay) &&
+    hasConsistentRecordBalanceVersion(rec.balanceVersion, rec.replay.options?.balanceVersion)
   );
 }
 
@@ -1825,7 +1842,8 @@ export function isValidWeeklyRecord(key: string, v: unknown): v is WeeklyBestRec
     w.verified === true &&
     typeof w.updatedAt === 'number' &&
     Number.isFinite(w.updatedAt) &&
-    validateWeeklyReplayConfig(key, w.replay, { allowLegacyRuleset: true }).ok
+    validateWeeklyReplayConfig(key, w.replay, { allowLegacyRuleset: true }).ok &&
+    hasConsistentRecordBalanceVersion(w.balanceVersion, w.replay?.options?.balanceVersion)
   );
 }
 
@@ -1882,6 +1900,7 @@ export function isValidPuzzleRecord(key: string, raw: unknown): raw is PuzzleBes
     typeof r.updatedAt !== 'number' ||
     !Number.isFinite(r.updatedAt) ||
     !isValidReplayObject(r.replay) ||
+    !hasConsistentRecordBalanceVersion(r.balanceVersion, r.replay.options?.balanceVersion) ||
     r.replay.seed !== def.seed ||
     r.replay.options?.puzzleId !== key ||
     r.replay.totalTicks !== r.totalTicks
@@ -3131,8 +3150,19 @@ export class MetaProgressStore {
             return parts.length === 2 && isValidMapId(parts[0]) && isValidDifficultyId(parts[1]);
           })
         : [];
-      const recentRuns = Array.isArray(parsed.recentRuns)
-        ? parsed.recentRuns.filter(isValidRunRecord).slice(0, MAX_RECENT_RUNS)
+      const recentRuns: RunRecord[] = Array.isArray(parsed.recentRuns)
+        ? parsed.recentRuns
+            .filter(isValidRunRecord)
+            .slice(0, MAX_RECENT_RUNS)
+            .map((rec) => {
+              const normalizedBv = normalizeRecordBalanceVersion(
+                rec.balanceVersion,
+                rec.replay.options?.balanceVersion,
+              );
+              return normalizedBv !== undefined && rec.balanceVersion !== normalizedBv
+                ? { ...rec, balanceVersion: normalizedBv }
+                : rec;
+            })
         : [];
 
       const dailyRecords: Record<string, DailyBestRecord> = Object.create(null);
@@ -3159,6 +3189,10 @@ export class MetaProgressStore {
       if (parsed.weeklyRecords && typeof parsed.weeklyRecords === 'object') {
         for (const [k, v] of Object.entries(parsed.weeklyRecords)) {
           if (isValidWeeklyRecord(k, v)) {
+            const normalizedBv = normalizeRecordBalanceVersion(
+              v.balanceVersion,
+              v.replay.options?.balanceVersion,
+            );
             weeklyRecords[k] = {
               weekKey: v.weekKey,
               seed: v.seed,
@@ -3170,7 +3204,7 @@ export class MetaProgressStore {
               baseHp: v.baseHp,
               perfectUlts: v.perfectUlts,
               stateHash: v.stateHash,
-              ...(v.balanceVersion !== undefined ? { balanceVersion: v.balanceVersion } : {}),
+              ...(normalizedBv !== undefined ? { balanceVersion: normalizedBv } : {}),
               replay: v.replay,
               verified: true,
               updatedAt: v.updatedAt,
@@ -3362,6 +3396,10 @@ export class MetaProgressStore {
       if (parsed.puzzleRecords && typeof parsed.puzzleRecords === 'object' && !Array.isArray(parsed.puzzleRecords)) {
         for (const [k, v] of Object.entries(parsed.puzzleRecords)) {
           if (isValidPuzzleId(k) && isValidPuzzleRecord(k, v)) {
+            const normalizedBv = normalizeRecordBalanceVersion(
+              v.balanceVersion,
+              v.replay.options?.balanceVersion,
+            );
             puzzleRecordsMap[k] = {
               puzzleId: v.puzzleId,
               baseHp: v.baseHp,
@@ -3369,7 +3407,7 @@ export class MetaProgressStore {
               perfectUlts: v.perfectUlts,
               totalTicks: v.totalTicks,
               stateHash: v.stateHash,
-              ...(v.balanceVersion !== undefined ? { balanceVersion: v.balanceVersion } : {}),
+              ...(normalizedBv !== undefined ? { balanceVersion: normalizedBv } : {}),
               replay: v.replay,
               updatedAt: v.updatedAt,
             };

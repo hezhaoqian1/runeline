@@ -12,14 +12,18 @@ import {
   type WeeklyMutatorId,
 } from '../../src/sim';
 import {
+  CURRENT_BALANCE_VERSION,
   LEGACY_BALANCE_VERSION,
   META_STORAGE_KEY,
   MetaProgressStore,
+  formatImportedReplayVersionSuffix,
   getDailyChallengeConfig,
   getDailyChallengeSeed,
   getLegacy6WeeklyMutators,
   getLegacyWeeklyMutatorsForPoolSize,
   isValidDailyRecord,
+  isValidPuzzleRecord,
+  isValidRunRecord,
   isValidWeeklyRecord,
   validateDailyReplayConfig,
   verifyWeeklyRunSubmission,
@@ -33,6 +37,7 @@ import {
 import {
   SAVE_BACKUP_FORMAT,
   computeSaveBackupChecksum,
+  exportSaveBackupJson,
   importSaveBackupAtomic,
   validateAndParseSaveBackup,
 } from '../../src/meta/backup';
@@ -588,5 +593,469 @@ describe('Legacy save & backup backward compatibility across M3 -> M15-1B', () =
       };
       expect(isValidWeeklyRecord(weekKey, rec)).toBe(true);
     }
+  });
+
+  it('imports real v13 and v14 legacy save backups, normalizes omitted top-level balanceVersion from replay.options across recentRuns/weeklyRecords/puzzleRecords, and preserves bit-exact replay verification', () => {
+    // 1) Real v13 vs v14 diverging youjian_ravine ink_tribulation W5 replay (4 ults)
+    const runYoujian4Ult = (bv: 13 | 14) => {
+      const sim = new RunelineSim(20261401, {
+        starterHeroes: ['linyan', 'jinge', 'chizhu', 'bingzhang'],
+        waveSet: 'm1_full',
+        enableDraft: false,
+        enableRewards: false,
+        mapId: 'youjian_ravine',
+        difficulty: 'ink_tribulation',
+        startWave: 5,
+        balanceVersion: bv,
+      });
+      sim.issueCommand({ type: 'start_wave' });
+      sim.step(492);
+      sim.issueCommand({ type: 'cast_ult', slotIndex: 0 });
+      sim.step(396);
+      sim.issueCommand({ type: 'cast_ult', slotIndex: 1 });
+      sim.step(144);
+      sim.issueCommand({ type: 'cast_ult', slotIndex: 0 });
+      sim.step(84);
+      sim.issueCommand({ type: 'cast_ult', slotIndex: 3 });
+      sim.step(444);
+      return {
+        hash: sim.getStateHash(),
+        replay: sim.exportReplay(),
+      };
+    };
+
+    const v13RunSim = runYoujian4Ult(13);
+    const v14RunSim = runYoujian4Ult(14);
+    expect(v13RunSim.hash).toBe('f4e8e4c8');
+    expect(v14RunSim.hash).not.toBe(v13RunSim.hash);
+
+    const makeVersionedWeekly = (weekKey: string, bv: 13 | 14, omitTopLevel: boolean, omitInner: boolean) => {
+      const cfg = getWeeklyChallengeConfig(weekKey);
+      const sim = new RunelineSim(cfg.seed, {
+        mapId: cfg.mapId,
+        difficulty: 'normal',
+        waveSet: 'm1_full',
+        enableDraft: true,
+        enableRewards: true,
+        weeklyMutators: cfg.mutators,
+        balanceVersion: bv,
+      });
+      for (const h of sim.getSnapshot().draft!.candidates.slice(0, 3)) {
+        sim.issueCommand({ type: 'pick_draft_hero', heroId: h });
+      }
+      sim.issueCommand({ type: 'start_wave' });
+      sim.step(60);
+      const rawReplay = sim.exportReplay();
+      const replay = omitInner
+        ? {
+            ...rawReplay,
+            options: Object.fromEntries(
+              Object.entries(rawReplay.options ?? {}).filter(([k]) => k !== 'balanceVersion'),
+            ),
+          }
+        : rawReplay;
+      return {
+        weekKey,
+        seed: cfg.seed,
+        mapId: cfg.mapId,
+        mutators: [cfg.mutators[0], cfg.mutators[1]],
+        victory: true,
+        waveReached: 30,
+        totalWaves: 30,
+        baseHp: 18,
+        perfectUlts: 9,
+        stateHash: sim.getStateHash(),
+        ...(omitTopLevel ? {} : { balanceVersion: bv }),
+        replay,
+        verified: true,
+        updatedAt: 1796100000000,
+      };
+    };
+
+    const makeVersionedPuzzle = (
+      puzzleId: 'pz_01_highland_antiair' | 'pz_03_boss_interrupt',
+      bv: 13 | 14,
+      omitTopLevel: boolean,
+      omitInner: boolean,
+    ) => {
+      const def = getPuzzleDef(puzzleId)!;
+      const sim = new RunelineSim(def.seed, { puzzleId: def.id, balanceVersion: bv });
+      sim.issueCommand({ type: 'start_wave' });
+      sim.step(30);
+      const rawReplay = sim.exportReplay();
+      const replay = omitInner ? { ...rawReplay, options: { puzzleId: def.id } } : rawReplay;
+      return {
+        puzzleId,
+        baseHp: def.baseHp,
+        maxBaseHp: def.baseHp,
+        perfectUlts: 2,
+        totalTicks: replay.totalTicks,
+        stateHash: sim.getStateHash(),
+        ...(omitTopLevel ? {} : { balanceVersion: bv }),
+        replay,
+        updatedAt: 1796100000000,
+      };
+    };
+
+    const makeRunEntry = (
+      id: string,
+      simRes: { hash: string; replay: ReturnType<RunelineSim['exportReplay']> },
+      bv: 13 | 14,
+      omitTopLevel: boolean,
+      omitInner: boolean,
+    ) => {
+      const replay = omitInner
+        ? {
+            ...simRes.replay,
+            options: Object.fromEntries(
+              Object.entries(simRes.replay.options ?? {}).filter(([k]) => k !== 'balanceVersion'),
+            ),
+          }
+        : simRes.replay;
+      return {
+        ...makeStandardLegacyRun(20261401),
+        id,
+        mapId: 'youjian_ravine' as const,
+        difficulty: 'ink_tribulation' as const,
+        stateHash: simRes.hash,
+        ...(omitTopLevel ? {} : { balanceVersion: bv }),
+        replay,
+      };
+    };
+
+    // Case A: Real v13 backup exported in classic v13 shape (top-level balanceVersion=13, replay.options omits balanceVersion)
+    // AND Case B: v13 & v14 backups where top-level balanceVersion is omitted while replay.options.balanceVersion carries 13 / 14
+    // AND Case C: Pre-versioning legacy v1 record (both omitted) alongside v13 & v14 in the same save
+    const v13ClassicRun = makeRunEntry('run-v13-classic', v13RunSim, 13, false, true);
+    const v13NormalizedRun = makeRunEntry('run-v13-inner-only', v13RunSim, 13, true, false);
+    const v14ExplicitRun = makeRunEntry('run-v14-explicit', v14RunSim, 14, false, false);
+    const v14NormalizedRun = makeRunEntry('run-v14-inner-only', v14RunSim, 14, true, false);
+    const legacyV1Run = makeStandardLegacyRun(120299);
+
+    const v13WeeklyClassic = makeVersionedWeekly('2026-W44', 13, false, true);
+    const v13WeeklyInnerOnly = makeVersionedWeekly('2026-W45', 13, true, false);
+    const v14WeeklyInnerOnly = makeVersionedWeekly('2026-W46', 14, true, false);
+
+    const v13PuzzleInnerOnly = makeVersionedPuzzle('pz_01_highland_antiair', 13, true, false);
+    const v14PuzzleInnerOnly = makeVersionedPuzzle('pz_03_boss_interrupt', 14, true, false);
+
+    const backupJson = makeSignedLegacyBackup(
+      makeBaselineM12Meta({
+        completedPuzzles: ['pz_01_highland_antiair', 'pz_03_boss_interrupt'],
+        puzzleRecords: {
+          pz_01_highland_antiair: v13PuzzleInnerOnly,
+          pz_03_boss_interrupt: v14PuzzleInnerOnly,
+        },
+        recentRuns: [
+          v13ClassicRun,
+          v13NormalizedRun,
+          v14ExplicitRun,
+          v14NormalizedRun,
+          legacyV1Run,
+        ],
+        weeklyRecords: {
+          '2026-W44': v13WeeklyClassic,
+          '2026-W45': v13WeeklyInnerOnly,
+          '2026-W46': v14WeeklyInnerOnly,
+        },
+      }),
+      makeBaselineM12Settings(),
+    );
+
+    const storage = createMemStorage();
+    const metaStore = new MetaProgressStore(storage);
+    const settingsStore = new SettingsStore(storage);
+    const imported = importSaveBackupAtomic(backupJson, metaStore, settingsStore);
+    expect(imported.ok).toBe(true);
+
+    // Check both immediately after import AND after reloading from persisted storage
+    for (const data of [metaStore.getData(), new MetaProgressStore(storage).getData()]) {
+      const byId = new Map(data.recentRuns.map((r) => [r.id, r]));
+      expect(byId.get('run-v13-classic')?.balanceVersion).toBe(13);
+      expect(byId.get('run-v13-inner-only')?.balanceVersion).toBe(13);
+      expect(byId.get('run-v14-explicit')?.balanceVersion).toBe(14);
+      expect(byId.get('run-v14-inner-only')?.balanceVersion).toBe(14);
+      expect(byId.get('run-120299')?.balanceVersion).toBeUndefined();
+
+      expect(data.weeklyRecords['2026-W44']?.balanceVersion).toBe(13);
+      expect(data.weeklyRecords['2026-W45']?.balanceVersion).toBe(13);
+      expect(data.weeklyRecords['2026-W46']?.balanceVersion).toBe(14);
+
+      expect(data.puzzleRecords.pz_01_highland_antiair?.balanceVersion).toBe(13);
+      expect(data.puzzleRecords.pz_03_boss_interrupt?.balanceVersion).toBe(14);
+
+      // Bit-exact verification using normalized top-level balanceVersion for BOTH v13 and v14!
+      const v13ClassicRec = byId.get('run-v13-classic')!;
+      const v13ClassicVer = RunelineSim.verifyReplay(
+        v13ClassicRec.replay,
+        v13ClassicRec.stateHash,
+        v13ClassicRec.balanceVersion,
+      );
+      expect(v13ClassicVer.ok).toBe(true);
+      expect(v13ClassicVer.hashMatched).toBe(true);
+      expect(v13ClassicVer.stateHash).toBe('f4e8e4c8');
+
+      const v13NormRec = byId.get('run-v13-inner-only')!;
+      const v13NormVer = RunelineSim.verifyReplay(
+        v13NormRec.replay,
+        v13NormRec.stateHash,
+        v13NormRec.balanceVersion,
+      );
+      expect(v13NormVer.ok).toBe(true);
+      expect(v13NormVer.hashMatched).toBe(true);
+      expect(v13NormVer.stateHash).toBe('f4e8e4c8');
+
+      const v14NormRec = byId.get('run-v14-inner-only')!;
+      const v14NormVer = RunelineSim.verifyReplay(
+        v14NormRec.replay,
+        v14NormRec.stateHash,
+        v14NormRec.balanceVersion,
+      );
+      expect(v14NormVer.ok).toBe(true);
+      expect(v14NormVer.hashMatched).toBe(true);
+      expect(v14NormVer.stateHash).toBe(v14RunSim.hash);
+
+      // ReplayPlayer respects normalized balanceVersion for both v13 (mismatch=true) and v14 (mismatch=false)
+      const v13Player = new ReplayPlayer(
+        v13NormRec.replay,
+        v13NormRec.stateHash,
+        'v13-run',
+        v13NormRec.balanceVersion ?? LEGACY_BALANCE_VERSION,
+      );
+      expect(v13Player.getState().balanceVersion).toBe(13);
+      expect(v13Player.getState().balanceVersionMismatch).toBe(true);
+
+      const v14Player = new ReplayPlayer(
+        v14NormRec.replay,
+        v14NormRec.stateHash,
+        'v14-run',
+        v14NormRec.balanceVersion ?? LEGACY_BALANCE_VERSION,
+      );
+      expect(v14Player.getState().balanceVersion).toBe(CURRENT_BALANCE_VERSION);
+      expect(v14Player.getState().balanceVersionMismatch).toBe(false);
+
+      // Weekly & puzzle records also verify bit-exactly under their normalized balanceVersion
+      const w13 = data.weeklyRecords['2026-W45']!;
+      expect(RunelineSim.verifyReplay(w13.replay, w13.stateHash, w13.balanceVersion).hashMatched).toBe(true);
+      const w14 = data.weeklyRecords['2026-W46']!;
+      expect(RunelineSim.verifyReplay(w14.replay, w14.stateHash, w14.balanceVersion).hashMatched).toBe(true);
+      const p13 = data.puzzleRecords.pz_01_highland_antiair!;
+      expect(RunelineSim.verifyReplay(p13.replay, p13.stateHash, p13.balanceVersion).hashMatched).toBe(true);
+      const p14 = data.puzzleRecords.pz_03_boss_interrupt!;
+      expect(RunelineSim.verifyReplay(p14.replay, p14.stateHash, p14.balanceVersion).hashMatched).toBe(true);
+    }
+
+    // Re-export normalized save and re-import into a fresh store — stays 100% lossless
+    const reexported = exportSaveBackupJson(metaStore.getData(), settingsStore.get(), 1796200000000);
+    const freshStorage = createMemStorage();
+    const freshMeta = new MetaProgressStore(freshStorage);
+    const freshSettings = new SettingsStore(freshStorage);
+    const reimported = importSaveBackupAtomic(reexported, freshMeta, freshSettings);
+    expect(reimported.ok).toBe(true);
+    expect(freshMeta.getData().weeklyRecords['2026-W45']?.balanceVersion).toBe(13);
+    expect(freshMeta.getData().weeklyRecords['2026-W46']?.balanceVersion).toBe(14);
+    expect(freshMeta.getData().puzzleRecords.pz_01_highland_antiair?.balanceVersion).toBe(13);
+    expect(freshMeta.getData().puzzleRecords.pz_03_boss_interrupt?.balanceVersion).toBe(14);
+  });
+
+  it('rejects backups and persisted records whose top-level balanceVersion contradicts replay.options.balanceVersion without mutating existing saves', () => {
+    const simV13 = new RunelineSim(20261413, {
+      mapId: 'youjian_ravine',
+      difficulty: 'normal',
+      waveSet: 'm1_full',
+      enableDraft: true,
+      enableRewards: true,
+      balanceVersion: 13,
+    });
+    for (const h of simV13.getSnapshot().draft!.candidates.slice(0, 3)) {
+      simV13.issueCommand({ type: 'pick_draft_hero', heroId: h });
+    }
+    simV13.issueCommand({ type: 'start_wave' });
+    simV13.step(30);
+
+    const conflictedRun = {
+      ...makeStandardLegacyRun(20261413),
+      id: 'run-conflict',
+      mapId: 'youjian_ravine' as const,
+      stateHash: simV13.getStateHash(),
+      balanceVersion: 14,
+      replay: simV13.exportReplay(), // options.balanceVersion === 13
+    };
+    expect(isValidRunRecord(conflictedRun)).toBe(false);
+    // Also reject reversed conflict direction (top-level 13 vs replay.options.balanceVersion 14)
+    const simV14 = new RunelineSim(20261414, {
+      mapId: 'youjian_ravine',
+      difficulty: 'normal',
+      waveSet: 'm1_full',
+      enableDraft: true,
+      enableRewards: true,
+      balanceVersion: 14,
+    });
+    for (const h of simV14.getSnapshot().draft!.candidates.slice(0, 3)) {
+      simV14.issueCommand({ type: 'pick_draft_hero', heroId: h });
+    }
+    simV14.issueCommand({ type: 'start_wave' });
+    simV14.step(30);
+    expect(
+      isValidRunRecord({
+        ...makeStandardLegacyRun(20261414),
+        id: 'run-conflict-rev',
+        mapId: 'youjian_ravine' as const,
+        stateHash: simV14.getStateHash(),
+        balanceVersion: 13,
+        replay: simV14.exportReplay(), // options.balanceVersion === 14
+      }),
+    ).toBe(false);
+
+    const weekKey = '2026-W47';
+    const weekCfg = getWeeklyChallengeConfig(weekKey);
+    const weekSim = new RunelineSim(weekCfg.seed, {
+      mapId: weekCfg.mapId,
+      difficulty: 'normal',
+      waveSet: 'm1_full',
+      enableDraft: true,
+      enableRewards: true,
+      weeklyMutators: weekCfg.mutators,
+      balanceVersion: 13,
+    });
+    for (const h of weekSim.getSnapshot().draft!.candidates.slice(0, 3)) {
+      weekSim.issueCommand({ type: 'pick_draft_hero', heroId: h });
+    }
+    weekSim.issueCommand({ type: 'start_wave' });
+    weekSim.step(30);
+    const conflictedWeekly = {
+      weekKey,
+      seed: weekCfg.seed,
+      mapId: weekCfg.mapId,
+      mutators: [weekCfg.mutators[0], weekCfg.mutators[1]],
+      victory: true,
+      waveReached: 30,
+      totalWaves: 30,
+      baseHp: 17,
+      perfectUlts: 5,
+      stateHash: weekSim.getStateHash(),
+      balanceVersion: 14,
+      replay: weekSim.exportReplay(), // options.balanceVersion === 13
+      verified: true,
+      updatedAt: 1796100000000,
+    };
+    expect(isValidWeeklyRecord(weekKey, conflictedWeekly)).toBe(false);
+
+    const pzDef = getPuzzleDef('pz_01_highland_antiair')!;
+    const pzSim = new RunelineSim(pzDef.seed, { puzzleId: pzDef.id, balanceVersion: 13 });
+    pzSim.issueCommand({ type: 'start_wave' });
+    pzSim.step(30);
+    const conflictedPuzzle = {
+      puzzleId: 'pz_01_highland_antiair' as const,
+      baseHp: pzDef.baseHp,
+      maxBaseHp: pzDef.baseHp,
+      perfectUlts: 1,
+      totalTicks: pzSim.exportReplay().totalTicks,
+      stateHash: pzSim.getStateHash(),
+      balanceVersion: 14,
+      replay: pzSim.exportReplay(), // options.balanceVersion === 13
+      updatedAt: 1796100000000,
+    };
+    expect(isValidPuzzleRecord('pz_01_highland_antiair', conflictedPuzzle)).toBe(false);
+
+    // Seed a valid live store and confirm ALL 3 conflicted backups are atomically rejected without mutating it
+    const liveStorage = createMemStorage();
+    const liveMeta = new MetaProgressStore(liveStorage);
+    const liveSettings = new SettingsStore(liveStorage);
+    const initialBackup = makeSignedLegacyBackup(
+      makeBaselineM12Meta({ totalRuns: 42 }),
+      makeBaselineM12Settings(),
+    );
+    expect(importSaveBackupAtomic(initialBackup, liveMeta, liveSettings).ok).toBe(true);
+    expect(liveMeta.getData().totalRuns).toBe(42);
+
+    const badRunBackup = makeSignedLegacyBackup(
+      makeBaselineM12Meta({ totalRuns: 99, recentRuns: [conflictedRun] }),
+      makeBaselineM12Settings(),
+    );
+    const badWeeklyBackup = makeSignedLegacyBackup(
+      makeBaselineM12Meta({ totalRuns: 99, weeklyRecords: { [weekKey]: conflictedWeekly } }),
+      makeBaselineM12Settings(),
+    );
+    const badPuzzleBackup = makeSignedLegacyBackup(
+      makeBaselineM12Meta({
+        totalRuns: 99,
+        completedPuzzles: ['pz_01_highland_antiair'],
+        puzzleRecords: { pz_01_highland_antiair: conflictedPuzzle },
+      }),
+      makeBaselineM12Settings(),
+    );
+
+    expect(importSaveBackupAtomic(badRunBackup, liveMeta, liveSettings).ok).toBe(false);
+    expect(importSaveBackupAtomic(badWeeklyBackup, liveMeta, liveSettings).ok).toBe(false);
+    expect(importSaveBackupAtomic(badPuzzleBackup, liveMeta, liveSettings).ok).toBe(false);
+    expect(liveMeta.getData().totalRuns).toBe(42);
+
+    // Direct localStorage load also drops only conflicted records while preserving valid ones
+    const rawStorage = createMemStorage();
+    rawStorage.setItem(
+      META_STORAGE_KEY,
+      JSON.stringify(
+        makeBaselineM12Meta({
+          completedPuzzles: ['pz_01_highland_antiair'],
+          puzzleRecords: { pz_01_highland_antiair: conflictedPuzzle },
+          recentRuns: [conflictedRun, makeStandardLegacyRun(120300)],
+          weeklyRecords: { [weekKey]: conflictedWeekly },
+        }),
+      ),
+    );
+    const loaded = new MetaProgressStore(rawStorage).getData();
+    expect(loaded.recentRuns.map((r) => r.id)).toEqual(['run-120300']);
+    expect(loaded.weeklyRecords[weekKey]).toBeUndefined();
+    expect(loaded.puzzleRecords.pz_01_highland_antiair).toBeUndefined();
+  });
+
+  it('formats imported replay version suffix consistently for bit-exact v13, diverged v13, and current v14 replays', () => {
+    const simV13 = new RunelineSim(20261401, {
+      starterHeroes: ['linyan', 'jinge', 'chizhu', 'bingzhang'],
+      waveSet: 'm1_full',
+      enableDraft: false,
+      enableRewards: false,
+      mapId: 'youjian_ravine',
+      difficulty: 'ink_tribulation',
+      startWave: 5,
+      balanceVersion: 13,
+    });
+    simV13.issueCommand({ type: 'start_wave' });
+    simV13.step(120);
+    const v13Hash = simV13.getStateHash();
+    const v13Replay = simV13.exportReplay();
+
+    const exactV13 = RunelineSim.verifyReplay(v13Replay, v13Hash, 13);
+    expect(exactV13.ok).toBe(true);
+    expect(exactV13.hashMatched).toBe(true);
+    expect(formatImportedReplayVersionSuffix(13, exactV13)).toBe(' · ✓ 兼容一致 (v13)');
+
+    const divergedV13 = RunelineSim.verifyReplay(v13Replay, '00000000', 13);
+    expect(divergedV13.ok).toBe(false);
+    expect(divergedV13.hashMatched).toBe(false);
+    expect(formatImportedReplayVersionSuffix(13, divergedV13)).toBe(
+      ` · ⚠ 此回放来自旧版本，结果可能不同（平衡 v13 → 当前 v${CURRENT_BALANCE_VERSION}）`,
+    );
+
+    const simV14 = new RunelineSim(20261401, {
+      starterHeroes: ['linyan', 'jinge', 'chizhu', 'bingzhang'],
+      waveSet: 'm1_full',
+      enableDraft: false,
+      enableRewards: false,
+      mapId: 'youjian_ravine',
+      difficulty: 'ink_tribulation',
+      startWave: 5,
+      balanceVersion: CURRENT_BALANCE_VERSION,
+    });
+    simV14.issueCommand({ type: 'start_wave' });
+    simV14.step(120);
+    const exactV14 = RunelineSim.verifyReplay(
+      simV14.exportReplay(),
+      simV14.getStateHash(),
+      CURRENT_BALANCE_VERSION,
+    );
+    expect(exactV14.ok).toBe(true);
+    expect(formatImportedReplayVersionSuffix(CURRENT_BALANCE_VERSION, exactV14)).toBe('');
   });
 });

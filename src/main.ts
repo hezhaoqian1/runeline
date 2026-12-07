@@ -69,6 +69,7 @@ import {
   encodeReplayShareCode,
   evaluateLiveMilestones,
   formatBalanceVersionNotice,
+  formatImportedReplayVersionSuffix,
   getCodexProgressSummary,
   getDailyChallengeConfig,
   getDailyChallengeDateKey,
@@ -2190,10 +2191,7 @@ class RunelineApp {
       balanceMismatch: versionNotice !== null,
       ...(versionNotice ? { balanceNotice: versionNotice } : {}),
     };
-    const versionSuffix =
-      versionNotice && rawVerify.totalWaves > 0 && rawVerify.stateHash.length > 0
-        ? ` · ⚠ ${versionNotice}`
-        : '';
+    const versionSuffix = formatImportedReplayVersionSuffix(replayBalanceVersion, rawVerify);
     this.replayActionNotice = fromPng
       ? `✓ 已从战绩图 PNG「${fileName}」提取完整分享码（${compactCode.length} 字 · ${decoded.bundle.replay.commands.length} 次操作），点击「▶ 立即观看回放」即可观战${versionSuffix}`
       : `✓ 已导入「${fileName}」（${compactCode.length} 字 · ${decoded.bundle.replay.commands.length} 次操作），点击「▶ 立即观看回放」即可观战${versionSuffix}`;
