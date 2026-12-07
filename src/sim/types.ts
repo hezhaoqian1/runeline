@@ -624,7 +624,9 @@ export type PuzzleTrialId =
   | 'pz_29_mirror_chain_detonation'
   | 'pz_30_mirror_execution_grand_finale'
   | 'pz_31_crossfire_tempo_relay'
-  | 'pz_32_gate_crescendo_ambush';
+  | 'pz_32_gate_crescendo_ambush'
+  | 'pz_33_v14_spring_shatter'
+  | 'pz_34_abyss_twin_interrupt';
 
 export interface PuzzleHeroPlacement {
   readonly slotIndex: number;

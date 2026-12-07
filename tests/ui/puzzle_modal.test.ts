@@ -7,8 +7,8 @@ import { renderCustomModalBody } from '../../src/ui/customModal';
 import { defaultCustomChallengeConfig } from '../../src/meta/customChallenge';
 import { resolveTopModeStripKind, shouldRenderPuzzleStripTag } from '../../src/ui/hud';
 
-describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15 / Block 19 / Block 22 / Block 26 / Block 29: Puzzle Trials Gallery & MetaModal Integration (残局演武)', () => {
-  it('renders all 32 trials with remaining ink-shard summary and start buttons', () => {
+describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15 / Block 19 / Block 22 / Block 26 / Block 29 / Block 39: Puzzle Trials Gallery & MetaModal Integration (残局演武)', () => {
+  it('renders all 34 trials with remaining ink-shard summary and start buttons', () => {
     const html = renderPuzzleModalBody({
       open: true,
       activePuzzleId: null,
@@ -16,8 +16,8 @@ describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15 / Block 19 / Block 22 /
       puzzleRecords: {},
       inkShards: 120,
     });
-    expect(html).toContain('已破阵 0 / 32');
-    expect(html).toContain('剩余首通可领 +1400 墨晶');
+    expect(html).toContain('已破阵 0 / 34');
+    expect(html).toContain('剩余首通可领 +1520 墨晶');
     expect(html).toContain('当前墨晶 120');
     expect(html).not.toContain('puzzle-exit-standard');
     for (const id of ALL_PUZZLE_IDS) {
@@ -53,8 +53,8 @@ describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15 / Block 19 / Block 22 /
       inkShards: 265,
       statusNotice: '✓ 已复制残局 #1 分享码',
     });
-    expect(html).toContain('已破阵 2 / 32');
-    expect(html).toContain('剩余首通可领 +1355 墨晶（已领 45）');
+    expect(html).toContain('已破阵 2 / 34');
+    expect(html).toContain('剩余首通可领 +1475 墨晶（已领 45）');
     expect(html).toContain('data-action="puzzle-exit-standard"');
     expect(html).toContain('class="puzzle-card active" data-puzzle-card="pz_03_boss_interrupt"');
     expect(html).toContain('✓ 已破阵');
@@ -65,7 +65,7 @@ describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15 / Block 19 / Block 22 /
     expect(html).toContain('✓ 已复制残局 #1 分享码');
   });
 
-  it('shows completion celebration when all 32 trials are cleared', () => {
+  it('shows completion celebration when all 34 trials are cleared', () => {
     const html = renderPuzzleModalBody({
       open: true,
       activePuzzleId: null,
@@ -73,8 +73,8 @@ describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15 / Block 19 / Block 22 /
       puzzleRecords: {},
       inkShards: 500,
     });
-    expect(html).toContain('已破阵 32 / 32');
-    expect(html).toContain('全 32 关破阵圆满（累计已领 +1400 墨晶）');
+    expect(html).toContain('已破阵 34 / 34');
+    expect(html).toContain('全 34 关破阵圆满（累计已领 +1520 墨晶）');
     expect(html).not.toContain('首通 +');
   });
 
@@ -102,7 +102,7 @@ describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15 / Block 19 / Block 22 /
       verifiedRunStatuses: {},
       replayVerifyResult: null,
     });
-    expect(recordsHtml).toContain('残局演武 · 战术破阵印章（1 / 32）');
+    expect(recordsHtml).toContain('残局演武 · 战术破阵印章（1 / 34）');
     expect(recordsHtml).toContain('data-action="meta-open-puzzles"');
     expect(recordsHtml).toContain('#1 高台截风 ✓');
 
@@ -127,8 +127,8 @@ describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15 / Block 19 / Block 22 /
       verifiedRunStatuses: {},
       replayVerifyResult: null,
     });
-    expect(fullRecordsHtml).toContain('残局演武 · 战术破阵印章（32 / 32）');
-    expect(fullRecordsHtml).toContain('🏆 全 32 关圆满破阵！');
+    expect(fullRecordsHtml).toContain('残局演武 · 战术破阵印章（34 / 34）');
+    expect(fullRecordsHtml).toContain('🏆 全 34 关圆满破阵！');
     expect(fullRecordsHtml).toContain('#16 双渡双王 ✓');
     expect(fullRecordsHtml).toContain('#20 镜枢绝震 ✓');
     expect(fullRecordsHtml).toContain('#24 余韵绝潮 ✓');
@@ -136,6 +136,8 @@ describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15 / Block 19 / Block 22 /
     expect(fullRecordsHtml).toContain('#30 破壳封山 ✓');
     expect(fullRecordsHtml).toContain('#31 连阵交锋 ✓');
     expect(fullRecordsHtml).toContain('#32 临关伏斩 ✓');
+    expect(fullRecordsHtml).toContain('#33 幽泉碎盾 ✓');
+    expect(fullRecordsHtml).toContain('#34 双王留断 ✓');
 
     const unlocksHtml = renderMetaModalBody({
       open: true,
@@ -217,8 +219,10 @@ describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15 / Block 19 / Block 22 /
     expect(shouldRenderPuzzleStripTag('双规终试', ['绝机震波', '玄盾激锋'], true)).toBe(false);
     expect(shouldRenderPuzzleStripTag('异将接力', ['连阵交锋'], false)).toBe(true);
     expect(shouldRenderPuzzleStripTag('后段伏斩', ['临关绝斩'], false)).toBe(true);
+    expect(shouldRenderPuzzleStripTag('控场碎盾', ['绝机震波'], false)).toBe(true);
+    expect(shouldRenderPuzzleStripTag('双王留断', [], false)).toBe(true);
 
-    // 3) Puzzle modal gallery renders mutator badges strictly on mutator cards (#18-#20/#23/#25-#32, not #17/#21/#22/#24)
+    // 3) Puzzle modal gallery renders mutator badges strictly on mutator cards (#18-#20/#23/#25-#33, not #17/#21/#22/#24/#34)
     const html = renderPuzzleModalBody({
       open: true,
       activePuzzleId: null,
@@ -234,7 +238,9 @@ describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15 / Block 19 / Block 22 /
     const card29 = html.slice(html.indexOf('#29'), html.indexOf('#30'));
     const card30 = html.slice(html.indexOf('#30'), html.indexOf('#31'));
     const card31 = html.slice(html.indexOf('#31'), html.indexOf('#32'));
-    const card32 = html.slice(html.indexOf('#32'));
+    const card32 = html.slice(html.indexOf('#32'), html.indexOf('#33'));
+    const card33 = html.slice(html.indexOf('#33'), html.indexOf('#34'));
+    const card34 = html.slice(html.indexOf('#34'));
     expect(card17).not.toContain('✦ 绝机震波');
     expect(card17).not.toContain('✦ 玄盾激锋');
     expect(card20).toContain('✦ 绝机震波');
@@ -251,6 +257,9 @@ describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15 / Block 19 / Block 22 /
     expect(card31).not.toContain('✦ 临关绝斩');
     expect(card32).toContain('✦ 临关绝斩');
     expect(card32).not.toContain('✦ 连阵交锋');
+    expect(card33).toContain('✦ 绝机震波');
+    expect(card33).not.toContain('✦ 临关绝斩');
+    expect(card34).not.toContain('✦ 绝机震波');
 
     // 4) Map Codex header links all 3 five-map mastery achievements (Block 16 parity)
     const store = new MetaProgressStore(null);
@@ -289,7 +298,7 @@ describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15 / Block 19 / Block 22 /
     expect(pzAll).toContain('data-role="puzzle-next-cta"');
     expect(pzAll).toContain('▶ 挑战下一关：#3 红警破招');
     expect(pzAll).toContain('data-role="puzzle-filter-bar"');
-    expect(pzAll).toContain('未破阵 (30)');
+    expect(pzAll).toContain('未破阵 (32)');
     expect(pzAll).toContain('已破阵 (2)');
     expect(pzAll).toContain('<details class="puzzle-hint-disclosure">');
     expect(pzAll).toContain('💡 查看破阵提示');
@@ -321,7 +330,7 @@ describe('M13-3b / M14-1 / Block 6 / Block 12 / Block 15 / Block 19 / Block 22 /
     ).length;
     expect(pzMut.match(/data-puzzle-card="/g)?.length).toBe(expectedMutCount);
 
-    // All 32 cleared -> omits next-uncleared CTA and shows empty state under 'todo'
+    // All 34 cleared -> omits next-uncleared CTA and shows empty state under 'todo'
     const pzDoneTodo = renderPuzzleModalBody({
       open: true,
       activePuzzleId: null,

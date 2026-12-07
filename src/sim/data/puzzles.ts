@@ -1,7 +1,7 @@
 import type { PuzzleTrialDef, PuzzleTrialId } from '../types';
 
 /**
- * 32 Curated Tactical Puzzle Trials (「残局演武」) covering every flagship mechanic of Runeline:
+ * 34 Curated Tactical Puzzle Trials (「残局演武」) covering every flagship mechanic of Runeline:
  * 1. Highland anti-air swap (风纸蛾)
  * 2. Frost -> Flame combo chain (✦连招绝机)
  * 3. 1.2s Boss red-telegraph interrupt (镇崖石王 · 墨劫飞升)
@@ -34,6 +34,8 @@ import type { PuzzleTrialDef, PuzzleTrialId } from '../types';
  * 30. Mirror Crossing Abyss Seal dual-vermilion trial: dual Block 25 vermilion mutators (`mut_chain_detonation` + `mut_execution_window`) × Map #5 3-link burn-crack & <=45% crit execute vs 青崖墨主 (镜湖双渡 · 绝境)
  * 31. Block 28 `mut_crossfire_tempo` × Star Summit `leyline_highland_pierce` 4.5s cross-hero perfect-ult relay & 0.25s `chizhu` telegraph sync vs 裂风墨鹏 (望星雪岭 · 墨劫)
  * 32. Block 28 `mut_gate_crescendo` × Youjian Ravine Abyss Seal `leyline_spring_echo` back-half >=60% ambush (1.50× shatter) & burn-exempt <42% chip vs 焚山炭尊 (幽涧回廊 · 绝境)
+ * 33. Block 39 v14 `leyline_spring_echo` (+30% controlled/setup direct-hit shield shatter & Boss speed exemption) × `mut_aftershock_pulse` 5/5 frost-blade shield-shatter trial vs 裂风墨鹏 (幽涧回廊 · 墨劫)
+ * 34. Block 39 Abyss Seal Twin-Boss (`枯莲法相` + `焚山炭尊`) interrupt reserve & combo-exempt resonance finale under Star Summit `leyline_highland_pierce` (望星雪岭 · 绝境)
  *
  * Every trial is deterministically verified to:
  * - FAIL if played passively (no swaps / no manual ults)
@@ -1178,6 +1180,81 @@ export const PUZZLE_TRIAL_DEFS: Readonly<Record<PuzzleTrialId, PuzzleTrialDef>> 
     tacticalHint: '开局全队 0/5 绝配（金戈 #2 更失位深陷隘口吃绝境 -20% 税），且主力挤在前段 <42% 减伤区！备战四步收网：#1→#6（熔壁入后段隘口）、#2→#8（金戈脱险登后段高台）、#3↔#5（玄磐归中泉、赤烛守 #3 隘口用灼烧无视 -20% 减伤压血）、#4→#7（青梭归后泉享幽泉回潮脉）！战中切忌前段空大，务必把大招与碎盾留给 ≥60% 路程近关伏击区（+20% 直伤 × 1.25× 碎盾，合计 1.50× 碎盾），并严密打断焚山炭尊 0.78 秒「炭火夺灵」红警！',
     rewardShards: 65,
   },
+
+  pz_33_v14_spring_shatter: {
+    id: 'pz_33_v14_spring_shatter',
+    index: 33,
+    title: '幽泉碎盾',
+    subtitle: 'v14 幽泉回潮脉 × 绝机震波：四步归位 5/5 绝配霜锋阵，先控后破吃满控场直伤 +30% 碎盾与 ≥3 敌震波余震',
+    tagLabel: '控场碎盾',
+    seed: 133333,
+    mapId: 'youjian_ravine',
+    difficulty: 'ink_tribulation',
+    baseHp: 5,
+    enableMapLeyline: true,
+    weeklyMutators: ['mut_aftershock_pulse'],
+    placements: [
+      { slotIndex: 0, heroId: 'hanfeng', star: 1, initialEnergy: 95 },
+      { slotIndex: 1, heroId: 'shuangxing', star: 1, initialEnergy: 95 },
+      { slotIndex: 2, heroId: 'linyan', star: 1, initialEnergy: 95 },
+      { slotIndex: 3, heroId: 'xuanshu', star: 1, initialEnergy: 95 },
+      { slotIndex: 5, heroId: 'xingren', star: 2, initialEnergy: 95 },
+    ],
+    starterRunes: ['rune_debuff_surge', 'rune_ink_breaker'],
+    waves: [
+      {
+        wave: 1,
+        name: '幽泉盾潮',
+        groups: [
+          { enemyId: 'boss_w15_frostgale', count: 1, startTime: 1.0, interval: 1.0, hpScale: 2.33 },
+          { enemyId: 'elite_warden', count: 2, startTime: 1.6, interval: 4.5, hpScale: 12.3 },
+          { enemyId: 'ward_turtle', count: 7, startTime: 0.7, interval: 1.35, hpScale: 13.8 },
+          { enemyId: 'stone_brute', count: 6, startTime: 1.8, interval: 1.4, hpScale: 14.1 },
+          { enemyId: 'ink_runner', count: 14, startTime: 0.8, interval: 0.65, hpScale: 12.9 },
+        ],
+      },
+    ],
+    objectiveText: '幽涧回廊墨劫「幽泉回潮脉 + 绝机震波」下四步归位 5/5 绝配霜锋阵，先手大招穿盾挂减速/起手印记，吃满 v14 控场直伤 +30% 碎盾与 ≥3 敌震波余震，零漏怪斩杀裂风墨鹏',
+    tacticalHint: '开局全队 0/5 绝配，且凛砚(#3)与 2★星刃(#6)失位深陷隘口吃墨劫 -12% 税！备战四步即成 5/5 绝配：#1↔#4（寒锋登中台、璇枢暂入 #1）、#1↔#3（璇枢归中隘、凛砚入前泉）、#2→#5（霜星归中泉）、#6→#8（2★星刃登后段高台）！记住普攻减速会被墨盾阻断——务必先放凛砚/霜星大招穿盾挂控与起手印记（或璇枢穿盾挂缓），再以璇枢/寒锋/星刃破阵绝机命中 ≥3 敌同时引爆 v14 幽泉 +30% 直伤碎盾与 1.5× 震波余震，并留招打断裂风墨鹏红警！',
+    rewardShards: 55,
+  },
+
+  pz_34_abyss_twin_interrupt: {
+    id: 'pz_34_abyss_twin_interrupt',
+    index: 34,
+    title: '双王留断',
+    subtitle: '望星雪岭 3层·绝境双王终试：四步归位 5/5 绝配雪岭防线，留招分断枯莲法相与焚山炭尊红警并借免冲连招斩双王',
+    tagLabel: '双王留断',
+    seed: 133434,
+    mapId: 'star_summit',
+    difficulty: 'abyss_seal',
+    baseHp: 5,
+    enableMapLeyline: true,
+    placements: [
+      { slotIndex: 2, heroId: 'chizhu', star: 1, initialEnergy: 95 },
+      { slotIndex: 3, heroId: 'jinge', star: 1, initialEnergy: 95 },
+      { slotIndex: 4, heroId: 'xingren', star: 2, initialEnergy: 95 },
+      { slotIndex: 5, heroId: 'qingsuo', star: 1, initialEnergy: 95 },
+      { slotIndex: 7, heroId: 'linyan', star: 1, initialEnergy: 95 },
+    ],
+    starterRunes: ['rune_interrupt_surge', 'rune_highland_crown'],
+    waves: [
+      {
+        wave: 1,
+        name: '雪岭双王',
+        groups: [
+          { enemyId: 'boss_w20_healer_king', count: 1, startTime: 0.9, interval: 1.0, hpScale: 1.56 },
+          { enemyId: 'boss_w25_ember_titan', count: 1, startTime: 4.5, interval: 1.0, hpScale: 1.23 },
+          { enemyId: 'ward_turtle', count: 7, startTime: 0.7, interval: 1.25, hpScale: 16.88 },
+          { enemyId: 'gale_moth', count: 16, startTime: 0.7, interval: 0.65, hpScale: 16.88 },
+          { enemyId: 'ink_runner', count: 16, startTime: 1.0, interval: 0.55, hpScale: 15.63 },
+        ],
+      },
+    ],
+    objectiveText: '3层·绝境望星雪岭「孤峰裂甲势」双王压境终试：四步归位 5/5 绝配雪岭阵，时刻保留至少 1 枚断技大招分断枯莲法相（群疗）与焚山炭尊（夺灵）红警，靠「断势回澜符 + 免冲连招」零漏怪斩杀双王',
+    tacticalHint: '开局全队 0/5 绝配，2★星刃(#5)与金戈(#4)双双深陷隘口直吃绝境 -20% 错配税并丢失孤峰裂甲势！备战四步归位：#3↔#5（赤烛入东隘、2★星刃登中岭高台）、#6→#2（青梭归西泉）、#4→#6（金戈登东岭高台）、#8→#7（凛砚归东泉）！战中严禁把最后一枚大招倾泻在杂兵上——双王在场时务必留 1 招防 0.78 秒红警，每成功断招即通过「断势回澜符」全队 +15 能并挂 25% 易伤，顺势以「起手→星刃/赤烛免冲连招」击溃双王！',
+    rewardShards: 65,
+  },
 };
 
 export const ALL_PUZZLE_IDS: readonly PuzzleTrialId[] = [
@@ -1213,6 +1290,8 @@ export const ALL_PUZZLE_IDS: readonly PuzzleTrialId[] = [
   'pz_30_mirror_execution_grand_finale',
   'pz_31_crossfire_tempo_relay',
   'pz_32_gate_crescendo_ambush',
+  'pz_33_v14_spring_shatter',
+  'pz_34_abyss_twin_interrupt',
 ];
 
 export function isValidPuzzleId(val: unknown): val is PuzzleTrialId {
