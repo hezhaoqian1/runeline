@@ -700,12 +700,14 @@ export function ultPreviewWillShatterCharge(
  * without already being a multi-target combo payoff.
  */
 export function ultPreviewWillPrimeSetup(preview: UltPreview): boolean {
+  const effHits = preview.effectiveHitCount ?? preview.hitCount;
+  const effCombo = preview.effectiveComboCount ?? preview.comboCount;
   return (
     !preview.ultConflict &&
     preview.grade !== 'early' &&
     SETUP_ULT_HERO_IDS.has(preview.heroId) &&
-    preview.hitCount >= 2 &&
-    preview.comboCount < 2
+    effHits >= 2 &&
+    effCombo < 2
   );
 }
 
@@ -875,6 +877,7 @@ export function evaluateBossInterruptReserve(
 
   let activeBossCount = 0;
   let anyTelegraphing = false;
+  let maxTelegraphTimer = 0;
   let primarySkillName = '';
   let secondaryBossName: string | null = null;
   let secondaryBossHpPct: number | null = null;
@@ -885,7 +888,12 @@ export function evaluateBossInterruptReserve(
     const def = ENEMY_DEFS[e.type];
     if (!def.isBoss) continue;
     activeBossCount += 1;
-    if (e.bossTelegraphTimer > 0) anyTelegraphing = true;
+    if (e.bossTelegraphTimer > 0) {
+      anyTelegraphing = true;
+      if (e.bossTelegraphTimer > maxTelegraphTimer) {
+        maxTelegraphTimer = e.bossTelegraphTimer;
+      }
+    }
     if (primarySkillName === '' || (primaryBossId !== undefined && primaryBossId !== null && e.id === primaryBossId)) {
       primarySkillName = e.bossSkillName || def.bossSkillName || '首领秘技';
     }
@@ -929,12 +937,23 @@ export function evaluateBossInterruptReserve(
   }
 
   let readyCount = 0;
+  let chizhuTooLateCount = 0;
   let bestNearPct = 0;
   let nearReadyHotkey: string | null = null;
   for (let i = 0; i < snapshot.heroes.length; i++) {
     const h = snapshot.heroes[i]!;
     if (h.energy >= h.maxEnergy) {
-      readyCount += 1;
+      // Match engine.ts:3661 (selectUltTargetForHero): chizhu's 0.25s detonation fuse cannot interrupt
+      // a Boss telegraph with <= 0.25s remaining!
+      if (
+        anyTelegraphing &&
+        h.id === 'chizhu' &&
+        maxTelegraphTimer <= CHIZHU_CROSSFIRE_MIN_WINDOW_SEC
+      ) {
+        chizhuTooLateCount += 1;
+      } else {
+        readyCount += 1;
+      }
     } else if (h.maxEnergy > 0) {
       const pct = Math.floor((h.energy / h.maxEnergy) * 100);
       if (pct >= 78 && pct > bestNearPct) {
@@ -948,7 +967,9 @@ export function evaluateBossInterruptReserve(
 
   const neededReserve = activeBossCount;
   const status: BossInterruptReserveStatus = anyTelegraphing
-    ? 'telegraphing'
+    ? readyCount > 0
+      ? 'telegraphing'
+      : 'empty'
     : readyCount === 0
       ? 'empty'
       : readyCount <= neededReserve
@@ -964,9 +985,13 @@ export function evaluateBossInterruptReserve(
         ? `🛡断技 ${readyCount}/${neededReserve}${twinSuffix}`
         : status === 'tight'
           ? `⚠留招 ${readyCount}/${neededReserve}${twinSuffix}`
-          : nearReadyHotkey
-            ? `✕缺断技·近[${nearReadyHotkey}]${bestNearPct}%`
-            : `✕缺断技 0/${neededReserve}`;
+          : anyTelegraphing
+            ? chizhuTooLateCount > 0
+              ? `✕赤烛赶不及 0/${neededReserve}`
+              : `✕红警缺断 0/${neededReserve}`
+            : nearReadyHotkey
+              ? `✕缺断技·近[${nearReadyHotkey}]${bestNearPct}%`
+              : `✕缺断技 0/${neededReserve}`;
 
   const twinTooltip =
     activeBossCount >= 2 && secondaryBossName && secondaryBossHpPct !== null
@@ -979,7 +1004,11 @@ export function evaluateBossInterruptReserve(
         ? `首领断技储备充裕：${readyCount} 名满能（需留 ${neededReserve} 招防「${primarySkillName}」）${twinTooltip}`
         : status === 'tight'
           ? `仅余 ${readyCount}/${neededReserve} 名满能！非破阵绝机/救场建议留招，防首领「${primarySkillName}」红警读条${twinTooltip}`
-          : `当前无满能破招储备${nearReadyHotkey ? `（[${nearReadyHotkey}] 蓄能 ${bestNearPct}% 即将就绪）` : ''}，注意防「${primarySkillName}」${twinTooltip}`;
+          : anyTelegraphing
+            ? chizhuTooLateCount > 0
+              ? `首领正在读条「${primarySkillName}」（剩余 ≤0.25s），赤烛 0.25s 落地延迟赶不及破招${twinTooltip}`
+              : `首领正在读条「${primarySkillName}」，当前暂无满能可破招英雄${nearReadyHotkey ? `（[${nearReadyHotkey}] 蓄能 ${bestNearPct}%）` : ''}${twinTooltip}`
+            : `当前无满能破招储备${nearReadyHotkey ? `（[${nearReadyHotkey}] 蓄能 ${bestNearPct}% 即将就绪）` : ''}，注意防「${primarySkillName}」${twinTooltip}`;
 
   return {
     status,
@@ -1408,6 +1437,7 @@ export function pickSpotlightUltSlot(
   options?: {
     readonly reservedSlots?: readonly boolean[];
     readonly primerSlot?: number | null;
+    readonly comboPayoffSlots?: readonly boolean[];
   },
 ): number {
   if (focusSlot !== null && focusSlot >= 0 && focusSlot < ultPreviews.length && ultPreviews[focusSlot]) {
@@ -1473,7 +1503,11 @@ export function pickSpotlightUltSlot(
       continue;
     }
     if (!p.ultConflict && p.grade === 'perfect') {
-      if (p.comboCount >= 2 && p.hitCount > bestComboPerfectHits) {
+      const isComboSpotlight =
+        options?.comboPayoffSlots !== undefined
+          ? Boolean(options.comboPayoffSlots[i])
+          : (p.effectiveComboCount ?? p.comboCount) >= 2;
+      if (isComboSpotlight && p.hitCount > bestComboPerfectHits) {
         bestComboPerfectHits = p.hitCount;
         bestComboPerfectSlot = i;
       }
@@ -3386,10 +3420,14 @@ export function buildPrepWaveIntel(snapshot: SimSnapshot): PrepWaveIntel | null 
         : snapshot.weeklyMutators.includes('mut_crossfire_tempo')
           ? ' · 奇局连阵交锋：异将 4.5s 接力绝机 +22%/返10能，严禁非绝机断窗'
           : '';
+    const veilNote =
+      diffDef.bossSkillVeilSec > 0 && !hasStealth
+        ? ` · 未断技将续隐${diffDef.bossSkillVeilSec}s`
+        : '';
     readinessHint =
       bossSkills.length >= 2
-        ? `💡 双王压境！留满能紧盯「${bossSkills.join(' / ')}」${telegraphSec}s 红警，轮流破招强晕${gateNote}`
-        : `💡 留满能盯紧「${boss.skillName}」${telegraphSec}s 红警，按大招键立刻破招强晕${gateNote}`;
+        ? `💡 双王压境！留满能紧盯「${bossSkills.join(' / ')}」${telegraphSec}s 红警，轮流破招强晕${veilNote}${gateNote}`
+        : `💡 留满能盯紧「${boss.skillName}」${telegraphSec}s 红警，按大招键立刻破招强晕${veilNote}${gateNote}`;
   } else {
     const triStatus = getTriBalanceStatus(snapshot);
     if (triStatus && !triStatus.active && snapshot.heroes.length >= 3) {
