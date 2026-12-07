@@ -525,13 +525,19 @@ export function scoreRuneForArchetype(
     score += 8;
   }
   if (snapshot.weeklyMutators.includes('mut_aftershock_pulse')) {
-    if (
+    // Periodic 8s +10% shields (25% cap) block basic slows & execute until shattered, while
+    // >=3 effective-hit Perfect ults trigger 30% armor-ignore 1.5x-shatter aftershocks.
+    if (runeId === 'rune_ink_breaker') {
+      score += 12;
+    } else if (
       runeId === 'rune_perfect_echo' ||
       runeId === 'rune_combo_chain' ||
       runeId === 'rune_ult_tri_refund' ||
-      runeId === 'rune_ink_breaker'
+      runeId === 'rune_wide_seal' ||
+      runeId === 'rune_splash_edge' ||
+      runeId === 'rune_ult_power'
     ) {
-      score += 6;
+      score += 7;
     }
   }
   if (snapshot.weeklyMutators.includes('mut_bastion_fervor')) {
@@ -1193,6 +1199,7 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
   const hasExecWindowMut = snap.weeklyMutators.includes('mut_execution_window');
   const hasCrossfireTempoMut = snap.weeklyMutators.includes('mut_crossfire_tempo');
   const hasGateCrescendoMut = snap.weeklyMutators.includes('mut_gate_crescendo');
+  const hasAftershockPulseMut = snap.weeklyMutators.includes('mut_aftershock_pulse');
   const hasReadyBurstAlly = snap.heroes.some(
     (h) => !SETUP_ULT_HEROES.has(h.id) && h.energy >= h.maxEnergy * 0.88,
   );
@@ -1247,6 +1254,11 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
       const isResonanceFollowUp = snap.ultResonanceTimer > 0 && !preview.ultConflict;
       if (isResonanceFollowUp) {
         priority += 25;
+      }
+      // Under mut_aftershock_pulse, non-conflicting >=3 effective-hit Perfect ults trigger 30% armor-ignore 1.5x-shatter aftershock
+      const aftershockEffectiveHits = preview.effectiveHitCount ?? preview.hitCount;
+      if (hasAftershockPulseMut && !preview.ultConflict && aftershockEffectiveHits >= 3) {
+        priority += 28;
       }
       // Immediately cash in active setup debuffs with burst payoffs before setup timers tick down
       if (!isSetup && preview.comboCount > 0) {
@@ -1326,6 +1338,23 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
       ) {
         priority = -Infinity;
       }
+      // Under mut_aftershock_pulse, briefly hold safe non-Boss <3 effective-hit bursts for a cluster
+      // so Perfect ults reliably trigger the 30% armor-ignore 1.5x-shatter aftershock.
+      if (
+        priority > -Infinity &&
+        hasAftershockPulseMut &&
+        aftershockEffectiveHits < 3 &&
+        !isSetup &&
+        !hasActiveBoss &&
+        !waveEmergency &&
+        !preview.willInterruptBoss &&
+        !isResonanceFollowUp &&
+        !preview.crossfireRelay &&
+        preview.maxDangerRatio < 0.6 &&
+        h.energy < h.maxOvercharge - 8
+      ) {
+        priority = -Infinity;
+      }
     } else if (preview.grade === 'good') {
       const crossfireWindowActive =
         hasCrossfireTempoMut && (snap.mutCrossfireWindowTimer ?? 0) > 0;
@@ -1359,6 +1388,7 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
       } else if (
         !hasCrossfireTempoMut &&
         !hasOverchargeAmp &&
+        !hasAftershockPulseMut &&
         snap.ultResonanceTimer === 0 &&
         preview.maxDangerRatio >= 0.5 &&
         h.energy >= h.maxEnergy + 14

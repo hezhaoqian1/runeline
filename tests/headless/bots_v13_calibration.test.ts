@@ -692,4 +692,249 @@ describe('Block 32: v13 Headless Bot Calibration (Frost/Bastion Boss DPS, Rune-E
         scoreRuneForArchetype('rune_spring_surge', flame, mirrorNormal),
     ).toBeCloseTo(0, 6);
   });
+
+  it('Block 37: mut_aftershock_pulse prioritizes rune_ink_breaker (+12) and AoE/ult-radius payoff runes (+7) with zero drift on baseline runs', () => {
+    const aftershockSnap = new RunelineSim(20273701, {
+      mapId: 'youjian_ravine',
+      difficulty: 'normal',
+      waveSet: 'm1_full',
+      startWave: 5,
+      enableDraft: false,
+      enableRewards: false,
+      starterHeroes: ['chizhu', 'luodun', 'linyan'],
+      weeklyMutators: ['mut_aftershock_pulse'],
+    }).getSnapshot();
+    const baselineSnap = new RunelineSim(20273701, {
+      mapId: 'youjian_ravine',
+      difficulty: 'normal',
+      waveSet: 'm1_full',
+      startWave: 5,
+      enableDraft: false,
+      enableRewards: false,
+      starterHeroes: ['chizhu', 'luodun', 'linyan'],
+    }).getSnapshot();
+    const frost = BUILD_ARCHETYPES.frost_shatter;
+
+    expect(
+      scoreRuneForArchetype('rune_ink_breaker', frost, aftershockSnap) -
+        scoreRuneForArchetype('rune_ink_breaker', frost, baselineSnap),
+    ).toBeCloseTo(12, 6);
+
+    for (const rid of [
+      'rune_perfect_echo',
+      'rune_combo_chain',
+      'rune_ult_tri_refund',
+      'rune_wide_seal',
+      'rune_splash_edge',
+      'rune_ult_power',
+    ] as const) {
+      expect(
+        scoreRuneForArchetype(rid, frost, aftershockSnap) -
+          scoreRuneForArchetype(rid, frost, baselineSnap),
+      ).toBeCloseTo(7, 6);
+    }
+
+    expect(
+      scoreRuneForArchetype('rune_spring_surge', frost, aftershockSnap) -
+        scoreRuneForArchetype('rune_spring_surge', frost, baselineSnap),
+    ).toBeCloseTo(0, 6);
+  });
+
+  it('Block 37: decideAndCastUlt under mut_aftershock_pulse holds safe <3 effective-hit bursts, prioritizes >=3 effective-hit aftershocks, and still interrupts Boss telegraphs', () => {
+    const makeMockSim = (
+      previews: Record<number, UltPreview>,
+      opts?: { hasBoss?: boolean; anyBossTelegraph?: boolean; heroEnergy?: number; crossfire?: boolean },
+    ) => {
+      const issued: number[] = [];
+      const energy = opts?.heroEnergy ?? 116;
+      const snap = {
+        phase: 'wave',
+        weeklyMutators: opts?.crossfire
+          ? ['mut_aftershock_pulse', 'mut_crossfire_tempo']
+          : ['mut_aftershock_pulse'],
+        runeBonuses: { overchargeAmpPer10: 0, shieldedDamageMult: 1 },
+        synergies: [],
+        enemies: [{ dangerRatio: 0.52 }],
+        activeBoss: opts?.hasBoss ? { id: 1 } : null,
+        anyBossTelegraph: Boolean(opts?.anyBossTelegraph),
+        ultResonanceTimer: 0,
+        gateShield: 2,
+        heroes: Object.keys(previews).map((k) => {
+          const slotIndex = Number(k);
+          return {
+            slotIndex,
+            id: previews[slotIndex]!.heroId,
+            energy,
+            maxEnergy: 100,
+            maxOvercharge: 160,
+          };
+        }),
+      } as unknown as SimSnapshot;
+
+      const sim = {
+        getSnapshot: () => snap,
+        previewUlt: (slotIndex: number) => previews[slotIndex] ?? null,
+        issueCommand: (cmd: { type: string; slotIndex?: number }) => {
+          if (cmd.type === 'cast_ult' && typeof cmd.slotIndex === 'number') {
+            issued.push(cmd.slotIndex);
+            return true;
+          }
+          return false;
+        },
+      } as unknown as RunelineSim;
+      return { sim, issued };
+    };
+
+    // 1. Safe non-Boss burst hitting 3 raw summons (effectiveHitCount=1.5 < 3) is held for a real >=3 cluster
+    const holdSummon = makeMockSim({
+      1: {
+        slotIndex: 1,
+        heroId: 'chizhu',
+        x: 300,
+        y: 300,
+        radius: 130,
+        hitCount: 3,
+        effectiveHitCount: 1.5,
+        comboCount: 1,
+        maxDangerRatio: 0.45,
+        grade: 'perfect',
+        damageMult: 1.25,
+        refundEnergy: 10,
+        label: '破阵绝机',
+      },
+    });
+    expect(decideAndCastUlt(holdSummon.sim, 'smart_ult')).toBe(false);
+    expect(holdSummon.issued).toEqual([]);
+
+    // 2. Casual non-emergency 'good' energy dump (energy=116, danger=0.52) is also held under mut_aftershock_pulse
+    const holdGood = makeMockSim({
+      1: {
+        slotIndex: 1,
+        heroId: 'chizhu',
+        x: 300,
+        y: 300,
+        radius: 130,
+        hitCount: 2,
+        effectiveHitCount: 2,
+        comboCount: 0,
+        maxDangerRatio: 0.52,
+        grade: 'good',
+        damageMult: 1.0,
+        refundEnergy: 0,
+        label: '时机尚可',
+      },
+    });
+    expect(decideAndCastUlt(holdGood.sim, 'smart_ult')).toBe(false);
+    expect(holdGood.issued).toEqual([]);
+
+    // 3. When both a 2-hit combo burst (danger >= 0.60, not held) and a 3-effective-hit burst are ready,
+    //    the >=3 effective-hit aftershock boost (+28) tips priority from slot 0 (164) to slot 1 (169).
+    const preferCluster = makeMockSim({
+      0: {
+        slotIndex: 0,
+        heroId: 'xingren',
+        x: 260,
+        y: 280,
+        radius: 130,
+        hitCount: 2,
+        effectiveHitCount: 2,
+        comboCount: 1,
+        maxDangerRatio: 0.65,
+        grade: 'perfect',
+        damageMult: 1.25,
+        refundEnergy: 10,
+        label: '破阵绝机',
+      },
+      1: {
+        slotIndex: 1,
+        heroId: 'chizhu',
+        x: 320,
+        y: 300,
+        radius: 130,
+        hitCount: 3,
+        effectiveHitCount: 3,
+        comboCount: 0,
+        maxDangerRatio: 0.65,
+        grade: 'perfect',
+        damageMult: 1.25,
+        refundEnergy: 10,
+        label: '破阵绝机',
+      },
+    });
+    expect(decideAndCastUlt(preferCluster.sim, 'smart_ult')).toBe(true);
+    expect(preferCluster.issued).toEqual([1]);
+
+    // 4. Boss telegraph interrupt fires immediately even with effectiveHitCount === 1
+    const interruptBoss = makeMockSim(
+      {
+        2: {
+          slotIndex: 2,
+          heroId: 'xingren',
+          x: 400,
+          y: 300,
+          radius: 110,
+          hitCount: 1,
+          effectiveHitCount: 1,
+          comboCount: 0,
+          maxDangerRatio: 0.35,
+          grade: 'perfect',
+          damageMult: 1.25,
+          refundEnergy: 10,
+          label: '破阵绝机',
+          willInterruptBoss: true,
+        },
+      },
+      { hasBoss: true, anyBossTelegraph: true },
+    );
+    expect(decideAndCastUlt(interruptBoss.sim, 'smart_ult')).toBe(true);
+    expect(interruptBoss.issued).toEqual([2]);
+
+    // 5. Armed crossfireRelay (dual-mutator) and near-maxOvercharge energy (>= maxOvercharge - 8) both release safely
+    const crossfireRelease = makeMockSim(
+      {
+        1: {
+          slotIndex: 1,
+          heroId: 'chizhu',
+          x: 300,
+          y: 300,
+          radius: 130,
+          hitCount: 2,
+          effectiveHitCount: 2,
+          comboCount: 0,
+          maxDangerRatio: 0.4,
+          grade: 'perfect',
+          damageMult: 1.25,
+          refundEnergy: 10,
+          label: '破阵绝机',
+          crossfireRelay: true,
+        },
+      },
+      { crossfire: true },
+    );
+    expect(decideAndCastUlt(crossfireRelease.sim, 'smart_ult')).toBe(true);
+    expect(crossfireRelease.issued).toEqual([1]);
+
+    const capRelease = makeMockSim(
+      {
+        1: {
+          slotIndex: 1,
+          heroId: 'chizhu',
+          x: 300,
+          y: 300,
+          radius: 130,
+          hitCount: 2,
+          effectiveHitCount: 2,
+          comboCount: 0,
+          maxDangerRatio: 0.4,
+          grade: 'perfect',
+          damageMult: 1.25,
+          refundEnergy: 10,
+          label: '破阵绝机',
+        },
+      },
+      { heroEnergy: 152 },
+    );
+    expect(decideAndCastUlt(capRelease.sim, 'smart_ult')).toBe(true);
+    expect(capRelease.issued).toEqual([1]);
+  });
 });
