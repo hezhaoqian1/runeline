@@ -525,13 +525,19 @@ export function scoreRuneForArchetype(
     score += 8;
   }
   if (snapshot.weeklyMutators.includes('mut_aftershock_pulse')) {
-    if (
+    // Periodic 8s +10% shields (25% cap) block basic slows & execute until shattered, while
+    // >=3 effective-hit Perfect ults trigger 30% armor-ignore 1.5x-shatter aftershocks.
+    if (runeId === 'rune_ink_breaker') {
+      score += 12;
+    } else if (
       runeId === 'rune_perfect_echo' ||
       runeId === 'rune_combo_chain' ||
       runeId === 'rune_ult_tri_refund' ||
-      runeId === 'rune_ink_breaker'
+      runeId === 'rune_wide_seal' ||
+      runeId === 'rune_splash_edge' ||
+      runeId === 'rune_ult_power'
     ) {
-      score += 6;
+      score += 7;
     }
   }
   if (snapshot.weeklyMutators.includes('mut_bastion_fervor')) {
@@ -778,12 +784,32 @@ export function scoreRewardChoice(
         }
         return score;
       }
-      case 'pact_overdrive_ult':
-        return 48;
-      case 'pact_gate_fortify':
-        return snapshot.baseHp <= Math.round(snapshot.maxBaseHp * 0.65) ? 56 : 34;
-      case 'pact_spirit_reforge':
-        return 42;
+      case 'pact_overdrive_ult': {
+        const hasShieldOrFlux =
+          snapshot.endlessAffixes.includes('shield_tide') ||
+          snapshot.endlessAffixes.includes('resonance_flux') ||
+          snapshot.endlessAffixes.includes('banner_vanguard');
+        const hasUltBuild =
+          archetype.id === 'star_chain' ||
+          snapshot.runes.includes('rune_perfect_echo') ||
+          snapshot.runes.includes('rune_ult_power');
+        return hasShieldOrFlux ? 53 : hasUltBuild ? 50 : 48;
+      }
+      case 'pact_gate_fortify': {
+        if (snapshot.baseHp <= Math.round(snapshot.maxBaseHp * 0.65)) return 56;
+        const shieldPayoff =
+          snapshot.runeBonuses.shieldedDamageMult > 1 ||
+          snapshot.weeklyMutators.includes('mut_bastion_fervor') ||
+          snapshot.synergies.some((s) => s.tag === '盾' && s.activeTier >= 4);
+        if (shieldPayoff) return 50;
+        return snapshot.baseHp <= Math.round(snapshot.maxBaseHp * 0.8) ? 47 : 40;
+      }
+      case 'pact_spirit_reforge': {
+        const isNormalCadence = DIFFICULTY_DEFS[snapshot.difficulty].ultResonanceWindowSec === 0;
+        let score = isNormalCadence ? 47 : 45;
+        if (snapshot.rerolls <= 1) score += 5;
+        return score;
+      }
       case 'pact_ember_frenzy': {
         const hasFireOrShadow = snapshot.synergies.some(
           (s) => (s.tag === '焰' || s.tag === '影') && s.activeTier >= 2,
@@ -808,11 +834,17 @@ export function scoreRewardChoice(
         const hasShieldTide = snapshot.endlessAffixes.includes('shield_tide');
         const lowHp = snapshot.baseHp <= Math.round(snapshot.maxBaseHp * 0.45);
         if (lowHp && snapshot.gateShield <= 1) return 36;
-        return hasResonanceFlux || hasShieldTide ? 54 : 49;
+        return hasResonanceFlux || hasShieldTide ? 54 : 51;
       }
       case 'pact_blood_forge': {
-        const nearTwinBoss = snapshot.wave >= 46;
-        return nearTwinBoss ? 56 : 47;
+        // engine.ts increments wave before generating Endless pact rewards, so post-W35/W40/W45/W50
+        // Boss pact choices observe snapshot.wave === 36/41/46/51 (46 prepares directly for W50 Twin Bosses).
+        if (snapshot.wave >= 46) return 56;
+        const wantsBossSustain =
+          snapshot.wave >= 41 ||
+          snapshot.baseHp <= Math.round(snapshot.maxBaseHp * 0.8) ||
+          snapshot.runes.includes('rune_interrupt_surge');
+        return wantsBossSustain ? 51 : 47;
       }
     }
   }
@@ -1193,6 +1225,7 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
   const hasExecWindowMut = snap.weeklyMutators.includes('mut_execution_window');
   const hasCrossfireTempoMut = snap.weeklyMutators.includes('mut_crossfire_tempo');
   const hasGateCrescendoMut = snap.weeklyMutators.includes('mut_gate_crescendo');
+  const hasAftershockPulseMut = snap.weeklyMutators.includes('mut_aftershock_pulse');
   const hasReadyBurstAlly = snap.heroes.some(
     (h) => !SETUP_ULT_HEROES.has(h.id) && h.energy >= h.maxEnergy * 0.88,
   );
@@ -1247,6 +1280,11 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
       const isResonanceFollowUp = snap.ultResonanceTimer > 0 && !preview.ultConflict;
       if (isResonanceFollowUp) {
         priority += 25;
+      }
+      // Under mut_aftershock_pulse, non-conflicting >=3 effective-hit Perfect ults trigger 30% armor-ignore 1.5x-shatter aftershock
+      const aftershockEffectiveHits = preview.effectiveHitCount ?? preview.hitCount;
+      if (hasAftershockPulseMut && !preview.ultConflict && aftershockEffectiveHits >= 3) {
+        priority += 28;
       }
       // Immediately cash in active setup debuffs with burst payoffs before setup timers tick down
       if (!isSetup && preview.comboCount > 0) {
@@ -1326,6 +1364,23 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
       ) {
         priority = -Infinity;
       }
+      // Under mut_aftershock_pulse, briefly hold safe non-Boss <3 effective-hit bursts for a cluster
+      // so Perfect ults reliably trigger the 30% armor-ignore 1.5x-shatter aftershock.
+      if (
+        priority > -Infinity &&
+        hasAftershockPulseMut &&
+        aftershockEffectiveHits < 3 &&
+        !isSetup &&
+        !hasActiveBoss &&
+        !waveEmergency &&
+        !preview.willInterruptBoss &&
+        !isResonanceFollowUp &&
+        !preview.crossfireRelay &&
+        preview.maxDangerRatio < 0.6 &&
+        h.energy < h.maxOvercharge - 8
+      ) {
+        priority = -Infinity;
+      }
     } else if (preview.grade === 'good') {
       const crossfireWindowActive =
         hasCrossfireTempoMut && (snap.mutCrossfireWindowTimer ?? 0) > 0;
@@ -1359,6 +1414,7 @@ export function decideAndCastUlt(sim: RunelineSim, policy: UltPolicy): boolean {
       } else if (
         !hasCrossfireTempoMut &&
         !hasOverchargeAmp &&
+        !hasAftershockPulseMut &&
         snap.ultResonanceTimer === 0 &&
         preview.maxDangerRatio >= 0.5 &&
         h.energy >= h.maxEnergy + 14
