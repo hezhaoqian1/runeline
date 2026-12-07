@@ -814,7 +814,11 @@ export function scoreRewardChoice(
         const hasFireOrShadow = snapshot.synergies.some(
           (s) => (s.tag === '焰' || s.tag === '影') && s.activeTier >= 2,
         );
-        if (snapshot.baseHp <= Math.round(snapshot.maxBaseHp * 0.5)) return 30;
+        // Align with rewardPreview.ts:1180 (maxBaseHp >= 14): avoid burning -3 maxBaseHp on low-HP-cap runs
+        // (e.g. mut_glass_cannon 10/8 HP or post-stack Abyss/Ink <= 13 HP) even at full relative HP.
+        if (snapshot.maxBaseHp < 14 || snapshot.baseHp <= Math.round(snapshot.maxBaseHp * 0.5)) {
+          return 30;
+        }
         return hasFireOrShadow ? 50 : 40;
       }
       case 'pact_frost_shatter': {
@@ -830,11 +834,31 @@ export function scoreRewardChoice(
         return idealCount >= 5 ? 52 : idealCount >= 3 ? 45 : 36;
       }
       case 'pact_dual_echo': {
+        // Align with engine.ts (aftershock cap 80%/100%, self-refund cap 14) & rewardPreview.ts:1191-1213:
+        // once stacks >= 3, taking another pact_dual_echo adds +0% echo and +0 refund while still -1 max gateShield.
+        let dualEchoStacks = 0;
+        const ownedPacts = snapshot.endlessPacts ?? [];
+        for (let i = 0; i < ownedPacts.length; i++) {
+          if (ownedPacts[i] === 'pact_dual_echo') dualEchoStacks += 1;
+        }
+        const hasAftershockMut = snapshot.weeklyMutators.includes('mut_aftershock_pulse');
+        const mutBase = hasAftershockMut ? 0.3 : 0;
+        const curPactRatio =
+          dualEchoStacks > 0 ? Math.min(0.8, 0.32 + (dualEchoStacks - 1) * 0.24) : 0;
+        const nextPactRatio = Math.min(0.8, 0.32 + dualEchoStacks * 0.24);
+        const curTotal = Math.min(1, mutBase + curPactRatio);
+        const nextTotal = Math.min(1, mutBase + nextPactRatio);
+        const curRefund = Math.min(14, dualEchoStacks * 8);
+        const nextRefund = Math.min(14, (dualEchoStacks + 1) * 8);
+        if (nextTotal <= curTotal + 1e-6 && nextRefund <= curRefund) {
+          return 10;
+        }
         const hasResonanceFlux = snapshot.endlessAffixes.includes('resonance_flux');
         const hasShieldTide = snapshot.endlessAffixes.includes('shield_tide');
         const lowHp = snapshot.baseHp <= Math.round(snapshot.maxBaseHp * 0.45);
         if (lowHp && snapshot.gateShield <= 1) return 36;
-        return hasResonanceFlux || hasShieldTide ? 54 : 51;
+        const trimmedGain = hasAftershockMut && dualEchoStacks >= 2 ? 6 : 0;
+        return (hasResonanceFlux || hasShieldTide ? 54 : 51) - trimmedGain;
       }
       case 'pact_blood_forge': {
         // engine.ts increments wave before generating Endless pact rewards, so post-W35/W40/W45/W50

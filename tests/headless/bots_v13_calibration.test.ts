@@ -1008,4 +1008,189 @@ describe('Block 32: v13 Headless Bot Calibration (Frost/Bastion Boss DPS, Rune-E
     expect(scoreRewardChoice(makePactChoice('pact_gate_fortify'), flame, makePactSnap({ baseHp: 16, maxBaseHp: 20 }))).toBe(47);
     expect(scoreRewardChoice(makePactChoice('pact_gate_fortify'), flame, makePactSnap())).toBe(40);
   });
+
+  it('Block 40: guards capped pact_dual_echo (>=3 stacks / aftershock trim) and low-maxBaseHp pact_ember_frenzy (<14) in alignment with sim/UI', () => {
+    const makePactChoice = (pactId: NonNullable<RewardChoice['pactId']>): RewardChoice => ({
+      index: 0,
+      kind: 'pact',
+      pactId,
+      title: pactId,
+      badge: 'pact',
+      color: 'cyan',
+      headline: 'test',
+      subline: 'test',
+      synergyDeltas: [],
+      willStarUp: null,
+    });
+    const makeSnap = (overrides: Partial<SimSnapshot> = {}): SimSnapshot =>
+      ({
+        difficulty: 'normal',
+        wave: 51,
+        baseHp: 20,
+        maxBaseHp: 20,
+        gateShield: 2,
+        rerolls: 3,
+        runes: [],
+        weeklyMutators: [],
+        endlessAffixes: [],
+        endlessPacts: [],
+        synergies: [{ tag: '焰', count: 4, activeTier: 4, nextTier: 6 }],
+        heroes: [],
+        bench: [],
+        runeBonuses: { shieldedDamageMult: 1 },
+        ...overrides,
+      }) as unknown as SimSnapshot;
+
+    const flame = BUILD_ARCHETYPES.flame_choke;
+
+    // 1. pact_dual_echo keeps full priority at 0/1/2 stacks without mut_aftershock_pulse,
+    //    then drops to floor 10 at >=3 stacks (zero echo & refund gain, pure -1 max gateShield)
+    expect(scoreRewardChoice(makePactChoice('pact_dual_echo'), flame, makeSnap({ endlessPacts: [] }))).toBe(51);
+    expect(scoreRewardChoice(makePactChoice('pact_dual_echo'), flame, makeSnap({ endlessPacts: ['pact_dual_echo'] }))).toBe(51);
+    expect(
+      scoreRewardChoice(makePactChoice('pact_dual_echo'), flame, makeSnap({ endlessPacts: ['pact_dual_echo', 'pact_dual_echo'] })),
+    ).toBe(51);
+    expect(
+      scoreRewardChoice(
+        makePactChoice('pact_dual_echo'),
+        flame,
+        makeSnap({
+          endlessPacts: ['pact_dual_echo', 'pact_dual_echo', 'pact_dual_echo'],
+          endlessAffixes: ['resonance_flux', 'shield_tide'],
+        }),
+      ),
+    ).toBe(10);
+    expect(
+      scoreRewardChoice(
+        makePactChoice('pact_dual_echo'),
+        flame,
+        makeSnap({
+          endlessPacts: ['pact_dual_echo', 'pact_dual_echo', 'pact_dual_echo', 'pact_dual_echo'],
+          baseHp: 6,
+          maxBaseHp: 20,
+          gateShield: 1,
+        }),
+      ),
+    ).toBe(10);
+
+    // 2. Under mut_aftershock_pulse (+30% base echo, 100% combined cap):
+    //    stack #1/#2 stay 51/54, stack #3 trims -6 (45/48 for +14% echo & +0 refund), stack #4+ drops to 10
+    expect(
+      scoreRewardChoice(
+        makePactChoice('pact_dual_echo'),
+        flame,
+        makeSnap({ weeklyMutators: ['mut_aftershock_pulse'], endlessPacts: [] }),
+      ),
+    ).toBe(51);
+    expect(
+      scoreRewardChoice(
+        makePactChoice('pact_dual_echo'),
+        flame,
+        makeSnap({ weeklyMutators: ['mut_aftershock_pulse'], endlessPacts: ['pact_dual_echo'] }),
+      ),
+    ).toBe(51);
+    expect(
+      scoreRewardChoice(
+        makePactChoice('pact_dual_echo'),
+        flame,
+        makeSnap({ weeklyMutators: ['mut_aftershock_pulse'], endlessPacts: ['pact_dual_echo', 'pact_dual_echo'] }),
+      ),
+    ).toBe(45);
+    expect(
+      scoreRewardChoice(
+        makePactChoice('pact_dual_echo'),
+        flame,
+        makeSnap({
+          weeklyMutators: ['mut_aftershock_pulse'],
+          endlessAffixes: ['resonance_flux'],
+          endlessPacts: ['pact_dual_echo', 'pact_dual_echo'],
+        }),
+      ),
+    ).toBe(48);
+    expect(
+      scoreRewardChoice(
+        makePactChoice('pact_dual_echo'),
+        flame,
+        makeSnap({
+          weeklyMutators: ['mut_aftershock_pulse'],
+          endlessPacts: ['pact_dual_echo', 'pact_dual_echo'],
+          baseHp: 8,
+          maxBaseHp: 20,
+          gateShield: 1,
+        }),
+      ),
+    ).toBe(36);
+    expect(
+      scoreRewardChoice(
+        makePactChoice('pact_dual_echo'),
+        flame,
+        makeSnap({
+          weeklyMutators: ['mut_aftershock_pulse'],
+          endlessPacts: ['pact_dual_echo', 'pact_dual_echo', 'pact_dual_echo'],
+        }),
+      ),
+    ).toBe(10);
+
+    // 3. pact_ember_frenzy aligns with rewardPreview.ts:1180 (maxBaseHp >= 14):
+    //    allowed at 14/14 (Abyss Seal full HP), blocked to 30 at maxBaseHp <= 13 (even at 100% relative HP)
+    expect(
+      scoreRewardChoice(
+        makePactChoice('pact_ember_frenzy'),
+        flame,
+        makeSnap({ difficulty: 'abyss_seal', baseHp: 14, maxBaseHp: 14 }),
+      ),
+    ).toBe(50);
+    expect(
+      scoreRewardChoice(
+        makePactChoice('pact_ember_frenzy'),
+        flame,
+        makeSnap({ difficulty: 'abyss_seal', baseHp: 14, maxBaseHp: 14, synergies: [] }),
+      ),
+    ).toBe(40);
+    expect(
+      scoreRewardChoice(
+        makePactChoice('pact_ember_frenzy'),
+        flame,
+        makeSnap({ difficulty: 'abyss_seal', baseHp: 7, maxBaseHp: 14 }),
+      ),
+    ).toBe(30);
+    for (const lowCap of [13, 11, 10, 8]) {
+      expect(
+        scoreRewardChoice(
+          makePactChoice('pact_ember_frenzy'),
+          flame,
+          makeSnap({ baseHp: lowCap, maxBaseHp: lowCap, weeklyMutators: ['mut_glass_cannon'] }),
+        ),
+      ).toBe(30);
+    }
+
+    // 4. Strictly ordered against every other pact so neither trap beats productive pacts
+    const productivePacts: NonNullable<RewardChoice['pactId']>[] = [
+      'pact_star_ascend',
+      'pact_tag_imprint',
+      'pact_overdrive_ult',
+      'pact_gate_fortify',
+      'pact_spirit_reforge',
+      'pact_frost_shatter',
+      'pact_terrain_resonance',
+      'pact_blood_forge',
+    ];
+    const glassLowSnap = makeSnap({
+      wave: 36,
+      baseHp: 10,
+      maxBaseHp: 10,
+      weeklyMutators: ['mut_glass_cannon'],
+      endlessAffixes: ['frost_heart'],
+      endlessPacts: ['pact_dual_echo', 'pact_dual_echo', 'pact_dual_echo'],
+    });
+    const cappedDualScore = scoreRewardChoice(makePactChoice('pact_dual_echo'), flame, glassLowSnap);
+    const lowCapEmberScore = scoreRewardChoice(makePactChoice('pact_ember_frenzy'), flame, glassLowSnap);
+    expect(cappedDualScore).toBe(10);
+    expect(lowCapEmberScore).toBe(30);
+    for (const pactId of productivePacts) {
+      const otherScore = scoreRewardChoice(makePactChoice(pactId), flame, glassLowSnap);
+      expect(otherScore).toBeGreaterThan(lowCapEmberScore);
+      expect(lowCapEmberScore).toBeGreaterThan(cappedDualScore);
+    }
+  });
 });
