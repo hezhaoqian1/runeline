@@ -2490,8 +2490,10 @@ function computeRewardImpactCore(choice: RewardChoice, snapshot: SimSnapshot): R
         const curRefund = Math.min(14, existingStacks * 8);
         const nextRefund = Math.min(14, (existingStacks + 1) * 8);
         if (nextTotalPct <= curTotalPct && nextRefund <= curRefund) {
+          const capPenalty =
+            afterCap < curCap ? `仅扣盾上限 ${curCap}→${afterCap}` : `盾上限已触底(${curCap})且无新增收益`;
           return {
-            text: `⚠ 余震(${curTotalPct}%)与返能(${curRefund})均已满上限 · 仅扣盾上限 ${curCap}→${afterCap}`,
+            text: `⚠ 余震(${curTotalPct}%)与返能(${curRefund})均已满上限 · ${capPenalty}`,
             tone: 'warn',
           };
         }

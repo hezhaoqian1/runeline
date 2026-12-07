@@ -3562,8 +3562,13 @@ class RunelineApp {
           )
         ) {
           const p = rSim.previewUlt(focus);
-          ultPreviews[focus] = p;
-          this.lastUltTactics[focus] = p ? evaluateLiveUltTactics(snap, p) : null;
+          const nextPreviews = ultPreviews.slice();
+          nextPreviews[focus] = p;
+          this.lastUltPreviews = nextPreviews;
+          ultPreviews = nextPreviews;
+          const nextTactics = this.lastUltTactics.slice();
+          nextTactics[focus] = p ? evaluateLiveUltTactics(snap, p) : null;
+          this.lastUltTactics = nextTactics;
           this.lastUltPreviewSlotTicks[focus] = snap.tick;
         }
       } else {
@@ -3617,8 +3622,13 @@ class RunelineApp {
         )
       ) {
         const p = this.sim.previewUlt(focus);
-        ultPreviews[focus] = p;
-        this.lastUltTactics[focus] = p ? evaluateLiveUltTactics(snap, p) : null;
+        const nextPreviews = ultPreviews.slice();
+        nextPreviews[focus] = p;
+        this.lastUltPreviews = nextPreviews;
+        ultPreviews = nextPreviews;
+        const nextTactics = this.lastUltTactics.slice();
+        nextTactics[focus] = p ? evaluateLiveUltTactics(snap, p) : null;
+        this.lastUltTactics = nextTactics;
         this.lastUltPreviewSlotTicks[focus] = snap.tick;
       }
     } else {

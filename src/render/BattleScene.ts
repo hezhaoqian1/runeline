@@ -285,6 +285,26 @@ export class BattleScene extends Phaser.Scene {
     undefined,
     undefined,
   ];
+  private readonly cachedSlotPreviewRefs: (UltPreview | null)[] = [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+  ];
+  private readonly cachedSlotTacticsRefs: (LiveUltTactics | null)[] = [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+  ];
   private readonly reusableUrgencyOpts: {
     isBossReserveHold: boolean;
     isRecommendedPrimer: boolean;
@@ -298,6 +318,8 @@ export class BattleScene extends Phaser.Scene {
   private lastReticleEvalHotkey = '';
   private lastReticleEvalPreviews: readonly (UltPreview | null)[] | null = null;
   private lastReticleEvalTactics: readonly (LiveUltTactics | null)[] | null = null;
+  private lastReticleEvalPreview: UltPreview | null = null;
+  private lastReticleEvalTacticsItem: LiveUltTactics | null = null;
   private lastReticleEvalCombo: ComboAndResonanceSummary | null = null;
   private lastReticleEvalReserveHold = false;
   private lastReticleEvalDisp: ReturnType<typeof formatUltReticleDisplay> | null = null;
@@ -693,12 +715,16 @@ export class BattleScene extends Phaser.Scene {
     for (let i = 0; i < this.cachedSlotUrgencies.length; i++) {
       this.cachedSlotUrgencies[i] = null;
       this.cachedSlotCrossfires[i] = undefined;
+      this.cachedSlotPreviewRefs[i] = null;
+      this.cachedSlotTacticsRefs[i] = null;
     }
     this.lastReticleEvalTick = -1;
     this.lastReticleEvalSlot = -1;
     this.lastReticleEvalHotkey = '';
     this.lastReticleEvalPreviews = null;
     this.lastReticleEvalTactics = null;
+    this.lastReticleEvalPreview = null;
+    this.lastReticleEvalTacticsItem = null;
     this.lastReticleEvalCombo = null;
     this.lastReticleEvalReserveHold = false;
     this.lastReticleEvalDisp = null;
@@ -2482,6 +2508,8 @@ export class BattleScene extends Phaser.Scene {
       for (let s = 0; s < this.cachedSlotUrgencies.length; s++) {
         this.cachedSlotUrgencies[s] = null;
         this.cachedSlotCrossfires[s] = undefined;
+        this.cachedSlotPreviewRefs[s] = null;
+        this.cachedSlotTacticsRefs[s] = null;
       }
     }
 
@@ -2575,11 +2603,16 @@ export class BattleScene extends Phaser.Scene {
       if (!faceDot.visible) faceDot.setVisible(true);
 
       if (snapshot.phase === 'wave' && hero.energy >= hero.maxEnergy) {
+        const preview = ultPreviews?.[hero.slotIndex] ?? null;
+        const tacticsItem = ultTactics?.[hero.slotIndex] ?? null;
         let urgency = this.cachedSlotUrgencies[hero.slotIndex] ?? null;
-        if (slotUrgencyDirty) {
-          const preview = ultPreviews?.[hero.slotIndex] ?? null;
+        if (
+          slotUrgencyDirty ||
+          preview !== this.cachedSlotPreviewRefs[hero.slotIndex] ||
+          tacticsItem !== this.cachedSlotTacticsRefs[hero.slotIndex]
+        ) {
           const tactics = preview
-            ? (ultTactics?.[hero.slotIndex] ?? evaluateLiveUltTactics(snapshot, preview))
+            ? (tacticsItem ?? evaluateLiveUltTactics(snapshot, preview))
             : null;
           const isReserveHold = Boolean(
             bossReserve &&
@@ -2602,6 +2635,8 @@ export class BattleScene extends Phaser.Scene {
             urgency = null;
           }
           this.cachedSlotUrgencies[hero.slotIndex] = urgency;
+          this.cachedSlotPreviewRefs[hero.slotIndex] = preview;
+          this.cachedSlotTacticsRefs[hero.slotIndex] = tacticsItem;
         }
         if (urgency?.isHold) {
           // Muted dashed plinth ring for HOLD ults (early/conflict/warn/reserve) — immediately distinct from pulsing CAST NOW rings
@@ -3141,7 +3176,8 @@ export class BattleScene extends Phaser.Scene {
 
     const def = HERO_DEFS[hero.id];
     const pal = RUNE_PALETTE[def.color];
-    const tactics = ultTactics?.[previewSlot] ?? evaluateLiveUltTactics(snapshot, preview);
+    const tacticsItem = ultTactics?.[previewSlot] ?? null;
+    const tactics = tacticsItem ?? evaluateLiveUltTactics(snapshot, preview);
     const isBossReserveHold = this.reusableReservedSlots[previewSlot] ?? false;
     const isRecommendedPrimer = previewSlot === combo.recommendedPrimerSlot;
     const canReuseSlotCache =
@@ -3150,6 +3186,8 @@ export class BattleScene extends Phaser.Scene {
       this.lastSlotUrgencyTactics === (ultTactics ?? null) &&
       this.lastSlotUrgencyBossReserve === (bossReserve ?? null) &&
       this.lastSlotUrgencyCombo === (comboSummary ?? null) &&
+      this.cachedSlotPreviewRefs[previewSlot] === preview &&
+      this.cachedSlotTacticsRefs[previewSlot] === tacticsItem &&
       this.cachedSlotUrgencies[previewSlot] !== null;
     const crossfire = canReuseSlotCache
       ? (this.cachedSlotCrossfires[previewSlot] ?? tactics.crossfire)
@@ -3344,6 +3382,8 @@ export class BattleScene extends Phaser.Scene {
       this.lastReticleEvalHotkey === hotkeyLabel &&
       this.lastReticleEvalPreviews === ultPreviews &&
       this.lastReticleEvalTactics === (ultTactics ?? null) &&
+      this.lastReticleEvalPreview === preview &&
+      this.lastReticleEvalTacticsItem === tacticsItem &&
       this.lastReticleEvalCombo === combo &&
       this.lastReticleEvalReserveHold === isBossReserveHold;
     let reticleDisp: ReturnType<typeof formatUltReticleDisplay>;
@@ -3413,6 +3453,8 @@ export class BattleScene extends Phaser.Scene {
       this.lastReticleEvalHotkey = hotkeyLabel;
       this.lastReticleEvalPreviews = ultPreviews;
       this.lastReticleEvalTactics = ultTactics ?? null;
+      this.lastReticleEvalPreview = preview;
+      this.lastReticleEvalTacticsItem = tacticsItem;
       this.lastReticleEvalCombo = combo;
       this.lastReticleEvalReserveHold = isBossReserveHold;
       this.lastReticleEvalDisp = reticleDisp;

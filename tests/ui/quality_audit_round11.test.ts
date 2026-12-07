@@ -282,6 +282,24 @@ describe('R11 Quality Audit Regressions + M18-19 Polish', () => {
     const impact = computeRewardImpact(dualEchoChoice, maxedSnap);
     expect(impact.tone).toBe('warn');
     expect(impact.text).toContain('满上限');
+    expect(impact.text).not.toContain('1→1');
+    // At shield cap floor 1 (e.g. 7 stacks), copy cleanly notes floor instead of '1→1'
+    const floorCapSnap: SimSnapshot = {
+      ...maxedSnap,
+      endlessPacts: [
+        'pact_dual_echo',
+        'pact_dual_echo',
+        'pact_dual_echo',
+        'pact_dual_echo',
+        'pact_dual_echo',
+        'pact_dual_echo',
+        'pact_dual_echo',
+      ],
+    };
+    const floorImpact = computeRewardImpact(dualEchoChoice, floorCapSnap);
+    expect(floorImpact.tone).toBe('warn');
+    expect(floorImpact.text).toContain('盾上限已触底(1)且无新增收益');
+    expect(floorImpact.text).not.toContain('1→1');
     expect(formatRewardCardDisplay(dualEchoChoice, maxedSnap).fitTag).toEqual({
       label: '⚠ 收益满限',
       tone: 'warn',
