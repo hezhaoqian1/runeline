@@ -1146,8 +1146,8 @@ export function pickRecommendedReward(
             h.id === 'xuanpan' ||
             h.id === 'moxiao',
         );
-      const idealTerrainCount = snapshot.heroes.filter(
-        (h) => getHeroTerrainFit(h.id, h.terrain).fit === 'ideal',
+      const idealTerrainCount = snapshot.heroes.filter((h) =>
+        isSlotIdealResonant(snapshot, h.slotIndex),
       ).length;
       const lowRerolls = snapshot.rerolls <= 1;
 
@@ -1188,10 +1188,30 @@ export function pickRecommendedReward(
           score = idealTerrainCount >= 5 ? 84 : idealTerrainCount >= 3 ? 72 : 58;
           reason = '地形增幅';
           break;
-        case 'pact_dual_echo':
-          score = hasShieldTide || hasSpiritSurge ? 86 : lowHpCritical ? 54 : 74;
-          reason = hasShieldTide ? '破盾余震' : '绝机余震';
+        case 'pact_dual_echo': {
+          let dualEchoStacks = 0;
+          for (let j = 0; j < snapshot.endlessPacts.length; j++) {
+            if (snapshot.endlessPacts[j] === 'pact_dual_echo') dualEchoStacks += 1;
+          }
+          const hasAftershockMut = snapshot.weeklyMutators.includes('mut_aftershock_pulse');
+          const mutBase = hasAftershockMut ? 0.3 : 0;
+          const curPactRatio =
+            dualEchoStacks > 0 ? Math.min(0.8, 0.32 + (dualEchoStacks - 1) * 0.24) : 0;
+          const nextPactRatio = Math.min(0.8, 0.32 + dualEchoStacks * 0.24);
+          const curTotal = Math.min(1, mutBase + curPactRatio);
+          const nextTotal = Math.min(1, mutBase + nextPactRatio);
+          const curRefund = Math.min(14, dualEchoStacks * 8);
+          const nextRefund = Math.min(14, (dualEchoStacks + 1) * 8);
+          if (nextTotal <= curTotal + 1e-6 && nextRefund <= curRefund) {
+            score = 0;
+            reason = '';
+          } else {
+            const trimmedGain = hasAftershockMut && dualEchoStacks >= 2 ? 14 : 0;
+            score = (hasShieldTide || hasSpiritSurge ? 86 : lowHpCritical ? 54 : 74) - trimmedGain;
+            reason = hasShieldTide ? '破盾余震' : '绝机余震';
+          }
           break;
+        }
         case 'pact_blood_forge':
           score = snapshot.wave >= 46 ? 88 : 74;
           reason = snapshot.wave >= 46 ? '克制双王' : '首领攻坚';
@@ -1340,7 +1360,9 @@ function computeRewardImpactCore(choice: RewardChoice, snapshot: SimSnapshot): R
         snapshot.bench.filter((b) => b.id === heroId && b.star === 2).length;
       const copyNote =
         copies1 === 1
-          ? '攒星 1→2/3，差1合2★'
+          ? copies2 >= 2
+            ? '攒星 1→2/3，差1连合3★'
+            : '攒星 1→2/3，差1合2★'
           : copies2 >= 1
             ? '备战可换上，可攒 3★'
             : '备战可换上';
@@ -2458,12 +2480,29 @@ function computeRewardImpactCore(choice: RewardChoice, snapshot: SimSnapshot): R
         }
         const curCap = computeEffectiveUltGateShieldCap(snapshot, 0, 0);
         const afterCap = computeEffectiveUltGateShieldCap(snapshot, 0, 1);
-        const nextPct = Math.round(Math.min(0.8, 0.32 + existingStacks * 0.24) * 100);
+        const hasAftershockMut = snapshot.weeklyMutators.includes('mut_aftershock_pulse');
+        const mutBase = hasAftershockMut ? 0.3 : 0;
+        const curPactRatio =
+          existingStacks > 0 ? Math.min(0.8, 0.32 + (existingStacks - 1) * 0.24) : 0;
+        const nextPactRatio = Math.min(0.8, 0.32 + existingStacks * 0.24);
+        const curTotalPct = Math.round(Math.min(1, mutBase + curPactRatio) * 100);
+        const nextTotalPct = Math.round(Math.min(1, mutBase + nextPactRatio) * 100);
+        const curRefund = Math.min(14, existingStacks * 8);
+        const nextRefund = Math.min(14, (existingStacks + 1) * 8);
+        if (nextTotalPct <= curTotalPct && nextRefund <= curRefund) {
+          return {
+            text: `⚠ 余震(${curTotalPct}%)与返能(${curRefund})均已满上限 · 仅扣盾上限 ${curCap}→${afterCap}`,
+            tone: 'warn',
+          };
+        }
         const cfEchoNote = snapshot.weeklyMutators.includes('mut_crossfire_tempo')
           ? ' · 联动连阵交锋（返能续接4.5s窗）'
           : '';
+        const text = hasAftershockMut
+          ? `绝机≥3敌合并余震 ${curTotalPct}%→${nextTotalPct}%（含震波30%，上限100%）& 返 ${nextRefund} 能 · 盾上限 ${curCap}→${afterCap}${cfEchoNote}`
+          : `绝机≥3敌触发 ${nextTotalPct}% 破甲余震（碎盾 1.5×）& 返 ${nextRefund} 能 · 盾上限 ${curCap}→${afterCap}${cfEchoNote}`;
         return {
-          text: `绝机≥3敌触发 ${nextPct}% 破甲余震（碎盾 1.5×）& 返 ${Math.min(14, (existingStacks + 1) * 8)} 能 · 盾上限 ${curCap}→${afterCap}${cfEchoNote}`,
+          text,
           tone: afterCap <= 2 && snapshot.baseHp <= Math.round(snapshot.maxBaseHp * 0.5) ? 'warn' : 'good',
         };
       }
@@ -2642,6 +2681,9 @@ function computeRewardFitTag(
         return { label: '⚠ 缺前置', tone: 'warn' };
       }
       if (choice.pactId === 'pact_dual_echo') {
+        if (impact.text.includes('满上限')) {
+          return { label: '⚠ 收益满限', tone: 'warn' };
+        }
         return { label: '⚠ 盾限告急', tone: 'warn' };
       }
       if (choice.pactId === 'pact_ember_frenzy') {

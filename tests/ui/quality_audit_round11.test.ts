@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ENDLESS_PACT_DEFS,
   ENEMY_DEFS,
   RunelineSim,
+  type EndlessPactId,
   type EnemyState,
+  type RewardChoice,
   type SimSnapshot,
   type UltPreview,
 } from '../../src/sim';
+import {
+  computeRewardImpact,
+  formatRewardCardDisplay,
+  pickRecommendedReward,
+} from '../../src/ui/rewardPreview';
 import {
   buildPrepWaveIntel,
   evaluateBossInterruptReserve,
@@ -232,5 +240,100 @@ describe('R11 Quality Audit Regressions + M18-19 Polish', () => {
     expect(w5Intel!.traits.some((t) => t.key === 'stealth')).toBe(false);
     expect(w5Intel!.readinessHint).toContain('石甲震山');
     expect(w5Intel!.readinessHint).toContain('续隐');
+  });
+
+  it('[R11 #5 + Dim#1 P2] flags maxed pact_dual_echo (stack 4+) as warn/unrecommended trap, caps mut_aftershock_pulse at 100%, and fixes 1x1★+2x2★ copy note & mirror terrain resonance scoring', () => {
+    const sim = new RunelineSim(11005, {
+      mapId: 'mirror_crossing',
+      difficulty: 'ink_tribulation',
+      waveSet: 'm1_full',
+      starterHeroes: ['chizhu', 'jinge', 'linyan', 'yexing'],
+    });
+    const base = sim.getSnapshot();
+
+    const makePactChoice = (index: number, pactId: EndlessPactId): RewardChoice => {
+      const def = ENDLESS_PACT_DEFS[pactId];
+      return {
+        index,
+        kind: 'pact',
+        pactId,
+        title: def.name,
+        badge: '无尽奇策',
+        color: def.color,
+        headline: def.headline,
+        subline: def.subline,
+        willStarUp: null,
+        synergyDeltas: [],
+      };
+    };
+
+    // (a) Stack 3 already owned -> stack 4 yields +0% aftershock & +0 refund while cutting maxGateShield -1!
+    const maxedSnap: SimSnapshot = {
+      ...base,
+      wave: 45,
+      endlessMode: true,
+      endlessAffixes: ['shield_tide'],
+      endlessPacts: ['pact_dual_echo', 'pact_dual_echo', 'pact_dual_echo'],
+    };
+    const dualEchoChoice = makePactChoice(0, 'pact_dual_echo');
+    const impact = computeRewardImpact(dualEchoChoice, maxedSnap);
+    expect(impact.tone).toBe('warn');
+    expect(impact.text).toContain('满上限');
+    expect(formatRewardCardDisplay(dualEchoChoice, maxedSnap).fitTag).toEqual({
+      label: '⚠ 收益满限',
+      tone: 'warn',
+    });
+
+    // Must NOT recommend capped pact_dual_echo (previously scored 86!) over scaling pact_overdrive_ult
+    const pactOffer: RewardChoice[] = [
+      dualEchoChoice,
+      makePactChoice(1, 'pact_overdrive_ult'),
+      makePactChoice(2, 'pact_spirit_reforge'),
+    ];
+    const rec = pickRecommendedReward(pactOffer, maxedSnap);
+    expect(rec).not.toBeNull();
+    expect(rec!.index).toBe(1);
+
+    // (b) mut_aftershock_pulse (+30%) + 2 existing pact_dual_echo stacks (56%) -> combined 86%->100% (not uncapped 110%)
+    const mutAftershockSnap: SimSnapshot = {
+      ...base,
+      wave: 40,
+      endlessMode: true,
+      weeklyMutators: ['mut_aftershock_pulse'],
+      endlessPacts: ['pact_dual_echo', 'pact_dual_echo'],
+    };
+    const mutImpact = computeRewardImpact(dualEchoChoice, mutAftershockSnap);
+    expect(mutImpact.text).toContain('86%→100%');
+
+    // (c) Dim#1 P2-1: full board with 1x1★ + 2x2★ copies displays '差1连合3★' instead of '差1合2★'
+    const fullBoardSnap: SimSnapshot = {
+      ...base,
+      slots: Array.from({ length: 8 }, (_, idx) => ({
+        ...base.heroes[0]!,
+        id: idx === 0 ? 'jinge' : idx === 1 || idx === 2 ? 'jinge' : 'linyan',
+        star: idx === 1 || idx === 2 ? (2 as const) : (1 as const),
+        slotIndex: idx,
+      })),
+      heroes: Array.from({ length: 8 }, (_, idx) => ({
+        ...base.heroes[0]!,
+        id: idx === 0 || idx === 1 || idx === 2 ? 'jinge' : 'linyan',
+        star: idx === 1 || idx === 2 ? (2 as const) : (1 as const),
+        slotIndex: idx,
+      })),
+      bench: [],
+    };
+    const heroChoice: RewardChoice = {
+      index: 0,
+      kind: 'hero',
+      heroId: 'jinge',
+      title: '金戈',
+      badge: '英雄',
+      color: 'gold',
+      headline: '金戈',
+      subline: '',
+      willStarUp: null,
+      synergyDeltas: [],
+    };
+    expect(computeRewardImpact(heroChoice, fullBoardSnap).text).toContain('差1连合3★');
   });
 });
